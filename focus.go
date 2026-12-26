@@ -2,6 +2,14 @@ package ggui
 
 import "github.com/ironpark/ggui/internal/xutil"
 
+// sameScope reports whether a and b belong to the same focus trap owner.
+func sameScope(a, b *focusScope) bool {
+	if a == b {
+		return true
+	}
+	return a != nil && b != nil && xutil.Same(a.owner, b.owner)
+}
+
 // activeScope returns the topmost focus scope painted this frame.
 func (in *inputState) activeScope() *focusScope {
 	if i := in.index().scopeAt; i >= 0 {
@@ -157,6 +165,7 @@ func (in *inputState) updateTrap() {
 // counts; one rebuilt in its place is left for dispatchKeys to tell it has
 // focus.
 func (in *inputState) refreshFocused() {
+	in.regionsGen++
 	if in.focused == nil {
 		return
 	}
@@ -172,6 +181,8 @@ func (in *inputState) setFocus(r *hitRegion) { in.focus(r, false) }
 // then, as browsers do with :focus-visible.
 func (in *inputState) focus(r *hitRegion, keyboard bool) {
 	if r == nil && in.focused == nil {
+		in.focusGen++
+		in.updateFocusWithin(nil)
 		return
 	}
 	if r != nil && in.focused != nil && (xutil.Same(r.key, in.focused.key) || in.continues(r, in.focused)) {
@@ -183,21 +194,51 @@ func (in *inputState) focus(r *hitRegion, keyboard bool) {
 		in.updateFocusWithin(r)
 		return
 	}
-	if in.focused != nil && in.focused.key != nil {
-		RepaintAll()
-		in.focused.key.HandleKey(KeyEvent{Kind: KeyBlur})
+	var prevKey KeyHandler
+	if in.focused != nil {
+		prevKey = in.focused.key
 	}
-	if r != nil && r.key != nil {
+	var nextKey KeyHandler
+	var nextFull Rect
+	if r != nil {
+		nextKey = r.key
+		nextFull = r.full
+	}
+
+	// Update focus generation and state before firing callbacks so re-entrant
+	// focus transitions inside KeyBlur, Reveal, or KeyFocus cannot double-blur,
+	// recurse infinitely, or be overwritten when the outer call unwinds.
+	in.focusGen++
+	gen := in.focusGen
+	in.focused = in.focusSlot.keep(nil)
+	in.focusVisible = false
+
+	if prevKey != nil {
+		RepaintAll()
+		prevKey.HandleKey(KeyEvent{Kind: KeyBlur})
+		if in.focusGen != gen {
+			return
+		}
+	}
+
+	in.focused = in.focusSlot.keep(r)
+	in.focusVisible = keyboard
+
+	if nextKey != nil {
 		RepaintAll()
 		ev := KeyEvent{Kind: KeyFocus}
 		if keyboard {
 			ev.Key = KeyTab
-			in.reveal(r.full)
+			in.reveal(nextFull)
+			if in.focusGen != gen {
+				return
+			}
 		}
-		r.key.HandleKey(ev)
+		nextKey.HandleKey(ev)
+		if in.focusGen != gen {
+			return
+		}
 	}
-	in.focused = in.focusSlot.keep(r)
-	in.focusVisible = keyboard
 	in.updateFocusWithin(r)
 }
 
@@ -319,7 +360,7 @@ func (in *inputState) applyPendingFocusNow() (awaiting bool) {
 	for i := range in.regions {
 		r := &in.regions[i]
 		if xutil.Same(r.key, h) {
-			if scope != nil && r.scope != scope {
+			if !r.inScope(scope) {
 				continue
 			}
 			in.focus(r, true)
@@ -342,7 +383,7 @@ func (in *inputState) applyFocusRequest(f *frameState) {
 	for i := range in.regions {
 		r := &in.regions[i]
 		if xutil.Same(r.key, h) {
-			if scope != nil && r.scope != scope {
+			if !r.inScope(scope) {
 				continue
 			}
 			in.focus(r, true)

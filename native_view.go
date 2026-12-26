@@ -574,10 +574,13 @@ func (h *nativeHost) pointerSink(w *Window) nativePointerSink {
 	return t.nativePointerSink()
 }
 
-// keySink is where the keys of h's focused slot go: a texture view's, held.
-func (h *nativeHost) keySink() nativeKeySink {
-	mode, ok := h.leased()
-	if !ok || mode != nativeTexture {
+// keySink is where the keys of h's focused slot in w go: a texture view's,
+// held by w (or any window when w is nil).
+func (h *nativeHost) keySink(w *Window) nativeKeySink {
+	h.mu.Lock()
+	ok := !h.released && h.owner != nil && (w == nil || h.owner == w) && h.mode == nativeTexture
+	h.mu.Unlock()
+	if !ok {
 		return nil
 	}
 	if t, _ := h.view.(nativeKeyTaker); t != nil {

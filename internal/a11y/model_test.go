@@ -114,6 +114,68 @@ func TestKeyRejectsUncomparableHandlers(t *testing.T) {
 	}
 }
 
+func TestKeyRejectsNestedUnhashableInterfacesAndFastPathsPointers(t *testing.T) {
+	type ifaceWrap struct{ V any }
+	type unexportedWrap struct{ v any }
+	type deepWrap struct {
+		A int
+		B struct {
+			C [2]any
+		}
+	}
+	type myInt int
+
+	ch := make(chan int)
+	ptr := new(int)
+
+	cases := []struct {
+		name string
+		h    any
+		ok   bool
+	}{
+		{"struct with slice in interface", ifaceWrap{V: []int{1}}, false},
+		{"struct with map in interface", ifaceWrap{V: map[string]int{}}, false},
+		{"struct with func in interface", ifaceWrap{V: func() {}}, false},
+		{"unexported interface holding slice", unexportedWrap{v: []byte("x")}, false},
+		{"nested struct/array interface holding slice", deepWrap{A: 1, B: struct{ C [2]any }{C: [2]any{"ok", []int{1}}}}, false},
+		{"array of interface holding map", [2]any{"a", map[int]int{}}, false},
+		{"struct with hashable interface", ifaceWrap{V: "ok"}, true},
+		{"struct with nil interface", ifaceWrap{V: nil}, true},
+		{"unexported interface holding int", unexportedWrap{v: 42}, true},
+		{"nested struct/array interface hashable", deepWrap{A: 1, B: struct{ C [2]any }{C: [2]any{"ok", ptr}}}, true},
+		{"array of interface hashable", [2]any{"a", 7}, true},
+		{"array of plain ints", [3]int{1, 2, 3}, true},
+		{"chan", ch, true},
+		{"pointer", ptr, true},
+		{"named int", myInt(9), true},
+	}
+	for _, c := range cases {
+		got := Key(c.h)
+		if (got != nil) != c.ok {
+			t.Errorf("Key(%s) = %#v, want ok=%v", c.name, got, c.ok)
+			continue
+		}
+		if c.ok {
+			m := map[any]bool{got: true}
+			if !m[Key(c.h)] {
+				t.Errorf("Key(%s) failed map lookup", c.name)
+			}
+		}
+	}
+
+	// Pointer and chan keys must take the zero-alloc fast path.
+	if allocs := testing.AllocsPerRun(100, func() {
+		if Key(ptr) == nil {
+			t.Fatal("nil pointer key")
+		}
+		if Key(ch) == nil {
+			t.Fatal("nil chan key")
+		}
+	}); allocs != 0 {
+		t.Fatalf("Key(ptr/chan) allocated %v times, want 0", allocs)
+	}
+}
+
 func TestControlSeparatesInputRolesFromContent(t *testing.T) {
 	t.Parallel()
 	controls := []Role{RoleButton, RoleCheckbox, RoleRadio, RoleSwitch, RoleSlider, RoleTextField,

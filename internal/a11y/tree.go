@@ -56,7 +56,7 @@ type SemTree struct {
 // a node is a shift and a mask. Smaller pages copy less around a change and
 // cost a slice header each.
 const (
-	pageShift = 6
+	pageShift = 4
 	pageSize  = 1 << pageShift
 	pageMask  = pageSize - 1
 )
@@ -271,12 +271,13 @@ func Build(nodes []SemNode, focused int) *SemTree {
 		return emptySemTree
 	}
 	t := &SemTree{n: len(nodes), focused: focused}
+	if len(nodes) == 0 {
+		return t
+	}
+	t.pages = make([][]SemNode, 0, (len(nodes)+pageMask)>>pageShift)
 	for lo := 0; lo < len(nodes); lo += pageSize {
 		hi := min(lo+pageSize, len(nodes))
 		t.pages = append(t.pages, nodes[lo:hi:hi])
-	}
-	if len(nodes) == 0 {
-		return t
 	}
 	counts := make([]int, len(nodes))
 	for i := range nodes {

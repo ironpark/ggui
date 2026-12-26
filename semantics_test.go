@@ -188,6 +188,65 @@ func TestFocusedNodePrefersHandlerAndFallsBackAfterRebuild(t *testing.T) {
 	}
 }
 
+func TestFocusedNodeUncomparableIDAndContainerRectFallback(t *testing.T) {
+	t.Parallel()
+	type ifaceWrap struct{ v any }
+	r := Rct(Pt(0, 0), Sz(100, 20))
+
+	t.Run("uncomparable SetKey IDs never panic", func(t *testing.T) {
+		c := Canvas{}
+		w1, w2 := &twice{}, &twice{}
+		w1.Role, w2.Role = RoleButton, RoleButton
+		w1.SetKey([]int{1, 2})
+		w2.SetKey(ifaceWrap{v: []int{3}})
+		c.Describe(r, w1)
+		c.Describe(r, w2)
+
+		// Uncomparable IDs must not panic in focusedNode even when handler misses semIndex.
+		if got := focusedNode(&c, &hitRegion{key: &twice{}, id: []int{1, 2}, rect: r}); got != -1 {
+			t.Fatalf("slice id fallback = %d, want -1", got)
+		}
+		if got := focusedNode(&c, &hitRegion{key: &twice{}, id: ifaceWrap{v: []int{3}}, rect: r}); got != -1 {
+			t.Fatalf("wrapped slice id fallback = %d, want -1", got)
+		}
+		// Exact handler lookup via semIndex still succeeds for both pointer handlers.
+		if got := focusedNode(&c, &hitRegion{key: w1, id: []int{1, 2}, rect: r}); got != 0 {
+			t.Fatalf("exact pointer handler with slice id = %d, want 0", got)
+		}
+		if got := focusedNode(&c, &hitRegion{key: w2, id: ifaceWrap{v: []int{3}}, rect: r}); got != 1 {
+			t.Fatalf("exact pointer handler with wrapped slice id = %d, want 1", got)
+		}
+	})
+
+	t.Run("rect fallback prefers innermost control over enclosing container", func(t *testing.T) {
+		c := Canvas{}
+		btn := &twice{}
+		btn.Role = RoleButton
+		c.Node(r, SemanticsNode{Role: RoleListItem, Name: "row"}, func(dst *Canvas) {
+			dst.Node(r, SemanticsNode{Role: RoleGroup, Name: "inner"}, func(dst *Canvas) {
+				dst.Describe(r, btn)
+			})
+		})
+		// Rebuilt unkeyed handler at the same rect must resolve to btn (index 2),
+		// not the enclosing RoleListItem (index 0).
+		if got := focusedNode(&c, &hitRegion{key: &twice{}, rect: r}); got != 2 {
+			t.Fatalf("rect fallback = %d, want 2 (innermost button)", got)
+		}
+
+		// Conversely, a control wrapping a plain text leaf at identical bounds
+		// must resolve to the control (index 0), not the text leaf (index 1).
+		c.resetSemantics()
+		field := &twice{}
+		field.Role = RoleTextField
+		c.DescribeNode(r, field, func(dst *Canvas) {
+			dst.Leaf(r, SemanticsNode{Role: RoleText, Name: "label"})
+		})
+		if got := focusedNode(&c, &hitRegion{key: &twice{}, rect: r}); got != 0 {
+			t.Fatalf("control wrapping text fallback = %d, want 0 (textfield)", got)
+		}
+	})
+}
+
 func TestSemanticsStagingReusePreservesOldTree(t *testing.T) {
 	t.Parallel()
 	rows := State([]string{"one", "two", "three"})

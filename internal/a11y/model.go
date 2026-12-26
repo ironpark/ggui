@@ -21,6 +21,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/ggui/layout"
 )
@@ -267,8 +268,9 @@ func (r TextRun) At(b int) float64 {
 	return r.Stops[i-1].X
 }
 
-// Key returns h as a map key, or nil when h cannot be one: a handler
-// holding a slice or a map would panic a lookup.
+// Key returns h as a map key, or nil when h cannot be one: a handler or
+// composite value holding a slice, map, or func (even inside an interface
+// field) would panic a map lookup.
 func Key(h any) any {
 	switch h.(type) {
 	case nil:
@@ -276,10 +278,143 @@ func Key(h any) any {
 	case string, int, int64, int32, uint, uint64, uint32, uintptr, bool:
 		return h
 	}
-	if t := reflect.TypeOf(h); t == nil || !t.Comparable() {
+	t := reflect.TypeOf(h)
+	if t == nil {
 		return nil
 	}
-	return h
+	switch t.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan,
+		reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		return h
+	case reflect.Slice, reflect.Map, reflect.Func:
+		return nil
+	case reflect.Struct:
+		if !t.Comparable() {
+			return nil
+		}
+		fields := keyCheckFields(t)
+		if len(fields) == 0 {
+			return h
+		}
+		v := reflect.ValueOf(h)
+		for _, i := range fields {
+			if !hashableKeyValue(v.Field(i)) {
+				return nil
+			}
+		}
+		return h
+	case reflect.Array:
+		if !t.Comparable() {
+			return nil
+		}
+		if safeKeyType(t.Elem()) {
+			return h
+		}
+		v := reflect.ValueOf(h)
+		for i := range v.Len() {
+			if !hashableKeyValue(v.Index(i)) {
+				return nil
+			}
+		}
+		return h
+	default:
+		return nil
+	}
+}
+
+var (
+	safeKeyTypes  sync.Map // reflect.Type -> bool
+	keyFieldCache sync.Map // reflect.Type -> []int
+)
+
+func safeKeyType(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	if v, ok := safeKeyTypes.Load(t); ok {
+		return v.(bool)
+	}
+	var safe bool
+	switch t.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan,
+		reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		safe = true
+	case reflect.Array:
+		safe = safeKeyType(t.Elem())
+	case reflect.Struct:
+		safe = true
+		for i := range t.NumField() {
+			if !safeKeyType(t.Field(i).Type) {
+				safe = false
+				break
+			}
+		}
+	}
+	safeKeyTypes.Store(t, safe)
+	return safe
+}
+
+func keyCheckFields(t reflect.Type) []int {
+	if v, ok := keyFieldCache.Load(t); ok {
+		return v.([]int)
+	}
+	var idxs []int
+	for i := range t.NumField() {
+		if !safeKeyType(t.Field(i).Type) {
+			idxs = append(idxs, i)
+		}
+	}
+	keyFieldCache.Store(t, idxs)
+	return idxs
+}
+
+func hashableKeyValue(v reflect.Value) bool {
+	if !v.IsValid() {
+		return true
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan,
+		reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		return true
+	case reflect.Interface:
+		return v.IsNil() || hashableKeyValue(v.Elem())
+	case reflect.Array:
+		t := v.Type()
+		if !t.Comparable() {
+			return false
+		}
+		if safeKeyType(t.Elem()) {
+			return true
+		}
+		for i := range v.Len() {
+			if !hashableKeyValue(v.Index(i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Struct:
+		t := v.Type()
+		if !t.Comparable() {
+			return false
+		}
+		for _, i := range keyCheckFields(t) {
+			if !hashableKeyValue(v.Field(i)) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 // Control reports whether the role is one the user acts on, as opposed to

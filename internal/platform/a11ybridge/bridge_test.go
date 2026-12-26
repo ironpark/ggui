@@ -2,6 +2,7 @@ package a11ybridge
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -844,4 +845,135 @@ func TestAXConcurrentReadersDuringIncrementalPublish(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+func TestAXElementRechecksTreeUnderLockOnRemoveAndClose(t *testing.T) {
+	for _, closeMode := range []bool{false, true} {
+		name := "incremental-remove"
+		if closeMode {
+			name = "close"
+		}
+		t.Run(name, func(t *testing.T) {
+			fake := newAXFake(true)
+			b := &Bridge{plat: fake, mode: a11y.Always}
+			defer b.Close()
+
+			n1 := axNode(a11y.RoleButton, "keep", "keep", a11y.Rct(a11y.Pt(0, 0), a11y.Sz(10, 10)))
+			n2 := axNode(a11y.RoleButton, "gone", "gone", a11y.Rct(a11y.Pt(0, 20), a11y.Sz(10, 10)))
+			k := axKeyOf(n2.ID)
+			b.Publish(axRoots(n1, n2), nil)
+
+			// Hold b.mu so element(k) passes the outer f.lookup(k) check and blocks
+			// waiting for b.mu.Lock(), then swap b.cur to a frame without k (or nil)
+			// before unlocking b.mu.
+			b.mu.Lock()
+			resCh := make(chan uintptr, 1)
+			go func() {
+				resCh <- b.element(k)
+			}()
+			for range 16 {
+				runtime.Gosched()
+			}
+			if closeMode {
+				b.cur.Store(nil)
+			} else {
+				f2 := newAXFrame(axRoots(n1))
+				b.cur.Store(f2)
+			}
+			b.mu.Unlock()
+
+			if got := <-resCh; got != 0 {
+				t.Fatalf("element(k) = %d after %s before lock, want 0", got, name)
+			}
+			b.mu.Lock()
+			leaked := len(b.elems.byKey)
+			b.mu.Unlock()
+			if leaked != 0 || len(fake.made) != 0 {
+				t.Fatalf("leaked native element: byKey=%d made=%d", leaked, len(fake.made))
+			}
+		})
+	}
+
+	// Concurrent stress under -race: element(k) racing with incremental Publish
+	// removals and Close must never leave leaked elements after Close.
+	var mu sync.Mutex
+	fake := newAXFake(true)
+	safeFake := &syncAXFake{inner: fake, mu: &mu}
+	b := &Bridge{plat: safeFake, mode: a11y.Always}
+	const n = 32
+	nodes := make([]a11y.SemNode, n)
+	for i := range n {
+		nodes[i] = axNode(a11y.RoleButton, fmt.Sprintf("b%d", i), i+1, a11y.Rct(a11y.Pt(0, float64(i)*10), a11y.Sz(50, 10)))
+	}
+	var bl a11y.Builder
+	prev := bl.Build(nil, benchNodeSource(nodes), -1)
+	b.Publish(prev, nil)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = b.element(axKey{id: (i % n) + 1, role: a11y.RoleButton})
+		}
+	}()
+	for step := range 100 {
+		idx := step % n
+		nodes[idx].ID.ID = n + step + 1
+		next := bl.Build(prev, benchNodeSource(nodes), -1)
+		b.Publish(next, nil)
+		prev = next
+	}
+	b.Close()
+	close(stop)
+	wg.Wait()
+
+	b.mu.Lock()
+	remaining := len(b.elems.byKey)
+	b.mu.Unlock()
+	mu.Lock()
+	made, freed := len(fake.made), len(fake.freed)
+	mu.Unlock()
+	if remaining != 0 || made != freed {
+		t.Fatalf("leaked elements after concurrent Publish/Close: remaining=%d made=%d freed=%d", remaining, made, freed)
+	}
+}
+
+type syncAXFake struct {
+	inner *axFake
+	mu    *sync.Mutex
+}
+
+func (s *syncAXFake) setWindow(b *Bridge, w *ggwd.Window) { s.inner.setWindow(b, w) }
+func (s *syncAXFake) close()                              { s.inner.close() }
+func (s *syncAXFake) active() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.active()
+}
+func (s *syncAXFake) element(handle int64) uintptr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inner.element(handle)
+}
+func (s *syncAXFake) retain(elem uintptr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inner.retain(elem)
+}
+func (s *syncAXFake) release(elems []uintptr) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inner.release(elems)
+}
+func (s *syncAXFake) notify(notes []axNote) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inner.notify(notes)
 }

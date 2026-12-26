@@ -42,6 +42,11 @@ func (b *Builder) Build(prev *SemTree, src Source, focused int) *SemTree {
 	if n == 0 && focused == -1 {
 		return emptySemTree
 	}
+	if prev != nil && prev.n == n {
+		if t, ok := b.buildSameTopology(prev, src, n, focused); ok {
+			return t
+		}
+	}
 	b.link(src, n)
 	np := (n + pageMask) >> pageShift
 	// pages is made only at the first page that differs from prev's, so
@@ -92,6 +97,65 @@ func (b *Builder) sharePages(prev *SemTree, np, upto int) [][]SemNode {
 		copy(pages, prev.pages[:upto])
 	}
 	return pages
+}
+
+// buildSameTopology verifies in a single pass over prev.pages that every node
+// kept the same Parent index (which implies identical Parent, Children, and
+// roots) while simultaneously locating pages whose payload changed. If any
+// parent differs it returns (nil, false) so Build falls back to b.link.
+func (b *Builder) buildSameTopology(prev *SemTree, src Source, n, focused int) (*SemTree, bool) {
+	type dirtyPage struct {
+		k         int
+		firstDiff int
+	}
+	var dirtyBuf [16]dirtyPage
+	dirty := dirtyBuf[:0]
+	for k, oldPage := range prev.pages {
+		lo := k << pageShift
+		firstDiff := -1
+		for j := range oldPage {
+			i := lo + j
+			if src.Parent(i) != oldPage[j].Parent {
+				return nil, false
+			}
+			if firstDiff < 0 && !src.Same(i, &oldPage[j]) {
+				firstDiff = j
+			}
+		}
+		if firstDiff >= 0 {
+			dirty = append(dirty, dirtyPage{k: k, firstDiff: firstDiff})
+		}
+	}
+	if len(dirty) == 0 {
+		if prev.focused == focused {
+			return prev, true
+		}
+		pages := b.sharePages(prev, len(prev.pages), len(prev.pages))
+		return &SemTree{n: n, focused: focused, pages: pages, roots: prev.roots}, true
+	}
+	pages := b.sharePages(prev, len(prev.pages), len(prev.pages))
+	for _, d := range dirty {
+		oldPage := prev.pages[d.k]
+		lo := d.k << pageShift
+		page := make([]SemNode, len(oldPage))
+		copy(page[:d.firstDiff], oldPage[:d.firstDiff])
+		for j := d.firstDiff; j < len(oldPage); j++ {
+			i := lo + j
+			if j > d.firstDiff && src.Same(i, &oldPage[j]) {
+				page[j] = oldPage[j]
+				continue
+			}
+			dst := &page[j]
+			src.Fill(i, dst)
+			if len(dst.Runs) > 0 {
+				dst.indexRuns()
+			}
+			dst.Parent = oldPage[j].Parent
+			dst.Children = oldPage[j].Children
+		}
+		pages[d.k] = page
+	}
+	return &SemTree{n: n, focused: focused, pages: pages, roots: prev.roots}, true
 }
 
 // link records every node's parent, counts and lists its children, in

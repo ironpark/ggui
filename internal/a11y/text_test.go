@@ -207,3 +207,44 @@ func TestSelectionNormalizesBackwardsRange(t *testing.T) {
 		t.Fatalf("Selected(backwards) = %q, want %q", got, "é😀")
 	}
 }
+
+func TestRectForRangeRTLRun(t *testing.T) {
+	t.Parallel()
+	// RTL Arabic word "مرحبا" (5 runes, 2 UTF-8 bytes each = 10 bytes, 5 UTF-16 units)
+	// laid out right-to-left: byte 0 starts at X=50, byte 10 ends at X=0.
+	rtl := SemNode{
+		Node: Node{
+			Role:  RoleTextField,
+			Value: "مرحبا",
+			Runs: []TextRun{{
+				Start: 0,
+				End:   10,
+				Rect:  Rct(Pt(10, 20), Sz(50, 16)),
+				Stops: []TextStop{
+					{Byte: 0, X: 50},
+					{Byte: 2, X: 40},
+					{Byte: 4, X: 30},
+					{Byte: 6, X: 20},
+					{Byte: 8, X: 10},
+					{Byte: 10, X: 0},
+				},
+			}},
+		},
+		Full: Rct(Pt(10, 20), Sz(50, 16)),
+	}
+	cases := []struct {
+		name        string
+		loc, length int
+		want        Rect
+	}{
+		{"first three RTL chars", 0, 3, Rct(Pt(30, 20), Sz(30, 16))},
+		{"middle two RTL chars", 1, 2, Rct(Pt(30, 20), Sz(20, 16))},
+		{"entire RTL line", 0, 5, Rct(Pt(10, 20), Sz(50, 16))},
+		{"RTL caret", 2, 0, Rct(Pt(40, 20), Sz(1, 16))},
+	}
+	for _, c := range cases {
+		if got := RectForRange(rtl, c.loc, c.length); got != c.want {
+			t.Errorf("%s: RectForRange(%d, %d) = %+v, want %+v", c.name, c.loc, c.length, got, c.want)
+		}
+	}
+}

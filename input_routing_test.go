@@ -964,8 +964,11 @@ func TestTabIsNotOfferedWithin(t *testing.T) {
 	p.Click(Pt(10, 10))
 	p.Type(Mods{}, KeyTab)
 	p.Type(Mods{Shift: true}, KeyTab)
+	wantLog(t, &log, "Tab and Shift+Tab")
+	// Modified Tab (Ctrl+Tab) is a chord, not focus traversal, so it is
+	// offered to KeyWithinHandler and the focused widget.
 	p.Type(Mods{Ctrl: true}, KeyTab)
-	wantLog(t, &log, "Tab")
+	wantLog(t, &log, "Ctrl+Tab", "pane:Ctrl+Tab", "field:Ctrl+Tab")
 }
 
 func TestKeysWithinNeedFocusInside(t *testing.T) {

@@ -377,34 +377,40 @@ func (f *frameInput) composed() bool {
 // normalizeFrameInput makes the events of a frame given by its summary
 // alone, as a Probe gives one: the presses, the key presses, the text, the
 // key releases and the releases, in that order, at the frame's position
-// and with its modifiers.
-func normalizeFrameInput(f *frameInput) {
+// and with its modifiers. dst is reused when large enough to avoid per-frame
+// allocations on typical 1-4 event frames.
+func normalizeFrameInput(f *frameInput, dst []frameEvent) []frameEvent {
 	if f.events != nil {
-		return
+		return dst
 	}
 	n := len(f.down) + len(f.keys) + len(f.released) + len(f.up)
 	if f.text != "" {
 		n++
 	}
 	if n == 0 {
-		return
+		return dst
 	}
-	f.events = make([]frameEvent, 0, n)
+	events := dst[:0]
+	if cap(events) < n {
+		events = make([]frameEvent, 0, n)
+	}
 	for _, b := range f.down {
-		f.events = append(f.events, frameEvent{kind: frameEventPointerDown, pos: f.pos, button: b, mods: f.mods, fromTouch: f.touch})
+		events = append(events, frameEvent{kind: frameEventPointerDown, pos: f.pos, button: b, mods: f.mods, fromTouch: f.touch})
 	}
 	for _, k := range f.keys {
-		f.events = append(f.events, frameEvent{kind: frameEventKeyPress, key: k, mods: f.mods})
+		events = append(events, frameEvent{kind: frameEventKeyPress, key: k, mods: f.mods})
 	}
 	if f.text != "" {
-		f.events = append(f.events, frameEvent{kind: frameEventText, text: f.text, mods: f.mods})
+		events = append(events, frameEvent{kind: frameEventText, text: f.text, mods: f.mods})
 	}
 	for _, k := range f.released {
-		f.events = append(f.events, frameEvent{kind: frameEventKeyRelease, key: k, mods: f.mods})
+		events = append(events, frameEvent{kind: frameEventKeyRelease, key: k, mods: f.mods})
 	}
 	for _, b := range f.up {
-		f.events = append(f.events, frameEvent{kind: frameEventPointerUp, pos: f.pos, button: b, mods: f.mods, fromTouch: f.touch})
+		events = append(events, frameEvent{kind: frameEventPointerUp, pos: f.pos, button: b, mods: f.mods, fromTouch: f.touch})
 	}
+	f.events = events
+	return events
 }
 
 // dropPointerEdges forgets the frame's presses and releases of buttons, as
@@ -462,6 +468,25 @@ type inputState struct {
 	// frame's is elsewhere; movedOnce, that there was one.
 	lastMove         Point
 	moved, movedOnce bool
+	// regionsGen bumps on each painted region refresh; together with the slice
+	// header (base, len) and pointer/mods snapshot, it lets updateHover and
+	// updateCursor skip full O(N) region scans on still and keystroke frames.
+	regionsGen       uint64
+	hoverGen         uint64
+	hoverBase        *hitRegion
+	hoverLen         int
+	hoverPos         Point
+	hoverMods        Mods
+	hoverCacheValid  bool
+	cursorGen        uint64
+	cursorBase       *hitRegion
+	cursorLen        int
+	cursorPos        Point
+	cursorCacheValid bool
+	// eventBuf is reused by normalizeFrameInput so frames built from summary
+	// fields avoid per-frame slice allocations.
+	eventBuf    []frameEvent
+	eventInline [4]frameEvent
 
 	regions   []hitRegion
 	observers []inputObserver
@@ -498,6 +523,7 @@ type inputState struct {
 	focusAt     []int32
 
 	focusVisible bool        // focused moved there with the keyboard
+	focusGen     uint64      // incremented on every focus transition to guard re-entrancy
 	cursor       CursorShape // what the hovered region asked for
 	dragTarget   *hitRegion  // the region files are being dragged over
 	drag         *appDrag    // a drag inside the app; see drag.go
@@ -553,7 +579,19 @@ type trapEntry struct {
 // as it happened, so that a click or a Tab that moves focus hands what
 // follows it, and only that, to the widget it moved focus to.
 func (in *inputState) dispatch(f frameInput) {
-	normalizeFrameInput(&f)
+	if f.events == nil {
+		dst := in.eventBuf
+		if cap(dst) < len(in.eventInline) {
+			dst = in.eventInline[:0]
+		}
+		used := normalizeFrameInput(&f, dst)
+		if cap(used) > len(in.eventInline) && cap(used) > cap(in.eventBuf) {
+			in.eventBuf = used[:0]
+		}
+		if len(used) > 0 {
+			defer clear(used)
+		}
+	}
 	if len(in.deferred) > 0 {
 		f.events = append(in.deferred, f.events...)
 		in.deferred = nil
@@ -910,7 +948,7 @@ func (in *inputState) notifyObservers(f frameInput) {
 	}
 	scope := in.activeScope()
 	for _, observer := range in.observers {
-		if scope != nil && observer.scope != scope {
+		if scope != nil && !sameScope(observer.scope, scope) {
 			continue
 		}
 		pointer := f.scrolled() && observer.rect.Contains(f.pos)
@@ -952,13 +990,25 @@ func (in *inputState) updateDrag(f frameInput) {
 // pointer it keeps the shape of a region beneath it, a text field's I-beam
 // under a menu say, from showing through.
 func (in *inputState) updateCursor(pos Point) {
-	in.cursor = CursorShapeDefault
 	if !in.index().cursors {
+		in.cursor = CursorShapeDefault
+		in.cursorCacheValid = false
 		return
 	}
+	base := in.regionsBase()
+	if in.cursorCacheValid && pos == in.cursorPos &&
+		in.cursorGen == in.regionsGen && in.cursorBase == base && in.cursorLen == len(in.regions) {
+		return
+	}
+	in.cursor = CursorShapeDefault
 	if r := in.topmost(func(r *hitRegion) bool { return r.shaped && r.contains(pos) }); r != nil {
 		in.cursor = r.cursor
 	}
+	in.cursorCacheValid = true
+	in.cursorPos = pos
+	in.cursorGen = in.regionsGen
+	in.cursorBase = base
+	in.cursorLen = len(in.regions)
 }
 
 // dispatchWheel sends this frame's wheel and trackpad scrolls. A wheel's

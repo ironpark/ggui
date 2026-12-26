@@ -138,15 +138,40 @@ func (in *inputState) offerWithin(i int32, ev PointerEvent) (int32, bool) {
 	return -1, false
 }
 
+func (in *inputState) regionsBase() *hitRegion {
+	if len(in.regions) == 0 {
+		return nil
+	}
+	return &in.regions[0]
+}
+
 // updateHover finds the hover path and tells the regions that joined it
 // and left it. The topmost region that claims PointerMove is the hot one;
 // each region it is inside is offered the move in turn, with Inner set,
 // and those that claim it too are hovered with it. Exits go before enters,
 // so the two never overlap.
 func (in *inputState) updateHover(f frameInput) {
-	move := PointerEvent{Kind: PointerMove, Pos: f.pos, Mods: f.mods}
 	in.moved = !in.movedOnce || f.pos != in.lastMove
 	in.lastMove, in.movedOnce = f.pos, true
+	base := in.regionsBase()
+	if !in.moved && in.hoverCacheValid && f.mods == in.hoverMods &&
+		in.hoverGen == in.regionsGen && in.hoverBase == base && in.hoverLen == len(in.regions) {
+		valid := len(in.hoverAt) == len(in.hover.at)
+		for k, idx := range in.hoverAt {
+			if int(idx) >= len(in.regions) || !xutil.Same(in.regions[idx].pointer, in.hover.at[k].pointer) {
+				valid = false
+				break
+			}
+			if k == 0 && !in.regions[idx].contains(f.pos) {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return
+		}
+	}
+	move := PointerEvent{Kind: PointerMove, Pos: f.pos, Mods: f.mods}
 	path := in.hoverAt[:0]
 	if hot := in.sendAt(move); hot >= 0 {
 		path = append(path, hot)
@@ -160,6 +185,12 @@ func (in *inputState) updateHover(f frameInput) {
 	in.hoverAt = path
 	in.hoverChanged(path, f.pos)
 	in.hover.set(in.regions, path)
+	in.hoverCacheValid = true
+	in.hoverPos = f.pos
+	in.hoverMods = f.mods
+	in.hoverGen = in.regionsGen
+	in.hoverBase = base
+	in.hoverLen = len(in.regions)
 }
 
 // hoverChanged compares the hover path kept last frame with path, this
@@ -337,6 +368,7 @@ func (in *inputState) updateFocusWithin(focused *hitRegion) {
 	if len(last.at) == 0 && (focused == nil || !in.index().within) {
 		return
 	}
+	gen := in.focusGen
 	path := in.focusAt[:0]
 	if focused != nil {
 		for i := in.indexOf(focused); i >= 0; i = in.regions[i].parent - 1 {
@@ -347,7 +379,13 @@ func (in *inputState) updateFocusWithin(focused *hitRegion) {
 	}
 	in.focusAt = path
 	left := in.tellLeft(last, path)
+	if in.focusGen != gen {
+		return
+	}
 	joined := in.tellJoined(last, path)
+	if in.focusGen != gen {
+		return
+	}
 	if left || joined {
 		RepaintAll()
 	}

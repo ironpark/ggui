@@ -359,9 +359,18 @@ func (w *Window) ShowContextMenu(at Point, items ...MenuItem) bool {
 	if owner == 0 {
 		return false
 	}
+	return w.showContextMenuWith(owner, at, items, nativemenu.Popup)
+}
+
+func (w *Window) showContextMenuWith(owner uintptr, at Point, items []MenuItem, popup func(owner uintptr, x, y float64, items []nativemenu.Item) int) bool {
+	// A modal native context menu swallows the releasing mouse-up event;
+	// cancel any active drag and release/reject pointer capture before opening
+	// it so in.pressed does not leak permanently.
+	w.input.cancelAppDrag()
+	w.input.releasePress(w.pos, w.keyboard.Mods())
 	s := w.app.newMenuSet(items)
 	defer w.app.release(s)
-	id := nativemenu.Popup(owner, float64(at.X), float64(at.Y), s.native)
+	id := popup(owner, float64(at.X), float64(at.Y), s.native)
 	if id != 0 {
 		w.app.runActionIn(w, id)
 	}

@@ -582,3 +582,56 @@ func TestDriverVirtualSelectionAndCRLFReplacement(t *testing.T) {
 		}
 	})
 }
+
+func TestDriverUpdateCancelsPreviousComposingOwner(t *testing.T) {
+	t.Run("switching while previous driver is composing cancels and resets IME", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		edA := &fakeEditor{text: "hello", caret: 5, selAnchor: 5}
+		edB := &fakeEditor{text: "world", caret: 5, selAnchor: 5}
+		drvA := NewDriver(edA.handler())
+		drvB := NewDriver(edB.handler())
+
+		drvA.Update(win, image.Rect(0, 0, 1, 16))
+		win.NoteSeq(4)
+		drvA.Composition(Composition{Text: "한", Start: len("한"), End: len("한"), Seq: 4})
+		if !drvA.Composing() || edA.comp != "한" {
+			t.Fatalf("drvA not composing: composing=%v comp=%q", drvA.Composing(), edA.comp)
+		}
+
+		// Directly switch ownership to drvB without Disable or drvA.Cancel.
+		drvB.Update(win, image.Rect(0, 30, 1, 46))
+
+		if drvA.Composing() || edA.comp != "" || edA.cancels != 1 {
+			t.Fatalf("drvA composition not cancelled: composing=%v comp=%q cancels=%d",
+				drvA.Composing(), edA.comp, edA.cancels)
+		}
+		if win.Owner() != drvB {
+			t.Fatalf("win.Owner() = %p, want drvB (%p)", win.Owner(), drvB)
+		}
+		if !slices.Equal(target.resets, []uint64{4}) {
+			t.Fatalf("target.resets = %v, want [4]", target.resets)
+		}
+		if len(target.contexts) < 2 || target.contexts[len(target.contexts)-1].before != "world" {
+			t.Fatalf("drvB context not pushed: %+v", target.contexts)
+		}
+	})
+
+	t.Run("switching from idle driver does not emit spurious ResetTextInput", func(t *testing.T) {
+		target := &fakeTarget{}
+		win := NewWindow(target)
+		edA := &fakeEditor{text: "a", caret: 1, selAnchor: 1}
+		edB := &fakeEditor{text: "b", caret: 1, selAnchor: 1}
+		drvA := NewDriver(edA.handler())
+		drvB := NewDriver(edB.handler())
+
+		drvA.Update(win, image.Rect(0, 0, 1, 16))
+		drvB.Update(win, image.Rect(0, 30, 1, 46))
+		if len(target.resets) != 0 {
+			t.Fatalf("idle switch triggered ResetTextInput: %v", target.resets)
+		}
+		if win.Owner() != drvB {
+			t.Fatalf("win.Owner() = %p, want drvB", win.Owner())
+		}
+	})
+}

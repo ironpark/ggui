@@ -417,16 +417,54 @@ func focusedNode(c *Canvas, focused *hitRegion) int {
 		return -1
 	}
 	f := c.fs()
-	if i := f.semIndex[a11y.Key(focused.key)]; i != 0 {
-		return i - 1
-	}
-	for i := range f.sem {
-		e := &f.sem[i]
-		if e.id != nil && e.id == focused.id || e.id == nil && focused.id == nil && e.rect == focused.rect {
-			return i
+	if k := a11y.Key(focused.key); k != nil {
+		if i := f.semIndex[k]; i != 0 {
+			return i - 1
 		}
 	}
-	return -1
+	if focused.id != nil {
+		for i := range f.sem {
+			e := &f.sem[i]
+			if e.id != nil && xutil.Same(e.id, focused.id) {
+				return i
+			}
+		}
+		return -1
+	}
+	// Geometry fallback for unkeyed regions: prefer an exact handler match,
+	// then the innermost focusable/control handler, so an enclosing container
+	// sharing identical bounds with its child control does not steal focus.
+	best := -1
+	bestRank := 0
+	for i := range f.sem {
+		e := &f.sem[i]
+		if e.id != nil || e.rect != focused.rect {
+			continue
+		}
+		if e.handler != nil && xutil.Same(e.handler, focused.key) {
+			return i
+		}
+		rank := 1
+		if e.handler != nil {
+			_, isKey := e.handler.(KeyHandler)
+			switch {
+			case isKey && a11y.Control(e.node.Role):
+				rank = 6
+			case isKey:
+				rank = 5
+			case a11y.Control(e.node.Role):
+				rank = 4
+			default:
+				rank = 3
+			}
+		} else if a11y.Control(e.node.Role) {
+			rank = 2
+		}
+		if rank >= bestRank {
+			best, bestRank = i, rank
+		}
+	}
+	return best
 }
 
 // The request types live in the a11y package, which cannot import this

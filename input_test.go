@@ -1742,3 +1742,311 @@ func TestWindowBlurCancelsActiveAppDrag(t *testing.T) {
 		t.Fatalf("drop zone hover not cleared on window blur: %v", zone.hovers)
 	}
 }
+
+type focusCallbackKey struct {
+	id     string
+	log    *[]string
+	onBlur func()
+	onGain func()
+}
+
+func (k *focusCallbackKey) HandleKey(ev KeyEvent) {
+	switch ev.Kind {
+	case KeyFocus:
+		*k.log = append(*k.log, k.id+":focus")
+		if k.onGain != nil {
+			k.onGain()
+		}
+	case KeyBlur:
+		*k.log = append(*k.log, k.id+":blur")
+		if k.onBlur != nil {
+			k.onBlur()
+		}
+	case KeyPress:
+		*k.log = append(*k.log, k.id+":press:"+ev.Key.String())
+	}
+}
+
+func TestModifiedTabIsNotStolenByFocusTraversal(t *testing.T) {
+	t.Parallel()
+	var log []string
+	a := &focusCallbackKey{id: "a", log: &log}
+	b := &focusCallbackKey{id: "b", log: &log}
+	rA := Rct(Pt(0, 0), Sz(50, 20))
+	rB := Rct(Pt(0, 25), Sz(50, 20))
+	var in inputState
+	in.setRegions([]hitRegion{
+		{rect: rA, full: rA, key: a},
+		{rect: rB, full: rB, key: b},
+	}, nil, regionIndex{scopeAt: -1})
+	in.focus(&in.regions[0], false)
+	log = nil
+
+	// Plain Tab and Shift+Tab still traverse focus.
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}})
+	if in.focused == nil || in.focused.key != b {
+		t.Fatalf("Tab did not move focus to b: %v", in.focused)
+	}
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}, mods: Mods{Shift: true}})
+	if in.focused == nil || in.focused.key != a {
+		t.Fatalf("Shift+Tab did not move focus back to a: %v", in.focused)
+	}
+	log = nil
+
+	// Ctrl+Tab, Ctrl+Shift+Tab, Alt+Tab, Meta+Tab are NOT stolen by traversal.
+	ctrlTabs := 0
+	in.addShortcut("ctrl+tab", func() { ctrlTabs++ })
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}, mods: Mods{Ctrl: true}})
+	if ctrlTabs != 1 {
+		t.Fatalf("ctrl+tab shortcut ran %d times, want 1", ctrlTabs)
+	}
+	if in.focused == nil || in.focused.key != a {
+		t.Fatal("Ctrl+Tab moved focus away from a")
+	}
+
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}, mods: Mods{Ctrl: true, Shift: true}})
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}, mods: Mods{Alt: true}})
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyTab}, mods: Mods{Meta: true}})
+	if in.focused == nil || in.focused.key != a {
+		t.Fatal("modified Tab moved focus away from a")
+	}
+	want := []string{"a:press:Tab", "a:press:Tab", "a:press:Tab"}
+	if !slices.Equal(log, want) {
+		t.Fatalf("modified Tab events = %v, want %v", log, want)
+	}
+}
+
+func TestFocusReentrantMoveFocusInBlurAndFocus(t *testing.T) {
+	t.Parallel()
+	r := Rct(Pt(0, 0), Sz(50, 20))
+
+	t.Run("MoveFocus inside KeyFocus forwards cleanly without recursion", func(t *testing.T) {
+		var log []string
+		var in inputState
+		a := &focusCallbackKey{id: "a", log: &log}
+		b := &focusCallbackKey{id: "b", log: &log, onGain: func() { in.moveFocus(1) }}
+		c := &focusCallbackKey{id: "c", log: &log}
+		in.setRegions([]hitRegion{
+			{rect: r, full: r, key: a},
+			{rect: r, full: r, key: b},
+			{rect: r, full: r, key: c},
+		}, nil, regionIndex{scopeAt: -1})
+		in.focus(&in.regions[0], false)
+		log = nil
+
+		in.moveFocus(1)
+		if in.focused == nil || in.focused.key != c {
+			t.Fatalf("focused = %v, want c", in.focused)
+		}
+		want := []string{"a:blur", "b:focus", "b:blur", "c:focus"}
+		if !slices.Equal(log, want) {
+			t.Fatalf("events = %v, want %v", log, want)
+		}
+	})
+
+	t.Run("reentrant focus inside KeyBlur does not double-blur or clobber", func(t *testing.T) {
+		var log []string
+		var in inputState
+		var a, b, c *focusCallbackKey
+		a = &focusCallbackKey{id: "a", log: &log, onBlur: func() { in.focus(&in.regions[2], false) }}
+		b = &focusCallbackKey{id: "b", log: &log}
+		c = &focusCallbackKey{id: "c", log: &log}
+		in.setRegions([]hitRegion{
+			{rect: r, full: r, key: a},
+			{rect: r, full: r, key: b},
+			{rect: r, full: r, key: c},
+		}, nil, regionIndex{scopeAt: -1})
+		in.focus(&in.regions[0], false)
+		log = nil
+
+		in.focus(&in.regions[1], true)
+		if in.focused == nil || in.focused.key != c {
+			t.Fatalf("focused = %v, want c", in.focused)
+		}
+		if in.focusVisible {
+			t.Fatal("outer keyboard=true clobbered inner keyboard=false")
+		}
+		want := []string{"a:blur", "c:focus"}
+		if !slices.Equal(log, want) {
+			t.Fatalf("events = %v, want %v", log, want)
+		}
+	})
+
+	t.Run("MoveFocus inside KeyBlur does not recurse or blur unfocused next", func(t *testing.T) {
+		var log []string
+		var in inputState
+		a := &focusCallbackKey{id: "a", log: &log, onBlur: func() { in.moveFocus(1) }}
+		b := &focusCallbackKey{id: "b", log: &log}
+		in.setRegions([]hitRegion{
+			{rect: r, full: r, key: a},
+			{rect: r, full: r, key: b},
+		}, nil, regionIndex{scopeAt: -1})
+		in.focus(&in.regions[0], false)
+		log = nil
+
+		in.moveFocus(1)
+		// KeyBlur sees in.focused==nil, so MoveFocus(1) selects first (a) without
+		// blurring a twice or spuriously blurring b.
+		want := []string{"a:blur", "a:focus"}
+		if !slices.Equal(log, want) {
+			t.Fatalf("events = %v, want %v", log, want)
+		}
+		if in.focused == nil || in.focused.key != a {
+			t.Fatalf("focused = %v, want a", in.focused)
+		}
+	})
+
+	t.Run("setFocus(nil) inside KeyBlur cancels outer transition", func(t *testing.T) {
+		var log []string
+		var in inputState
+		a := &focusCallbackKey{id: "a", log: &log, onBlur: func() { in.setFocus(nil) }}
+		b := &focusCallbackKey{id: "b", log: &log}
+		in.setRegions([]hitRegion{
+			{rect: r, full: r, key: a},
+			{rect: r, full: r, key: b},
+		}, nil, regionIndex{scopeAt: -1})
+		in.focus(&in.regions[0], false)
+		log = nil
+
+		in.focus(&in.regions[1], true)
+		if in.focused != nil {
+			t.Fatalf("focused = %v, want nil", in.focused)
+		}
+		want := []string{"a:blur"}
+		if !slices.Equal(log, want) {
+			t.Fatalf("events = %v, want %v", log, want)
+		}
+	})
+}
+
+func TestFocusScopeMatchesByOwnerNotPointer(t *testing.T) {
+	t.Parallel()
+	scopeA := &focusScope{owner: "modal"}
+	scopeB := &focusScope{owner: "modal"} // distinct pointer, identical owner
+	scopeOther := &focusScope{owner: "other"}
+
+	r := Rct(Pt(0, 0), Sz(100, 100))
+	var log []string
+	k1 := &focusCallbackKey{id: "k1", log: &log}
+	k2 := &focusCallbackKey{id: "k2", log: &log}
+
+	var in inputState
+	// Active scope is scopeA (topmost region has scopeA); k1 painted under scopeB (same owner).
+	in.setRegions([]hitRegion{
+		{rect: r, full: r, key: k1, scope: scopeB},
+		{rect: r, full: r, key: k2, scope: scopeA},
+	}, nil, regionIndex{scopeAt: 1})
+
+	// 1. applyPendingFocusNow (focus.go)
+	in.pendingFocus = k1
+	if awaiting := in.applyPendingFocusNow(); awaiting {
+		t.Fatal("applyPendingFocusNow rejected region in same-owner focusScope")
+	}
+	if in.focused == nil || in.focused.key != k1 {
+		t.Fatalf("applyPendingFocusNow focused = %v, want k1", in.focused)
+	}
+
+	// 2. applyFocusRequest (focus.go)
+	in.focus(nil, false)
+	var fs frameState
+	fs.focusRequest = k1
+	in.applyFocusRequest(&fs)
+	if in.focused == nil || in.focused.key != k1 {
+		t.Fatalf("applyFocusRequest focused = %v, want k1", in.focused)
+	}
+
+	// 3. painted escapes (keys.go) & shortcutTrapAndEscape (native_shortcuts.go)
+	escRuns := 0
+	otherEscRuns := 0
+	in.escapes = []paintedEscape{
+		{fn: func() { otherEscRuns++ }, scope: scopeOther, hitAt: -1},
+		{fn: func() { escRuns++ }, scope: scopeB, hitAt: 0},
+	}
+	_, hasTrap, hasEscape := shortcutTrapAndEscape(&in)
+	if !hasTrap || !hasEscape {
+		t.Fatalf("shortcutTrapAndEscape = (trap=%v, esc=%v), want (true, true)", hasTrap, hasEscape)
+	}
+	in.dispatch(frameInput{keys: []KeyboardKey{KeyEscape}})
+	if escRuns != 1 || otherEscRuns != 0 {
+		t.Fatalf("escape runs = (%d, %d), want (1, 0)", escRuns, otherEscRuns)
+	}
+
+	// 4. painted shortcuts (keys.go) & buildShortcutSnapshot / samePaintedChords (native_shortcuts.go)
+	chordRuns := 0
+	otherChordRuns := 0
+	ch := MustChord("cmd+k")
+	chOther := MustChord("cmd+j")
+	in.painted = []paintedShortcut{
+		{chord: chOther, fn: func() { otherChordRuns++ }, scope: scopeOther},
+		{chord: ch, fn: func() { chordRuns++ }, scope: scopeB},
+	}
+	if !samePaintedChords([]Chord{ch}, in.painted, scopeA) {
+		t.Fatal("samePaintedChords did not match same-owner painted shortcut")
+	}
+	snap := buildShortcutSnapshot(&in, false, Chord{Key: -1})
+	if !snap.ShouldIntercept(ch.Key, ch.held()) {
+		t.Fatal("ShortcutSnapshot missed same-owner painted chord")
+	}
+	if snap.ShouldIntercept(chOther.Key, chOther.held()) {
+		t.Fatal("ShortcutSnapshot included different-owner painted chord")
+	}
+	in.dispatch(frameInput{keys: []KeyboardKey{ch.Key}, mods: ch.held()})
+	if chordRuns != 1 || otherChordRuns != 0 {
+		t.Fatalf("painted chord runs = (%d, %d), want (1, 0)", chordRuns, otherChordRuns)
+	}
+
+	// 5. inputObservers (input.go)
+	obsRuns := 0
+	otherObsRuns := 0
+	in.observers = []inputObserver{
+		{rect: r, scope: scopeOther, notify: func() { otherObsRuns++ }},
+		{rect: r, scope: scopeB, notify: func() { obsRuns++ }},
+	}
+	in.dispatch(frameInput{pos: Pt(10, 10), down: []MouseButton{MouseButtonLeft}})
+	if obsRuns != 1 || otherObsRuns != 0 {
+		t.Fatalf("observer runs = (%d, %d), want (1, 0)", obsRuns, otherObsRuns)
+	}
+}
+
+type countingMoveHandler struct {
+	moves int
+	mods  Mods
+}
+
+func (c *countingMoveHandler) HandlePointer(ev PointerEvent) bool {
+	if ev.Kind == PointerMove {
+		c.moves++
+		c.mods = ev.Mods
+	}
+	return true
+}
+
+func TestUpdateHoverCacheInvalidatesOnModsAndRegionsRefresh(t *testing.T) {
+	t.Parallel()
+	h := &countingMoveHandler{}
+	r := Rct(Pt(0, 0), Sz(100, 100))
+	var in inputState
+	in.setRegions([]hitRegion{{rect: r, full: r, pointer: h}}, nil, regionIndex{scopeAt: -1})
+
+	// First dispatch scans and caches.
+	in.dispatch(frameInput{pos: Pt(10, 10)})
+	if h.moves != 1 {
+		t.Fatalf("initial moves = %d, want 1", h.moves)
+	}
+	// Still frame with same pos, mods, and regions hits cache (O(1) skip).
+	in.dispatch(frameInput{pos: Pt(10, 10)})
+	if h.moves != 1 {
+		t.Fatalf("still frame moves = %d, want 1 (cached)", h.moves)
+	}
+	// Modifier change at same pos invalidates cache and delivers new Mods.
+	in.dispatch(frameInput{pos: Pt(10, 10), mods: Mods{Shift: true}})
+	if h.moves != 2 || !h.mods.Shift {
+		t.Fatalf("mod-changed moves = %d (shift=%v), want 2 (shift=true)", h.moves, h.mods.Shift)
+	}
+	// Refreshing regions (paint pass) invalidates cache even with same backing slice.
+	in.refreshFocused()
+	in.dispatch(frameInput{pos: Pt(10, 10), mods: Mods{Shift: true}})
+	if h.moves != 3 {
+		t.Fatalf("post-refresh moves = %d, want 3", h.moves)
+	}
+}

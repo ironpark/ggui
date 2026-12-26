@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/ironpark/ggui/internal/platform/nativemenu"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 )
@@ -237,4 +238,122 @@ func TestEmptySubmenuIsNotActionAndMenuSetUsesAppRuntime(t *testing.T) {
 	if a.rt.Count() == 0 {
 		t.Fatal("menu watchers were not registered in app runtime")
 	}
+}
+
+type contextMenuTrigger struct {
+	open    func(Point)
+	downs   int
+	drags   int
+	ups     int
+	clicked int
+}
+
+func (c *contextMenuTrigger) HandlePointer(ev PointerEvent) bool {
+	switch ev.Kind {
+	case PointerDown:
+		c.downs++
+		if ev.Button == MouseButtonRight && c.open != nil {
+			c.open(ev.Pos)
+		}
+		return true
+	case PointerDrag:
+		c.drags++
+		return true
+	case PointerUp:
+		c.ups++
+		return true
+	case PointerTap:
+		c.clicked++
+		return true
+	}
+	return false
+}
+
+func TestShowContextMenuReleasesPressAndCancelsDrag(t *testing.T) {
+	t.Parallel()
+	t.Run("right-click PointerDown opening modal context menu does not leak capture", func(t *testing.T) {
+		a := New(Config{}, func() Widget { return sized(100, 100) })
+		defer a.Close()
+		w := a.MainWindow()
+		r := Rct(Pt(0, 0), Sz(100, 100))
+
+		ranAction := 0
+		var trig *contextMenuTrigger
+		trig = &contextMenuTrigger{
+			open: func(at Point) {
+				ok := w.showContextMenuWith(1, at, []MenuItem{
+					MenuAction("Copy", "", func() { ranAction++ }),
+				}, func(_ uintptr, _, _ float64, items []nativemenu.Item) int {
+					return items[0].ID
+				})
+				if !ok {
+					t.Fatal("showContextMenuWith returned false")
+				}
+			},
+		}
+		w.input.setRegions([]hitRegion{{rect: r, full: r, pointer: trig}}, nil, regionIndex{scopeAt: -1})
+
+		// Right-click opens modal menu; OS swallows the mouse-up.
+		w.input.dispatch(frameInput{pos: Pt(20, 20), down: []MouseButton{MouseButtonRight}})
+		if ranAction != 1 {
+			t.Fatalf("context menu action ran %d times, want 1", ranAction)
+		}
+		if w.input.pressed != nil {
+			t.Fatal("ShowContextMenu leaked pointer capture (in.pressed != nil)")
+		}
+
+		// Subsequent still frame must not fire phantom PointerDrag.
+		w.input.dispatch(frameInput{pos: Pt(25, 25)})
+		if trig.drags != 0 {
+			t.Fatalf("phantom PointerDrag fired %d times after context menu", trig.drags)
+		}
+
+		// Subsequent left click and tap must still work normally.
+		w.input.dispatch(frameInput{pos: Pt(20, 20), down: []MouseButton{MouseButtonLeft}})
+		w.input.dispatch(frameInput{pos: Pt(20, 20), up: []MouseButton{MouseButtonLeft}})
+		if trig.clicked != 1 {
+			t.Fatalf("subsequent left tap count = %d, want 1", trig.clicked)
+		}
+	})
+
+	t.Run("opening context menu during active drag cancels drag and releases press", func(t *testing.T) {
+		a := New(Config{}, func() Widget { return sized(100, 100) })
+		defer a.Close()
+		w := a.MainWindow()
+		r := Rct(Pt(0, 0), Sz(100, 100))
+		src := &testDragSrc{}
+		trig := &contextMenuTrigger{}
+		w.input.setRegions([]hitRegion{
+			{rect: r, full: r, drag: src},
+			{rect: r, full: r, pointer: trig, parent: 1},
+		}, nil, regionIndex{scopeAt: -1})
+
+		// Start press + active app drag.
+		w.input.dispatch(frameInput{pos: Pt(10, 10), down: []MouseButton{MouseButtonLeft}})
+		w.input.dispatch(frameInput{pos: Pt(30, 10)})
+		if w.input.drag == nil || w.input.drag.source == nil {
+			t.Fatal("app drag did not start")
+		}
+		// Re-press so both in.pressed and in.drag are active before context menu.
+		w.input.pressed = keep(&w.input.regions[1])
+		w.input.pressedBtn = MouseButtonLeft
+
+		w.showContextMenuWith(1, Pt(30, 10), []MenuItem{
+			MenuAction("Inspect", "", func() {}),
+		}, func(_ uintptr, _, _ float64, _ []nativemenu.Item) int {
+			return 0
+		})
+		if w.input.drag != nil {
+			t.Fatal("ShowContextMenu left app drag active")
+		}
+		if !src.ended {
+			t.Fatal("ShowContextMenu did not call DragEnded on active drag")
+		}
+		if w.input.pressed != nil {
+			t.Fatal("ShowContextMenu left in.pressed set")
+		}
+		if trig.ups == 0 {
+			t.Fatal("ShowContextMenu did not send PointerUp to previously pressed handler")
+		}
+	})
 }

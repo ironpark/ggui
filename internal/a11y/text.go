@@ -255,7 +255,8 @@ func RectForRange(n SemNode, loc, length int) Rect {
 		r := n.Runs[i]
 		a := r.At(start)
 		b := r.At(min(end, r.End))
-		return Rct(Pt(r.Rect.Origin.X+a, r.Rect.Origin.Y), Sz(max(b-a, 1), r.Rect.Size.H))
+		x0, x1 := min(a, b), max(a, b)
+		return Rct(Pt(r.Rect.Origin.X+x0, r.Rect.Origin.Y), Sz(max(x1-x0, 1), r.Rect.Size.H))
 	}
 	return n.Full
 }

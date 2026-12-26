@@ -222,7 +222,7 @@ func TestBuilderPage0ReusesLargeParentChildren(t *testing.T) {
 	}
 
 	// Measure allocs for Page 0 rebuild with 10,000-child parent: must be well
-	// below the 80 KB Children slice size (only the 64-node page + page table).
+	// below the 80 KB Children slice size (only the 16-node page + page table).
 	names := [2]string{"a", "b"}
 	prev := third
 	step := 0
@@ -235,6 +235,36 @@ func TestBuilderPage0ReusesLargeParentChildren(t *testing.T) {
 	})
 	if bpo := res.AllocedBytesPerOp(); bpo > 32*1024 {
 		t.Fatalf("Page 0 rebuild allocated %d B/op (expected <= 32 KiB, not 80 KiB Children clone)", bpo)
+	}
+}
+
+func TestBuilderPageSize16AndSameTopologyFallback(t *testing.T) {
+	t.Parallel()
+	if pageSize != 16 || pageShift != 4 {
+		t.Fatalf("pageSize=%d pageShift=%d, want 16 / 4", pageSize, pageShift)
+	}
+	nodes := benchNodes(20) // 81 nodes -> 6 pages
+	var bl Builder
+	first := bl.Build(nil, nodeSource(nodes), -1)
+	if first.PageCount() != 6 {
+		t.Fatalf("PageCount = %d, want 6", first.PageCount())
+	}
+	// Same topology edit on page 2 only allocates page 2 and shares all others.
+	nodes[2*pageSize+1].Name = "edited"
+	second := bl.Build(first, nodeSource(nodes), -1)
+	for p := range second.PageCount() {
+		if got, want := second.SamePage(first, p), p != 2; got != want {
+			t.Fatalf("SamePage(p=%d) = %v, want %v", p, got, want)
+		}
+	}
+	// Reparenting a node on the last page must detect topology change and update
+	// both old and new parents' Children lists accurately.
+	last := len(nodes) - 1
+	nodes[last].Parent = 0
+	third := bl.Build(second, nodeSource(nodes), -1)
+	want := Build(slices.Clone(nodes), -1)
+	if third.String() != want.String() || !slices.Equal(third.Ref(0).Children, want.Ref(0).Children) {
+		t.Fatalf("topology change mismatch:\ngot:\n%s\nwant:\n%s", third, want)
 	}
 }
 

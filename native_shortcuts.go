@@ -41,7 +41,7 @@ func shortcutTrapAndEscape(in *inputState) (scope *focusScope, hasTrap, hasEscap
 		scopeAt := in.index().scopeAt
 		for j := len(in.escapes) - 1; j >= 0; j-- {
 			e := in.escapes[j]
-			if e.hitAt >= 0 && (scope == nil || e.scope == scope || e.hitAt > scopeAt) {
+			if e.hitAt >= 0 && (scope == nil || sameScope(e.scope, scope) || e.hitAt > scopeAt) {
 				hasEscape = true
 				break
 			}
@@ -53,7 +53,7 @@ func shortcutTrapAndEscape(in *inputState) (scope *focusScope, hasTrap, hasEscap
 func samePaintedChords(prev []Chord, painted []paintedShortcut, scope *focusScope) bool {
 	idx := 0
 	for _, p := range painted {
-		if scope != nil && p.scope != scope {
+		if scope != nil && !sameScope(p.scope, scope) {
 			continue
 		}
 		if idx >= len(prev) || prev[idx] != p.chord {
@@ -114,7 +114,7 @@ func buildShortcutSnapshot(in *inputState, hasInspector bool, inspectChord Chord
 		}
 	}
 	for _, p := range in.painted {
-		if scope != nil && p.scope != scope {
+		if scope != nil && !sameScope(p.scope, scope) {
 			continue
 		}
 		addChord(p.chord, false)

@@ -240,6 +240,9 @@ func (d *Driver) Owns(w *Window) bool { return w != nil && w.owner == d }
 // may have changed since it last did.
 func (d *Driver) Update(w *Window, caret image.Rectangle) {
 	if w.owner != d {
+		if prev := w.owner; prev != nil && (prev.composing != "" || prev.replaced) {
+			prev.Cancel()
+		}
 		w.owner = d
 		d.ctxDirty = true
 	}

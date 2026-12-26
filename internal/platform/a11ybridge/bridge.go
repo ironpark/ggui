@@ -547,7 +547,7 @@ func (b *Bridge) frame() *axFrame { return b.cur.Load() }
 // caller uses it. It is called from the platform's thread, which is where
 // an object may be made.
 func (b *Bridge) element(k axKey) uintptr {
-	f := b.frame()
+	f := b.cur.Load()
 	if f == nil || b.plat == nil {
 		return 0
 	}
@@ -555,6 +555,15 @@ func (b *Bridge) element(k axKey) uintptr {
 		return 0
 	}
 	b.mu.Lock()
+	f = b.cur.Load()
+	if f == nil || b.plat == nil {
+		b.mu.Unlock()
+		return 0
+	}
+	if _, ok := f.lookup(k); !ok {
+		b.mu.Unlock()
+		return 0
+	}
 	e := b.elems.intern(k, b.plat.element)
 	if e != 0 {
 		b.plat.retain(e)

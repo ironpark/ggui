@@ -216,7 +216,7 @@ func (in *inputState) keyPress(ev *frameEvent) {
 // focus, the within handlers of a press with a modifier, App.OnKey hooks,
 // and the modified or exclusive shortcuts and painted chords.
 func (in *inputState) beforeFocused(ev KeyEvent) bool {
-	if ev.Key == KeyTab {
+	if ev.Key == KeyTab && !modified(ev.Mods) {
 		in.moveFocus(xutil.Pick(ev.Mods.Shift, -1, 1))
 		return true
 	}
@@ -240,7 +240,7 @@ func (in *inputState) afterFocused(ev KeyEvent) {
 		scope := in.activeScope()
 		scopeAt := in.index().scopeAt
 		for j := len(in.escapes) - 1; j >= 0; j-- {
-			if e := in.escapes[j]; scope == nil || e.scope == scope || (e.hitAt >= 0 && e.hitAt > scopeAt) {
+			if e := in.escapes[j]; scope == nil || sameScope(e.scope, scope) || (e.hitAt >= 0 && e.hitAt > scopeAt) {
 				e.fn()
 				return
 			}
@@ -329,7 +329,7 @@ func (in *inputState) runChords(k KeyboardKey, mods Mods, before bool) bool {
 	}
 	scope := in.activeScope()
 	for _, p := range in.painted {
-		if p.chord.Modified() != before || !ev.Is(p.chord) || (scope != nil && p.scope != scope) {
+		if p.chord.Modified() != before || !ev.Is(p.chord) || (scope != nil && !sameScope(p.scope, scope)) {
 			continue
 		}
 		p.fn()
