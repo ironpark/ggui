@@ -439,15 +439,55 @@ func TestZeroBoundsPaintOnlyStillRunsUserEffect(t *testing.T) {
 			t.Fatalf("frame 1 effectSeen=%v, want [10]", effectSeen)
 		}
 
-		// Mutate Paint-only signal on 0x0 widget so Window.draw skips painting;
-		// user Effect MUST STILL run!
+		// Mutate Paint-only signal on 0x0 widget: user Effect MUST STILL run
+		// without triggering extra layout, and because an Effect ran (which may
+		// have mutated a plain field painted by a visible widget) Window paints
+		// whole rather than skipping.
 		reactive.Set(sig, 20)
 		f2 := wp.Step(0)
 		if len(effectSeen) != 2 || effectSeen[1] != 20 {
 			t.Fatalf("0x0 paint-only change skipped user Effect in Window! effectSeen=%v, want [10 20] (painted=%v)", effectSeen, f2.Painted)
 		}
+		if wp.w.layoutCount != 1 {
+			t.Fatalf("expected 0 extra layouts on 0x0 paint-only change, got %d", wp.w.layoutCount)
+		}
+		if f2.Painted != FrameWhole {
+			t.Fatalf("expected whole repaint after non-animation Effect ran on 0x0 paint-only change, got %v", f2.Painted)
+		}
+	})
+
+	t.Run("WindowSkipsWithoutEffect", func(t *testing.T) {
+		sig := State(10)
+		zeroWidget := Leaf(
+			func(lc *Layout, c Constraints) Size {
+				lc.Present()
+				return Size{} // 0x0 bounds
+			},
+			func(pc *Paint) {
+				_ = pc.Get(sig)
+			},
+		)
+		wp := NewWindowProbe(func() Widget {
+			return FromFuncs(
+				func(c Constraints, env Env) Size {
+					_ = zeroWidget.Layout(Loose(c.Max()), env)
+					return c.Max()
+				},
+				func(dst *Canvas, r Rect) {
+					dst.Paint(zeroWidget, Rect{Origin: r.Origin})
+				},
+			)
+		}, Sz(100, 100))
+		defer wp.Close()
+
+		wp.Step(0)
+		reactive.Set(sig, 20)
+		f2 := wp.Step(0)
+		if wp.w.layoutCount != 1 {
+			t.Fatalf("expected 0 extra layouts on 0x0 paint-only change, got %d", wp.w.layoutCount)
+		}
 		if f2.Painted != FrameSkipped {
-			t.Fatalf("expected 0x0 paint-only change to skip GPU paint after running Effect, got %v", f2.Painted)
+			t.Fatalf("expected 0x0 paint-only change with no Effect to skip GPU paint, got %v", f2.Painted)
 		}
 	})
 }
@@ -530,4 +570,193 @@ func TestProbeStrictIncrementalLayoutAndZOrder(t *testing.T) {
 			t.Fatalf("expected disjoint draws in different order to pass, got %q", err)
 		}
 	})
+}
+
+func TestEndParentLayoutSweepsRemovedCachedCustomMount(t *testing.T) {
+	t.Parallel()
+	// BUG-6: replacing a Cached/Component wrapping a CustomNode inside a parent
+	// slot with another widget must sweep & destroy the removed CustomNode in
+	// EndParentLayoutIn, while a genuine Cached hit preserves it.
+	cleanups := 0
+	mounts := 0
+	cust := Custom(func(m *Mount) *leafNode {
+		mounts++
+		m.OnCleanup(func() { cleanups++ })
+		return &leafNode{
+			layout: func(lc *Layout, c Constraints) Size {
+				lc.Present()
+				return c.Constrain(Sz(20, 20))
+			},
+			paint: func(*Paint) {},
+		}
+	})
+	wrapped := Cached(cust)
+	useCached := State(true)
+	bump := State(0)
+
+	row := &dynamicSlotRow{children: []Widget{wrapped}}
+	p := ProbeBuilder(func() Widget {
+		return FromFuncs(func(c Constraints, env Env) Size {
+			_ = reactive.Get(bump)
+			if reactive.Get(useCached) {
+				row.children = []Widget{wrapped}
+			} else {
+				row.children = []Widget{sized(20, 20)}
+			}
+			return MeasureWidget(row, c, env)
+		}, func(dst *Canvas, r Rect) {
+			dst.Paint(row, r)
+		})
+	}, Sz(100, 40))
+	defer p.Close()
+
+	p.Frame()
+	if mounts != 1 || cleanups != 0 {
+		t.Fatalf("initial: mounts=%d cleanups=%d, want 1 and 0", mounts, cleanups)
+	}
+
+	// Re-layout row while wrapped hits its cache: mount must survive.
+	reactive.Set(bump, 1)
+	p.Frame()
+	if mounts != 1 || cleanups != 0 {
+		t.Fatalf("after cache hit: mounts=%d cleanups=%d, want 1 and 0", mounts, cleanups)
+	}
+
+	// Replace wrapped in slot 0 with a plain widget: CustomNode must be swept immediately.
+	reactive.Set(useCached, false)
+	p.Frame()
+	if cleanups != 1 {
+		t.Fatalf("removed Cached CustomNode leaked: cleanups=%d, want 1", cleanups)
+	}
+}
+
+type twoInOneSlot struct {
+	widgetseal.Impl
+	SlotScope
+	a, b Widget
+}
+
+func (s *twoInOneSlot) Layout(c Constraints, env Env) Size {
+	defer EndParentLayoutIn(env, s)
+	defer EnterLayoutSlotIn(env, s, 0).Leave()
+	MeasureWidget(s.a, Loose(Sz(40, 20)), env)
+	MeasureWidget(s.b, Loose(Sz(40, 20)), env)
+	return c.Constrain(Sz(200, 40))
+}
+
+func (s *twoInOneSlot) Paint(dst *Canvas, r Rect) {
+	defer EnterPaintSlot(s, 0)()
+	dst.Paint(s.a, Rct(Pt(0, 0), Sz(40, 20)))
+	dst.Paint(s.b, Rct(Pt(150, 0), Sz(40, 20)))
+}
+
+func TestPartialPaintResolvesSlottedAndStableCustomMountsByRect(t *testing.T) {
+	// BUG-9: partial paint skipping earlier sibling must resolve the second
+	// CustomWidget by lastWinRect inside both a multi-sibling slot and a
+	// Stable wrapping an inner CachedWidget.
+	makeNode := func(paintedIDs *[]int) CustomWidget {
+		nextID := 0
+		return Custom(func(*Mount) *leafNode {
+			nextID++
+			id := nextID
+			return &leafNode{
+				layout: func(lc *Layout, c Constraints) Size {
+					lc.Present()
+					return c.Constrain(Sz(40, 20))
+				},
+				paint: func(*Paint) {
+					*paintedIDs = append(*paintedIDs, id)
+				},
+			}
+		})
+	}
+
+	t.Run("slotted_multi_sibling", func(t *testing.T) {
+		var painted []int
+		bp := makeNode(&painted)
+		wp := NewWindowProbe(func() Widget { return &twoInOneSlot{a: bp, b: bp} }, Sz(200, 40))
+		defer wp.Close()
+		wp.Step(0)
+		painted = painted[:0]
+
+		// Partial repaint touching only the right sibling (x=150..190): left
+		// sibling (x=0..40) is > damageReach (48px) away and skipped!
+		wp.Window().RepaintRect(Rct(Pt(150, 0), Sz(40, 20)))
+		fr := wp.Step(0)
+		if fr.Painted != FramePartial {
+			t.Fatalf("expected FramePartial, got %v", fr.Painted)
+		}
+		if len(painted) != 1 || painted[0] != 2 {
+			t.Fatalf("slotted partial paint resolved mounts %v, want [2]", painted)
+		}
+	})
+
+	t.Run("stable_inner_cached", func(t *testing.T) {
+		var painted []int
+		bp := makeNode(&painted)
+		inner := Cached(FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(bp, Loose(Sz(40, 20)), env)
+				MeasureWidget(bp, Loose(Sz(40, 20)), env)
+				return c.Constrain(Sz(200, 40))
+			},
+			func(dst *Canvas, _ Rect) {
+				dst.Paint(bp, Rct(Pt(0, 0), Sz(40, 20)))
+				dst.Paint(bp, Rct(Pt(150, 0), Sz(40, 20)))
+			},
+		))
+		wp := NewWindowProbe(func() Widget { return Stable(inner) }, Sz(200, 40))
+		defer wp.Close()
+		wp.Step(0)
+		painted = painted[:0]
+
+		wp.Window().RepaintRect(Rct(Pt(150, 0), Sz(40, 20)))
+		fr := wp.Step(0)
+		if fr.Painted != FramePartial {
+			t.Fatalf("expected FramePartial, got %v", fr.Painted)
+		}
+		if len(painted) != 1 || painted[0] != 2 {
+			t.Fatalf("Stable+Cached partial paint resolved mounts %v, want [2]", painted)
+		}
+	})
+}
+
+func TestCustomMountSteadyLayoutAndPaintZeroAllocs(t *testing.T) {
+	// PERF-16: embedded lc/pc/paintRecordFn/rtScope on customMount keep steady
+	// CustomNode Layout + Paint + Paint.Get allocation-free.
+	sig := State(7)
+	bp := Leaf(
+		func(lc *Layout, c Constraints) Size {
+			lc.Present()
+			_ = lc.Get(sig)
+			return c.Constrain(Sz(20, 20))
+		},
+		func(pc *Paint) {
+			_ = pc.Get(sig)
+		},
+	)
+	p := NewProbe(bp, Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+
+	w := p.world()
+	cm := w.lookupCustom(bp.id, nil)
+	if cm == nil {
+		t.Fatal("missing custom mount")
+	}
+	env := p.layoutEnv()
+	cs := Tight(Sz(20, 20))
+	c := &p.canvas
+	r := Rct(Pt(0, 0), Sz(20, 20))
+	// Warm once.
+	cm.layout(cs, env)
+	cm.paint(c, r)
+
+	allocs := testing.AllocsPerRun(100, func() {
+		cm.layout(cs, env)
+		cm.paint(c, r)
+	})
+	if allocs != 0 {
+		t.Fatalf("steady CustomNode layout+paint allocs = %v, want 0", allocs)
+	}
 }

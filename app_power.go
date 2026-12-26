@@ -91,9 +91,16 @@ func fromPlatformPowerEvent(ev power.Event) PowerEvent {
 	}
 }
 
+const (
+	powerSourceBitRequested uint32 = 1 << iota
+	powerSourceBitApp
+	powerSourceBitStarted
+)
+
 var (
 	systemPowerSource = State(PowerUnknown)
 
+	powerSourceState     atomic.Uint32
 	powerSourceMu        sync.Mutex
 	powerSourceRequested bool
 	powerSourceStarted   bool
@@ -146,7 +153,24 @@ func SystemPowerSource() Readable[PowerSource] {
 	return systemPowerSource
 }
 
+func syncPowerSourceStateLocked() {
+	var bits uint32
+	if powerSourceRequested {
+		bits |= powerSourceBitRequested
+	}
+	if powerSourceApp != nil {
+		bits |= powerSourceBitApp
+	}
+	if powerSourceStarted {
+		bits |= powerSourceBitStarted
+	}
+	powerSourceState.Store(bits)
+}
+
 func ensurePowerSourceRequested() {
+	if s := powerSourceState.Load(); s&powerSourceBitStarted != 0 || s == powerSourceBitRequested {
+		return
+	}
 	powerSourceMu.Lock()
 	powerSourceRequested = true
 	a := powerSourceApp
@@ -156,11 +180,13 @@ func ensurePowerSourceRequested() {
 		powerSourceStarted = true
 		gen = powerSourceGen
 	}
+	syncPowerSourceStateLocked()
 	powerSourceMu.Unlock()
 	if start {
 		// Inside App.Setup on the UI thread, seed synchronously so Setup and
 		// frame 1 observe the real OS power source immediately.
-		inAppSetup := a.owner != nil && reactive.CurrentOwner() == a.owner
+		owner := a.setupOwner.Load()
+		inAppSetup := owner != nil && reactive.CurrentOwner() == owner
 		startPowerSource(a, gen, inAppSetup)
 	}
 }
@@ -253,6 +279,7 @@ func stopPowerSource(a *App) bool {
 	powerSourceApp = nil
 	powerSourceHasLast = false
 	powerSourceLast = PowerUnknown
+	syncPowerSourceStateLocked()
 	powerSourceMu.Unlock()
 	if stop != nil {
 		stop()
@@ -390,6 +417,7 @@ func onPowerAppBeforeSetup(a *App) {
 	if startSrc {
 		powerSourceStarted = true
 	}
+	syncPowerSourceStateLocked()
 	powerSourceMu.Unlock()
 	if startSrc {
 		startPowerSource(a, srcGen, true)

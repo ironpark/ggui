@@ -55,14 +55,12 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 // has just become hidden and should stop waking altogether.
 func (w *Window) scheduleFrame(window *ggwd.Window, next bool, wake time.Time) {
 	w.stopWakeTimer()
-	if !w.Visible() || reactive.Peek(w.state) == WindowMinimized {
+	if w.isHiddenOrMinimized() {
 		// Hidden or minimized windows are not shown on screen: do not keep
 		// firing animation timers or requesting frames until Show / restore.
 		// Still expire timed overlays (e.g. toasts) on schedule via posted UI
 		// work without requesting GPU repaints.
-		if exp := w.overlays.nextExpiry(); !exp.IsZero() {
-			w.wakeTimer = time.AfterFunc(max(exp.Sub(w.world().frame.raw()), 0), w.expireHiddenOverlays)
-		}
+		w.scheduleHiddenOverlayExpiry()
 		return
 	}
 	if next {
@@ -74,14 +72,28 @@ func (w *Window) scheduleFrame(window *ggwd.Window, next bool, wake time.Time) {
 	}
 }
 
+func (w *Window) isHiddenOrMinimized() bool {
+	return !w.Visible() || reactive.Peek(w.state) == WindowMinimized
+}
+
+func (w *Window) scheduleHiddenOverlayExpiry() {
+	w.stopWakeTimer()
+	if w.closed {
+		return
+	}
+	if exp := w.overlays.nextExpiry(); !exp.IsZero() {
+		w.wakeTimer = time.AfterFunc(max(exp.Sub(w.world().frame.raw()), 0), w.expireHiddenOverlays)
+	}
+}
+
 func (w *Window) expireHiddenOverlays() {
 	w.Post(func() {
 		if w.closed {
 			return
 		}
 		w.overlays.expire(w.world().frame.raw())
-		if !w.Visible() || reactive.Peek(w.state) == WindowMinimized {
-			w.scheduleFrame(nil, false, time.Time{})
+		if w.isHiddenOrMinimized() {
+			w.scheduleHiddenOverlayExpiry()
 		}
 	})
 }
@@ -277,9 +289,13 @@ func (w *Window) wantsFrame(drag bool) bool {
 	// the window never rest.
 	w.refocusFrame = w.refocused && !w.refocusFrame
 	w.refocused = false
+	anim := wd.anims.active()
+	if anim && w.drew == FrameSkipped && w.drewNow && w.unaffected() && w.otherVisibleAnimDriver() {
+		anim = false
+	}
 	wants := frameWants{
 		relayout: w.root != nil && layoutGen() != w.laidGen,
-		anim:     wd.anims.active(),
+		anim:     anim,
 		callback: !w.frame.empty(),
 		input: drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0 ||
 			w.refocusFrame,
@@ -331,5 +347,47 @@ func (w *Window) markWanted(wants frameWants) {
 	}
 	if wants.input {
 		w.dirty.Or(uint32(dirtyInput))
+	}
+}
+
+// otherVisibleAnimDriver reports whether another open, visible, non-minimized
+// sibling window in the same App is already driving shared world animations.
+func (w *Window) otherVisibleAnimDriver() bool {
+	if w.app == nil {
+		return false
+	}
+	w.app.mu.Lock()
+	defer w.app.mu.Unlock()
+	for _, other := range w.app.windows {
+		if other == w || other.closed {
+			continue
+		}
+		if other.followed && other.Visible() && reactive.Peek(other.state) != WindowMinimized {
+			return true
+		}
+	}
+	return false
+}
+
+// wakeOtherVisibleWindow wakes one open, visible, non-minimized sibling window
+// so shared world animations continue progressing if this window hides/closes.
+func (w *Window) wakeOtherVisibleWindow() {
+	if w.app == nil {
+		return
+	}
+	w.app.mu.Lock()
+	var target *Window
+	for _, other := range w.app.windows {
+		if other == w || other.closed {
+			continue
+		}
+		if other.Visible() && reactive.Peek(other.state) != WindowMinimized {
+			target = other
+			break
+		}
+	}
+	w.app.mu.Unlock()
+	if target != nil {
+		target.wakeFrame()
 	}
 }

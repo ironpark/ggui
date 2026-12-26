@@ -827,17 +827,28 @@ type CachedWidget struct {
 	scale        float64
 	rev          uint64 // the Env revision the size was measured under
 	gen          uint64 // counts the measurements
-	// Per-layout-pass memoization for inputsEqual (see inputsEqualAt).
+	// Per-layout-pass memoization for inputsEqual (see inputsEqualAt) and
+	// cache-hit tracking for EndParentLayoutIn mount sweeping.
+	// Bit 63 of checkedPass stores checkedOK so CachedWidget stays compact.
 	checkedPass uint64
 	checkedGen  uint64
-
-	dirty bool
-	valid bool
+	hitPass     uint32
+	dirty       bool
+	valid       bool
 	// measuring is set while the cache measures its child, and again that
 	// a Layout inside that measurement called Invalidate; see stale.
 	measuring bool
 	again     bool
-	checkedOK bool
+}
+
+const checkedOKBit = uint64(1) << 63
+
+func passStamp32(pass uint64) uint32 {
+	s := uint32(pass)
+	if s == 0 {
+		s = 1
+	}
+	return s
 }
 
 // mostLateKids is how many caches laid out after a cache measured, as a
@@ -929,12 +940,14 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	}
 	gen, scale := fontGen(), CurrentScale()
 	if c.valid && !c.dirty && cs == c.cons && (env.rev == c.rev || c.lastEnv.onlyUnreadViewportChanged(env)) && c.fontGen == gen && c.scale == scale && c.inputsEqualIn(w) {
+		c.hitPass = passStamp32(w.inputsPass)
 		if startedPass {
 			w.endInputsPass(prevPass)
 		}
 		c.tellOuter()
 		return c.size
 	}
+	c.hitPass = 0
 	if startedPass {
 		defer w.endInputsPass(prevPass)
 	}
@@ -1081,8 +1094,11 @@ func (c *CachedWidget) inputsEqualIn(w *world) bool {
 }
 
 func (c *CachedWidget) inputsEqualAt(pass, gen uint64) bool {
-	if pass != 0 && c.checkedPass == pass && c.checkedGen == gen {
-		return c.checkedOK
+	if pass != 0 {
+		pass &= ^checkedOKBit
+		if c.checkedPass&^checkedOKBit == pass && c.checkedGen == gen {
+			return c.checkedPass&checkedOKBit != 0
+		}
 	}
 	ok := true
 	for _, r := range c.sources {
@@ -1100,9 +1116,12 @@ func (c *CachedWidget) inputsEqualAt(pass, gen uint64) bool {
 		}
 	}
 	if pass != 0 {
-		c.checkedPass = pass
+		v := pass
+		if ok {
+			v |= checkedOKBit
+		}
+		c.checkedPass = v
 		c.checkedGen = gen
-		c.checkedOK = ok
 	}
 	return ok
 }

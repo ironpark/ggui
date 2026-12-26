@@ -166,13 +166,14 @@ type App struct {
 	setup        []func()
 	setupStarted bool
 	dispose      func()
-	owner        *reactive.Computation
+	setupOwner   atomic.Pointer[reactive.Computation]
 
 	// App-level posted work (from App.Post, App.Port, UIThread/Resource/Debounced
 	// captured in App.Setup), kept outside any single window so closing the main
 	// window never drops work.
-	appPostMu sync.Mutex
-	appPosted []func()
+	appPostMu     sync.Mutex
+	appPosted     []func()
+	postedWatcher postedWriteWatcher
 
 	// appID is the explicit ID from AppConfig.ID or Config.AppID, and instanceID
 	// is the id SingleInstance claimed: what the app is known by where its
@@ -318,20 +319,24 @@ func (a *App) startSetup() {
 	// Pre-create and store the root owner + disposer before invoking callbacks
 	// so OpenWindow inside Setup cannot re-enter startSetup and Close inside
 	// Setup disposes cleanups registered so far immediately.
+	var owner *reactive.Computation
 	a.dispose = a.runtime().RootWith(a, func() {
-		a.owner = reactive.CurrentOwner()
+		owner = reactive.CurrentOwner()
+		a.setupOwner.Store(owner)
 	})
 	ok := false
 	defer func() {
 		if !ok && a.dispose != nil {
 			dispose := a.dispose
-			a.dispose, a.owner = nil, nil
+			a.dispose = nil
+			a.setupOwner.Store(nil)
 			dispose()
 		}
 	}()
-	reactive.WithOwner(a.owner, func() {
+	reactive.WithOwner(owner, func() {
 		for _, fn := range fns {
-			if a.quit.Load() || a.owner == nil || a.owner.Disposed() {
+			cur := a.setupOwner.Load()
+			if a.quit.Load() || cur == nil || cur.Disposed() {
 				break
 			}
 			fn()
@@ -423,7 +428,7 @@ func (a *App) runAppPosted() {
 				reactive.ClearRunningLoop(cur)
 			}
 		}
-		runPostedWork(fn)
+		runPostedWorkWith(nil, &a.postedWatcher, fn)
 	}
 }
 
@@ -577,7 +582,8 @@ func (a *App) Close() {
 	}
 	if a.dispose != nil {
 		dispose := a.dispose
-		a.dispose, a.owner = nil, nil
+		a.dispose = nil
+		a.setupOwner.Store(nil)
 		func() {
 			if a.main != nil {
 				prev := runningLoop()
@@ -770,44 +776,114 @@ func (a *App) drain() error {
 	}
 	a.draining.Store(true)
 	defer a.draining.Store(false)
-	appStateChanged, appLayoutChanged := false, false
+
+	// Phase 1: run app-level and all per-window posted work, tracking global
+	// state and layout changes so writes from any window reach sibling windows.
+	stateBefore, layoutBefore := reactive.StateGen(), layoutGen()
 	if a.hasAppPosted() {
 		if ws := a.Windows(); len(ws) > 0 {
 			setRunning(&ws[0].frameLoop)
 		}
-		state, layout := reactive.StateGen(), layoutGen()
 		a.runAppPosted()
-		appStateChanged = reactive.StateGen() != state
-		appLayoutChanged = layoutGen() != layout
 	}
-	for _, w := range a.Windows() {
-		if !w.hasPosted() && !appStateChanged && !appLayoutChanged {
-			continue
-		}
-		setRunning(&w.frameLoop)
-		state, layout, laid := reactive.StateGen(), layoutGen(), w.layoutCount
-		w.runPosted()
-		if err := w.catchUp(); err != nil {
-			return err
-		}
-		// catchUp settles the layout, so the frame cannot tell it changed:
-		// work that changed it is painted whole. Work that changed nothing
-		// leaves the frame free to be painted in part, and so does a write
-		// that catchUp laid nothing out for: layoutGen moves with every
-		// write, one that paints alone read among them.
-		stateChanged := appStateChanged || reactive.StateGen() != state
-		layoutChanged := (appLayoutChanged || layoutGen() != layout) && (w.root == nil || w.layoutCount != laid)
-		if stateChanged || layoutChanged {
-			var reason dirtyReason
-			if stateChanged {
-				reason |= dirtySignal
+	var posted []*Window
+	if !a.quit.Load() {
+		for _, w := range a.Windows() {
+			if !w.hasPosted() {
+				continue
 			}
-			if layoutChanged {
-				reason |= dirtyLayout
+			posted = append(posted, w)
+			setRunning(&w.frameLoop)
+			w.runOwnPosted()
+			if a.quit.Load() {
+				break
 			}
-			w.markDirty(reason)
-		} else {
-			w.wakeFrame()
+		}
+	}
+
+	// Phase 2: flush shared reactive derivations, then settle and wake only
+	// affected windows (or windows with per-window posted work), leaving
+	// unaffected sibling windows undisturbed.
+	if !a.quit.Load() {
+		if rt := a.runtime(); rt != nil && !rt.Flush() {
+			return cycle(rt)
+		}
+		stateChangedGlobal := reactive.StateGen() != stateBefore
+		layoutChangedGlobal := layoutGen() != layoutBefore
+		for range reactive.MaxFlushPasses {
+			genBeforePass := layoutGen()
+			windows := a.Windows()
+			bareLayout := layoutChangedGlobal && !stateChangedGlobal
+			if bareLayout {
+				for _, w := range windows {
+					if w.rootCache.dirty {
+						bareLayout = false
+						break
+					}
+				}
+			}
+			for _, w := range windows {
+				if a.quit.Load() {
+					break
+				}
+				had := false
+				if idx := slices.Index(posted, w); idx >= 0 {
+					had = true
+					posted[idx] = posted[len(posted)-1]
+					posted[len(posted)-1] = nil
+					posted = posted[:len(posted)-1]
+				}
+				if !had {
+					if !stateChangedGlobal && !layoutChangedGlobal {
+						continue
+					}
+					if !bareLayout && (w.seenGen == layoutGen() || w.unaffected()) {
+						continue
+					}
+				}
+				setRunning(&w.frameLoop)
+				stateBeforeW, layoutBeforeW, laid := reactive.StateGen(), layoutGen(), w.layoutCount
+				unaffectedBefore := had && !stateChangedGlobal && !layoutChangedGlobal
+				if had && !bareLayout && (stateChangedGlobal || layoutChangedGlobal) && w.seenGen != layoutGen() {
+					unaffectedBefore = w.unaffected()
+				}
+				if !unaffectedBefore {
+					if err := w.catchUp(); err != nil {
+						return err
+					}
+				}
+				if reactive.StateGen() != stateBeforeW {
+					stateChangedGlobal = true
+				}
+				if layoutGen() != layoutBeforeW {
+					layoutChangedGlobal = true
+				}
+				// catchUp settles the layout, so the frame cannot tell it changed:
+				// work that changed it is painted whole. Work that changed nothing
+				// leaves the frame free to be painted in part, and so does a write
+				// that catchUp laid nothing out for: layoutGen moves with every
+				// write, one that paints alone read among them.
+				stateChanged := !unaffectedBefore && (stateChangedGlobal || reactive.StateGen() != stateBeforeW)
+				layoutChanged := !unaffectedBefore && (layoutChangedGlobal || layoutGen() != layoutBeforeW) && (w.root == nil || w.layoutCount != laid)
+				if stateChanged || layoutChanged {
+					var reason dirtyReason
+					if stateChanged {
+						reason |= dirtySignal
+					}
+					if layoutChanged {
+						reason |= dirtyLayout
+					}
+					w.markDirty(reason)
+				} else {
+					w.wakeFrame()
+				}
+			}
+			if a.quit.Load() || (layoutGen() == genBeforePass && len(posted) == 0) {
+				break
+			}
+			if rt := a.runtime(); rt != nil && !rt.Flush() {
+				return cycle(rt)
+			}
 		}
 	}
 	a.forgetClosed()

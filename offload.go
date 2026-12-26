@@ -133,6 +133,23 @@ func (c *Canvas) SupportsOffload() bool {
 	return false
 }
 
+// offloadVisibleRect returns the layout-clipped visible window rect of r
+// (ignoring paintDamage's transient damage clip c.clip), assuming c.space == nil
+// (already enforced by SupportsOffload).
+func (c *Canvas) offloadVisibleRect(r Rect) Rect {
+	vis := r
+	if layoutClip, hasClip := c.enclosingLayoutClip(); hasClip {
+		vis = vis.Intersect(layoutClip)
+		if vis.Empty() {
+			return Rect{}
+		}
+	}
+	if sz := c.fs().logical; sz.W > 0 && sz.H > 0 {
+		vis = vis.Intersect(Rect{Size: sz})
+	}
+	return vis
+}
+
 // CanOffload reports whether Offload at r with id can be accepted by c in this
 // pass, before the caller spends work sampling animations or rasterizing
 // sprites. When id was covered on the previous pass, it records the refusal
@@ -142,7 +159,7 @@ func (c *Canvas) CanOffload(r Rect, id uint64) bool {
 		return false
 	}
 	f := c.fs()
-	vis := c.visibleWindowRect(r)
+	vis := c.offloadVisibleRect(r)
 	if vis.Empty() {
 		return false
 	}
@@ -237,7 +254,7 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 		return false
 	}
 	f := c.fs()
-	vis := c.visibleWindowRect(r)
+	vis := c.offloadVisibleRect(r)
 	if vis.Empty() {
 		// Wholly clipped out: nothing to paint or wake.
 		return true

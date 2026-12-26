@@ -915,3 +915,115 @@ func TestBackgroundChangeExpandsContainedRepaint(t *testing.T) {
 		t.Fatalf("background change painted %v, damage %v, background %v", w.drew, damage, w.drawnBg)
 	}
 }
+
+func TestAppDrainPropagatesPerWindowWriteAndSkipsUnaffectedSibling(t *testing.T) {
+	// BUG-5:
+	// 1. Per-window Post on Window B writing a shared signal propagates to
+	//    visible Window A in App.drain even when Window B is hidden/minimized.
+	// 2. App.Post writing a signal read only by Window A does NOT mark
+	//    unaffected sibling Window B dirty.
+	shared := State(1)
+	onlyA := State(10)
+	var seenA, seenAOnly, seenB int
+	a, ps := probesOf(t, Sz(80, 60),
+		func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size {
+				seenA = reactive.Get(shared)
+				seenAOnly = reactive.Get(onlyA)
+				return c.Constrain(Sz(20, 20))
+			}, func(*Canvas, Rect) {})
+		},
+		func() Widget {
+			return Cached(FromFuncs(func(c Constraints, _ Env) Size {
+				seenB = reactive.Get(shared)
+				return c.Constrain(Sz(20, 20))
+			}, func(*Canvas, Rect) {}))
+		},
+	)
+	winA, winB := ps[0], ps[1]
+
+	// 1. Hide Window B and post a shared-signal write to Window B.
+	winB.w.Hide()
+	winB.w.Post(func() { reactive.Set(shared, 2) })
+	if err := a.drain(); err != nil {
+		t.Fatal(err)
+	}
+	if winA.w.dirty.Load() == 0 {
+		t.Fatal("App.drain failed to mark visible sibling Window A dirty after Window B posted write")
+	}
+	stepIn(t, a, winA, 16*time.Millisecond)
+	if seenA != 2 || seenB != 2 {
+		t.Fatalf("after winB.Post shared write: seenA=%d seenB=%d, want 2 and 2", seenA, seenB)
+	}
+
+	// 2. Restore Window B, settle both, then App.Post a write to onlyA.
+	winB.w.Show()
+	stepIn(t, a, winB, 16*time.Millisecond)
+	winB.w.dirty.Store(0)
+	a.Post(func() { reactive.Set(onlyA, 99) })
+	if err := a.drain(); err != nil {
+		t.Fatal(err)
+	}
+	if winA.w.dirty.Load() == 0 {
+		t.Fatal("App.Post write to onlyA did not mark Window A dirty")
+	}
+	if winB.w.dirty.Load() != 0 {
+		t.Fatalf("App.Post write to onlyA marked unaffected sibling Window B dirty (%b)", winB.w.dirty.Load())
+	}
+	stepIn(t, a, winA, 16*time.Millisecond)
+	if seenAOnly != 99 {
+		t.Fatalf("seenAOnly=%d, want 99", seenAOnly)
+	}
+	if frB := stepIn(t, a, winB, 16*time.Millisecond); frB.Painted != FrameSkipped {
+		t.Fatalf("unaffected sibling Window B painted %v, want FrameSkipped", frB.Painted)
+	}
+}
+
+func TestWindowFocusLossReleasesPressAndClearsTouches(t *testing.T) {
+	// BUG-40: FocusEvent{Focused: false} must release any active pointer capture
+	// (delivering PointerUp without tap) and clear active touch state.
+	var kinds []PointerKind
+	btn := FromFuncs(sized(40, 40).Layout, func(dst *Canvas, r Rect) {
+		dst.HitPointer(r, handedTo(func(ev PointerEvent) {
+			kinds = append(kinds, ev.Kind)
+		}))
+	})
+	p := NewWindowProbe(func() Widget { return btn }, Sz(100, 100))
+	defer p.Close()
+	p.Step(0)
+
+	// Press and hold inside btn.
+	p.Press(Pt(10, 10))
+	p.Step(16 * time.Millisecond)
+	if p.w.input.pressed == nil {
+		t.Fatal("expected pointer capture after press")
+	}
+	// Also simulate an active touch.
+	p.w.onTouchEvent(ggwd.TouchEvent{ID: 1, Phase: ggwd.TouchPhaseBegan, X: 10, Y: 10})
+	p.w.touch.active = true
+	if len(p.w.touches) != 1 {
+		t.Fatalf("expected 1 active touch, got %d", len(p.w.touches))
+	}
+
+	// Lose window focus (e.g. Cmd+Tab / Alt+Tab mid-drag).
+	p.w.onWindowEvent(ggwd.FocusEvent{Focused: false})
+	if len(p.w.touches) != 0 || p.w.touch.active || p.w.touch.waiting {
+		t.Fatalf("focus loss left active touch state: touches=%d active=%v waiting=%v", len(p.w.touches), p.w.touch.active, p.w.touch.waiting)
+	}
+	p.Step(16 * time.Millisecond)
+	if p.w.input.pressed != nil {
+		t.Fatal("focus loss leaked w.input.pressed capture")
+	}
+	gotUp := false
+	for _, k := range kinds {
+		if k == PointerUp {
+			gotUp = true
+		}
+		if k == PointerTap {
+			t.Fatal("focus loss must not emit PointerTap")
+		}
+	}
+	if !gotUp {
+		t.Fatalf("focus loss did not deliver PointerUp to captured widget; saw %v", kinds)
+	}
+}

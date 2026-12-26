@@ -1199,3 +1199,51 @@ func TestAlignPacedStepMultiWindow(t *testing.T) {
 		t.Fatalf("w2.alignPacedStep(50ms) after w1.Hide() = %v, want %v", got, want)
 	}
 }
+
+func TestForgetPaintDepsRetainsOffWindowPureDepsAndMaintainsIndex(t *testing.T) {
+	t.Parallel()
+
+	// BUG-1 + PERF-15: off-window pure paint deps must be collapsed to empty
+	// bounds (not evicted) on partial paint, and paintDepIdx must stay in exact
+	// sync after incremental swap-remove.
+	const n = 48 // > mostScannedReads so paintDepIdx is active
+	var l frameLoop
+	window := Rct(Pt(0, 0), Sz(200, 200))
+	visSigs := make([]*StateValue[int], n)
+	for i := range n {
+		visSigs[i] = State(i)
+		l.recordPaintDep(Rct(Pt(float64(i*4), 10), Sz(4, 10)), visSigs[i], visSigs[i].LayoutVersion(), true)
+	}
+	offSig := State(100)
+	l.recordPaintDep(Rct(Pt(10, 400), Sz(50, 20)), offSig, offSig.LayoutVersion(), true)
+	// A second off-window read of the same source at another off-window rect
+	// must deduplicate into the single empty-bounds entry.
+	l.recordPaintDep(Rct(Pt(80, 500), Sz(50, 20)), offSig, offSig.LayoutVersion(), true)
+
+	// Partial paint covers the first 20 visible deps [0..80, 0..30].
+	l.forgetPaintDeps([]Rect{Rct(Pt(0, 0), Sz(80, 30))}, window)
+
+	if len(l.paintDepIdx) != len(l.paintDeps) {
+		t.Fatalf("paintDepIdx len=%d != paintDeps len=%d after forgetPaintDeps", len(l.paintDepIdx), len(l.paintDeps))
+	}
+	for i, dep := range l.paintDeps {
+		gotIdx, ok := l.paintDepIdx[paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)}]
+		if !ok || gotIdx != i {
+			t.Fatalf("paintDepIdx out of sync at %d: ok=%v gotIdx=%d", i, ok, gotIdx)
+		}
+	}
+
+	// Mutating offSig must still classify as a pure paint-only change with 0 damage.
+	reactive.Set(offSig, 101)
+	if !l.checkPaintDeps() {
+		t.Fatal("checkPaintDeps returned false after off-window pure dep mutation")
+	}
+	if len(l.paintDamages) != 0 {
+		t.Fatalf("off-window pure dep produced non-empty damages: %v", l.paintDamages)
+	}
+	l.commitPaintDepVersions()
+	l.paintDirty = false
+	if l.checkPaintDeps() {
+		t.Fatal("checkPaintDeps remained dirty after commitPaintDepVersions")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/shape"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 // A frame that only time asks for, because a widget read the clock, eased
@@ -320,7 +321,7 @@ func (f *frameState) notePointer(s *paintScope, w Widget) {
 	}
 	if f.partial {
 		for i := range f.pointerAt {
-			if f.pointerAt[i].at == at {
+			if f.pointerAt[i].at == at && xutil.Same(f.pointerAt[i].w, w) {
 				f.pointerAt[i].use, f.pointerAt[i].w = s.pointer, w
 				return
 			}
@@ -776,7 +777,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 			f.retained.abortPartial()
 		}
 	}()
-	w.forgetReads(damage)
+	w.forgetReads(damage, target.Bounds())
 	w.forgetPaintDeps(damage, window)
 	var changed bool
 	w.recordPaint(f, func() { changed = w.paintDamage(f, damage, background) })
@@ -814,6 +815,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	w.finishPartialOffloads(f, damage, setOffload)
 	w.noteMotion(target)
 	w.noteSemantics(len(asked) > 0)
+	w.flushAnnouncements()
 	w.finishBackdrop(screen, target, true)
 	return true
 }
@@ -1171,30 +1173,46 @@ func noteDirtier(why dirtyReason, pc uintptr) { framestats.Dirtied(why.name(), p
 // wrote first, past the reactive package and ggui's state types, so that
 // work a helper posts for many callers, as a fetch's reply does, is told
 // apart by the caller that wrote; by fn itself when that cannot be found.
+// postedWriteWatcher reuses the write-watch closure across posted callbacks
+// on a frameLoop or App so running posted work allocates zero closures.
+type postedWriteWatcher struct {
+	site uintptr
+	fn   func()
+}
+
+func (w *postedWriteWatcher) onWrite() {
+	if w.site == 0 {
+		w.site = freeWriter()
+	}
+}
+
 func runPostedWork(fn func()) {
 	runPostedWorkOn(nil, fn)
 }
 
 func runPostedWorkOn(sc *reactive.Scope, fn func()) {
+	var w postedWriteWatcher
+	runPostedWorkWith(sc, &w, fn)
+}
+
+func runPostedWorkWith(sc *reactive.Scope, w *postedWriteWatcher, fn func()) {
+	if w.fn == nil {
+		w.fn = w.onWrite
+	}
+	savedSite := w.site
+	w.site = 0
 	var before uint64
-	var site uintptr
 	var prev func()
 	if sc != nil {
 		before = sc.StateGen()
-		prev = sc.WatchWrites(func() {
-			if site == 0 {
-				site = freeWriter()
-			}
-		})
+		prev = sc.WatchWrites(w.fn)
 	} else {
 		before = reactive.StateGen()
-		prev = reactive.WatchWrites(func() {
-			if site == 0 {
-				site = freeWriter()
-			}
-		})
+		prev = reactive.WatchWrites(w.fn)
 	}
 	defer func() {
+		site := w.site
+		w.site = savedSite
 		var after uint64
 		if sc != nil {
 			sc.WatchWrites(prev)
@@ -1344,8 +1362,12 @@ func (w *Window) pointerMoved(f *frameState, was Point, known bool, now Point) {
 	}
 }
 
-// methodSites caches methodSite by type and method.
-var methodSites sync.Map // methodKey -> uintptr
+// paintSites and handlerSites cache method PCs directly by reflect.Type so
+// lookups never box a compound key struct onto the heap.
+var (
+	paintSites   sync.Map // reflect.Type -> uintptr
+	handlerSites sync.Map // reflect.Type -> uintptr
+)
 
 // paintSite is w's Paint method, which a report names as asking for where
 // w drew, for a move changed what it read of the pointer; else, for regions
@@ -1354,7 +1376,7 @@ func paintSite(w Widget) uintptr {
 	if w == nil {
 		return reflect.ValueOf(pointerRead).Pointer()
 	}
-	return methodSite(w, "Paint", pointerRead)
+	return cachedMethodSite(&paintSites, reflect.TypeOf(w), "Paint", pointerRead)
 }
 
 // handlerSite is h's HandlePointer method, which a report names as asking
@@ -1363,26 +1385,20 @@ func handlerSite(h PointerHandler) uintptr {
 	if h == nil {
 		return reflect.ValueOf(pointerTouched).Pointer()
 	}
-	return methodSite(h, "HandlePointer", pointerTouched)
+	return cachedMethodSite(&handlerSites, reflect.TypeOf(h), "HandlePointer", pointerTouched)
 }
 
-// methodSite is the method name of v's type, or else, func, kept by type.
-func methodSite(v any, name string, or func()) uintptr {
-	k := methodKey{reflect.TypeOf(v), name}
-	if pc, ok := methodSites.Load(k); ok {
+// cachedMethodSite returns the method name of t, or or's PC, cached in cache.
+func cachedMethodSite(cache *sync.Map, t reflect.Type, name string, or func()) uintptr {
+	if pc, ok := cache.Load(t); ok {
 		return pc.(uintptr)
 	}
 	pc := reflect.ValueOf(or).Pointer()
-	if m, ok := k.t.MethodByName(name); ok {
+	if m, ok := t.MethodByName(name); ok {
 		pc = m.Func.Pointer()
 	}
-	methodSites.Store(k, pc)
+	cache.Store(t, pc)
 	return pc
-}
-
-type methodKey struct {
-	t    reflect.Type
-	name string
 }
 
 // mostRepaints is how many asked regions a frame keeps apart.

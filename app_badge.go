@@ -119,16 +119,12 @@ func (s *appBadgeState) flushWindowProgress(w *Window) {
 	defer s.applyMu.Unlock()
 
 	s.mu.Lock()
-	if !s.started || s.closed {
+	if !s.started || s.closed || w.releasing.Load() || w.Closed() {
 		s.mu.Unlock()
 		return
 	}
 	entry, ok := s.windows[w]
 	s.mu.Unlock()
-
-	if w.Closed() {
-		return
-	}
 	nw := w.window.Load()
 	if nw == nil {
 		return
@@ -371,15 +367,15 @@ func (w *Window) SetProgress(state ProgressState, value float64) {
 		value = 0
 	}
 
-	// Ignore non-clearing updates after the window has already closed so a late
-	// background goroutine cannot revive a closed window in the shared tile map.
-	if w.Closed() && state != ProgressNone {
+	// Ignore non-clearing updates once the window starts releasing or has closed
+	// so a concurrent goroutine cannot revive a closing window in st.windows.
+	if (w.releasing.Load() || w.Closed()) && state != ProgressNone {
 		return
 	}
 
 	st := getAppBadgeState(w.app, true)
 	st.mu.Lock()
-	if st.closed {
+	if st.closed || ((w.releasing.Load() || w.Closed()) && state != ProgressNone) {
 		st.mu.Unlock()
 		return
 	}

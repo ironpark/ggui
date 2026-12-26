@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"fmt"
+	"hash/maphash"
 	"reflect"
 	"sync/atomic"
 	"time"
@@ -325,7 +326,13 @@ func (lc *Layout) Get[T any](src Source[T]) T {
 	if src == nil {
 		panic("ggui: Layout.Get requires a non-nil Source")
 	}
-	return withReadScoped(lc.sc, lc.env, true, nil, nil, nil, func(r Read) T { return r.Get(src) })
+	if _, ok := src.(*funcBinding[T]); ok {
+		return readSourceScoped(lc.sc, lc.env, src)
+	}
+	if _, ok := src.(reactive.Contextual[T]); ok {
+		return readSourceScoped(lc.sc, lc.env, src)
+	}
+	return reactive.GetIn(lc.tok.activeScope(lc.sc), src)
 }
 
 // Env returns the current layout Env.
@@ -423,13 +430,33 @@ func (pc *Paint) Get[T any](src Source[T]) T {
 	}
 	var out T
 	if pc.recordFn == nil {
-		bounds := pc.winRect
-		pc.recordFn = func(dep reactive.LayoutSource, version uint64) {
-			recordPaintReadVersion(bounds, dep, version)
+		if pc.node != nil {
+			if pc.node.paintRecordFn == nil {
+				pc.node.paintRecordFn = pc.node.recordPaintDep
+			}
+			pc.recordFn = pc.node.paintRecordFn
+		} else {
+			bounds := pc.winRect
+			pc.recordFn = func(dep reactive.LayoutSource, version uint64) {
+				recordPaintReadVersion(bounds, dep, version)
+			}
 		}
 	}
+	if _, ok := src.(*funcBinding[T]); ok {
+		reactive.Measure(pc.recordFn, func() {
+			out = readSourceScoped(pc.sc, pc.env, src)
+		})
+		return out
+	}
+	if _, ok := src.(reactive.Contextual[T]); ok {
+		reactive.Measure(pc.recordFn, func() {
+			out = readSourceScoped(pc.sc, pc.env, src)
+		})
+		return out
+	}
+	sc := pc.tok.activeScope(pc.sc)
 	reactive.Measure(pc.recordFn, func() {
-		out = withReadScoped(pc.sc, pc.env, true, nil, nil, nil, func(r Read) T { return r.Get(src) })
+		out = reactive.GetIn(sc, src)
 	})
 	return out
 }
@@ -699,6 +726,7 @@ type keepStore struct {
 
 type parentVisit struct {
 	gen          uint64
+	lastSeq      uint64
 	visitedSlots map[int]uint64
 }
 
@@ -714,6 +742,7 @@ type customMount struct {
 	scopeOwner *reactive.Computation
 	ownerCache *CachedWidget
 	mountOwner *reactive.Computation
+	rtScope    *reactive.Scope
 	dispose    func()
 	cleanups   []func()
 
@@ -732,6 +761,13 @@ type customMount struct {
 	hasEnv      bool
 	left        bool // see countLeft
 	lastWinRect Rect
+
+	lc            Layout
+	pc            Paint
+	paintRecordFn func(reactive.LayoutSource, uint64)
+	runPaintFn    func(*Canvas)
+	paintRect     Rect
+	paintWinRect  Rect
 }
 
 func (cm *customMount) liveEnvOf() (Env, bool) {
@@ -752,6 +788,9 @@ func (cm *customMount) slotEntry(s ChildSlot, caller string) *customSlotEntry {
 }
 
 func (cm *customMount) scope() *reactive.Scope {
+	if cm.rtScope != nil {
+		return cm.rtScope
+	}
 	owner := cm.mountOwner
 	if owner == nil {
 		owner = cm.scopeOwner
@@ -760,7 +799,15 @@ func (cm *customMount) scope() *reactive.Scope {
 	if l == nil {
 		l = runningLoop()
 	}
-	return scopeFor(owner, l)
+	sc := scopeFor(owner, l)
+	if owner != nil || l != nil {
+		cm.rtScope = sc
+	}
+	return sc
+}
+
+func (cm *customMount) recordPaintDep(dep reactive.LayoutSource, version uint64) {
+	recordPaintReadVersion(cm.pc.winRect, dep, version)
 }
 
 func (cm *customMount) runMount(bp customMountable) {
@@ -771,6 +818,7 @@ func (cm *customMount) runMount(bp customMountable) {
 		reactive.WithOwner(cm.scopeOwner, func() {
 			cm.dispose = reactive.Root(func() {
 				cm.mountOwner = reactive.CurrentOwner()
+				cm.rtScope = nil
 				m.sc = cm.scope()
 				cm.node = reactive.Untrack(func() CustomNode { return bp.instantiate(m) })
 			})
@@ -809,19 +857,12 @@ func (cm *customMount) layout(c Constraints, env Env) Size {
 	cm.lastEnv = env
 	cm.hasEnv = true
 
-	tok := newTurnToken()
-	lc := Layout{tok: tok, sc: cm.scope(), node: cm, env: env}
-	var sz Size
-	func() {
-		defer tok.expire()
-		defer EndParentLayoutIn(env, cm)
-		sz = cm.node.Layout(&lc, c)
-	}()
+	sz := cm.runLayout(c, env)
 	sz = c.Constrain(sz)
 	cm.size = sz
 
-	// Auto-derive Absent: absent iff !lc.present and no measured slot is present.
-	if lc.present {
+	// Auto-derive Absent: absent iff !cm.lc.present and no measured slot is present.
+	if cm.lc.present {
 		cm.absent = false
 	} else {
 		anyPresent := false
@@ -836,8 +877,8 @@ func (cm *customMount) layout(c Constraints, env Env) Size {
 
 	// Auto-derive Baseline: explicit override wins; else first measured non-absent
 	// child with a baseline, offset by its placed Y.
-	if lc.hasBaseline {
-		cm.baseline = lc.baseline
+	if cm.lc.hasBaseline {
+		cm.baseline = cm.lc.baseline
 		cm.hasBaseline = true
 	} else {
 		cm.baseline = 0
@@ -853,6 +894,37 @@ func (cm *customMount) layout(c Constraints, env Env) Size {
 
 	cm.world.setLastCustom(cm)
 	return sz
+}
+
+func (cm *customMount) runLayout(c Constraints, env Env) Size {
+	tok := newTurnToken()
+	cm.lc = Layout{tok: tok, sc: cm.scope(), node: cm, env: env}
+	defer func() {
+		EndParentLayoutIn(env, cm)
+		tok.expire()
+		cm.lc.env = Env{}
+	}()
+	return cm.node.Layout(&cm.lc, c)
+}
+
+func (cm *customMount) runPaint(c *Canvas) {
+	tok := newTurnToken()
+	cm.pc = Paint{
+		tok:      tok,
+		sc:       cm.scope(),
+		node:     cm,
+		dst:      c,
+		rect:     cm.paintRect,
+		winRect:  cm.paintWinRect,
+		env:      cm.lastEnv,
+		recordFn: cm.paintRecordFn,
+	}
+	defer func() {
+		tok.expire()
+		cm.pc.dst = nil
+		cm.pc.env = Env{}
+	}()
+	cm.node.Paint(&cm.pc)
 }
 
 func (cm *customMount) paint(dst *Canvas, r Rect) {
@@ -885,25 +957,15 @@ func (cm *customMount) paint(dst *Canvas, r Rect) {
 		}
 	}
 
-	runPaint := func(c *Canvas) {
-		tok := newTurnToken()
-		defer tok.expire()
-		pc := Paint{
-			tok:     tok,
-			sc:      cm.scope(),
-			node:    cm,
-			dst:     c,
-			rect:    r,
-			winRect: winRect,
-			env:     cm.lastEnv,
-		}
-		cm.node.Paint(&pc)
-	}
-
+	cm.paintRect = r
+	cm.paintWinRect = winRect
 	if dst != nil && ch != nil && ch.h.Describe != nil {
-		dst.DescribeNode(r, ch, runPaint)
+		if cm.runPaintFn == nil {
+			cm.runPaintFn = cm.runPaint
+		}
+		dst.DescribeNode(r, ch, cm.runPaintFn)
 	} else {
-		runPaint(dst)
+		cm.runPaint(dst)
 	}
 }
 
@@ -1234,6 +1296,32 @@ type customRegistry struct {
 	layoutOcc         map[any]int
 	paintOcc          map[any]int
 	made              map[*reactive.Computation]*madeNodes // see watchMaker
+	lastParent        any
+	lastParentPV      *parentVisit
+	lastParentValid   bool
+}
+
+func (r *customRegistry) invalidateLastParent() {
+	r.lastParentValid = false
+	r.lastParent = nil
+	r.lastParentPV = nil
+}
+
+func (r *customRegistry) markVisitedSlot(parent any, slot int) {
+	if r.lastParentValid && r.lastParent == parent {
+		if pv := r.lastParentPV; pv != nil {
+			pv.visitedSlots[slot] = pv.gen
+		}
+		return
+	}
+	var pv *parentVisit
+	if len(r.mountsByParent[parent]) > 0 {
+		pv = r.parentVisitFor(parent)
+		pv.visitedSlots[slot] = pv.gen
+	}
+	r.lastParent = parent
+	r.lastParentPV = pv
+	r.lastParentValid = true
 }
 
 func (w *world) ensureCustomReg() *customRegistry {
@@ -1285,6 +1373,7 @@ func (r *customRegistry) sweepParentKeys(parent any) {
 		if len(kept) == 0 {
 			delete(r.mountsByParent, parent)
 			delete(r.parentVisits, parent)
+			r.invalidateLastParent()
 		} else {
 			clear(list[len(kept):])
 			r.mountsByParent[parent] = kept
@@ -1317,13 +1406,46 @@ func EnterLayoutSlot(parent any, slot int) func() {
 // LayoutSlotGuard retains the world that owns the entered slot.
 type LayoutSlotGuard struct{ w *world }
 
+func (w *world) slotParentHash(parent any) uint64 {
+	if w.lastSlotParents[0] != nil && w.lastSlotParents[0] == parent {
+		return w.lastSlotParentHash[0]
+	}
+	if w.lastSlotParents[1] != nil && w.lastSlotParents[1] == parent {
+		return w.lastSlotParentHash[1]
+	}
+	h := maphash.Comparable(slotSeed, parent)
+	w.lastSlotParents[1] = w.lastSlotParents[0]
+	w.lastSlotParentHash[1] = w.lastSlotParentHash[0]
+	w.lastSlotParents[0] = parent
+	w.lastSlotParentHash[0] = h
+	return h
+}
+
 // EnterLayoutSlotIn opens a child slot in env's world.
 func EnterLayoutSlotIn(env Env, parent any, slot int) LayoutSlotGuard {
-	w := env.world()
-	w.layoutSlots = append(w.layoutSlots, activeSlot{hash: slotHash(w.layoutSlots, parent, slot), parent: parent, slot: slot})
-	if w.custom != nil && len(w.custom.mountsByParent[parent]) > 0 {
-		pv := w.custom.parentVisitFor(parent)
-		pv.visitedSlots[slot] = pv.gen
+	w := env.w
+	if w == nil {
+		w = activeWorld()
+	}
+	h := w.slotParentHash(parent)
+	n := len(w.layoutSlots)
+	if n > 0 {
+		h ^= uint64(w.layoutSlots[n-1].hash) << 32
+	}
+	h += uint64(slot) * 0x9e3779b97f4a7c15
+	h = (h ^ h>>32) * 0xd6e8feb86659fd93
+	hash := max(1, uint32(h^h>>32))
+	if n < cap(w.layoutSlots) {
+		w.layoutSlots = w.layoutSlots[:n+1]
+		s := &w.layoutSlots[n]
+		s.hash = hash
+		s.parent = parent
+		s.slot = slot
+	} else {
+		w.layoutSlots = append(w.layoutSlots, activeSlot{hash: hash, parent: parent, slot: slot})
+	}
+	if r := w.custom; r != nil && len(r.mountsByParent) > 0 {
+		r.markVisitedSlot(parent, slot)
 	}
 	return LayoutSlotGuard{w}
 }
@@ -1332,22 +1454,47 @@ func EnterLayoutSlotIn(env Env, parent any, slot int) LayoutSlotGuard {
 func (g LayoutSlotGuard) Leave() {
 	w := g.w
 	if n := len(w.layoutSlots); n > 0 {
-		w.layoutSlots[n-1] = activeSlot{}
+		s := &w.layoutSlots[n-1]
+		s.parent = nil
+		s.occ = 0
+		if s.isStable {
+			s.outerCache = nil
+			s.isStable = false
+		}
+		if s.path != (unique.Handle[slotPath]{}) {
+			s.path = unique.Handle[slotPath]{}
+		}
 		w.layoutSlots = w.layoutSlots[:n-1]
 	}
 }
 
 func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) LayoutSlotGuard {
-	w.layoutSlots = append(w.layoutSlots, activeSlot{
-		hash:       slotHash(w.layoutSlots, id, 0),
-		parent:     id,
-		slot:       0,
-		isStable:   true,
-		outerCache: outerCache,
-	})
-	if w.custom != nil && len(w.custom.mountsByParent[id]) > 0 {
-		pv := w.custom.parentVisitFor(id)
-		pv.visitedSlots[0] = pv.gen
+	h := w.slotParentHash(id)
+	n := len(w.layoutSlots)
+	if n > 0 {
+		h ^= uint64(w.layoutSlots[n-1].hash) << 32
+	}
+	h = (h ^ h>>32) * 0xd6e8feb86659fd93
+	hash := max(1, uint32(h^h>>32))
+	if n < cap(w.layoutSlots) {
+		w.layoutSlots = w.layoutSlots[:n+1]
+		s := &w.layoutSlots[n]
+		s.hash = hash
+		s.parent = id
+		s.slot = 0
+		s.isStable = true
+		s.outerCache = outerCache
+	} else {
+		w.layoutSlots = append(w.layoutSlots, activeSlot{
+			hash:       hash,
+			parent:     id,
+			slot:       0,
+			isStable:   true,
+			outerCache: outerCache,
+		})
+	}
+	if r := w.custom; r != nil && len(r.mountsByParent) > 0 {
+		r.markVisitedSlot(id, 0)
 	}
 	return LayoutSlotGuard{w}
 }
@@ -1359,19 +1506,47 @@ func EndParentLayout(parent any) {
 	EndParentLayoutIn(Env{}, parent)
 }
 
+func cacheHitInPass(oc *CachedWidget, pass, lastSeq uint64) bool {
+	var want32 uint32
+	if pass != 0 {
+		want32 = passStamp32(pass)
+	}
+	for ; oc != nil; oc = oc.outer {
+		if oc.measuring {
+			return false
+		}
+		if pass != 0 {
+			if oc.hitPass == want32 {
+				return true
+			}
+		} else if oc.hitPass != 0 && int32(oc.hitPass-uint32(lastSeq)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // EndParentLayoutIn finishes a parent layout in env's world.
 func EndParentLayoutIn(env Env, parent any) {
-	w := env.world()
-	if w.custom == nil {
-		return
+	w := env.w
+	if w == nil {
+		w = activeWorld()
 	}
 	r := w.custom
+	if r == nil || len(r.mountsByParent) == 0 {
+		return
+	}
+	if r.lastParentValid && r.lastParent == parent && r.lastParentPV == nil {
+		return
+	}
 	list := r.mountsByParent[parent]
 	if len(list) == 0 {
 		return
 	}
 	pv := r.parentVisitFor(parent)
 	gen := pv.gen
+	pass := w.inputsPass
+	lastSeq := pv.lastSeq
 	var dead []*customMount
 	kept := list[:0]
 	for _, k := range list {
@@ -1383,7 +1558,7 @@ func EndParentLayoutIn(env Env, parent any) {
 			kept = append(kept, k)
 			continue
 		}
-		if pv.visitedSlots[cm.lastSlot] == gen && cm.ownerCache != nil && !cm.ownerCache.measuring {
+		if pv.visitedSlots[cm.lastSlot] == gen && cm.ownerCache != nil && cacheHitInPass(cm.ownerCache, pass, lastSeq) {
 			kept = append(kept, k)
 			continue
 		}
@@ -1394,9 +1569,12 @@ func EndParentLayoutIn(env Env, parent any) {
 	if len(kept) == 0 {
 		delete(r.mountsByParent, parent)
 		delete(r.parentVisits, parent)
+		r.invalidateLastParent()
 	} else {
+		clear(list[len(kept):])
 		r.mountsByParent[parent] = kept
 		pv.gen = gen + 1
+		pv.lastSeq = inputsPassSeq.Load()
 	}
 	for _, cm := range dead {
 		cm.destroy()
@@ -1431,6 +1609,19 @@ func (w *world) beginLayoutPass() {
 
 func (w *world) endLayoutPass() {
 	w.inLayoutPass = false
+	w.lastSlotParents = [2]any{}
+	if w.custom != nil {
+		w.custom.invalidateLastParent()
+	}
+	for len(w.orphanMems) > 0 {
+		batch := w.orphanMems
+		w.orphanMems = nil
+		for _, m := range batch {
+			m.queuedOrphan = false
+			m.sweepOrphans()
+		}
+		clear(batch)
+	}
 }
 
 func (w *world) resetLayoutOcc(parent any) {
@@ -1507,17 +1698,15 @@ func (w *world) disposeScope(owner *reactive.Computation) {
 		if cm, ok := r.mounts[k]; ok && cm.scopeOwner == owner {
 			delete(r.mounts, k)
 			r.clearLastRefs(cm)
-			if k.scope == nil {
-				if !hasFirstParent {
-					firstParent = k.parent
-					hasFirstParent = true
-				} else if affectedParents != nil {
-					affectedParents[k.parent] = struct{}{}
-				} else if k.parent != firstParent {
-					affectedParents = map[any]struct{}{
-						firstParent: {},
-						k.parent:    {},
-					}
+			if !hasFirstParent {
+				firstParent = k.parent
+				hasFirstParent = true
+			} else if affectedParents != nil {
+				affectedParents[k.parent] = struct{}{}
+			} else if k.parent != firstParent {
+				affectedParents = map[any]struct{}{
+					firstParent: {},
+					k.parent:    {},
 				}
 			}
 			dead = append(dead, cm)
@@ -1701,7 +1890,8 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 	}
 	if slotted && !hadKey {
 		r.mountsByParent[key.parent] = append(r.mountsByParent[key.parent], key)
-	} else if !slotted && key.scope == nil && !hadKey {
+		r.invalidateLastParent()
+	} else if !slotted && !hadKey {
 		r.unslottedByParent[key.parent] = append(r.unslottedByParent[key.parent], key)
 	}
 	if cw, ok := bp.(CustomWidget); ok && reactive.Debug {
@@ -1724,6 +1914,16 @@ func (w *world) resolveCustomMountForPaint(bp customMountable, dst *Canvas, rect
 	if n := len(w.paintSlots); n > 0 {
 		top := &w.paintSlots[n-1]
 		if top.isStable && curCache != nil && curCache != top.outerCache {
+			if dst != nil && dst.fs().partial && userKey == nil {
+				winRect := dst.toWindow(rect)
+				for _, k := range r.unslottedByParent[curCache] {
+					if k.scope == top.parent && k.slot == 0 && k.userKey == nil {
+						if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+							return cm
+						}
+					}
+				}
+			}
 			occ := 0
 			if w.paintPass.inPaintPass {
 				occ = r.paintOcc[curCache]
@@ -1731,6 +1931,16 @@ func (w *world) resolveCustomMountForPaint(bp customMountable, dst *Canvas, rect
 			}
 			key = mountKey{scope: top.parent, parent: curCache, slot: 0, occ: occ, userKey: userKey}
 		} else {
+			if dst != nil && dst.fs().partial && userKey == nil {
+				winRect := dst.toWindow(rect)
+				for _, k := range r.mountsByParent[top.parent] {
+					if k.slot == top.slot && k.userKey == nil {
+						if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+							return cm
+						}
+					}
+				}
+			}
 			occ := top.occ
 			top.occ++
 			key = mountKey{parent: top.parent, slot: top.slot, occ: occ, userKey: userKey}
@@ -1744,16 +1954,20 @@ func (w *world) resolveCustomMountForPaint(bp customMountable, dst *Canvas, rect
 		}
 		// On a partial paint pass inside an unslotted container, skipped siblings
 		// would shift occurrence indices; match by window Rect first.
-		if dst != nil && dst.fs().partial {
+		if dst != nil && dst.fs().partial && userKey == nil {
 			winRect := dst.toWindow(rect)
 			for _, k := range r.unslottedByParent[p] {
-				if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
-					return cm
+				if k.scope == nil && k.userKey == nil {
+					if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+						return cm
+					}
 				}
 			}
 			for _, k := range r.mountsByParent[p] {
-				if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
-					return cm
+				if k.scope == nil && k.userKey == nil {
+					if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+						return cm
+					}
 				}
 			}
 		}

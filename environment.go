@@ -615,17 +615,23 @@ func (e Env) WithTextReplaced(s TextStyle) Env {
 	if sameTextStyle(s, e.text) {
 		return e
 	}
-	val := any(s)
-	out, ok, hashable := e.memo(textKey, val)
-	if ok {
+	if !isHashable(s.Color) {
+		out := e
+		out.text, out.rev = s, nextRev()
+		return out
+	}
+	k := derivedKey{e.rev, textKey, s}
+	m := &e.world().envMemo
+	m.mu.Lock()
+	if out, ok := m.getLocked(k); ok {
+		m.mu.Unlock()
 		out.w, out.src = e.w, e.src
 		return out
 	}
-	out = e
+	out := e
 	out.text, out.rev = s, nextRev()
-	if hashable {
-		e.remember(textKey, val, out)
-	}
+	m.putLocked(k, out)
+	m.mu.Unlock()
 	return out
 }
 
@@ -824,14 +830,17 @@ func (e Env) With[T any](k EnvKey[T], v T) Env {
 	// nothing changed, it is the answer.
 	m := &e.world().envMemo
 	lastKey := derivedKey{from: e.rev, key: k.id, val: envLastDerived{}}
-	if last, ok := m.get(lastKey); ok {
+	m.mu.Lock()
+	if last, ok := m.getLocked(lastKey); ok {
 		if lv, _ := last.lookup(k, false); k.equal(lv, v) {
+			m.mu.Unlock()
 			last.w, last.src = e.w, e.src
 			return last
 		}
 	}
-	out := e.derive(k.id, k.mask, v, exists, k.safeHash)
-	m.put(lastKey, out)
+	out := e.deriveLocked(m, k.id, k.mask, v, exists, k.safeHash)
+	m.putLocked(lastKey, out)
+	m.mu.Unlock()
 	return out
 }
 
@@ -839,23 +848,18 @@ func (e Env) With[T any](k EnvKey[T], v T) Env {
 // parent under a key, apart from the entries of the values derived.
 type envLastDerived struct{}
 
-// derive returns e with val stored under key: the Env derived the same
-// way before, if the memo has it. exists says whether e stores a value
-// under key already.
-func (e Env) derive(key *byte, mask uint64, val any, exists, safeHash bool) Env {
-	var out Env
-	var ok, hashable bool
-	if safeHash {
-		out, ok = e.world().envMemo.get(derivedKey{e.rev, key, val})
-		hashable = true
-	} else {
-		out, ok, hashable = e.memo(key, val)
+// deriveLocked returns e with val stored under key while m.mu is held: the Env
+// derived the same way before, if the memo has it. exists says whether e stores
+// a value under key already.
+func (e Env) deriveLocked(m *envMemo, key *byte, mask uint64, val any, exists, safeHash bool) Env {
+	hashable := safeHash || isHashable(val)
+	if hashable {
+		if out, ok := m.getLocked(derivedKey{e.rev, key, val}); ok {
+			out.w, out.src = e.w, e.src
+			return out
+		}
 	}
-	if ok {
-		out.w, out.src = e.w, e.src
-		return out
-	}
-	out = e
+	out := e
 	stored := val
 	if _, isVP := val.(viewportValue); isVP && e.w != nil {
 		stored = &trackedViewport{val: val}
@@ -868,7 +872,7 @@ func (e Env) derive(key *byte, mask uint64, val any, exists, safeHash bool) Env 
 	out.present = e.present | mask
 	out.rev = nextRev()
 	if hashable {
-		e.remember(key, val, out)
+		m.putLocked(derivedKey{e.rev, key, val}, out)
 	}
 	return out
 }
@@ -1024,6 +1028,10 @@ const envMemoMin = 256
 func (m *envMemo) get(k derivedKey) (Env, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.getLocked(k)
+}
+
+func (m *envMemo) getLocked(k derivedKey) (Env, bool) {
 	if out, ok := m.cur[k]; ok {
 		return out, true
 	}

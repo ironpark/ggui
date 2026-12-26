@@ -3,6 +3,7 @@ package ggui
 import (
 	"image/color"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -25,6 +26,7 @@ func resetSysprefTestState(t *testing.T) {
 		sysprefHasSnap = false
 		sysprefLastSnap = syspref.Snapshot{}
 		sysprefGen++
+		syncSysprefStateLocked()
 		sysprefMu.Unlock()
 		if stop != nil {
 			stop()
@@ -301,5 +303,38 @@ func TestSysprefUnderProbeAlwaysReturnsZero(t *testing.T) {
 	}
 	if reads.Load() != 0 || watches.Load() != 0 {
 		t.Fatalf("Probe triggered platform reads/watches: reads=%d watches=%d", reads.Load(), watches.Load())
+	}
+}
+
+func TestSysprefConcurrentRequestWithSetupAndCloseRace(t *testing.T) {
+	// BUG-13: concurrent SystemReducedMotion() racing with App.startSetup and
+	// App.Close must be race-free (atomic setupOwner + sysprefState fast path).
+	resetSysprefTestState(t)
+	hasSyncSysprefRead = func() bool { return true }
+	readSysprefSnapshot = func() syspref.Snapshot { return syspref.Snapshot{} }
+	watchSyspref = func(func(syspref.Snapshot)) func() { return func() {} }
+
+	for range 10 {
+		a := New(Config{}, func() Widget { return sized(10, 10) })
+		a.Setup(func() {})
+		onSysprefAppBeforeSetup(a)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				for range 50 {
+					_ = SystemReducedMotion()
+				}
+			}()
+		}
+		close(start)
+		a.startSetup()
+		a.running = true
+		a.Close()
+		wg.Wait()
 	}
 }

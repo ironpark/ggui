@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggwd"
 )
 
 type frameDeadlines struct{ *block }
@@ -238,4 +239,172 @@ func BenchmarkWindowFramePaced(b *testing.B) {
 		p.Step(period)
 	}
 	check(p.last)
+}
+
+func TestZeroBoundsPaintOnlyNonAnimEffectPaintsPlainField(t *testing.T) {
+	// BUG-2: a non-animation Build.Effect triggered by a 0x0 paint-only signal
+	// that writes a plain Go field painted by a visible widget must repaint whole.
+	sig := State(1)
+	var painted int
+	zero := Leaf(
+		func(lc *Layout, c Constraints) Size {
+			lc.Present()
+			return Size{}
+		},
+		func(pc *Paint) { _ = pc.Get(sig) },
+	)
+	wp := NewWindowProbe(func() Widget {
+		return Component(func(b Build) Widget {
+			field := 0
+			b.Effect(func(r Read) Cleanup {
+				field = r.Get(sig) * 10
+				return nil
+			})
+			return FromFuncs(
+				func(c Constraints, env Env) Size {
+					_ = zero.Layout(Loose(c.Max()), env)
+					return c.Max()
+				},
+				func(dst *Canvas, r Rect) {
+					dst.Paint(zero, Rect{Origin: r.Origin})
+					painted = field
+				},
+			)
+		})
+	}, Sz(64, 64))
+	defer wp.Close()
+
+	wp.Step(0)
+	if painted != 10 {
+		t.Fatalf("initial painted=%d, want 10", painted)
+	}
+	reactive.Set(sig, 3)
+	fr := wp.Step(0)
+	if fr.Painted != FrameWhole || painted != 30 {
+		t.Fatalf("after non-anim Effect: painted=%v field=%d, want FrameWhole and 30", fr.Painted, painted)
+	}
+}
+
+func TestHiddenAndMinimizedArmOverlayExpiry(t *testing.T) {
+	// BUG-12: Hide(), WindowMinimized, and pushing a timed overlay while hidden
+	// must arm w.wakeTimer so timed overlays expire on schedule.
+	t.Run("hide_and_minimize_arm_existing_overlay", func(t *testing.T) {
+		p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(64, 64))
+		defer p.Close()
+		p.Step(0)
+		w := p.w
+		w.world().frame.pinned = time.Unix(1000, 0)
+		w.overlays.push(OverlaySpec{
+			Layer:    LayerNotice,
+			Duration: time.Hour,
+			Build:    func(func()) Widget { return sized(10, 10) },
+		}, nil, Env{}, false, nil)
+
+		w.Hide()
+		if w.wakeTimer == nil {
+			t.Fatal("Window.Hide() stopped wakeTimer without arming hidden overlay expiry")
+		}
+		w.Show()
+		w.stopWakeTimer()
+		w.onWindowEvent(ggwd.WindowStateEvent{State: ggwd.WindowStateMinimized})
+		if w.wakeTimer == nil {
+			t.Fatal("WindowStateMinimized did not arm hidden overlay expiry")
+		}
+		w.stopWakeTimer()
+	})
+
+	t.Run("push_while_hidden_arms_expiry", func(t *testing.T) {
+		p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(64, 64))
+		defer p.Close()
+		p.Step(0)
+		w := p.w
+		w.world().frame.pinned = time.Unix(1000, 0)
+		w.Hide()
+		if w.wakeTimer != nil {
+			t.Fatal("expected nil wakeTimer while hidden with no overlays")
+		}
+		w.overlays.push(OverlaySpec{
+			Layer:    LayerNotice,
+			Duration: time.Hour,
+			Build:    func(func()) Widget { return sized(10, 10) },
+		}, nil, Env{}, false, nil)
+		if w.wakeTimer == nil {
+			t.Fatal("pushing timed overlay while hidden did not arm wakeTimer")
+		}
+		w.stopWakeTimer()
+	})
+}
+
+func TestAnnounceWakesAndDrainsOnSkippedAndPartialFrames(t *testing.T) {
+	// BUG-43: Window.Announce wakes the window when non-empty and drains
+	// announcements on FrameSkipped and FramePartial paths.
+	p := NewWindowProbe(func() Widget { return sized(10, 10) }, Sz(64, 64))
+	defer p.Close()
+	w := p.w
+	wakes := 0
+	w.wake = func() { wakes++ }
+
+	p.Step(0)
+	w.Announce("", Polite)
+	if wakes != 0 {
+		t.Fatalf("empty Announce woke window %d times, want 0", wakes)
+	}
+	w.Announce("Saved", Polite)
+	if wakes != 1 {
+		t.Fatalf("non-empty Announce woke window %d times, want 1", wakes)
+	}
+	fr := p.Step(0)
+	if fr.Painted != FrameSkipped {
+		t.Fatalf("expected FrameSkipped, got %v", fr.Painted)
+	}
+	if rest := w.takeAnnouncements(); len(rest) != 0 {
+		t.Fatalf("FrameSkipped did not drain announcements: %v", rest)
+	}
+
+	w.Announce("Updated", Assertive)
+	w.RepaintRect(Rct(Pt(0, 0), Sz(8, 8)))
+	fr = p.Step(0)
+	if fr.Painted != FramePartial {
+		t.Fatalf("expected FramePartial, got %v", fr.Painted)
+	}
+	if rest := w.takeAnnouncements(); len(rest) != 0 {
+		t.Fatalf("FramePartial did not drain announcements: %v", rest)
+	}
+}
+
+func TestMultiWindowStaticSiblingSkipsDuringAnimation(t *testing.T) {
+	// PERF-2: an animation in Window A must not force 60fps whole repaints on
+	// unaffected sibling Window B while Window A is visible and driving anims.
+	var tw *TweenValue[float64]
+	a, ps := probesOf(t, Sz(120, 80),
+		func() Widget {
+			return Component(func(Build) Widget {
+				tw = Tween(0.0, time.Second)
+				return FromFuncs(sized(40, 40).Layout, func(dst *Canvas, r Rect) {
+					_ = paintOnly(dst, r, tw)
+				})
+			})
+		},
+		func() Widget {
+			return Cached(sized(40, 40))
+		},
+	)
+	animWin, staticWin := ps[0], ps[1]
+
+	// Start animation in Window A (frame 1 anchors start time, frame 2 advances value).
+	reactive.Set(tw, 1.0)
+	_ = stepIn(t, a, animWin, 16*time.Millisecond)
+	frA := stepIn(t, a, animWin, 16*time.Millisecond)
+	if !frA.Next || frA.Painted == FrameSkipped {
+		t.Fatalf("animating window frame = %+v, want active non-skipped frame", frA)
+	}
+
+	// Static Window B sees no affected state: skips frame and stops requesting frames.
+	frB := stepIn(t, a, staticWin, 16*time.Millisecond)
+	if frB.Painted != FrameSkipped {
+		t.Fatalf("static sibling painted %v during Window A animation, want FrameSkipped", frB.Painted)
+	}
+	if frB.Next {
+		t.Fatalf("static sibling requested next frame while visible Window A drives anims: %+v", frB)
+	}
 }

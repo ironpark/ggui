@@ -3,9 +3,16 @@ package ggui
 import (
 	"image/color"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/platform/syspref"
 	"github.com/ironpark/ggui/internal/reactive"
+)
+
+const (
+	sysprefBitRequested uint32 = 1 << iota
+	sysprefBitApp
+	sysprefBitStarted
 )
 
 var (
@@ -13,6 +20,7 @@ var (
 	systemHighContrast  = State(false)
 	systemAccentColor   = State(color.NRGBA{})
 
+	sysprefState     atomic.Uint32
 	sysprefMu        sync.Mutex
 	sysprefRequested bool
 	sysprefStarted   bool
@@ -80,7 +88,24 @@ func SystemAccentColor() Readable[color.NRGBA] {
 	return systemAccentColor
 }
 
+func syncSysprefStateLocked() {
+	var bits uint32
+	if sysprefRequested {
+		bits |= sysprefBitRequested
+	}
+	if sysprefApp != nil {
+		bits |= sysprefBitApp
+	}
+	if sysprefStarted {
+		bits |= sysprefBitStarted
+	}
+	sysprefState.Store(bits)
+}
+
 func ensureSysprefRequested() {
+	if s := sysprefState.Load(); s&sysprefBitStarted != 0 || s == sysprefBitRequested {
+		return
+	}
 	sysprefMu.Lock()
 	sysprefRequested = true
 	a := sysprefApp
@@ -90,11 +115,13 @@ func ensureSysprefRequested() {
 		sysprefStarted = true
 		gen = sysprefGen
 	}
+	syncSysprefStateLocked()
 	sysprefMu.Unlock()
 	if start {
 		// Inside App.Setup on the UI thread, seed synchronously so Setup and
 		// frame 1 observe the real OS values immediately.
-		inAppSetup := a.owner != nil && reactive.CurrentOwner() == a.owner
+		owner := a.setupOwner.Load()
+		inAppSetup := owner != nil && reactive.CurrentOwner() == owner
 		startSyspref(a, gen, inAppSetup)
 	}
 }
@@ -110,6 +137,7 @@ func onSysprefAppBeforeSetup(a *App) {
 	if start {
 		sysprefStarted = true
 	}
+	syncSysprefStateLocked()
 	sysprefMu.Unlock()
 	if start {
 		startSyspref(a, gen, true)
@@ -135,6 +163,7 @@ func stopSyspref(a *App) bool {
 	sysprefApp = nil
 	sysprefHasSnap = false
 	sysprefLastSnap = syspref.Snapshot{}
+	syncSysprefStateLocked()
 	sysprefMu.Unlock()
 	if stop != nil {
 		stop()

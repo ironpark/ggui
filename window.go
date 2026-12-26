@@ -111,6 +111,7 @@ type Window struct {
 	coveredLoops   map[uint64]bool
 	natives        nativeWindowHost
 	webDriver      webview.Driver // a test's, for the WebViews it shows; nil for the default
+	releasing      atomic.Bool    // set at entry to release() before hooks run
 	dirty          atomic.Uint32
 	repaintMu      sync.Mutex
 	repaints       []Rect         // asked for by RepaintRect since the last frame
@@ -285,6 +286,9 @@ func (w *Window) Close() {
 // is where every way a window closes passes while the native window is
 // still there to ask where it stands, so the placement is kept here.
 func (w *Window) release() {
+	w.releasing.Store(true)
+	wasFollowed := w.followed
+	w.followed = false
 	runWindowHooks(&windowReleasingHooks, w)
 	w.natives.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
 	w.natives.cachedWin = nil
@@ -301,6 +305,9 @@ func (w *Window) release() {
 	w.ax.Close()
 	w.close()
 	w.freeBackbuf()
+	if wasFollowed && w.world().anims.active() {
+		w.wakeOtherVisibleWindow()
+	}
 }
 
 // Closed reports whether the window has closed. It may be called from any
@@ -560,13 +567,28 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		if !ev.Focused {
 			// Releases are not reported while another window has the focus.
 			w.keyboard.Reset()
+			hadTouch := len(w.touches) > 0 || w.touch.active || w.touch.waiting
+			clear(w.touches)
+			w.touch = touchInput{}
+			if hadTouch {
+				w.markDirty(dirtyEvent)
+			}
 		}
 		if w.frameLoop.setWindowFocus(ev.Focused, w.world().frame.raw()) {
 			w.markDirty(dirtyEvent)
 		}
 		w.post(func() {
-			if !ev.Focused && w.input.cancelAppDrag() {
-				w.markDirty(dirtyEvent)
+			if !ev.Focused {
+				changed := w.input.cancelAppDrag()
+				if w.input.pressed != nil {
+					w.input.releasePress(w.pos, w.keyboard.Mods())
+					changed = true
+				}
+				w.input.touchPan.Panning, w.input.touchScroll = false, nil
+				w.input.touchMotion.stop()
+				if changed {
+					w.markDirty(dirtyEvent)
+				}
 			}
 			reactive.Set(w.focused, ev.Focused)
 		})
@@ -574,13 +596,19 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		w.notePlacement()
 		prev := reactive.Peek(w.state)
 		next := windowState(ev.State)
+		w.post(func() { reactive.Set(w.state, next) })
 		if next == WindowMinimized {
 			w.pacedStep.Store(0)
-			w.stopWakeTimer()
+			if w.followed {
+				w.followed = false
+				if w.world().anims.active() {
+					w.wakeOtherVisibleWindow()
+				}
+			}
+			w.scheduleHiddenOverlayExpiry()
 		} else if prev == WindowMinimized {
 			w.markDirty(dirtyEvent)
 		}
-		w.post(func() { reactive.Set(w.state, next) })
 	case ggwd.MoveEvent, ggwd.ResizeEvent:
 		// Taken as the window stands when the event is handled, not as the
 		// event says: a frame is kept only while the window is normal, which
@@ -1112,9 +1140,15 @@ func (w *Window) Show() {
 func (w *Window) Hide() {
 	w.cfg.Hidden = true
 	w.pacedStep.Store(0)
-	w.stopWakeTimer()
+	if w.followed {
+		w.followed = false
+		if w.world().anims.active() {
+			w.wakeOtherVisibleWindow()
+		}
+	}
 	w.natives.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
 	w.native((*ggwd.Window).Hide)
+	w.scheduleHiddenOverlayExpiry()
 }
 
 // alignPacedStep aligns this window's paced period onto the fastest active

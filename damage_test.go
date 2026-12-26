@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"image"
 	"image/color"
 	"runtime"
 	"slices"
@@ -948,5 +949,53 @@ func TestWhatAPortCutsIsNotNoted(t *testing.T) {
 		if n := noted(tc.at, tc.clip, long, tc.open); (n > 0) != tc.noted {
 			t.Errorf("around %s, %d widgets were noted, want some: %v", tc.name, n, tc.noted)
 		}
+	}
+}
+
+func TestForgetReadsClampsEdgeBlurToBounds(t *testing.T) {
+	t.Parallel()
+	// BUG-7: edge-adjacent blurs record unclipped reads extending past [0,0,W,H];
+	// forgetReads must intersect each read with target.Bounds() so partial frames
+	// drop replaced/removed edge reads instead of leaking them forever.
+	var w Window
+	w.canvas.scale = 1
+	bounds := image.Rect(0, 0, 100, 100)
+	f := w.canvas.fs()
+	// Edge blur at top-left: grown by 3*sigma extends to (-15, -15, 35, 35).
+	f.reads = append(f.reads,
+		image.Rect(-15, -15, 35, 35),
+		image.Rect(120, 120, 150, 150), // wholly outside bounds
+		image.Rect(60, 60, 90, 90),     // inside bounds, outside damage
+	)
+	w.forgetReads([]Rect{Rct(Pt(0, 0), Sz(40, 40))}, bounds)
+	if len(f.reads) != 1 || f.reads[0] != image.Rect(60, 60, 90, 90) {
+		t.Fatalf("f.reads after forgetReads = %v, want only [(60,60)-(90,90)]", f.reads)
+	}
+}
+
+func TestNotePointerPartialPreservesDistinctWidgetsAtSameRect(t *testing.T) {
+	t.Parallel()
+	// BUG-8: during partial frames, a parent reading PointerIn at the same rect
+	// as a child reading Pointer() must not overwrite the child's entry.
+	parent := sized(40, 40)
+	child := sized(40, 40)
+	rect := Rct(Pt(10, 10), Sz(40, 40))
+	var f frameState
+	f.logical = Sz(200, 200)
+	f.pointerAt = []pointerReader{{
+		at:  rect,
+		use: pointerUse{any: true},
+		w:   child,
+	}}
+	f.partial = true
+	var parentUse pointerUse
+	parentUse.within(nil, rect)
+	f.notePointer(&paintScope{rect: rect, bounds: rect, skippable: true, pointer: parentUse}, parent)
+
+	if len(f.pointerAt) != 2 {
+		t.Fatalf("pointerAt len = %d, want 2 (child + parent preserved separately)", len(f.pointerAt))
+	}
+	if !f.pointerAt[0].use.any || f.pointerAt[0].w != child {
+		t.Fatalf("child pointerUse was overwritten: %+v", f.pointerAt[0])
 	}
 }

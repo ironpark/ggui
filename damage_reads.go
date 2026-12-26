@@ -94,11 +94,15 @@ func (w *Window) holdingReads(r, bounds image.Rectangle) image.Rectangle {
 	return r
 }
 
-// forgetReads drops the reads damage holds: what paints it notes them anew.
-func (w *Window) forgetReads(damage []Rect) {
+// forgetReads drops the reads damage holds within bounds: what paints it notes them anew.
+func (w *Window) forgetReads(damage []Rect, bounds image.Rectangle) {
 	f := w.canvas.fs()
 	f.reads = slices.DeleteFunc(f.reads, func(read image.Rectangle) bool {
-		return slices.ContainsFunc(damage, func(r Rect) bool { return read.In(w.canvas.physical(r)) })
+		clamped := read.Intersect(bounds)
+		if clamped.Empty() {
+			return true
+		}
+		return slices.ContainsFunc(damage, func(r Rect) bool { return clamped.In(w.canvas.physical(r)) })
 	})
 }
 

@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -26,6 +27,7 @@ func resetPowerTestState(t *testing.T) {
 		powerSourceHasLast = false
 		powerSourceLast = PowerUnknown
 		powerSourceGen++
+		syncPowerSourceStateLocked()
 		powerSourceMu.Unlock()
 		if stop != nil {
 			stop()
@@ -347,5 +349,39 @@ func TestSystemPowerSourceLifecycleAndProbeIsolation(t *testing.T) {
 	}
 	if reactive.Peek(src) != PowerUnknown {
 		t.Fatalf("after running App.Close() = %v, want PowerUnknown", reactive.Peek(src))
+	}
+}
+
+func TestPowerSourceConcurrentRequestWithSetupAndCloseRace(t *testing.T) {
+	// BUG-13: concurrent SystemPowerSource() racing with App.startSetup and
+	// App.Close must be race-free (atomic setupOwner + powerSourceState fast path).
+	resetPowerTestState(t)
+	hasSyncPowerRead = func() bool { return true }
+	readPowerSource = func() power.Source { return power.AC }
+	watchPowerSource = func(func(power.Source)) func() { return func() {} }
+	watchPowerEvents = func(func(power.Event)) func() { return func() {} }
+
+	for range 10 {
+		a := New(Config{}, func() Widget { return sized(10, 10) })
+		a.Setup(func() {})
+		onPowerAppBeforeSetup(a)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				for range 50 {
+					_ = SystemPowerSource()
+				}
+			}()
+		}
+		close(start)
+		a.startSetup()
+		a.running = true
+		a.Close()
+		wg.Wait()
 	}
 }

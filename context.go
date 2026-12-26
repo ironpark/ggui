@@ -98,20 +98,118 @@ func scopeFor(owner *reactive.Computation, l *frameLoop) *reactive.Scope {
 	return reactive.CurrentScope()
 }
 
+type readFrame struct {
+	cell        atomic.Uint64
+	gen         uint64
+	gid         int64
+	sc          *reactive.Scope
+	env         Env
+	hasEnv      bool
+	envFn       func() (Env, bool)
+	envRead     *bool
+	envOut      *Env
+	fallbackBit uint64
+}
+
+var (
+	fallbackReadFrames [64]readFrame
+	fallbackReadMask   atomic.Uint64
+)
+
+func acquireReadFrame(w *world) (f *readFrame, ownedWorld *world) {
+	if w != nil {
+		if w.readFrames == nil {
+			w.readFrames = new([16]readFrame)
+		}
+		if w.readFrameDepth < len(w.readFrames) {
+			f = &w.readFrames[w.readFrameDepth]
+			w.readFrameDepth++
+			return f, w
+		}
+	}
+	for {
+		mask := fallbackReadMask.Load()
+		if ^mask == 0 {
+			return new(readFrame), nil
+		}
+		slot := bits.TrailingZeros64(^mask)
+		bit := uint64(1) << slot
+		if fallbackReadMask.CompareAndSwap(mask, mask|bit) {
+			f = &fallbackReadFrames[slot]
+			f.fallbackBit = bit
+			return f, nil
+		}
+	}
+}
+
+func releaseReadFrame(f *readFrame, ownedWorld *world) {
+	// Advance cell to even before clearing fields or releasing the slot so any
+	// escaped or cross-goroutine Read sees expiration via atomic load and never
+	// reads non-atomic fields of f.
+	f.cell.Add(1)
+	f.sc = nil
+	f.env = Env{}
+	f.hasEnv = false
+	f.envFn = nil
+	f.envRead = nil
+	f.envOut = nil
+	if ownedWorld != nil {
+		ownedWorld.readFrameDepth--
+		return
+	}
+	if bit := f.fallbackBit; bit != 0 {
+		f.fallbackBit = 0
+		fallbackReadMask.And(^bit)
+	}
+}
+
+func (f *readFrame) readEnv() Env {
+	if f.envRead != nil {
+		*f.envRead = true
+	}
+	var env Env
+	switch {
+	case f.envFn != nil:
+		if live, ok := f.envFn(); ok {
+			env = live
+		} else if f.hasEnv {
+			env = f.env
+		} else {
+			env = currentEnv()
+		}
+	case f.hasEnv:
+		env = f.env
+	default:
+		env = currentEnv()
+	}
+	if f.envOut != nil {
+		*f.envOut = env
+	}
+	return env
+}
+
 // Read is a tracked read-only capability passed to Derived, Effect, and Lift
 // callbacks. Mutations are absent from Read at compile time, and using a zero
 // or expired Read panics at runtime.
 type Read struct {
-	tok     turnToken
-	sc      *reactive.Scope
-	env     Env
-	hasEnv  bool
-	envFn   func() (Env, bool)
-	envRead *bool
-	envOut  *Env
+	frame *readFrame
+	sc    *reactive.Scope
+	gen   uint64
+	gid   int64
 }
 
 func (Read) isUnformattableHandle() {}
+
+func (r Read) mustValid() *readFrame {
+	f := r.frame
+	if f == nil || f.cell.Load() != r.gen {
+		panic("ggui: use of zero or expired Read context")
+	}
+	if r.gid != reactive.GoroutineID() {
+		panic("ggui: cross-goroutine use of Read context")
+	}
+	return f
+}
 
 func withRead[T any](env Env, hasEnv bool, fn func(Read) T) T {
 	return withReadScoped(nil, env, hasEnv, nil, nil, nil, fn)
@@ -122,23 +220,74 @@ func withReadOpts[T any](env Env, hasEnv bool, envFn func() (Env, bool), envRead
 }
 
 func withReadScoped[T any](sc *reactive.Scope, env Env, hasEnv bool, envFn func() (Env, bool), envRead *bool, envOut *Env, fn func(Read) T) T {
-	tok := newTurnToken()
-	defer tok.expire()
 	l := runningLoop()
 	if sc == nil {
 		sc = scopeFor(reactive.CurrentOwner(), l)
 	}
+	var owned *world
 	if l != nil {
-		f := &l.world().frame
-		f.inRead.Add(1)
-		defer f.inRead.Add(-1)
+		owned = l.world()
+		fc := &owned.frame
+		fc.inRead.Add(1)
+		defer fc.inRead.Add(-1)
+	} else if uw, _ := reactive.PeekDefaultWorld().(*world); uw != nil {
+		owned = uw
 	}
-	return fn(Read{tok: tok, sc: sc, env: env, hasEnv: hasEnv, envFn: envFn, envRead: envRead, envOut: envOut})
+	f, ownW := acquireReadFrame(owned)
+	gid := reactive.GoroutineID()
+	gen := f.cell.Load() + 1
+	f.gen = gen
+	f.gid = gid
+	f.sc = sc
+	f.env = env
+	f.hasEnv = hasEnv
+	f.envFn = envFn
+	f.envRead = envRead
+	f.envOut = envOut
+	f.cell.Store(gen)
+	defer releaseReadFrame(f, ownW)
+	return fn(Read{frame: f, sc: sc, gen: gen, gid: gid})
+}
+
+func readSourceScoped[T any](sc *reactive.Scope, env Env, src Source[T]) T {
+	l := runningLoop()
+	if sc == nil {
+		sc = scopeFor(reactive.CurrentOwner(), l)
+	}
+	var owned *world
+	if l != nil {
+		owned = l.world()
+		fc := &owned.frame
+		fc.inRead.Add(1)
+		defer fc.inRead.Add(-1)
+	} else if uw, _ := reactive.PeekDefaultWorld().(*world); uw != nil {
+		owned = uw
+	}
+	f, ownW := acquireReadFrame(owned)
+	gid := reactive.GoroutineID()
+	gen := f.cell.Load() + 1
+	f.gen = gen
+	f.gid = gid
+	f.sc = sc
+	f.env = env
+	f.hasEnv = true
+	f.cell.Store(gen)
+	defer releaseReadFrame(f, ownW)
+	if b, ok := src.(*funcBinding[T]); ok {
+		return b.read(Read{frame: f, sc: sc, gen: gen, gid: gid})
+	}
+	if rc, ok := src.(reactive.Contextual[T]); ok {
+		return reactive.ReadContext(rc, f)
+	}
+	if sc.GID() != gid {
+		sc = reactive.CurrentScope()
+	}
+	return reactive.GetIn(sc, src)
 }
 
 // Get reads src and subscribes the active computation to it.
 func (r Read) Get[T any](src Source[T]) T {
-	r.tok.mustValid("Read")
+	f := r.mustValid()
 	if src == nil {
 		panic("ggui: Read.Get requires a non-nil Source")
 	}
@@ -146,36 +295,18 @@ func (r Read) Get[T any](src Source[T]) T {
 		return b.read(r)
 	}
 	if rc, ok := src.(reactive.Contextual[T]); ok {
-		return reactive.ReadContext(rc, r)
+		return reactive.ReadContext(rc, f)
 	}
-	return reactive.GetIn(r.tok.activeScope(r.sc), src)
+	sc := r.sc
+	if sc.GID() != r.gid {
+		sc = reactive.CurrentScope()
+	}
+	return reactive.GetIn(sc, src)
 }
 
 // Env returns the active subtree Env when available, or currentEnv() otherwise.
 func (r Read) Env() Env {
-	r.tok.mustValid("Read")
-	if r.envRead != nil {
-		*r.envRead = true
-	}
-	var env Env
-	switch {
-	case r.envFn != nil:
-		if live, ok := r.envFn(); ok {
-			env = live
-		} else if r.hasEnv {
-			env = r.env
-		} else {
-			env = currentEnv()
-		}
-	case r.hasEnv:
-		env = r.env
-	default:
-		env = currentEnv()
-	}
-	if r.envOut != nil {
-		*r.envOut = env
-	}
-	return env
+	return r.mustValid().readEnv()
 }
 
 // UI is a UI-thread action capability passed to event handlers, Watch
@@ -357,11 +488,12 @@ func (u UI) Post(fn func(UI)) {
 		panic("ggui: UI.Post requires an active window, probe, or app loop")
 	}
 	owner := u.owner
+	env, hasEnv := u.env, u.hasEnv
 	post(func() {
 		if owner != nil && owner.Disposed() {
 			return
 		}
-		withUI(owner, post, fn)
+		withUIEnv(owner, post, env, hasEnv, fn)
 	})
 }
 
@@ -378,6 +510,7 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 		panic("ggui: UI.Async requires an active window, probe, or app loop")
 	}
 	owner := u.owner
+	env, hasEnv := u.env, u.hasEnv
 	ctx, cancel := context.WithCancel(context.Background())
 	var cancelled atomic.Bool
 	unregister := func() {}
@@ -415,7 +548,7 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 				return
 			}
 			if done != nil {
-				withUI(owner, post, func(ui UI) { done(ui, out, err) })
+				withUIEnv(owner, post, env, hasEnv, func(ui UI) { done(ui, out, err) })
 			}
 		}) {
 			unregister()
@@ -677,7 +810,7 @@ func (b Build) Watch[T any](src Source[T], fn func(u UI, v T) Cleanup) {
 					cleanup()
 					cleanup = nil
 				}
-				withUI(owner, post, func(u UI) {
+				withUIEnv(owner, post, env, hasEnv, func(u UI) {
 					cleanup = fn(u, v)
 				})
 			})
@@ -725,6 +858,9 @@ func NewLift[T any, V comparable](fn func(Read, V) T) *LiftEval[T, V] {
 		panic("ggui: NewLift requires a non-nil evaluator")
 	}
 	return &LiftEval[T, V]{fn: func(ctx any, v V) T {
+		if rf, ok := ctx.(*readFrame); ok && rf != nil {
+			return fn(Read{frame: rf, sc: rf.sc, gen: rf.gen, gid: rf.gid}, v)
+		}
 		if r, ok := ctx.(Read); ok {
 			return fn(r, v)
 		}

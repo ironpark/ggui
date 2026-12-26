@@ -239,3 +239,55 @@ func TestBadgeAndProgressThreadSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSetProgressRaceWithWindowReleaseDoesNotPinClosedWindow(t *testing.T) {
+	// BUG-10: concurrent SetProgress racing against Window.release() must never
+	// re-insert the closing window into st.windows or pin shared taskbar progress.
+	rec := installFakeTaskbar(t)
+	a := New(Config{Title: "race-release"}, func() Widget { return Empty() })
+	runAppHooks(&appBeforeSetupHooks, a)
+	t.Cleanup(func() {
+		runAppHooks(&appBeforeCloseHooks, a)
+		runAppHooks(&appClosedHooks, a)
+	})
+
+	for range 20 {
+		w, err := a.OpenWindow(Config{Title: "child"}, func() Widget { return Empty() })
+		if err != nil {
+			t.Fatalf("OpenWindow: %v", err)
+		}
+		w.SetProgress(ProgressNormal, 0.5)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				for j := range 50 {
+					w.SetProgress(ProgressNormal, float64(j)/50.0)
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			w.release()
+		}()
+		close(start)
+		wg.Wait()
+
+		st := getAppBadgeState(a, false)
+		st.mu.Lock()
+		_, pinned := st.windows[w]
+		st.mu.Unlock()
+		if pinned {
+			t.Fatal("closing/released window was re-inserted and pinned in appBadgeState.windows")
+		}
+		if got := rec.lastShared(t); got != (recordedProgress{taskbar.ProgressNone, 0}) {
+			t.Fatalf("shared progress remained pinned after release: got %+v, want None", got)
+		}
+	}
+}

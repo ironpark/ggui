@@ -166,10 +166,12 @@ func (w *Window) SetOverlay(o CanvasOverlay) { w.overlay = o }
 // overlayHost is the built-in 5-layer overlay manager embedded in every
 // frameLoop (both Window and Probe).
 type overlayHost struct {
-	loop    *frameLoop
-	entries []*overlayEntry
-	nextID  uint64
-	rev     uint64
+	loop      *frameLoop
+	entries   []*overlayEntry
+	layoutBuf []*overlayEntry
+	paintBuf  []*overlayEntry
+	nextID    uint64
+	rev       uint64
 }
 
 type overlayEntry struct {
@@ -196,6 +198,18 @@ type overlayEntry struct {
 	pendingOnDismiss bool
 	expiresAt        time.Time
 	onClose          func()
+
+	// Memoized resolveEnv output for steady-state layout/paint frames.
+	resolvedValid        bool
+	resolvedInRev        uint64
+	resolvedInWorld      *world
+	resolvedLayer        OverlayLayer
+	resolvedLayerIdx     int
+	resolvedNoticeOffset float64
+	resolvedExpiresAt    time.Time
+	resolvedDuration     time.Duration
+	resolvedOwner        *reactive.Computation
+	resolvedEnv          Env
 
 	scrimHandler overlayScrimHandler
 	panelSink    overlayPanelSink
@@ -302,6 +316,11 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 
 	h.entries = append(h.entries, e)
 	h.sortEntries()
+	if spec.Duration > 0 && l != nil {
+		if w, ok := l.host.(*Window); ok && w != nil && w.isHiddenOrMinimized() {
+			w.scheduleHiddenOverlayExpiry()
+		}
+	}
 	h.markChanged()
 	return e
 }
@@ -364,6 +383,9 @@ func (e *overlayEntry) disposeBuild() {
 // disposeAll disposes the entry's owner and with it every build.
 func (e *overlayEntry) disposeAll() {
 	e.buildOwner, e.buildDispose = nil, nil
+	e.resolvedValid = false
+	e.resolvedEnv = Env{}
+	e.resolvedOwner = nil
 	if e.dispose != nil {
 		dispose := e.dispose
 		e.dispose = nil
@@ -400,6 +422,8 @@ func (e *overlayEntry) replace(spec OverlaySpec, candEnv Env, hasCand bool) bool
 		e.envFn, e.fallbackEnv, e.hasFallback = l.overlayEnvSource(candEnv, true)
 	}
 	e.expiresAt = time.Time{}
+	e.resolvedValid = false
+	e.resolvedEnv = Env{}
 	e.pendingOnClose, e.pendingOnDismiss = false, false
 
 	var baseEnv Env
@@ -431,6 +455,11 @@ func (e *overlayEntry) replace(spec OverlaySpec, candEnv Env, hasCand bool) bool
 	}
 	if spec.Layer != oldLayer {
 		h.sortEntries()
+	}
+	if spec.Duration > 0 && l != nil {
+		if w, ok := l.host.(*Window); ok && w != nil && w.isHiddenOrMinimized() {
+			w.scheduleHiddenOverlayExpiry()
+		}
 	}
 	h.markChanged()
 	return true
@@ -530,11 +559,30 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 	} else if e.hasFallback {
 		env = e.fallbackEnv
 	}
+	owner := e.mountOwner()
+	var offset float64
+	if e.spec.Layer == LayerNotice {
+		offset = e.noticeOffset
+	}
+	if e.resolvedValid && env.rev != 0 &&
+		e.resolvedInRev == env.rev &&
+		e.resolvedInWorld == env.w &&
+		e.resolvedLayer == e.spec.Layer &&
+		e.resolvedLayerIdx == layerIdx &&
+		e.resolvedNoticeOffset == offset &&
+		e.resolvedExpiresAt.Equal(e.expiresAt) &&
+		e.resolvedDuration == e.spec.Duration &&
+		e.resolvedOwner == owner {
+		out := e.resolvedEnv
+		out.w, out.src = env.w, env.src
+		return out
+	}
+	inRev, inWorld := env.rev, env.w
 	if layerIdx > 0 {
 		env = env.With(overlayLayerIndexKey, layerIdx)
 	}
-	if e.spec.Layer == LayerNotice && e.noticeOffset > 0 {
-		env = env.With(overlayNoticeOffsetKey, e.noticeOffset)
+	if e.spec.Layer == LayerNotice && offset > 0 {
+		env = env.With(overlayNoticeOffsetKey, offset)
 	}
 	if !e.expiresAt.IsZero() && e.spec.Duration > 0 {
 		env = env.With(overlayExpiresAtKey, e.expiresAt)
@@ -542,7 +590,19 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 	}
 	outerCache, _ := env.Get(cacheOwner)
 	env = env.With(stableEnvKey, stableEnvVal{})
-	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: e.mountOwner(), outerCache: outerCache})
+	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: owner, outerCache: outerCache})
+	if inRev != 0 {
+		e.resolvedValid = true
+		e.resolvedInRev = inRev
+		e.resolvedInWorld = inWorld
+		e.resolvedLayer = e.spec.Layer
+		e.resolvedLayerIdx = layerIdx
+		e.resolvedNoticeOffset = offset
+		e.resolvedExpiresAt = e.expiresAt
+		e.resolvedDuration = e.spec.Duration
+		e.resolvedOwner = owner
+		e.resolvedEnv = env
+	}
 	return env
 }
 
@@ -550,14 +610,26 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 	if len(h.entries) == 0 {
 		return
 	}
-	counts := make(map[OverlayLayer]int, 5)
-	snapshot := slices.Clone(h.entries)
+	snapshot := append(h.layoutBuf[:0], h.entries...)
+	h.layoutBuf = nil
+	defer func() {
+		clear(snapshot)
+		h.layoutBuf = snapshot[:0]
+	}()
+	var lastLayer OverlayLayer
+	hasLayer := false
+	layerIdx := 0
 	for _, e := range snapshot {
 		if e.dismissed || e.widget == nil {
 			continue
 		}
-		idx := counts[e.spec.Layer]
-		counts[e.spec.Layer] = idx + 1
+		if !hasLayer || e.spec.Layer != lastLayer {
+			lastLayer = e.spec.Layer
+			hasLayer = true
+			layerIdx = 0
+		}
+		idx := layerIdx
+		layerIdx++
 		env := e.resolveEnv(baseEnv, idx)
 		run := func() {
 			defer enterEnv(env).leave()
@@ -609,14 +681,26 @@ func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
 		clock = &activeWorld().frame
 	}
 	savedCur := f.cur
-	counts := make(map[OverlayLayer]int, 5)
-	snapshot := slices.Clone(h.entries)
+	snapshot := append(h.paintBuf[:0], h.entries...)
+	h.paintBuf = nil
+	defer func() {
+		clear(snapshot)
+		h.paintBuf = snapshot[:0]
+	}()
+	var lastLayer OverlayLayer
+	hasLayer := false
+	layerIdx := 0
 	for _, e := range snapshot {
 		if e.dismissed || e.widget == nil {
 			continue
 		}
-		idx := counts[e.spec.Layer]
-		counts[e.spec.Layer] = idx + 1
+		if !hasLayer || e.spec.Layer != lastLayer {
+			lastLayer = e.spec.Layer
+			hasLayer = true
+			layerIdx = 0
+		}
+		idx := layerIdx
+		layerIdx++
 		env := e.resolveEnv(baseEnv, idx)
 		f.cur = regionCursor{}
 		f.openOverlay(clock)

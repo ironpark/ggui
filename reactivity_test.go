@@ -715,3 +715,116 @@ func TestValidateFormatArgsAndSprintf(t *testing.T) {
 		t.Fatalf("FormatEnv(A) after update = %q, want %q", got, "out=[p:A:7]")
 	}
 }
+
+func TestRememberSweepsOrphansAtEndLayoutPassWithUnmountedSibling(t *testing.T) {
+	t.Parallel()
+	// BUG-4: an unmounted lazy sibling View in the same Component must not block
+	// orphan sweeping of disposed Views' Remember entries at endLayoutPass().
+	showActive := State(true)
+	disposed := 0
+	p := ProbeBuilder(func() Widget {
+		return Component(func(Build) Widget {
+			// Lazy View created inside the Component's memory but never laid out
+			// (e.g., an inactive tab), keeping mem.pending >= 1 forever.
+			_ = View(State(0), func(int) Widget { return sized(1, 1) })
+			return View(showActive, func(on bool) Widget {
+				if !on {
+					return sized(1, 1)
+				}
+				return View(State(1), func(int) Widget {
+					_ = Remember("ephemeral", func() int {
+						reactive.OnCleanup(func() { disposed++ })
+						return 42
+					})
+					return sized(5, 5)
+				})
+			})
+		})
+	}, Sz(20, 20))
+	defer p.Close()
+	p.Frame()
+	if disposed != 0 {
+		t.Fatalf("disposed=%d before unmount, want 0", disposed)
+	}
+	reactive.Set(showActive, false)
+	p.Frame()
+	if disposed != 1 {
+		t.Fatalf("disposed=%d after unmount with unmounted sibling View, want 1", disposed)
+	}
+}
+
+func TestDistinctHasKeyOrPropagateEnvSensitivity(t *testing.T) {
+	t.Parallel()
+	// BUG-11: Distinct, HasKey, and Or must read via r.Get(src) so env-sensitive
+	// Derived sources stay isolated across sibling Provide subtrees.
+	key := NewEnvKey[string]("env-prop-key")
+	baseStr := Derived(func(r Read) string {
+		v, _ := r.Env().Get(key)
+		return v
+	})
+	dist := Distinct(baseStr, func(a, b string) bool { return a == b })
+
+	baseMap := Derived(func(r Read) map[string]bool {
+		v, _ := r.Env().Get(key)
+		return map[string]bool{v: true}
+	})
+	hasA := HasKey(baseMap, "A")
+
+	isA := Derived(func(r Read) bool {
+		v, _ := r.Env().Get(key)
+		return v == "A"
+	})
+	anyA := Or(Const(false), isA)
+
+	var dA, dB string
+	var mA, mB, oA, oB bool
+	probe := func(d *string, m, o *bool) Widget {
+		return FromFuncs(func(c Constraints, env Env) Size {
+			withRead(env, true, func(r Read) struct{} {
+				*d = r.Get(dist)
+				*m = r.Get(hasA)
+				*o = r.Get(anyA)
+				return struct{}{}
+			})
+			return c.Constrain(Sz(5, 5))
+		}, func(*Canvas, Rect) {})
+	}
+
+	p := NewProbe(column(
+		Provide(key, "A", probe(&dA, &mA, &oA)),
+		Provide(key, "B", probe(&dB, &mB, &oB)),
+	), Sz(20, 20))
+	defer p.Close()
+	p.Frame()
+
+	if dA != "A" || dB != "B" {
+		t.Fatalf("Distinct under Provide: got (%q, %q), want (A, B)", dA, dB)
+	}
+	if !mA || mB {
+		t.Fatalf("HasKey under Provide: got (%v, %v), want (true, false)", mA, mB)
+	}
+	if !oA || oB {
+		t.Fatalf("Or under Provide: got (%v, %v), want (true, false)", oA, oB)
+	}
+}
+
+func TestDerivedGetNonSensitiveZeroAllocs(t *testing.T) {
+	// PERF-1: Read.Get on a settled non-env-sensitive Derived must allocate 0 bytes.
+	rt := reactive.NewRuntime()
+	s := State(21)
+	d := Derived(func(r Read) int { return r.Get(s) * 2 })
+	env := Env{w: worldOf(rt), rev: nextRev()}
+	withRead(env, true, func(r Read) int { return r.Get(d) })
+
+	allocs := testing.AllocsPerRun(200, func() {
+		withRead(env, true, func(r Read) int {
+			if got := r.Get(d); got != 42 {
+				t.Fatalf("got %d, want 42", got)
+			}
+			return 0
+		})
+	})
+	if allocs != 0 {
+		t.Fatalf("Read.Get(Derived) allocs = %v, want 0", allocs)
+	}
+}

@@ -358,3 +358,60 @@ func TestRemountRebuildsOnKeyChange(t *testing.T) {
 		t.Fatalf("cleaned = %v, want [a b]", cleaned)
 	}
 }
+
+func TestBuildWatchUIPostUIAsyncPreserveSubtreeEnv(t *testing.T) {
+	t.Parallel()
+	// BUG-11: Build.Watch, UI.Post, and UI.Async must preserve the subtree Env.
+	tagKey := NewEnvKey[string]("subtree-tag")
+	envTag := Derived(func(r Read) string {
+		v, _ := r.Env().Get(tagKey)
+		return v
+	})
+	trigger := State(0)
+	var watchSaw, postSaw, asyncSaw string
+	asyncDone := make(chan struct{}, 1)
+
+	p := ProbeBuilder(func() Widget {
+		return Provide(tagKey, "sub-dark", Component(func(b Build) Widget {
+			b.Watch(trigger, func(u UI, v int) Cleanup {
+				watchSaw = u.Peek(envTag)
+				if v == 1 {
+					u.Post(func(u2 UI) {
+						postSaw = u2.Peek(envTag)
+					})
+					u.Async(v, func(_ context.Context, n int) (int, error) {
+						return n, nil
+					}, func(u3 UI, _ int, _ error) {
+						asyncSaw = u3.Peek(envTag)
+						asyncDone <- struct{}{}
+					})
+				}
+				return nil
+			})
+			return sized(10, 10)
+		}))
+	}, Sz(40, 40))
+	defer p.Close()
+
+	p.Frame()
+	if watchSaw != "sub-dark" {
+		t.Fatalf("Build.Watch UI.Peek(envTag) = %q, want sub-dark", watchSaw)
+	}
+	reactive.Set(trigger, 1)
+	p.Frame() // runs Watch, schedules Post & Async
+	p.Frame() // drains UI.Post
+	if postSaw != "sub-dark" {
+		t.Fatalf("UI.Post UI.Peek(envTag) = %q, want sub-dark", postSaw)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for asyncSaw == "" && time.Now().Before(deadline) {
+		p.Frame()
+		select {
+		case <-asyncDone:
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if asyncSaw != "sub-dark" {
+		t.Fatalf("UI.Async UI.Peek(envTag) = %q, want sub-dark", asyncSaw)
+	}
+}

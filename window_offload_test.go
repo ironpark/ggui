@@ -168,3 +168,75 @@ func TestPartialOffloadKeepsCoverageForWholeFallback(t *testing.T) {
 		t.Fatalf("frame %v, partial %v, accepted %v, published %v", frame.Painted, partial, accepted, published)
 	}
 }
+
+func TestPartialDamageKeepsOffloadWithReachOverlapAndPreservesCoverage(t *testing.T) {
+	// BUG-3a: an offloaded layer whose Reach overlaps partial damage while its
+	// resting Rect r misses damage must not vanish from activeOffloads.
+	t.Run("reach_overlap_outside_resting_rect", func(t *testing.T) {
+		rest := Rct(Pt(10, 10), Sz(10, 10))
+		damage := Rct(Pt(30, 10), Sz(16, 16))
+		var published []int
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+				dst.Offload(rest, OffloadSpec{
+					ID:     11,
+					Layers: []MotionLayer{{ID: 11, Frame: image.Rect(0, 0, 10, 10)}},
+					Reach:  image.Rect(0, 0, 40, 10), // overlaps damage [30..46]
+				})
+			})
+		}, Sz(200, 200))
+		defer p.Close()
+		p.SetMotionHook(func(l []MotionLayer) bool { published = append(published, len(l)); return true })
+		p.Step(0)
+		if len(p.w.activeOffloads) != 1 {
+			t.Fatalf("initial activeOffloads = %d, want 1", len(p.w.activeOffloads))
+		}
+		p.Window().RepaintRect(damage)
+		fr := p.Step(0)
+		if fr.Painted != FramePartial {
+			t.Fatalf("expected FramePartial, got %v", fr.Painted)
+		}
+		if len(p.w.activeOffloads) != 1 || published[len(published)-1] != 1 {
+			t.Fatalf("offload vanished on partial frame: active=%d published=%v", len(p.w.activeOffloads), published)
+		}
+	})
+
+	// BUG-3b: a covered loop only partially overlapping damage must NOT have its
+	// coveredLoops entry cleared when the covering sibling sits outside damage.
+	t.Run("partial_damage_preserves_coverage_outside_damage", func(t *testing.T) {
+		loopRect := Rct(Pt(10, 10), Sz(40, 20))  // [10..50, 10..30]
+		coverRect := Rct(Pt(35, 10), Sz(20, 20)) // covers right half [35..55]
+		damage := Rct(Pt(10, 10), Sz(12, 20))    // touches left half only [10..22]
+		var accepted []bool
+		loop := FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(loopRect.Size) }, func(dst *Canvas, r Rect) {
+			ok := dst.NativeLoop(r, NativeLoopSpec{ID: 21, Kind: NativeLoopRotate, Period: time.Second, Color: color.White})
+			accepted = append(accepted, ok)
+			if !ok {
+				dst.FillRect(r, color.White)
+			}
+		})
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+				dst.Paint(loop, loopRect)
+				dst.FillRect(coverRect, color.Black)
+			})
+		}, Sz(200, 200))
+		defer p.Close()
+		p.SetMotionHook(func([]MotionLayer) bool { return true })
+		p.Step(0)
+		if !p.w.coveredLoops[21] {
+			t.Fatal("expected loop 21 to be marked covered after initial frame")
+		}
+		p.Window().RepaintRect(damage)
+		fr := p.Step(0)
+		if fr.Painted != FramePartial {
+			t.Fatalf("expected FramePartial, got %v", fr.Painted)
+		}
+		if !p.w.coveredLoops[21] {
+			t.Fatal("partial damage touching only uncovered slice prematurely cleared coveredLoops[21]")
+		}
+		if accepted[len(accepted)-1] {
+			t.Fatal("expected covered loop to stay in fallback mode during partial frame")
+		}
+	})
+}

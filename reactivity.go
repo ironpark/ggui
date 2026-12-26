@@ -82,6 +82,8 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	var (
 		mu              sync.Mutex
 		envSensitive    atomic.Bool
+		cleanGen        atomic.Uint64
+		cleanConnected  atomic.Bool
 		primaryEnvSet   bool
 		primaryEnv      Env
 		activeEnv       derivedEnvSource
@@ -130,6 +132,8 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		if pinned {
 			return withRead(pEnv, true, fn)
 		}
+		gen := reactive.LayoutGen()
+		tracked := reactive.HasListener()
 		readEnv, gotEnv = false, Env{}
 		envFn := untrackedReadEnv
 		if hasActive {
@@ -137,6 +141,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		}
 		v := withReadOpts(Env{}, false, envFn, &readEnv, &gotEnv, fn)
 		if readEnv {
+			cleanGen.Store(0)
 			mu.Lock()
 			if !primaryEnvSet {
 				primaryEnv = gotEnv
@@ -147,12 +152,22 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 				justDetected = true
 			}
 			mu.Unlock()
+		} else {
+			cleanConnected.Store(tracked)
+			cleanGen.Store(gen + 1)
 		}
 		return v
 	})
+	reactive.SetOnDisconnect(primary, func() {
+		cleanConnected.Store(false)
+	})
 
-	getNonSensitive := func(parentRead Read, hasParent bool) T {
-		parentSrc := derivedEnvSource{envFn: parentRead.envFn, env: parentRead.env, hasEnv: parentRead.hasEnv}
+	getNonSensitive := func(parentFrame *readFrame) T {
+		hasParent := parentFrame != nil
+		var parentSrc derivedEnvSource
+		if hasParent {
+			parentSrc = derivedEnvSource{envFn: parentFrame.envFn, env: parentFrame.env, hasEnv: parentFrame.hasEnv}
+		}
 		mu.Lock()
 		prevEnv, prevHasParent := activeEnv, hasActiveParent
 		prevDetected := justDetected
@@ -181,7 +196,7 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 
 		if detected {
 			if hasParent {
-				_ = parentRead.Env()
+				_ = parentFrame.readEnv()
 			} else {
 				_ = currentEnv()
 			}
@@ -193,20 +208,33 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		if primary.Disposed() {
 			return reactive.GetPrimary(primary)
 		}
-		var parentRead Read
-		hasParent := false
-		if r, ok := ctx.(Read); ok {
-			parentRead = r
-			hasParent = true
-		}
-
 		if !envSensitive.Load() {
-			return getNonSensitive(parentRead, hasParent)
+			if cg := cleanGen.Load(); cg != 0 && cg == reactive.LayoutGen()+1 {
+				if cleanConnected.Load() {
+					return reactive.GetPrimary(primary)
+				}
+				if rf, ok := ctx.(*readFrame); ok && rf != nil && rf.sc != nil && rf.sc.GID() == rf.gid {
+					if rf.sc.Listener() == nil {
+						return reactive.GetPrimary(primary)
+					}
+				} else if !reactive.HasListener() {
+					return reactive.GetPrimary(primary)
+				}
+			}
+			var parentFrame *readFrame
+			if rf, ok := ctx.(*readFrame); ok {
+				parentFrame = rf
+			} else if r, ok := ctx.(Read); ok {
+				parentFrame = r.frame
+			}
+			return getNonSensitive(parentFrame)
 		}
 
 		var env Env
-		if hasParent {
-			env = parentRead.Env()
+		if rf, ok := ctx.(*readFrame); ok && rf != nil {
+			env = rf.readEnv()
+		} else if r, ok := ctx.(Read); ok {
+			env = r.Env()
 		} else {
 			env = currentEnv()
 		}
@@ -360,7 +388,7 @@ func resolveFormatArg(r Read, arg any) any {
 	case interface{ readAny(Read) any }:
 		return v.readAny(r)
 	case reactive.ContextualAny:
-		return reactive.ReadAnyContext(v, r)
+		return reactive.ReadAnyContext(v, r.frame)
 	case reactive.AnyReader:
 		return reactive.GetAny(v)
 	default:
@@ -372,7 +400,7 @@ func resolveFormatArg(r Read, arg any) any {
 // implementing readAny is evaluated with r, an AnyReader via GetAny, and any
 // other value is returned unchanged.
 func ReadFormatArg(r Read, arg any) any {
-	r.tok.mustValid("Read")
+	r.mustValid()
 	return resolveFormatArg(r, arg)
 }
 
@@ -458,7 +486,7 @@ func Distinct[T any](r Readable[T], equal func(a, b T) bool) *DerivedValue[T] {
 		panic("ggui: Distinct requires a non-nil equal")
 	}
 	held := false
-	return Derived(func(Read) T { return reactive.Get(r) }).WithEqual(func(a, b T) bool {
+	return Derived(func(rd Read) T { return rd.Get(r) }).WithEqual(func(a, b T) bool {
 		if !held {
 			// The first value replaces the zero one a Derived starts from,
 			// which equal may take for it.
@@ -496,7 +524,7 @@ func DevKeepActive() bool { return devstate.On() }
 // only when that changes: a row that reads it is not told of the other
 // rows' keys.
 func HasKey[M ~map[K]bool, K comparable](s Readable[M], key K) *DerivedValue[bool] {
-	return Derived(func(Read) bool { return reactive.Get(s)[key] })
+	return Derived(func(r Read) bool { return r.Get(s)[key] })
 }
 
 // Const returns a Source that never changes.
@@ -593,9 +621,9 @@ func Not(r Readable[bool]) *DerivedValue[bool] {
 // Or is true while any one of rs is, as a control disabled while busy or
 // while nothing is selected is.
 func Or(rs ...Readable[bool]) *DerivedValue[bool] {
-	return Derived(func(Read) bool {
+	return Derived(func(rd Read) bool {
 		for _, r := range rs {
-			if reactive.Get(r) {
+			if rd.Get(r) {
 				return true
 			}
 		}
@@ -659,10 +687,46 @@ func Remember[K comparable, T any](key K, init func() T) T {
 // memory is what one Component, branch, row or app keeps remembered values
 // in; it goes when its owner does, and the values with it.
 type memory struct {
-	owner   *reactive.Computation
-	entries map[memoKey]*memoEntry
-	orphans []memoKey // asked for by Views since disposed; see boundary.build
-	pending int       // unmounted child boundaries that haven't built yet
+	owner        *reactive.Computation
+	entries      map[memoKey]*memoEntry
+	orphans      []memoKey // asked for by Views since disposed; see boundary.build
+	pending      int       // unmounted child boundaries that haven't built yet
+	queuedOrphan bool      // registered on world.orphanMems to sweep at endLayoutPass
+}
+
+func (m *memory) world() *world {
+	if l := loopOf(m.owner); l != nil {
+		return l.world()
+	}
+	if m.owner != nil {
+		return worldOf(m.owner.Runtime())
+	}
+	return activeWorld()
+}
+
+func (m *memory) queueOrphanSweep() {
+	if len(m.orphans) == 0 || m.queuedOrphan {
+		return
+	}
+	w := m.world()
+	if w == nil {
+		return
+	}
+	m.queuedOrphan = true
+	w.orphanMems = append(w.orphanMems, m)
+}
+
+func (m *memory) sweepOrphans() {
+	if len(m.orphans) == 0 {
+		return
+	}
+	orphans := m.orphans
+	m.orphans = nil
+	if m.owner != nil && m.owner.Disposed() {
+		clear(m.entries)
+		return
+	}
+	m.drop(orphans, func(e *memoEntry) bool { return e.pruneDisposed() })
 }
 
 type memoKey struct {
@@ -748,8 +812,11 @@ func newBoundary() *boundary {
 				b.mem.pending--
 			}
 			b.disposed = true
-			b.mem.orphans = append(b.mem.orphans, b.asked...)
-			b.asked = nil
+			if len(b.asked) > 0 {
+				b.mem.orphans = append(b.mem.orphans, b.asked...)
+				b.asked = nil
+				b.mem.queueOrphanSweep()
+			}
 		})
 	}
 	return b
@@ -774,9 +841,7 @@ func (b *boundary) build(fn func() Widget) Widget {
 		reactive.SwapMemory(prev)
 		b.mem.drop(last, func(e *memoEntry) bool { return e.release(b, b.gen) })
 		if b.mem.pending == 0 && len(b.mem.orphans) > 0 {
-			orphans := b.mem.orphans
-			b.mem.orphans = nil
-			b.mem.drop(orphans, func(e *memoEntry) bool { return e.pruneDisposed() })
+			b.mem.sweepOrphans()
 		}
 	}()
 	return fn()

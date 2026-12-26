@@ -199,30 +199,34 @@ type frameLoop struct {
 	// 2-channel invalidation: rootCache tracks Layout-channel reads; paintDeps
 	// tracks Paint-channel reads (via pc.Get / RecordPaintRead) so Paint-only
 	// changes skip Layout and repaint only damaged rects.
-	rootCache          CachedWidget
-	layoutCount        uint64
-	paintedLayoutCount uint64
-	ownEffectRuns      uint64 // the runs of the loop's effects, in any loop's flush
-	paintedEffectRuns  uint64 // effectRuns as of the last whole paint
-	paintDeps          []paintDep
-	paintedDeps        int // len(paintDeps) as of the last whole paint
-	paintDepIdx        map[paintDepKey]int
-	paintDamageSeen    map[Rect]struct{}
-	paintRecordFn      func(reactive.LayoutSource, uint64)
-	paintRecordFS      *frameState
-	hasCustomPaintDep  bool
-	paintDirty         bool
-	paintDamages       []Rect
-	lastDamage         []Rect
-	laidThisFrame      bool
-	animated           bool   // an animation wrote a signal as the frame stepped it
-	animsDone          uint64 // the animator's done as of the last frame drawn
-	refocused          bool   // the last whole paint, done, moved the focus: what it painted may show that
-	refocusFrame       bool   // the frame running was asked for because of that
-	strictRunning      bool
-	envCache           layoutEnvCache
+	rootCache            CachedWidget
+	layoutCount          uint64
+	paintedLayoutCount   uint64
+	ownEffectRuns        uint64 // the runs of the loop's effects, in any loop's flush
+	paintedEffectRuns    uint64 // effectRuns as of the last whole paint
+	paintDeps            []paintDep
+	paintedDeps          int // len(paintDeps) as of the last whole paint
+	paintDepIdx          map[paintDepKey]int
+	paintDamageSeen      map[rectKey]struct{}
+	paintDepUpdates      []paintDepUpdate
+	paintDepUpdatesValid bool
+	paintRecordFn        func(reactive.LayoutSource, uint64)
+	paintRecordFS        *frameState
+	hasCustomPaintDep    bool
+	paintDirty           bool
+	paintDamages         []Rect
+	lastDamage           []Rect
+	laidThisFrame        bool
+	animated             bool   // an animation wrote a signal as the frame stepped it
+	animsDone            uint64 // the animator's done as of the last frame drawn
+	refocused            bool   // the last whole paint, done, moved the focus: what it painted may show that
+	refocusFrame         bool   // the frame running was asked for because of that
+	strictRunning        bool
+	envCache             layoutEnvCache
+	postedWatcher        postedWriteWatcher
 
-	notices []Announcement // queued by Announce, drained by the bridge
+	notices    []Announcement // queued by Announce, drained by the bridge
+	hasNotices atomic.Bool
 
 	dialogs    platform.Dialogs   // the host's dialogs; see Host.Dialogs
 	clipboard  platform.Clipboard // the host's clipboard; see Host.Clipboard
@@ -394,18 +398,27 @@ func (l *frameLoop) announce(a Announcement) {
 		return
 	}
 	l.postMu.Lock()
-	if !l.closed {
+	queued := !l.closed
+	if queued {
 		l.notices = append(l.notices, a)
+		l.hasNotices.Store(true)
 	}
 	l.postMu.Unlock()
+	if queued && l.wake != nil {
+		l.wake()
+	}
 }
 
 // takeAnnouncements empties the queue. App.Draw hands what it returns to
 // the accessibility bridge once a frame, after the tree is published.
 func (l *frameLoop) takeAnnouncements() []Announcement {
+	if !l.hasNotices.Load() {
+		return nil
+	}
 	l.postMu.Lock()
 	out := l.notices
 	l.notices = nil
+	l.hasNotices.Store(false)
 	l.postMu.Unlock()
 	return out
 }
@@ -603,6 +616,7 @@ func (l *frameLoop) close() {
 	}
 	l.closed = true
 	l.posted, l.notices = nil, nil
+	l.hasNotices.Store(false)
 	l.postMu.Unlock()
 	if p, ok := l.host.(*Probe); ok && p != nil {
 		releaseProbeAuth(p)
@@ -621,6 +635,8 @@ func (l *frameLoop) close() {
 	l.paintDeps = nil
 	l.paintDepIdx = nil
 	l.paintDamageSeen = nil
+	l.paintDepUpdates = nil
+	l.paintDepUpdatesValid = false
 	l.paintDamages = nil
 	l.lastDamage = nil
 	l.hasCustomPaintDep = false
@@ -693,6 +709,11 @@ func (l *frameLoop) runPosted() {
 			return
 		}
 	}
+	l.runOwnPosted()
+}
+
+// runOwnPosted runs only this loop's own queued work (excluding app-level posts).
+func (l *frameLoop) runOwnPosted() {
 	l.postMu.Lock()
 	list := l.posted
 	l.posted = nil
@@ -712,7 +733,7 @@ func (l *frameLoop) runPosted() {
 		if l.closed {
 			return
 		}
-		runPostedWorkOn(sc, fn)
+		runPostedWorkWith(sc, &l.postedWatcher, fn)
 	}
 }
 
@@ -778,9 +799,32 @@ type paintDep struct {
 	pure    bool
 }
 
+type rectKey [4]uint64
+
+func floatBitsKey(f float64) uint64 {
+	if f == 0 {
+		return 0
+	}
+	return math.Float64bits(f)
+}
+
+func rectBitsKey(r Rect) rectKey {
+	return rectKey{
+		floatBitsKey(r.Origin.X),
+		floatBitsKey(r.Origin.Y),
+		floatBitsKey(r.Size.W),
+		floatBitsKey(r.Size.H),
+	}
+}
+
 type paintDepKey struct {
 	src    reactive.LayoutSource
-	bounds Rect
+	bounds rectKey
+}
+
+type paintDepUpdate struct {
+	idx int
+	ver uint64
 }
 
 // RecordPaintRead records that painting within bounds (in window logical
@@ -831,11 +875,12 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 	if l == nil || src == nil || l.strictRunning {
 		return
 	}
+	l.paintDepUpdatesValid = false
 	if _, ok := src.(reactive.AnyReader); !ok {
 		l.hasCustomPaintDep = true
 	}
 	if len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps) {
-		k := paintDepKey{src: src, bounds: bounds}
+		k := paintDepKey{src: src, bounds: rectBitsKey(bounds)}
 		if i, ok := l.paintDepIdx[k]; ok {
 			l.paintDeps[i].version = version
 			if !pure {
@@ -854,9 +899,9 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 			clear(l.paintDepIdx)
 		}
 		for i, dep := range l.paintDeps {
-			l.paintDepIdx[paintDepKey{src: dep.src, bounds: dep.bounds}] = i
+			l.paintDepIdx[paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)}] = i
 		}
-		k := paintDepKey{src: src, bounds: bounds}
+		k := paintDepKey{src: src, bounds: rectBitsKey(bounds)}
 		if i, ok := l.paintDepIdx[k]; ok {
 			l.paintDeps[i].version = version
 			if !pure {
@@ -884,34 +929,87 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 // dependencies after a partial paint path consumes them, so off-screen, skipped,
 // or conditional paint branches never loop as permanently dirty.
 func (l *frameLoop) commitPaintDepVersions() {
-	for i := range l.paintDeps {
-		l.paintDeps[i].version = l.paintDeps[i].src.LayoutVersion()
+	if l.paintDepUpdatesValid {
+		for _, u := range l.paintDepUpdates {
+			l.paintDeps[u.idx].version = u.ver
+		}
+		l.paintDepUpdates = l.paintDepUpdates[:0]
+		l.paintDepUpdatesValid = false
+	} else {
+		for i := range l.paintDeps {
+			l.paintDeps[i].version = l.paintDeps[i].src.LayoutVersion()
+		}
 	}
 	l.laidStateGen = reactive.StateGen()
 	l.laidPropGen = property.ChangeGen()
 	l.laidStateGenValid = true
 }
 
-// forgetPaintDeps drops the Paint-channel reads whose bounds regions hold, as
-// far as window shows them: the frame about to paint there notes anew each that
-// is still made. An animation whose widget reads at other bounds each frame, or
-// another source, would otherwise leave a read behind with every step. A read
-// shown nowhere changes nothing that could be painted. One with no bounds
-// tells of a write that paints nothing, and stays.
+// forgetPaintDeps drops the Paint-channel reads whose visible portion inside
+// window is held by regions: the frame about to paint there notes anew each
+// that is still made. Off-window pure paint reads are collapsed to empty bounds
+// (deduplicated per source) rather than evicted, so later writes to them remain
+// paint-only without dirtying any region or accumulating per animated step.
 func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
-	kept := l.paintDeps[:0]
-	for _, dep := range l.paintDeps {
+	hasIdx := len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps)
+	dropAt := func(i int) {
+		dep := l.paintDeps[i]
+		last := len(l.paintDeps) - 1
+		if hasIdx {
+			delete(l.paintDepIdx, paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)})
+		}
+		if i != last {
+			moved := l.paintDeps[last]
+			l.paintDeps[i] = moved
+			if hasIdx {
+				l.paintDepIdx[paintDepKey{src: moved.src, bounds: rectBitsKey(moved.bounds)}] = i
+			}
+		}
+		l.paintDeps[last] = paintDep{}
+		l.paintDeps = l.paintDeps[:last]
+	}
+	changed := false
+	for i := 0; i < len(l.paintDeps); {
+		dep := &l.paintDeps[i]
 		if dep.pure && !dep.bounds.Empty() {
-			if shows := dep.bounds.Intersect(window); shows.Empty() || heldBy(regions, shows) {
+			shows := dep.bounds.Intersect(window)
+			if shows.Empty() {
+				emptyKey := paintDepKey{src: dep.src}
+				exists := false
+				if hasIdx {
+					_, exists = l.paintDepIdx[emptyKey]
+				} else {
+					for j := range l.paintDeps {
+						if j != i && l.paintDeps[j].src == dep.src && l.paintDeps[j].bounds == (Rect{}) {
+							exists = true
+							break
+						}
+					}
+				}
+				if exists {
+					dropAt(i)
+					changed = true
+					continue
+				}
+				if hasIdx {
+					delete(l.paintDepIdx, paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)})
+					l.paintDepIdx[emptyKey] = i
+				}
+				dep.bounds = Rect{}
+				changed = true
+				i++
+				continue
+			}
+			if heldBy(regions, shows) {
+				dropAt(i)
+				changed = true
 				continue
 			}
 		}
-		kept = append(kept, dep)
+		i++
 	}
-	if len(kept) < len(l.paintDeps) {
-		clear(l.paintDeps[len(kept):])
-		l.paintDeps = kept
-		clear(l.paintDepIdx) // it is by place; the next read builds it again
+	if changed {
+		l.paintDepUpdatesValid = false
 	}
 }
 
@@ -927,39 +1025,45 @@ func (l *frameLoop) readsPiledUp() bool { return len(l.paintDeps) > 2*l.paintedD
 // If any implicit (non-pure) Paint-pass dependency changed, it returns false so
 // a full repaint updates both pixels and semantics/overlays cleanly.
 func (l *frameLoop) checkPaintDeps() bool {
-	var seen map[Rect]struct{}
+	var seen map[rectKey]struct{}
+	l.paintDepUpdates = l.paintDepUpdates[:0]
+	l.paintDepUpdatesValid = false
 	for i := range l.paintDeps {
 		dep := &l.paintDeps[i]
-		if dep.src.LayoutVersion() != dep.version {
+		if ver := dep.src.LayoutVersion(); ver != dep.version {
 			if !dep.pure {
 				if seen != nil {
 					clear(seen)
 				}
 				l.paintDirty = false
 				l.paintDamages = l.paintDamages[:0]
+				l.paintDepUpdates = l.paintDepUpdates[:0]
 				return false
 			}
 			l.paintDirty = true
+			l.paintDepUpdates = append(l.paintDepUpdates, paintDepUpdate{idx: i, ver: ver})
 			if dep.bounds.Empty() {
 				continue
 			}
 			if seen != nil {
-				if _, ok := seen[dep.bounds]; !ok {
-					seen[dep.bounds] = struct{}{}
+				bk := rectBitsKey(dep.bounds)
+				if _, ok := seen[bk]; !ok {
+					seen[bk] = struct{}{}
 					l.paintDamages = append(l.paintDamages, dep.bounds)
 				}
 			} else if len(l.paintDamages) > mostScannedReads {
 				if l.paintDamageSeen == nil {
-					l.paintDamageSeen = make(map[Rect]struct{}, len(l.paintDamages)+1)
+					l.paintDamageSeen = make(map[rectKey]struct{}, len(l.paintDamages)+1)
 				} else {
 					clear(l.paintDamageSeen)
 				}
 				seen = l.paintDamageSeen
 				for _, r := range l.paintDamages {
-					seen[r] = struct{}{}
+					seen[rectBitsKey(r)] = struct{}{}
 				}
-				if _, ok := seen[dep.bounds]; !ok {
-					seen[dep.bounds] = struct{}{}
+				bk := rectBitsKey(dep.bounds)
+				if _, ok := seen[bk]; !ok {
+					seen[bk] = struct{}{}
 					l.paintDamages = append(l.paintDamages, dep.bounds)
 				}
 			} else if !slices.Contains(l.paintDamages, dep.bounds) {
@@ -970,6 +1074,7 @@ func (l *frameLoop) checkPaintDeps() bool {
 	if seen != nil {
 		clear(seen)
 	}
+	l.paintDepUpdatesValid = true
 	return l.paintDirty
 }
 
@@ -1054,6 +1159,8 @@ func (l *frameLoop) paintTree(c *Canvas) {
 		clear(l.paintDeps)
 		l.paintDeps = l.paintDeps[:0]
 		clear(l.paintDepIdx)
+		l.paintDepUpdates = l.paintDepUpdates[:0]
+		l.paintDepUpdatesValid = false
 		l.hasCustomPaintDep = false
 		c.fs().transforms = c.fs().transforms[:0]
 		c.fs().activeTransformsValid = false
@@ -1339,14 +1446,23 @@ type world struct {
 	diagSink bool
 
 	// CustomNode mount/keep registry and per-pass traversal state (see custom.go).
-	custom       *customRegistry
-	inLayoutPass bool
-	inputsPass   uint64 // non-zero pass ID while inside settle/layout for CachedWidget.inputsEqual memo
-	paintPass    paintPassToken
-	layoutCache  *CachedWidget
-	bareSlots    slotStates
-	layoutSlots  []activeSlot
-	paintSlots   []activeSlot
+	custom             *customRegistry
+	inLayoutPass       bool
+	inputsPass         uint64 // non-zero pass ID while inside settle/layout for CachedWidget.inputsEqual memo
+	paintPass          paintPassToken
+	layoutCache        *CachedWidget
+	bareSlots          slotStates
+	layoutSlots        []activeSlot
+	paintSlots         []activeSlot
+	lastSlotParents    [2]any
+	lastSlotParentHash [2]uint64
+
+	// Remember orphan memories queued to sweep at endLayoutPass (see reactivity.go).
+	orphanMems []*memory
+
+	// Reusable per-world Read frames for zero-alloc Read.Get (see context.go).
+	readFrames     *[16]readFrame
+	readFrameDepth int
 }
 
 var inputsPassSeq atomic.Uint64

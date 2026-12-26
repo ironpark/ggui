@@ -45,7 +45,7 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 			if w.closed {
 				return
 			}
-			if w.laidThisFrame || w.stateChanged() || w.frameLoop.unheld || w.animated && w.effectsRan() {
+			if w.laidThisFrame || w.stateChanged() || w.frameLoop.unheld || w.effectsRan() {
 				dirtyBits |= dirtySignal
 			}
 		}
@@ -124,14 +124,26 @@ func (w *Window) takeDirty(scale float64) dirtyReason {
 // since the last frame, which the screen kept.
 func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool {
 	if !kept || dirtyBits != 0 || len(asked) != 0 || len(w.motion) != 0 || w.motionLost || len(w.frameLoop.contained) != 0 ||
-		w.natives.pendingResync() || w.stateChanged() {
+		w.natives.pendingResync() {
 		return false
 	}
+	if w.stateChanged() && !w.unaffected() {
+		return false
+	}
+	w.flushAnnouncements()
 	// Nothing changed: work was posted that wrote nothing, say. The
 	// screen keeps the last frame, and untouched, nothing is presented.
 	framestats.CountSkipped()
 	w.setDrew(FrameSkipped)
 	return true
+}
+
+// flushAnnouncements drains queued live-region announcements and delivers them
+// to the accessibility bridge when assistive technology is listening.
+func (w *Window) flushAnnouncements() {
+	if notices := w.takeAnnouncements(); len(notices) > 0 && w.ax.Listening() {
+		w.ax.Publish(w.semantics(), notices)
+	}
 }
 
 // drawWhole paints the whole tree into target, or the part of it within
@@ -251,9 +263,10 @@ func (w *Window) publishOffloads(f *frameState, pixels []image.Rectangle, sink o
 		if w.coveredLoops[lw.id] == lw.covered {
 			continue
 		}
-		if !lw.covered && f.partial && w.overlays.active() {
-			// A presented overlay may cover the loop beside what this frame
-			// painted. The whole frame that takes it down tells.
+		if !lw.covered && f.partial && (w.overlays.active() || !heldBy(f.regions, lw.rect)) {
+			// A presented overlay or a covering sibling outside the repainted
+			// regions may still cover the loop. Only clear coverage once all
+			// of lw.rect was repainted (or on a whole frame).
 			continue
 		}
 		if lw.covered {
