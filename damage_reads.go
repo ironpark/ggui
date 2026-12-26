@@ -82,6 +82,18 @@ func (w *Window) withReads(now []Rect, window Rect) []Rect {
 	return now
 }
 
+// holdingReads is r, the pixels a contained frame paints, grown the same way.
+func (w *Window) holdingReads(r, bounds image.Rectangle) image.Rectangle {
+	reads := w.canvas.fs().reads
+	for i := 0; i < len(reads); i++ {
+		if cuts(r, reads[i], bounds) {
+			r = r.Union(reads[i].Intersect(bounds))
+			i = -1 // it may reach one it missed
+		}
+	}
+	return r
+}
+
 // forgetReads drops the reads damage holds: what paints it notes them anew.
 func (w *Window) forgetReads(damage []Rect) {
 	f := w.canvas.fs()

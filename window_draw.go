@@ -329,8 +329,15 @@ func (d *windowDraw) retryPaint(f *frameState) bool {
 	w := d.w
 	covered := w.recordNewlyCoveredLoops(f)
 	attached := w.attachPendingUnderlaySlots(f, w.canvas.Scale())
-	if !covered && !attached {
+	cut := d.dst != d.target && w.cutsRead(d.target, d.dst.Bounds())
+	if !covered && !attached && !cut {
 		return false
+	}
+	if cut {
+		framestats.Refuse("spilled")
+		d.dst = d.target
+		w.aim(d.dst)
+		d.damage(d.screen.Bounds())
 	}
 	// Either a popup/menu/toast overlapped a NativeLoop that skipped GPU
 	// drawing, or a newly mounted underlay view just attached and

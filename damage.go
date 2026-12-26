@@ -664,7 +664,8 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 	}
 	window := Rct(Point{}, w.logicalSize(target))
 	all := shape.CoverRegions(contained, w.motion, asked)
-	all = all.Intersect(window)
+	px := w.holdingReads(w.canvas.physical(all.Intersect(window)), target.Bounds())
+	all = w.canvas.logicalOf(px)
 	if all.Empty() || all.Size.W*all.Size.H > mostContained*window.Size.W*window.Size.H {
 		framestats.Refuse(tooMuchChanged + " (contained)")
 		if len(asked) > 0 {
@@ -672,7 +673,7 @@ func (w *Window) containedDamage(target *ggfx.Image, kept bool, contained, asked
 		}
 		return image.Rectangle{}
 	}
-	return w.canvas.physical(all).Intersect(target.Bounds())
+	return px.Intersect(target.Bounds())
 }
 
 // partialRegions decides what to repaint before settling the tree.

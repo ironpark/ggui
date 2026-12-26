@@ -51,6 +51,17 @@ func setOn(build func(on ggui.Source[bool]) ggui.Widget) scene {
 	}
 }
 
+// paintedAs fails t unless one of frames was painted as want.
+func paintedAs(t *testing.T, frames []ggui.WindowFrame, want ggui.FramePaint) {
+	t.Helper()
+	for _, fr := range frames {
+		if fr.Painted == want {
+			return
+		}
+	}
+	t.Fatalf("no frame was painted %v: %v", want, frames)
+}
+
 // What changes under or in a blur shows as far as the blur spreads it, and
 // a blur reads as far around what is painted again: a frame painted in part
 // paints all a blur it reaches reads.
@@ -103,5 +114,59 @@ func TestABlurReachedByAFrameInPart(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { sameAsWhole(t, size, setOn(tc.build)) })
+	}
+}
+
+// A frame a Scroll contains paints all that a blur it reaches reads.
+func TestABlurReachedByAContainedFrame(t *testing.T) {
+	scrolled := func(w ggui.Widget) ggui.Widget {
+		var rows []ggui.Widget
+		for i := range 20 {
+			rows = append(rows, widget.EmptyBox().Size(100, 10).Fill([]color.Color{red, green, blue}[i%3]))
+			if i == 8 && w != nil {
+				rows = append(rows, w)
+			}
+		}
+		return widget.Box(widget.Scroll(widget.Column(rows...))).Size(100, 80)
+	}
+	for _, tc := range []struct {
+		name  string
+		build func(on ggui.Source[bool]) ggui.Widget
+	}{
+		{"glass over its edge", func(ggui.Source[bool]) ggui.Widget {
+			return widget.Stack(at(0, 0, stripes(ggui.Sz(260, 200))), at(40, 40, scrolled(nil)), at(110, 50, widget.BackdropBlur(widget.EmptyBox().Size(60, 40), 5)))
+		}},
+		{"glass beside", func(ggui.Source[bool]) ggui.Widget {
+			return widget.Stack(at(0, 0, stripes(ggui.Sz(260, 200))), at(40, 40, scrolled(nil)), at(146, 50, widget.BackdropBlur(widget.EmptyBox().Size(60, 40), 5)))
+		}},
+		{"in a blur", func(ggui.Source[bool]) ggui.Widget { return at(40, 40, widget.Blur(scrolled(nil), 4)) }},
+		{"glass beside that thickens", func(on ggui.Source[bool]) ggui.Widget {
+			return widget.Stack(at(0, 0, stripes(ggui.Sz(260, 200))), at(40, 40, scrolled(nil)), at(150, 50, eased(ggui.Sz(30, 40), on, func(dst *ggui.Canvas, r ggui.Rect, v float64) {
+				dst.BackdropBlur(r, 0, 1+7*v)
+			})))
+		}},
+		{"a blur beside", func(ggui.Source[bool]) ggui.Widget {
+			return widget.Stack(at(40, 40, scrolled(nil)), at(130, 50, widget.Blur(stripes(ggui.Sz(60, 40)), 4)))
+		}},
+		{"a blur in it", func(ggui.Source[bool]) ggui.Widget {
+			return at(40, 40, scrolled(widget.Blur(stripes(ggui.Sz(60, 30)), 4)))
+		}},
+		{"glass in it", func(ggui.Source[bool]) ggui.Widget {
+			return at(40, 40, scrolled(widget.Stack(stripes(ggui.Sz(100, 30)), widget.BackdropBlur(widget.EmptyBox().Size(60, 30), 4))))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := sameAsWholeAlong(t, ggui.Sz(260, 200), func() (ggui.Builder, func(*ggui.WindowProbe, int) bool) {
+				on := ggui.State(false)
+				return func() ggui.Widget { return tc.build(on) }, func(p *ggui.WindowProbe, i int) bool {
+					if i == 0 {
+						reactive.Set(on, true)
+					}
+					p.Trackpad(ggui.Pt(60, 60), ggui.Pt(0, -7))
+					return i < 8
+				}
+			})
+			paintedAs(t, frames, ggui.FrameContained)
+		})
 	}
 }
