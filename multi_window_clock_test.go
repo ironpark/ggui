@@ -145,3 +145,16 @@ func TestAFrameClockKeepsAWakeForEachWindow(t *testing.T) {
 		step(t, f, 5*time.Second, time.Second)
 	})
 }
+
+// A window that closes takes the wake it waits for with it: a later frame of
+// another does not move the clock as far as that.
+func TestAClosedWindowsWakeMovesNoClock(t *testing.T) {
+	a, ps := probesOf(t, Sz(100, 100), func() Widget { return sized(10, 10) }, func() Widget {
+		return FromFuncs(sized(10, 10).Layout, func(*Canvas, Rect) { WakeAt(FrameTime().Add(5 * time.Second)) })
+	})
+	ps[1].w.Close()
+	before := stepIn(t, a, ps[0], 0).At
+	if d := stepIn(t, a, ps[0], 5*time.Second).At.Sub(before); d > maxFrameStep {
+		t.Errorf("the frame moved the clock %v, want at most %v", d, maxFrameStep)
+	}
+}

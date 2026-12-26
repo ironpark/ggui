@@ -923,13 +923,13 @@ func (w *Window) catchUp() error {
 // signal, animation or scroll of another window then costs this one no
 // layout and no paint. Its caches and its last paint kept what they read,
 // each at its version, which must still be the version of all of it. Whatever
-// they cannot tell of, an open overlay or a frame already asked for, counts as
-// affected, which costs a frame and never a stale window.
+// they cannot tell of, a presented overlay or a frame already asked for,
+// counts as affected, which costs a frame and never a stale window.
 func (w *Window) unaffected() bool {
 	l := &w.frameLoop
-	if w.closed || w.root == nil || w.dirty.Load() != 0 || w.hasPosted() || w.motionLost ||
+	if w.closed || w.root == nil || w.dirty.Load() != 0 || w.hasPosted() ||
 		len(l.contained) > 0 || l.paintDirty || l.paintedLayoutCount == 0 || l.paintedLayoutCount != l.layoutCount ||
-		len(w.shown) > 0 || l.overlays.active() || l.overlays.rev != l.laidOverlayRev || l.overlay != nil || l.inspector != nil ||
+		l.overlays.active() || l.overlays.rev != l.laidOverlayRev || l.overlay != nil || l.inspector != nil ||
 		l.animsDone != l.world().anims.done || !l.runtime().Settled() {
 		return false
 	}

@@ -118,6 +118,12 @@ func TestAWriteReachesTheWindowsThatDependOnIt(t *testing.T) {
 				return c.Constrain(Sz(40, 10))
 			}, func(*Canvas, Rect) {}))
 		},
+		"paint, moving with no place": func(sig *StateValue[float64], seen *float64) Widget {
+			return shows(seen, false, func(dst *Canvas, _ Rect) float64 {
+				dst.Overlay(func(*Canvas) { Now() })
+				return reactive.Get(sig)
+			})
+		},
 		"effect": func(sig *StateValue[float64], seen *float64) Widget {
 			return Component(func(Build) Widget {
 				field := 0.0
@@ -142,6 +148,17 @@ func TestAWriteReachesTheWindowsThatDependOnIt(t *testing.T) {
 		"overlay": func(sig *StateValue[float64], seen *float64) Widget {
 			return FromFuncs(sized(40, 10).Layout, func(dst *Canvas, _ Rect) {
 				dst.Overlay(func(*Canvas) { *seen = reactive.Get(sig) })
+			})
+		},
+		// As a popup lays its content out where it is painted, and keeps it.
+		"overlay, laid out": func(sig *StateValue[float64], seen *float64) Widget {
+			content := Cached(Cached(shows(seen, true, func(*Canvas, Rect) float64 { return reactive.Get(sig) })))
+			var at Env
+			return FromFuncs(func(c Constraints, env Env) Size {
+				at = env
+				return c.Constrain(Sz(40, 10))
+			}, func(dst *Canvas, _ Rect) {
+				dst.Overlay(func(dst *Canvas) { dst.Paint(content, Rct(Pt(50, 50), MeasureWidget(content, Loose(Sz(90, 40)), at))) })
 			})
 		},
 		"field and Invalidate": func(sig *StateValue[float64], seen *float64) Widget {
@@ -423,5 +440,54 @@ func (l *focusLog) HandleKey(e KeyEvent) {
 		l.focused = true
 	case KeyBlur:
 		l.focused = false
+	}
+}
+
+// A window that moves where no region says keeps the frames it asked for,
+// though what another wrote does not reach it.
+func TestAWindowMovingWithNoPlaceKeepsItsFramesBesideAnother(t *testing.T) {
+	sig, painted := State(0.0), 0
+	a, ps := probesOf(t, Sz(100, 100),
+		func() Widget {
+			return shows(new(float64), false, func(dst *Canvas, r Rect) float64 { return paintOnly(dst, r, sig) })
+		},
+		func() Widget {
+			return FromFuncs(sized(40, 10).Layout, func(dst *Canvas, _ Rect) {
+				dst.Overlay(func(*Canvas) { painted++; Now() })
+			})
+		})
+	for i := range 4 {
+		reactive.Set(sig, float64(i+1))
+		stepIn(t, a, ps[0], 16*time.Millisecond)
+		before := painted
+		if fr := stepIn(t, a, ps[1], 0); painted == before || !fr.Next {
+			t.Fatalf("frame %d was painted %v, asking for the next %v", i, fr.Painted, fr.Next)
+		}
+	}
+}
+
+// A signal written as one window paints, that an effect of another keeps in a
+// field, reaches the other though no flush has run the effect yet.
+func TestAWriteMadeInAPaintReachesAnotherWindowsEffect(t *testing.T) {
+	sig, wrote := State(0.0), State(0.0)
+	var seen float64
+	a, ps := probesOf(t, Sz(100, 100),
+		func() Widget {
+			return FromFuncs(sized(40, 10).Layout, func(*Canvas, Rect) { reactive.Set(wrote, reactive.Get(sig)) })
+		},
+		func() Widget {
+			return Component(func(b Build) Widget {
+				field := 0.0
+				b.Watch(wrote, func(_ UI, v float64) Cleanup { field = v; return nil })
+				return shows(&seen, false, func(*Canvas, Rect) float64 { return field })
+			})
+		})
+	reactive.Set(sig, 3)
+	stepIn(t, a, ps[0], 16*time.Millisecond)
+	if ps[1].w.dirty.Load() == 0 {
+		t.Fatal("the other window was asked for no frame")
+	}
+	if stepIn(t, a, ps[1], 0); seen != 3 {
+		t.Errorf("the other window shows %v, want 3", seen)
 	}
 }
