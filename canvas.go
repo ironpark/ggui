@@ -884,6 +884,10 @@ func (c *Canvas) PointerPressed() bool { return c != nil && c.fs().pressed }
 // otherwise stand beside the whole tree rather than inside it. Pass the
 // owner a SemanticRef gave to attach it where it belongs: a dropdown's
 // option list under the combobox that opened it.
+//
+// An animation of the overlay's is read in a widget the overlay paints, not
+// only in the one scheduling it: once a Scroll has taken that one out of view
+// what it reads asks for no frame, and the overlay would stop where it was.
 func (c *Canvas) Overlay(fn func(dst *Canvas), owner ...SemRef) {
 	if c == nil {
 		return

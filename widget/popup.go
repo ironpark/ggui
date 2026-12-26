@@ -421,7 +421,7 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !open && progress <= 0 {
 		return
 	}
-	p.effect.Progress(progress, !open)
+	p.effect.InternalFollow(p.reveal, !open, widgetseal.Token{})
 	dst.Overlay(func(dst *ggui.Canvas) {
 		if !open {
 			dst = dst.Inert()

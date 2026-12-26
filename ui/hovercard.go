@@ -211,10 +211,20 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		RTL:         h.env.Direction() == ggui.DirRTL,
 	})
 	h.effect.PopFrom(side, along)
+	// Whether the pointer is over them was asked of where they were.
+	moved := state.panel.Size.H > 0 && state.panel != panel
 	state.panel = panel
 	dst.Retain(at, hoverCardSlot, state)
-	h.effect.Progress(progress, !open)
+	h.effect.InternalFollow(state.reveal, !open, widgetseal.Token{})
+	// Out of view the anchor's clock is hidden, and its wake above is lost.
+	away := dst.Visible(r).Empty()
 	dst.Overlay(func(dst *ggui.Canvas) {
+		switch {
+		case moved:
+			ggui.Now()
+		case away && open && !hovered:
+			ggui.WakeAt(state.left.Add(h.closeDelay))
+		}
 		if !open {
 			dst = dst.Inert()
 		}

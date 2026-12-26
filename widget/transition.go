@@ -37,7 +37,8 @@ type TransitionWidget struct {
 	driven   bool
 	progress float64
 	leaving  bool
-	reduced  bool // the Env asked for no animation
+	motion   ggui.Motion // what drives it, with InternalFollow
+	reduced  bool        // the Env asked for no animation
 }
 
 // transitionStart is the start time, retained on the Canvas.
@@ -154,7 +155,7 @@ func (t *TransitionWidget) effects() (fade bool, slide bool, scale bool) {
 // drive sets progress from outside: 0 is fully out, 1 in place; leaving
 // makes the child inert.
 func (t *TransitionWidget) drive(progress float64, leaving bool) {
-	t.driven, t.progress, t.leaving = true, progress, leaving
+	t.driven, t.progress, t.leaving, t.motion = true, progress, leaving, ggui.Motion{}
 }
 
 // Progress drives the effect explicitly: zero is hidden, one is fully visible.
@@ -162,6 +163,19 @@ func (t *TransitionWidget) drive(progress float64, leaving bool) {
 // using a Motion to coordinate a panel and its backdrop.
 func (t *TransitionWidget) Progress(value float64, leaving bool) *TransitionWidget {
 	t.drive(xutil.Clamp(value, 0, 1), leaving)
+	return t
+}
+
+// InternalFollow is Progress with m's position, for an effect painted in an
+// Overlay: it asks for the frames m moves through from where it is painted
+// itself. The widget that steps m asks too, but once a Scroll has taken that
+// one out of view its clock is hidden and what moves there is nothing to
+// paint, and the overlay it left on screen would stop halfway. It is for this
+// module's widgets.
+func (t *TransitionWidget) InternalFollow(m ggui.Motion, leaving bool, _ widgetseal.Token) *TransitionWidget {
+	at, _ := m.At(ggui.FrameTime())
+	t.Progress(at, leaving)
+	t.motion = m
 	return t
 }
 
@@ -177,6 +191,7 @@ func (t *TransitionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (t *TransitionWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	t.motion.Value(ggui.FrameTime()) // a frame for its next step
 	p := t.progress
 	if t.reduced {
 		// Reduced motion: in place at once; a leaving child is still inert

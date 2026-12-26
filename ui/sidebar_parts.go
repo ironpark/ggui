@@ -237,7 +237,7 @@ func (s *SidebarWidget) paintTip(dst *ggui.Canvas, right bool) {
 	// in: the page's colors, not the sidebar's in their place.
 	tip.box.Padding(ggui.Insets(t.Space*.75, t.Space*1.5)).Fill(s.pageFg).Radius(t.RadiusSm)
 	tip.surface.fill, tip.surface.right = s.pageFg, right
-	tip.effect.Progress(progress, want < 0)
+	tip.effect.InternalFollow(tip.reveal, want < 0, widgetseal.Token{})
 	dst.Overlay(func(dst *ggui.Canvas) {
 		// The surface holds the arrow in the gap, so it starts at the row.
 		anchor := tip.anchor
