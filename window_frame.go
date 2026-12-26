@@ -241,10 +241,10 @@ func (w *Window) endFrame(drag bool) (bool, time.Time) {
 		w.world().frame.requestWake(exp)
 	}
 	if w.wantsFrame(drag) {
-		w.pacedStep.Store(int64(w.world().frame.takePacedStep()))
+		w.pacedStep.Store(int64(w.world().frame.takePacedStep(&w.frameLoop)))
 		return true, time.Time{}
 	}
-	wake, step := w.world().frame.takeWakeAligned(w.alignPacedStep)
+	wake, step := w.world().frame.takeWakeAligned(&w.frameLoop, w.alignPacedStep)
 	w.pacedStep.Store(int64(step))
 	return false, wake
 }

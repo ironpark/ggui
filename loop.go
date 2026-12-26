@@ -601,6 +601,7 @@ func (l *frameLoop) close() {
 		releaseProbeAuth(p)
 	}
 	reactive.ClearRunningLoop(l)
+	l.world().frame.forget(l)
 	l.overlays.close()
 	if l.dispose != nil {
 		dispose := l.dispose
@@ -1435,9 +1436,13 @@ type frameClock struct {
 	// instead of creating beat frequencies.
 	pacedStep time.Duration
 
-	// due is the wake the last frame asked for, which the frame that
-	// comes for it reaches however far off it lies; see begin.
-	due time.Time
+	// dues are the wakes still ahead, each window's own: the windows of an
+	// App share the clock, and one's frame may come while another waits.
+	// The frame that comes for a wake reaches it however far off it lies,
+	// unless the last frame asked for the next at once: something moves
+	// then, which moving says. See begin.
+	dues   []wakeDue
+	moving bool
 
 	// pinned is the raw time this clock advances from, or zero; see raw.
 	// Probe.Advance sets it.
@@ -1447,6 +1452,12 @@ type frameClock struct {
 	// parent's: the clock of the world this clock's world inherits from.
 	source func() time.Time
 	parent *frameClock
+}
+
+// wakeDue is the wake the loop by asked for in its last frame.
+type wakeDue struct {
+	by *frameLoop
+	at time.Time
 }
 
 // raw is the time the frame clock advances from: the time a Probe's
@@ -1498,25 +1509,51 @@ func (f *frameClock) unhide() {
 
 // takeWake returns the earliest wake-up asked for this frame, or zero.
 func (f *frameClock) takeWake() time.Time {
-	w, _ := f.takeWakeAligned(nil)
+	w, _ := f.takeWakeAligned(nil, nil)
 	return w
 }
 
-// takePacedStep returns and clears the shortest Paced period requested this frame.
-func (f *frameClock) takePacedStep() time.Duration {
+// takePacedStep returns and clears the shortest Paced period requested in
+// this frame of by's, which wants its next frame at once and so waits for
+// no wake.
+func (f *frameClock) takePacedStep(by *frameLoop) time.Duration {
 	f.mu.Lock()
 	step := f.pacedStep
 	f.pacedStep = 0
+	f.setDue(by, time.Time{})
+	f.moving = true
 	f.mu.Unlock()
 	return step
 }
 
-// takeWakeAligned returns the earliest wake-up asked for this frame (merging
-// any explicit WakeAt with the coalesced Paced step) and the raw Paced step
-// requested this frame. When align is non-nil and a paced step was requested,
-// align maps that step onto the shared pacing grid (e.g. across open windows
-// of an App) before truncating to the next wake boundary.
-func (f *frameClock) takeWakeAligned(align func(step time.Duration) time.Duration) (wake time.Time, step time.Duration) {
+// setDue keeps at as the wake by waits for, in place of its last, or none
+// when at is zero. The caller holds mu.
+func (f *frameClock) setDue(by *frameLoop, at time.Time) {
+	i := slices.IndexFunc(f.dues, func(d wakeDue) bool { return d.by == by })
+	switch {
+	case i >= 0 && at.IsZero():
+		f.dues = slices.Delete(f.dues, i, i+1)
+	case i >= 0:
+		f.dues[i].at = at
+	case !at.IsZero():
+		f.dues = append(f.dues, wakeDue{by, at})
+	}
+}
+
+// forget drops the wake by waits for, as by closes.
+func (f *frameClock) forget(by *frameLoop) {
+	f.mu.Lock()
+	f.setDue(by, time.Time{})
+	f.mu.Unlock()
+}
+
+// takeWakeAligned returns the earliest wake-up asked for in this frame of
+// by's (merging any explicit WakeAt with the coalesced Paced step), which it
+// keeps as by's due, and the raw Paced step requested. When align is non-nil
+// and a paced step was requested, align maps that step onto the shared pacing
+// grid (e.g. across open windows of an App) before truncating to the next
+// wake boundary.
+func (f *frameClock) takeWakeAligned(by *frameLoop, align func(step time.Duration) time.Duration) (wake time.Time, step time.Duration) {
 	f.mu.Lock()
 	w := f.wake
 	if !f.reactiveWake.IsZero() && (w.IsZero() || f.reactiveWake.Before(w)) {
@@ -1544,7 +1581,8 @@ func (f *frameClock) takeWakeAligned(align func(step time.Duration) time.Duratio
 	}
 
 	f.mu.Lock()
-	f.due = w
+	f.setDue(by, w)
+	f.moving = false
 	f.mu.Unlock()
 	return w, step
 }
@@ -1583,28 +1621,34 @@ func (f *frameClock) peek() time.Time {
 // frame, at most maxFrameStep, and returns the instant this frame reads.
 // App calls it once per frame, before input.
 //
-// The frame the last one asked to be woken for may move further, as far
-// as the instant it was woken for: nothing moved in between to jump, and
-// held to the cap, a caret that blinks every 530ms would see a tenth of a
-// second pass at each wake and ask again for what is left, painting six
-// frames for each blink and blinking three times too slowly.
+// A frame a window asked to be woken for may move further, as far as the
+// instant it was woken for: nothing moved in between to jump, and held to
+// the cap, a caret that blinks every 530ms would see a tenth of a second
+// pass at each wake and ask again for what is left, painting six frames for
+// each blink and blinking three times too slowly. A frame another window
+// runs meanwhile moves as far, and leaves the wake to the window that waits;
+// where several wait, the furthest wake is the limit, for a covered window
+// that runs no frame for its own holds none of the others back.
 func (f *frameClock) begin(raw time.Time) time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.read = false
 	f.wake = time.Time{}
 	f.pacedStep = 0
-	due := f.due
-	f.due = time.Time{}
+	due := f.now
+	if !f.moving {
+		for _, d := range f.dues {
+			if d.at.After(due) {
+				due = d.at
+			}
+		}
+	}
 	switch {
 	case f.now.IsZero():
 		f.now = raw
 	case raw.After(f.real):
 		passed := raw.Sub(f.real)
-		step := min(passed, maxFrameStep)
-		if due.After(f.now) {
-			step = max(step, min(passed, due.Sub(f.now)))
-		}
+		step := max(min(passed, maxFrameStep), min(passed, due.Sub(f.now)))
 		f.now = f.now.Add(step)
 	}
 	f.real = raw
@@ -1631,6 +1675,8 @@ func (f *frameClock) setSource(fn func() time.Time) (prev func() time.Time) {
 	defer f.mu.Unlock()
 	prev, f.source = f.source, fn
 	f.now, f.real, f.reactiveWake = time.Time{}, time.Time{}, time.Time{}
+	clear(f.dues)
+	f.dues = f.dues[:0]
 	return prev
 }
 
