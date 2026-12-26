@@ -105,20 +105,22 @@ type Window struct {
 	// Motion the OS compositor runs over this window's surface, the layers
 	// last given it, and the offloads currently occluded by overlays
 	// (falling back to GPU).
-	activeOffloads []offloadGroup
-	offloadLayers  []host.MotionLayer // activeOffloads' layers, as last given the surface
-	hadOffloads    bool
-	coveredLoops   map[uint64]bool
-	natives        nativeWindowHost
-	webDriver      webview.Driver // a test's, for the WebViews it shows; nil for the default
-	releasing      atomic.Bool    // set at entry to release() before hooks run
-	dirty          atomic.Uint32
-	repaintMu      sync.Mutex
-	repaints       []Rect         // asked for by RepaintRect since the last frame
-	repaintsBuf    []Rect         // double buffer swapped with repaints in takeRepaints
-	repaintsBy     []uintptr      // who asked for them, each once, for a frame they made whole
-	shown          []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
-	askedBy        []uintptr      // who asked for the regions the frame running paints
+	activeOffloads    []offloadGroup
+	offloadLayers     []host.MotionLayer // activeOffloads' layers, packed contiguously
+	passOffloadLayers []host.MotionLayer // per-pass scratch buffer reused by Canvas.Offload
+	offloadFlush      offloadFlushState  // last-submitted SetMotionLayers snapshot for change skipping
+	hadOffloads       bool
+	coveredLoops      map[uint64]bool
+	natives           nativeWindowHost
+	webDriver         webview.Driver // a test's, for the WebViews it shows; nil for the default
+	releasing         atomic.Bool    // set at entry to release() before hooks run
+	dirty             atomic.Uint32
+	repaintMu         sync.Mutex
+	repaints          []Rect         // asked for by RepaintRect since the last frame
+	repaintsBuf       []Rect         // double buffer swapped with repaints in takeRepaints
+	repaintsBy        []uintptr      // who asked for them, each once, for a frame they made whole
+	shown             []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
+	askedBy           []uintptr      // who asked for the regions the frame running paints
 
 	// semBehind is since when frames painted in part have left what they
 	// changed out of the accessibility tree, or zero; followed says the
@@ -303,6 +305,7 @@ func (w *Window) release() {
 	w.pacedStep.Store(0)
 	framestats.DropWindow(w.statsID)
 	w.ax.Close()
+	w.resetOffloadState()
 	w.close()
 	w.freeBackbuf()
 	if wasFollowed && w.world().anims.active() {
@@ -599,6 +602,7 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		next := windowState(ev.State)
 		w.post(func() { reactive.Set(w.state, next) })
 		if next == WindowMinimized {
+			w.offloadFlush.invalidate()
 			w.pacedStep.Store(0)
 			if w.followed {
 				w.followed = false
@@ -608,6 +612,7 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 			}
 			w.scheduleHiddenOverlayExpiry()
 		} else if prev == WindowMinimized {
+			w.offloadFlush.invalidate()
 			w.markDirty(dirtyEvent)
 		}
 	case ggwd.MoveEvent, ggwd.ResizeEvent:
@@ -615,6 +620,9 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		// event says: a frame is kept only while the window is normal, which
 		// only the window can say for the same moment.
 		w.notePlacement()
+		if _, resized := ev.(ggwd.ResizeEvent); resized {
+			w.offloadFlush.invalidate()
+		}
 		if _, moved := ev.(ggwd.MoveEvent); moved {
 			// A native view (a WebView) places what it shows outside itself (popups,
 			// tooltips, the IME) by where the window is on screen, which a
@@ -1133,6 +1141,7 @@ func (w *Window) SetFullscreen(on bool) {
 // Show shows a hidden window.
 func (w *Window) Show() {
 	w.cfg.Hidden = false
+	w.offloadFlush.invalidate()
 	w.native((*ggwd.Window).Show)
 	w.markDirty(dirtyEvent)
 }
@@ -1140,6 +1149,7 @@ func (w *Window) Show() {
 // Hide hides the window without closing it.
 func (w *Window) Hide() {
 	w.cfg.Hidden = true
+	w.offloadFlush.invalidate()
 	w.pacedStep.Store(0)
 	if w.followed {
 		w.followed = false

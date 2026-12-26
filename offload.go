@@ -1,10 +1,14 @@
 package ggui
 
 import (
+	"encoding/binary"
+	"hash/maphash"
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"time"
+	"unsafe"
 
 	"github.com/ironpark/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
@@ -217,80 +221,114 @@ func (c *Canvas) Offload(r Rect, spec OffloadSpec) bool {
 	if r.Empty() || len(spec.Layers) == 0 || spec.ID == 0 {
 		return false
 	}
-	return c.offload(r, spec.ID, func(at, clip image.Rectangle) ([]host.MotionLayer, image.Rectangle) {
-		layers := make([]host.MotionLayer, len(spec.Layers))
+	vis, at, clip, ownerScope, armed, result, proceed := c.offloadPrepare(r, spec.ID)
+	if !proceed {
+		return result
+	}
+	f := c.fs()
+	w := f.nativeWindow
+	var layers []host.MotionLayer
+	passStart := -1
+	if w != nil {
+		if len(f.offloads) == 0 && len(w.passOffloadLayers) > 0 {
+			w.resetPassOffloadLayers()
+		}
+		passStart = len(w.passOffloadLayers)
+		w.passOffloadLayers = append(w.passOffloadLayers, spec.Layers...)
+		layers = w.passOffloadLayers[passStart:len(w.passOffloadLayers):len(w.passOffloadLayers)]
+	} else {
+		layers = make([]host.MotionLayer, len(spec.Layers))
 		copy(layers, spec.Layers)
-		scale := c.Scale()
-		for i := range layers {
-			l := &layers[i]
-			if l.Scale == 0 {
-				l.Scale = scale
-			}
-			if l.Parent != 0 {
-				continue
-			}
-			if l.Frame.Empty() {
-				l.Frame = at
-			} else {
-				l.Frame = l.Frame.Add(at.Min)
-			}
-			if l.Clip.Empty() {
-				l.Clip = clip
-			}
+	}
+	scale := c.Scale()
+	for i := range layers {
+		l := &layers[i]
+		if l.Scale == 0 {
+			l.Scale = scale
 		}
-		reach := at
-		if !spec.Reach.Empty() {
-			reach = spec.Reach.Add(at.Min)
+		if l.Parent != 0 {
+			continue
 		}
-		return layers, reach
-	})
+		if l.Frame.Empty() {
+			l.Frame = at
+		} else {
+			l.Frame = l.Frame.Add(at.Min)
+		}
+		if l.Clip.Empty() {
+			l.Clip = clip
+		}
+	}
+	reach := at
+	if !spec.Reach.Empty() {
+		reach = spec.Reach.Add(at.Min)
+	}
+	if !c.offloadCommit(vis, spec.ID, ownerScope, armed, layers, clip, reach) {
+		if w != nil && passStart >= 0 {
+			clear(w.passOffloadLayers[passStart:])
+			w.passOffloadLayers = w.passOffloadLayers[:passStart]
+		}
+		return false
+	}
+	return true
 }
 
 // offload is what NativeLoop and Offload share: it hands the layers build
 // makes for r, at its pixels at and within the layout's clip, to the
 // compositor, unless the motion is to be painted.
 func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle) ([]host.MotionLayer, image.Rectangle)) bool {
+	vis, at, clip, ownerScope, armed, result, proceed := c.offloadPrepare(r, id)
+	if !proceed {
+		return result
+	}
+	layers, reach := build(at, clip)
+	return c.offloadCommit(vis, id, ownerScope, armed, layers, clip, reach)
+}
+
+func (c *Canvas) offloadPrepare(r Rect, id uint64) (vis Rect, at, clip image.Rectangle, ownerScope int, armed, result, proceed bool) {
 	if !c.SupportsOffload() {
-		return false
+		return Rect{}, image.Rectangle{}, image.Rectangle{}, 0, false, false, false
 	}
 	f := c.fs()
-	vis := c.offloadVisibleRect(r)
+	vis = c.offloadVisibleRect(r)
 	if vis.Empty() {
 		// Wholly clipped out: nothing to paint or wake.
-		return true
+		return Rect{}, image.Rectangle{}, image.Rectangle{}, 0, false, true, false
 	}
-	ownerScope := len(f.scopes)
-	armed := ownerScope == 0
+	ownerScope = len(f.scopes)
+	armed = ownerScope == 0
 	if f.coveredLoops[id] {
 		c.refuseOffload("covered")
 		// Covered by an overlay on the last pass: watch whether anything painted
 		// AFTER this widget still covers it, and return false so this widget
 		// paints its GPU fallback underneath the overlay.
 		f.addLoopWatch(loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: false})
-		return false
+		return Rect{}, image.Rectangle{}, image.Rectangle{}, 0, false, false, false
 	}
-	at := c.physical(r)
+	at = c.physical(r)
 	if at.Empty() {
-		return true
+		return Rect{}, image.Rectangle{}, image.Rectangle{}, 0, false, true, false
 	}
 	// The clip is the enclosing layout clip (NOT intersected with r and NOT
 	// truncated by paintDamage's transient damage clip or FrameContained's
 	// SubImage bounds) so a hop or a turned corner is not cut at r. Empty,
 	// the compositor clips only to the surface.
-	var clip image.Rectangle
 	if layoutClip, hasClip := c.enclosingLayoutClip(); hasClip {
 		if sz := f.logical; sz.W > 0 && sz.H > 0 {
 			layoutClip = layoutClip.Intersect(Rect{Size: sz})
 		}
 		clip = c.physical(layoutClip)
 		if clip.Empty() {
-			return true
+			return Rect{}, image.Rectangle{}, image.Rectangle{}, 0, false, true, false
 		}
 	}
-	layers, reach := build(at, clip)
+	return vis, at, clip, ownerScope, armed, false, true
+}
+
+func (c *Canvas) offloadCommit(vis Rect, id uint64, ownerScope int, armed bool, layers []host.MotionLayer, clip, reach image.Rectangle) bool {
 	if len(layers) == 0 {
 		return false
 	}
+	f := c.fs()
 	// Of the reach only what shows counts: the compositor clips the rest,
 	// as of a row scrolled half out of a list that fades at its foot.
 	shown := reach
@@ -337,7 +375,13 @@ func (f *fadeClip) apply(layers []host.MotionLayer) bool {
 		clip image.Rectangle
 		fade host.MotionInsets
 	}
-	fits := make([]fit, len(layers))
+	var fitBuf [8]fit
+	var fits []fit
+	if len(layers) <= len(fitBuf) {
+		fits = fitBuf[:len(layers)]
+	} else {
+		fits = make([]fit, len(layers))
+	}
 	for i, l := range layers {
 		if l.Parent != 0 {
 			continue
@@ -421,6 +465,325 @@ func offloadIndex(groups []offloadGroup, id uint64) int {
 		}
 	}
 	return -1
+}
+
+// offloadFlushState keeps an independent deep snapshot of the motion layers
+// last accepted by SetMotionLayers, together with the sink identity, surface
+// size, capabilities, and commit mode, so unchanged frames can skip redundant
+// SetMotionLayers submissions without aliasing caller-owned slices.
+type offloadFlushState struct {
+	valid  bool
+	set    func([]host.MotionLayer, host.MotionCommit) bool // retained while valid so closure address cannot be reused by GC
+	caps   host.MotionCaps
+	size   image.Point
+	commit host.MotionCommit
+
+	layers []host.MotionLayer
+	meta   []offloadLayerMeta
+	tracks []host.MotionTrack
+	values []float32
+	times  []float32
+	eases  []host.MotionEase
+	frames []*image.RGBA
+}
+
+type offloadLayerMeta struct {
+	spriteRect   image.Rectangle
+	spriteStride int
+	pixelHash    uint64 // content hash when SpriteID == 0 for MotionSprite or MotionFrames
+}
+
+var (
+	offloadPixelHashSeed = maphash.MakeSeed()
+	emptyFloat32Slice    = []float32{}
+	emptyEasesSlice      = []host.MotionEase{}
+)
+
+// offloadSetKey returns the runtime funcval pointer identifying fn's closure
+// instance. Because offloadFlushState retains the previous fn in s.set while
+// valid, a distinct closure allocated for a recreated surface or replacement
+// test hook cannot reuse the same address.
+func offloadSetKey(fn func([]host.MotionLayer, host.MotionCommit) bool) uintptr {
+	if fn == nil {
+		return 0
+	}
+	return *(*uintptr)(unsafe.Pointer(&fn))
+}
+
+func (s *offloadFlushState) clearSlices() {
+	clear(s.layers)
+	s.layers = s.layers[:0]
+	s.meta = s.meta[:0]
+	clear(s.tracks)
+	s.tracks = s.tracks[:0]
+	s.values = s.values[:0]
+	s.times = s.times[:0]
+	s.eases = s.eases[:0]
+	clear(s.frames)
+	s.frames = s.frames[:0]
+}
+
+func (s *offloadFlushState) invalidate() {
+	s.clearSlices()
+	s.set = nil
+	s.caps = host.MotionCaps{}
+	s.size = image.Point{}
+	s.commit = 0
+	s.valid = false
+}
+
+func (s *offloadFlushState) matches(layers []host.MotionLayer, sink offloadSink, size image.Point, commit host.MotionCommit) bool {
+	if !s.valid || offloadSetKey(s.set) != offloadSetKey(sink.set) || s.caps != sink.caps || s.size != size || s.commit != commit {
+		return false
+	}
+	if len(layers) != len(s.layers) {
+		return false
+	}
+	for i := range layers {
+		if !motionLayerEqual(&layers[i], &s.layers[i], &s.meta[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *offloadFlushState) save(layers []host.MotionLayer, sink offloadSink, size image.Point, commit host.MotionCommit) {
+	s.clearSlices()
+
+	totalTracks, totalValues, totalTimes, totalEases, totalFrames := 0, 0, 0, 0, 0
+	for i := range layers {
+		l := &layers[i]
+		totalFrames += len(l.Content.Frames)
+		totalTracks += len(l.Tracks)
+		for j := range l.Tracks {
+			t := &l.Tracks[j]
+			totalValues += len(t.Values)
+			totalTimes += len(t.Times)
+			totalEases += len(t.Eases)
+		}
+	}
+	if cap(s.layers) < len(layers) {
+		s.layers = make([]host.MotionLayer, 0, len(layers))
+	}
+	if cap(s.meta) < len(layers) {
+		s.meta = make([]offloadLayerMeta, 0, len(layers))
+	}
+	if cap(s.tracks) < totalTracks {
+		s.tracks = make([]host.MotionTrack, 0, totalTracks)
+	}
+	if cap(s.values) < totalValues {
+		s.values = make([]float32, 0, totalValues)
+	}
+	if cap(s.times) < totalTimes {
+		s.times = make([]float32, 0, totalTimes)
+	}
+	if cap(s.eases) < totalEases {
+		s.eases = make([]host.MotionEase, 0, totalEases)
+	}
+	if cap(s.frames) < totalFrames {
+		s.frames = make([]*image.RGBA, 0, totalFrames)
+	}
+
+	for i := range layers {
+		l := layers[i]
+		var m offloadLayerMeta
+		if l.Content.Kind == host.MotionSprite && l.Content.Sprite != nil {
+			m.spriteRect = l.Content.Sprite.Rect
+			m.spriteStride = l.Content.Sprite.Stride
+			if l.Content.SpriteID == 0 {
+				m.pixelHash = spritePixelHash(l.Content.Sprite)
+			}
+		} else if l.Content.Kind == host.MotionFrames && l.Content.SpriteID == 0 && len(l.Content.Frames) > 0 {
+			m.pixelHash = framesPixelHash(l.Content.Frames)
+		}
+		if len(l.Content.Frames) > 0 {
+			start := len(s.frames)
+			s.frames = append(s.frames, l.Content.Frames...)
+			l.Content.Frames = s.frames[start:len(s.frames):len(s.frames)]
+		} else {
+			l.Content.Frames = nil
+		}
+		if len(l.Tracks) > 0 {
+			tStart := len(s.tracks)
+			for j := range l.Tracks {
+				t := l.Tracks[j]
+				if len(t.Values) > 0 {
+					vStart := len(s.values)
+					s.values = append(s.values, t.Values...)
+					t.Values = s.values[vStart:len(s.values):len(s.values)]
+				} else {
+					t.Values = nil
+				}
+				if len(t.Times) > 0 {
+					tmStart := len(s.times)
+					s.times = append(s.times, t.Times...)
+					t.Times = s.times[tmStart:len(s.times):len(s.times)]
+				} else if t.Times != nil {
+					t.Times = emptyFloat32Slice
+				}
+				if len(t.Eases) > 0 {
+					eStart := len(s.eases)
+					s.eases = append(s.eases, t.Eases...)
+					t.Eases = s.eases[eStart:len(s.eases):len(s.eases)]
+				} else if t.Eases != nil {
+					t.Eases = emptyEasesSlice
+				}
+				s.tracks = append(s.tracks, t)
+			}
+			l.Tracks = s.tracks[tStart:len(s.tracks):len(s.tracks)]
+		} else {
+			l.Tracks = nil
+		}
+		s.layers = append(s.layers, l)
+		s.meta = append(s.meta, m)
+	}
+
+	s.set = sink.set
+	s.caps = sink.caps
+	s.size = size
+	s.commit = commit
+	s.valid = true
+}
+
+func motionLayerEqual(a, b *host.MotionLayer, meta *offloadLayerMeta) bool {
+	if a.ID != b.ID ||
+		a.Parent != b.Parent ||
+		a.Frame != b.Frame ||
+		a.Clip != b.Clip ||
+		a.ClipRadius != b.ClipRadius ||
+		a.ClipFade != b.ClipFade ||
+		a.Scale != b.Scale ||
+		a.AnchorX != b.AnchorX ||
+		a.AnchorY != b.AnchorY {
+		return false
+	}
+	if !motionContentEqual(&a.Content, &b.Content, meta) {
+		return false
+	}
+	if len(a.Tracks) != len(b.Tracks) {
+		return false
+	}
+	for i := range a.Tracks {
+		if !motionTrackEqual(&a.Tracks[i], &b.Tracks[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func motionContentEqual(a, b *host.MotionContent, meta *offloadLayerMeta) bool {
+	if a.Kind != b.Kind ||
+		a.Color != b.Color ||
+		a.CornerRadius != b.CornerRadius ||
+		a.SpriteID != b.SpriteID ||
+		a.SpriteVersion != b.SpriteVersion ||
+		a.Sprite != b.Sprite {
+		return false
+	}
+	if a.Kind == host.MotionSprite && a.Sprite != nil {
+		if a.Sprite.Rect != meta.spriteRect || a.Sprite.Stride != meta.spriteStride {
+			return false
+		}
+		if a.SpriteID == 0 && spritePixelHash(a.Sprite) != meta.pixelHash {
+			return false
+		}
+	}
+	if len(a.Frames) != len(b.Frames) || !slices.Equal(a.Frames, b.Frames) {
+		return false
+	}
+	if a.Kind == host.MotionFrames && a.SpriteID == 0 && len(a.Frames) > 0 {
+		if framesPixelHash(a.Frames) != meta.pixelHash {
+			return false
+		}
+	}
+	return true
+}
+
+func motionTrackEqual(a, b *host.MotionTrack) bool {
+	if a.Property != b.Property ||
+		a.Duration != b.Duration ||
+		a.Repeat != b.Repeat ||
+		a.Alternate != b.Alternate ||
+		a.Hold != b.Hold ||
+		a.KeepsPhase() != b.KeepsPhase() ||
+		a.Begin.IsZero() != b.Begin.IsZero() ||
+		!a.Begin.Equal(b.Begin) {
+		return false
+	}
+	if len(a.Values) != len(b.Values) || !slices.Equal(a.Values, b.Values) {
+		return false
+	}
+	if (a.Times == nil) != (b.Times == nil) || len(a.Times) != len(b.Times) || !slices.Equal(a.Times, b.Times) {
+		return false
+	}
+	if (a.Eases == nil) != (b.Eases == nil) || len(a.Eases) != len(b.Eases) || !slices.Equal(a.Eases, b.Eases) {
+		return false
+	}
+	return true
+}
+
+func spritePixelHash(sp *image.RGBA) uint64 {
+	var h maphash.Hash
+	h.SetSeed(offloadPixelHashSeed)
+	if sp == nil {
+		h.WriteByte(0)
+		return h.Sum64()
+	}
+	b := sp.Bounds()
+	if b.Empty() || sp.Stride < 4*b.Dx() {
+		h.WriteByte(1)
+		return h.Sum64()
+	}
+	first := sp.PixOffset(b.Min.X, b.Min.Y)
+	if first < 0 || len(sp.Pix)-first < (b.Dy()-1)*sp.Stride+4*b.Dx() {
+		h.WriteByte(2)
+		return h.Sum64()
+	}
+	h.WriteByte(3)
+	var dim [8]byte
+	binary.LittleEndian.PutUint32(dim[0:4], uint32(b.Dx()))
+	binary.LittleEndian.PutUint32(dim[4:8], uint32(b.Dy()))
+	h.Write(dim[:])
+	rowLen := 4 * b.Dx()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		i := sp.PixOffset(b.Min.X, y)
+		h.Write(sp.Pix[i : i+rowLen])
+	}
+	return h.Sum64()
+}
+
+func framesPixelHash(frames []*image.RGBA) uint64 {
+	var h maphash.Hash
+	h.SetSeed(offloadPixelHashSeed)
+	var buf [8]byte
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(frames)))
+	h.Write(buf[0:4])
+	for _, sp := range frames {
+		if sp == nil {
+			h.WriteByte(0)
+			continue
+		}
+		b := sp.Bounds()
+		if b.Empty() || sp.Stride < 4*b.Dx() {
+			h.WriteByte(1)
+			continue
+		}
+		first := sp.PixOffset(b.Min.X, b.Min.Y)
+		if first < 0 || len(sp.Pix)-first < (b.Dy()-1)*sp.Stride+4*b.Dx() {
+			h.WriteByte(2)
+			continue
+		}
+		h.WriteByte(3)
+		binary.LittleEndian.PutUint32(buf[0:4], uint32(b.Dx()))
+		binary.LittleEndian.PutUint32(buf[4:8], uint32(b.Dy()))
+		h.Write(buf[0:8])
+		rowLen := 4 * b.Dx()
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			i := sp.PixOffset(b.Min.X, y)
+			h.Write(sp.Pix[i : i+rowLen])
+		}
+	}
+	return h.Sum64()
 }
 
 // BlinkLayer is a layer of c over the whole Rect an Offload is given, shown

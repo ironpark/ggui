@@ -100,6 +100,7 @@ func (w *Window) setScale(scale float64) {
 		return
 	}
 	w.canvas.scale = scale
+	w.offloadFlush.invalidate()
 	w.dirty.Or(uint32(dirtyScale))
 	reactive.Set(w.scale, scale)
 }
@@ -191,6 +192,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	fs.offloadCaps = setOffload.caps
 	fs.coveredLoops = w.coveredLoops
 	fs.nativeWindow = w
+	w.resetPassOffloadLayers()
 	if w.natives.activeOrPrevious() {
 		// Before the slots paint: what a driver staged since the last frame
 		// is what they draw in this one.
@@ -205,6 +207,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	}
 	_, err := w.paint(pass)
 	if err != nil || w.closed {
+		w.resetPassOffloadLayers()
 		w.frameErr = err
 		return
 	}
@@ -248,6 +251,7 @@ func (w *Window) finishOffloads(fs *frameState, within image.Rectangle, setOfflo
 	}
 	if within.Empty() {
 		clear(w.coveredLoops)
+		clear(w.activeOffloads)
 		w.activeOffloads = w.activeOffloads[:0]
 		w.publishOffloads(fs, nil, setOffload)
 		return
@@ -293,8 +297,14 @@ groups:
 		}
 		kept++
 	}
+	oldLen := len(w.activeOffloads)
 	w.activeOffloads = append(w.activeOffloads[:kept], f.offloads...)
-	w.flushOffloads(sink)
+	if len(w.activeOffloads) < oldLen {
+		clear(w.activeOffloads[len(w.activeOffloads):oldLen])
+	}
+	w.compactActiveOffloadLayers()
+	w.resetPassOffloadLayers()
+	w.flushOffloadLayers(sink)
 }
 
 func (w *Window) coverLoop(id uint64) {
@@ -304,26 +314,133 @@ func (w *Window) coverLoop(id uint64) {
 	w.coveredLoops[id] = true
 }
 
-func (w *Window) clearOffloads(setOffload offloadSink) {
+func (w *Window) resetPassOffloadLayers() {
+	if len(w.passOffloadLayers) > 0 {
+		clear(w.passOffloadLayers)
+		w.passOffloadLayers = w.passOffloadLayers[:0]
+	}
+}
+
+func (w *Window) resetOffloadState() {
+	clear(w.activeOffloads)
 	w.activeOffloads = w.activeOffloads[:0]
+	clear(w.offloadLayers)
+	w.offloadLayers = w.offloadLayers[:0]
+	w.resetPassOffloadLayers()
 	clear(w.coveredLoops)
-	w.flushOffloads(setOffload)
+	w.hadOffloads = false
+	w.offloadFlush.invalidate()
+}
+
+// compactActiveOffloadLayers packs every active group's layers contiguously
+// into w.offloadLayers and repoints each group's layers sub-slice to it.
+// Surviving groups from the previous publish occupy strictly ascending offsets
+// within w.offloadLayers, so in-place compaction when total <= cap(w.offloadLayers)
+// never overwrites unread surviving layers while detaching newly painted groups
+// from w.passOffloadLayers.
+func (w *Window) compactActiveOffloadLayers() {
+	total := 0
+	for i := range w.activeOffloads {
+		total += len(w.activeOffloads[i].layers)
+	}
+	if total == 0 {
+		clear(w.offloadLayers)
+		w.offloadLayers = w.offloadLayers[:0]
+		for i := range w.activeOffloads {
+			w.activeOffloads[i].layers = nil
+		}
+		return
+	}
+	if cap(w.offloadLayers) < total {
+		next := make([]host.MotionLayer, total)
+		pos := 0
+		for i := range w.activeOffloads {
+			g := &w.activeOffloads[i]
+			n := len(g.layers)
+			if n == 0 {
+				g.layers = nil
+				continue
+			}
+			copy(next[pos:pos+n], g.layers)
+			g.layers = next[pos : pos+n : pos+n]
+			pos += n
+		}
+		clear(w.offloadLayers)
+		w.offloadLayers = next
+		return
+	}
+	oldLen := len(w.offloadLayers)
+	buf := w.offloadLayers[:total]
+	pos := 0
+	for i := range w.activeOffloads {
+		g := &w.activeOffloads[i]
+		n := len(g.layers)
+		if n == 0 {
+			g.layers = nil
+			continue
+		}
+		if &buf[pos] != &g.layers[0] {
+			copy(buf[pos:pos+n], g.layers)
+		}
+		g.layers = buf[pos : pos+n : pos+n]
+		pos += n
+	}
+	if total < oldLen {
+		clear(w.offloadLayers[total:oldLen])
+	}
+	w.offloadLayers = buf
+}
+
+func (w *Window) offloadSurfaceSize() image.Point {
+	if w.drawing.screen != nil {
+		return w.drawing.screen.Bounds().Size()
+	}
+	if w.canvas.Image != nil {
+		return w.canvas.Image.Bounds().Size()
+	}
+	return image.Point{}
+}
+
+func (w *Window) clearOffloads(setOffload offloadSink) {
+	clear(w.activeOffloads)
+	w.activeOffloads = w.activeOffloads[:0]
+	clear(w.offloadLayers)
+	w.offloadLayers = w.offloadLayers[:0]
+	w.resetPassOffloadLayers()
+	clear(w.coveredLoops)
+	w.offloadFlush.invalidate()
+	w.flushOffloadLayers(setOffload)
 }
 
 func (w *Window) flushOffloads(setOffload offloadSink) {
+	w.compactActiveOffloadLayers()
+	w.flushOffloadLayers(setOffload)
+}
+
+func (w *Window) flushOffloadLayers(setOffload offloadSink) {
 	if setOffload.set == nil {
 		w.hadOffloads = false
+		w.offloadFlush.invalidate()
 		return
 	}
-	if len(w.activeOffloads) == 0 && !w.hadOffloads {
+	if len(w.offloadLayers) == 0 && !w.hadOffloads {
 		return
 	}
-	w.offloadLayers = w.offloadLayers[:0]
-	for _, g := range w.activeOffloads {
-		w.offloadLayers = append(w.offloadLayers, g.layers...)
+	size := w.offloadSurfaceSize()
+	const commit = host.MotionWithFrame
+	if w.offloadFlush.matches(w.offloadLayers, setOffload, size, commit) {
+		return
 	}
-	setOffload.set(w.offloadLayers, host.MotionWithFrame)
-	w.hadOffloads = len(w.activeOffloads) > 0
+	if setOffload.set(w.offloadLayers, commit) {
+		w.hadOffloads = len(w.offloadLayers) > 0
+		if w.hadOffloads {
+			w.offloadFlush.save(w.offloadLayers, setOffload, size, commit)
+		} else {
+			w.offloadFlush.invalidate()
+		}
+	} else {
+		w.offloadFlush.invalidate()
+	}
 }
 
 // windowDraw is what a Window's whole frame keeps while it paints, the
@@ -361,6 +478,7 @@ func (d *windowDraw) retryPaint(f *frameState) bool {
 	// drawing, or a newly mounted underlay view just attached and
 	// needs its hole punched in exact Z-order: clear target and re-paint
 	// once before publishing regions/semantics/hooks/overlays.
+	w.resetPassOffloadLayers()
 	f.coveredLoops = w.coveredLoops
 	d.dst.Fill(w.background())
 	return true
