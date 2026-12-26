@@ -267,8 +267,10 @@ func (w *Window) wantsFrame(drag bool) bool {
 		relayout: w.root != nil && layoutGen() != w.laidGen,
 		anim:     wd.anims.active(),
 		callback: !w.frame.empty(),
-		input:    drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0,
+		input: drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0 ||
+			w.refocused,
 	}
+	w.refocused = false
 	w.markWanted(wants)
 	switch {
 	case wants.relayout:
@@ -293,7 +295,9 @@ func (w *Window) wantsFrame(drag bool) bool {
 
 // frameWants is what, besides time read and posted work, wants the next
 // frame to run without waiting for input: a layout, an animation, work
-// run every frame, a touch or a drag in progress.
+// run every frame, a touch or a drag in progress, or a focus that moved to
+// what the frame had painted, as a dialog's does to its first control as it
+// opens: the ring shows painted again.
 type frameWants struct {
 	relayout, anim, callback, input bool
 }

@@ -216,6 +216,7 @@ type frameLoop struct {
 	laidThisFrame      bool
 	animated           bool   // an animation wrote a signal as the frame stepped it
 	animsDone          uint64 // the animator's done as of the last frame drawn
+	refocused          bool   // the last whole paint, done, moved the focus: what it painted may show that
 	strictRunning      bool
 	envCache           layoutEnvCache
 
@@ -1106,6 +1107,7 @@ func (l *frameLoop) paint(p paintPass) (bool, error) {
 		f.inputView.take(in)
 		l.paintTree(c)
 	}
+	delivered := l.world().delivered
 	in.setRegions(f.hits, f.withins, f.found)
 	in.observers = f.inputObservers
 	in.painted = f.shortcuts
@@ -1119,6 +1121,7 @@ func (l *frameLoop) paint(p paintPass) (bool, error) {
 	}
 	in.applyFocusRequest(f)
 	in.applyRevealRequests(f)
+	l.refocused = l.world().delivered != delivered
 	if !p.semOff {
 		l.publishSemantics(c, in.focused)
 	}
