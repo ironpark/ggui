@@ -483,13 +483,13 @@ func TestOwnerChangeGenAdvancesOnChanged(t *testing.T) {
 func TestEqualRegisterEqualPrimitiveOverride(t *testing.T) {
 	// Not parallel: temporarily registers a custom primitive comparator and restores state.
 	tUint8 := reflect.TypeFor[uint8]()
-	prev, hadPrev := equals.Load(tUint8)
+	prev, hadPrev := equalCache.Load(tUint8)
 	prevFlag := primitiveEqualRegistered.Load()
 	defer func() {
 		if hadPrev {
-			equals.Store(tUint8, prev)
+			equalCache.Store(tUint8, prev)
 		} else {
-			equals.Delete(tUint8)
+			equalCache.Delete(tUint8)
 		}
 		primitiveEqualRegistered.Store(prevFlag)
 	}()
@@ -503,5 +503,60 @@ func TestEqualRegisterEqualPrimitiveOverride(t *testing.T) {
 	}
 	if Equal(uint8(11), uint8(21)) {
 		t.Fatal("registered uint8 Equal returned true for unequal buckets")
+	}
+}
+
+// BUG-27: RegisterEqual for a named empty-interface type must not be bypassed
+// when the interface holds built-in primitive values.
+func TestEqualNamedEmptyInterfaceRespectsRegisterEqual(t *testing.T) {
+	t.Parallel()
+	type namedAny any
+	RegisterEqual(func(a, b namedAny) bool {
+		ai, aok := a.(int)
+		bi, bok := b.(int)
+		if aok && bok {
+			return ai/10 == bi/10
+		}
+		return a == b
+	})
+	if !Equal[namedAny](12, 19) {
+		t.Fatal("RegisterEqual for named empty-interface type was bypassed for ints")
+	}
+	if Equal[namedAny](12, 22) {
+		t.Fatal("RegisterEqual for named empty-interface returned true for unequal buckets")
+	}
+
+	// RegisterEqual after Equal already cached a plain struct overrides cache.
+	type latePlain struct{ A, B int }
+	if Equal(latePlain{1, 2}, latePlain{1, 3}) {
+		t.Fatal("plain struct before RegisterEqual should differ")
+	}
+	RegisterEqual(func(a, b latePlain) bool { return a.A == b.A })
+	if !Equal(latePlain{1, 2}, latePlain{1, 3}) {
+		t.Fatal("RegisterEqual called after initial Equal did not override cache")
+	}
+}
+
+// PERF-17: property.Same fast-paths pointers and scalars with zero allocs while
+// safely rejecting uncomparable values including interface-bearing structs.
+func TestSameFastPathsAndZeroAllocs(t *testing.T) {
+	type box struct{ v any }
+	p1, p2 := new(int), new(int)
+	if !Same(p1, p1) || Same(p1, p2) {
+		t.Fatal("pointer Same failed")
+	}
+	if Same(func() {}, func() {}) {
+		t.Fatal("func Same should be false")
+	}
+	if !Same(box{v: 1}, box{v: 1}) || Same(box{v: []int{1}}, box{v: []int{1}}) {
+		t.Fatal("interface-bearing struct Same failed")
+	}
+	var a, b any = p1, p1
+	if allocs := testing.AllocsPerRun(100, func() {
+		if !Same(a, b) {
+			t.Fatal("expected Same")
+		}
+	}); allocs != 0 {
+		t.Fatalf("Same(pointer, pointer) allocated %v times, want 0", allocs)
 	}
 }

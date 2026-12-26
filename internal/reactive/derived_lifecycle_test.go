@@ -180,8 +180,8 @@ func TestDerivedAttachDetachLifecycleAcrossSubscribers(t *testing.T) {
 			if got := stateSubCount(s); got != 0 {
 				t.Fatalf("after dispose, upstream State subs = %d, want 0", got)
 			}
-			if d.connected || stateSubCount(d.sig) != 0 {
-				t.Fatalf("after dispose, Derived still attached: connected=%v cellSubs=%d", d.connected, stateSubCount(d.sig))
+			if d.connected || stateSubCount(&d.sig) != 0 {
+				t.Fatalf("after dispose, Derived still attached: connected=%v cellSubs=%d", d.connected, stateSubCount(&d.sig))
 			}
 
 			// Writes while detached must not recompute Derived or run disposed subscriber.
@@ -776,7 +776,7 @@ func (h *dagHarness) detached() error {
 		}
 	}
 	for i, d := range h.nodes {
-		if d.connected || stateSubCount(d.sig) != 0 || len(d.eff.sources) != 0 {
+		if d.connected || stateSubCount(&d.sig) != 0 || len(d.eff.sources) != 0 {
 			return fmt.Errorf("node %d still connected", i)
 		}
 	}

@@ -67,20 +67,26 @@ func (m Affine) Apply(p Point) Point {
 // IsIdentity reports whether m leaves every point where it is.
 func (m Affine) IsIdentity() bool { return m == Affine{} }
 
+func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
 // Invert returns the transform that undoes m, and false when m collapses
 // the plane onto a line or a point and so has none.
 func (m Affine) Invert() (Affine, bool) {
 	a, d := m.a1+1, m.d1+1
 	det := a*d - m.b*m.c
-	if det == 0 || math.IsNaN(det) || math.IsInf(det, 0) {
+	if det == 0 || !isFinite(det) {
 		return Affine{}, false
 	}
 	ia, ib, ic, id := d/det, -m.b/det, -m.c/det, a/det
-	return Affine{
+	inv := Affine{
 		a1: ia - 1, b: ib, c: ic, d1: id - 1,
 		tx: -(ia*m.tx + ic*m.ty),
 		ty: -(ib*m.tx + id*m.ty),
-	}, true
+	}
+	if !isFinite(inv.a1) || !isFinite(inv.b) || !isFinite(inv.c) || !isFinite(inv.d1) || !isFinite(inv.tx) || !isFinite(inv.ty) {
+		return Affine{}, false
+	}
+	return inv, true
 }
 
 // Bounds returns the smallest Rect holding r once m has moved it.
@@ -99,6 +105,9 @@ func (m Affine) Bounds(r Rect) Rect {
 func boundsOf4(a, b, c, d Point) Rect {
 	x0, x1 := min(a.X, b.X, c.X, d.X), max(a.X, b.X, c.X, d.X)
 	y0, y1 := min(a.Y, b.Y, c.Y, d.Y), max(a.Y, b.Y, c.Y, d.Y)
+	if !(x0 <= x1) || !(y0 <= y1) {
+		return Rect{}
+	}
 	return Rct(Pt(x0, y0), Sz(x1-x0, y1-y0))
 }
 
@@ -110,7 +119,7 @@ func PointBounds(pts iter.Seq[Point]) Rect {
 	for q := range pts {
 		x0, y0, x1, y1 = min(x0, q.X), min(y0, q.Y), max(x1, q.X), max(y1, q.Y)
 	}
-	if x0 > x1 {
+	if !(x0 <= x1) || !(y0 <= y1) {
 		return Rect{}
 	}
 	return Rct(Pt(x0, y0), Sz(x1-x0, y1-y0))

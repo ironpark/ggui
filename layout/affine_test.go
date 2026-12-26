@@ -72,3 +72,49 @@ func TestAffineBoundsAllocatesNothing(t *testing.T) {
 		t.Fatalf("Bounds %v; PointBounds of its corners %v", b, want)
 	}
 }
+
+// BUG-25: Affine.Invert must reject subnormal determinants / non-finite results.
+func TestAffineInvertRejectsNonFinite(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		m    Affine
+	}{
+		{"subnormal scale", Affine{}.Scale(1e-309, 1)},
+		{"overflowing inverse translation", Affine{}.Scale(1e-200, 1).Translate(1e200, 0)},
+		{"NaN translation", Affine{}.Translate(math.NaN(), 0)},
+		{"Inf translation", Affine{}.Translate(math.Inf(1), 0)},
+	}
+	for _, tc := range cases {
+		if inv, ok := tc.m.Invert(); ok {
+			t.Errorf("%s: Invert returned ok=true with %+v", tc.name, inv)
+		}
+	}
+}
+
+// BUG-26: PointBounds and Affine.Bounds return zero Rect on NaN points.
+func TestPointBoundsNaNReturnsZero(t *testing.T) {
+	t.Parallel()
+	seq := func(pts ...Point) func(func(Point) bool) {
+		return func(yield func(Point) bool) {
+			for _, p := range pts {
+				if !yield(p) {
+					return
+				}
+			}
+		}
+	}
+	for i, pts := range [][]Point{
+		{{X: math.NaN(), Y: 1}},
+		{{X: 1, Y: math.NaN()}},
+		{{X: 0, Y: 0}, {X: 10, Y: math.NaN()}},
+		{{X: math.NaN(), Y: 0}, {X: 10, Y: 10}},
+	} {
+		if got := PointBounds(seq(pts...)); got != (Rect{}) {
+			t.Errorf("case %d: PointBounds = %+v, want zero Rect", i, got)
+		}
+	}
+	if got := (Affine{}).Translate(math.NaN(), 0).Bounds(Rct(Pt(0, 0), Sz(10, 10))); got != (Rect{}) {
+		t.Errorf("NaN Affine.Bounds = %+v, want zero Rect", got)
+	}
+}

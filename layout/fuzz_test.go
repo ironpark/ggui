@@ -8,8 +8,6 @@ import (
 	"github.com/ironpark/homun/gen"
 )
 
-func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
-
 func assertSatisfiesEffectiveBounds(t *homun.T, label string, s Size, c Constraints) {
 	t.Helper()
 	if !isFinite(s.W) || !isFinite(s.H) || s.W < 0 || s.H < 0 {

@@ -18,6 +18,9 @@ func (s *StateValue[T]) DevKeep(key string) *StateValue[T] {
 	if !devstate.On() {
 		return s
 	}
+	s.mu.Lock()
+	s.version |= versionKeptBit
+	s.mu.Unlock()
 	release, replaced := devstate.Keep(key, s.restoreKept, s.saveKept)
 	if replaced && Debug {
 		ReportOnce("keep "+key, "ggui: two states are kept as %q at once; ggui dev keeps the one kept last. Give each a key of its own", key)

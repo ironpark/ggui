@@ -25,6 +25,7 @@ type Scope struct {
 	turnDepth int
 
 	listener, owner    *Computation
+	depsTarget         *[]depVer
 	measuring          func(src LayoutSource, version uint64)
 	layoutMeasuring    bool
 	derivedDepth       int
@@ -44,10 +45,6 @@ type Scope struct {
 	onWrite            func()    // see WatchWrites
 	region             *bool     // see InRegion
 	writes             *[]string // where each write was made, while traced; see TraceWrites
-
-	// subsScratch is where a write copies its readers before marking
-	// them, kept from write to write; see StateValue.store.
-	subsScratch []*Computation
 
 	// pendingDisconnect holds memos whose last subscriber was removed during
 	// a computation re-run or iterative disconnect drain.
@@ -228,6 +225,7 @@ func (s *Scope) canEvict() bool {
 		s.writes == nil &&
 		s.memory == nil &&
 		s.listener == nil &&
+		s.depsTarget == nil &&
 		s.owner == nil &&
 		s.measuring == nil &&
 		s.derivedDepth == 0 &&
@@ -357,25 +355,54 @@ func genCacheBumpLayout(gid int64, gen uint64) {
 	genCacheMu.Unlock()
 }
 
-// setListener suspends or resumes tracking within a computation callback.
+// setListener suspends or resumes computation tracking while preserving
+// any active DerivedValue dependency recorder.
 func (s *Scope) setListener(next *Computation) {
-	if s.listener == nil && next != nil {
+	was := s.listener != nil || s.depsTarget != nil
+	s.listener = next
+	now := s.listener != nil || s.depsTarget != nil
+	if !was && now {
 		listenerCount.Add(1)
-	} else if s.listener != nil && next == nil {
+	} else if was && !now {
 		listenerCount.Add(-1)
 	}
-	s.listener = next
 }
 
-// enter makes listener and owner the running goroutine's and returns what
-// puts the previous ones back. Callers must restore prevListener/prevOwner
-// and call popScope(s) when done.
-func enter(rt *Runtime, listener, owner *Computation) (s *Scope, prevListener, prevOwner *Computation) {
+// setDepsTarget installs or restores a DerivedValue dependency target.
+func (s *Scope) setDepsTarget(next *[]depVer) {
+	was := s.listener != nil || s.depsTarget != nil
+	s.depsTarget = next
+	now := s.listener != nil || s.depsTarget != nil
+	if !was && now {
+		listenerCount.Add(1)
+	} else if was && !now {
+		listenerCount.Add(-1)
+	}
+}
+
+// setTracking updates listener and depsTarget together with at most one
+// listenerCount transition.
+func (s *Scope) setTracking(listener *Computation, depsTarget *[]depVer) {
+	was := s.listener != nil || s.depsTarget != nil
+	s.listener = listener
+	s.depsTarget = depsTarget
+	now := s.listener != nil || s.depsTarget != nil
+	if !was && now {
+		listenerCount.Add(1)
+	} else if was && !now {
+		listenerCount.Add(-1)
+	}
+}
+
+// enter makes listener and owner the running goroutine's (clearing any active
+// DerivedValue dependency target) and returns what puts the previous ones back.
+// Callers must restore prevListener/prevDeps/prevOwner and call popScope(s).
+func enter(rt *Runtime, listener, owner *Computation) (s *Scope, prevListener *Computation, prevDeps *[]depVer, prevOwner *Computation) {
 	s = pushScope(rt)
-	prevListener, prevOwner = s.listener, s.owner
-	s.setListener(listener)
+	prevListener, prevDeps, prevOwner = s.listener, s.depsTarget, s.owner
+	s.setTracking(listener, nil)
 	s.owner = owner
-	return s, prevListener, prevOwner
+	return s, prevListener, prevDeps, prevOwner
 }
 
 // Measure records signal reads, including those made while painting.
@@ -437,13 +464,20 @@ func Recorder() func(src LayoutSource, version uint64) {
 	return nil
 }
 
-// Record reports a read of src at version to the running layout, if any.
+// Record reports a read of src at version to the running layout or DerivedValue, if any.
 func Record(src LayoutSource, version uint64) {
-	if measuringCount.Load() == 0 {
+	if measuringCount.Load() == 0 && listenerCount.Load() == 0 {
 		return
 	}
-	if s := peekCurrent(); s != nil && s.measuring != nil {
-		s.measuring(src, version)
+	if s := peekCurrent(); s != nil {
+		if s.measuring != nil {
+			s.measuring(src, version)
+		}
+		if dt := s.depsTarget; dt != nil {
+			if n := len(*dt); n == 0 || (*dt)[n-1].src != src {
+				*dt = append(*dt, depVer{src, version})
+			}
+		}
 	}
 }
 
@@ -717,6 +751,14 @@ func SetLayoutDepth(n int) {
 				layoutCount.Add(-1)
 			}
 			s.layoutDepth = 0
+			if len(s.afterLayout) > 0 {
+				clear(s.afterLayout)
+				s.afterLayout = s.afterLayout[:0]
+			}
+			if s.afterLayoutIndexed {
+				clear(s.afterLayoutIdx)
+				s.afterLayoutIndexed = false
+			}
 			maybeEvictScope(s)
 		}
 		return

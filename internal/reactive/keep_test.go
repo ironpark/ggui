@@ -166,3 +166,23 @@ func TestKeepRestoreCopies(t *testing.T) {
 		t.Errorf("restored %v", v)
 	}
 }
+
+// Concurrent devstate.Snapshot reads (saveKept) while the UI goroutine reads
+// and writes a DevKeep StateValue must be race-free under -race.
+func TestKeepConcurrentSnapshotRace(t *testing.T) {
+	handOver(t, nil)
+	s := State(0).DevKeep("keep.race")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			_ = devstate.Snapshot()
+		}
+	}()
+	for i := 1; i <= 500; i++ {
+		Set(s, i)
+		_ = Get(s)
+		Update(s, func(v int) int { return v + 1 })
+	}
+	<-done
+}

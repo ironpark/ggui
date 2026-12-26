@@ -19,29 +19,28 @@ type depVer struct {
 // read and an input changed, and detaches upstream subscriptions whenever it
 // has zero active subscribers.
 type DerivedValue[T any] struct {
-	sig          *StateValue[T]
-	eff          *Computation
 	fn           func() T
-	recordFn     func(LayoutSource, uint64)
 	route        func(ctx any) T
 	onWithEqual  func(func(T, T) bool)
 	onDispose    func()
 	onDisconnect func()
+	depsBuf      [1]depVer
 	deps         []depVer
-	sigBuf       StateValue[T]
-	effBuf       Computation
+	sig          StateValue[T]
+	eff          Computation
 	// checked is the genSeq deps were last found, or made, up to date at.
 	// It is atomic because goroutines may read one settled memo at once.
 	checked   atomic.Uint64
 	computed  bool
 	connected bool
+	hasValue  bool
 }
 
-func (m *DerivedValue[T]) markSubsCheck()  { m.sig.markSubsCheck() }
-func (m *DerivedValue[T]) hasSubs() bool   { return m.sig.hasSubs() }
-func (m *DerivedValue[T]) computeMemo()    { m.compute() }
-func (m *DerivedValue[T]) refreshVersion() { m.ensureFresh(false) }
-func (m *DerivedValue[T]) disconnectMemo() { m.disconnect() }
+func (m *DerivedValue[T]) markSubsCheck()             { m.sig.markSubsCheck() }
+func (m *DerivedValue[T]) hasSubs() bool              { return m.sig.hasSubs() }
+func (m *DerivedValue[T]) computeMemoIn(sc *Scope)    { m.computeIn(sc) }
+func (m *DerivedValue[T]) refreshVersionIn(sc *Scope) { m.ensureFreshIn(sc, false) }
+func (m *DerivedValue[T]) disconnectMemo()            { m.disconnect() }
 
 // HasListener reports whether a reactive computation is currently tracking reads.
 func HasListener() bool {
@@ -68,23 +67,40 @@ func SetOnDisconnect[T any](m *DerivedValue[T], fn func()) {
 // Disposed reports whether m has been disposed.
 func (m *DerivedValue[T]) Disposed() bool { return m.eff.Disposed() }
 
+// IsClean reports whether m holds a valid, up-to-date computed value that can
+// be read without recomputing m's function.
+func (m *DerivedValue[T]) IsClean() bool {
+	if m == nil || !m.computed || m.eff.isDisposed() || m.eff.isRunning() {
+		return false
+	}
+	if m.connected {
+		return m.eff.state == stateClean
+	}
+	// An unobserved DerivedValue must re-run to attach upstream subscriptions
+	// if read under an active reactive listener.
+	if listenerCount.Load() != 0 {
+		if sc := peekCurrent(); sc != nil && sc.listener != nil {
+			return false
+		}
+	}
+	return m.checked.Load() == genSeq.Load()
+}
+
 // Derived creates a lazy, ownerless read-only value. fn runs on the first Get
 // and when read after its dependencies change. State writes inside fn panic.
 func Derived[T any](fn func() T) *DerivedValue[T] {
 	m := &DerivedValue[T]{
-		sigBuf: StateValue[T]{
+		sig: StateValue[T]{
 			valueThread: madeHere(),
 			eq:          ComparableEqual[T](),
 		},
-		effBuf: Computation{
+		eff: Computation{
 			state: stateDirty,
 		},
 		fn: fn,
 	}
-	m.sig = &m.sigBuf
-	m.eff = &m.effBuf
 	m.eff.setOrigin(effectOrigin())
-	m.sig.memo = m.eff
+	m.sig.memo = &m.eff
 	m.eff.cell = m
 	return m
 }
@@ -98,38 +114,53 @@ func (m *DerivedValue[T]) depsStale() bool {
 	return false
 }
 
-func (m *DerivedValue[T]) recordDep(src LayoutSource, version uint64) {
-	m.deps = append(m.deps, depVer{src, version})
-}
-
-func (m *DerivedValue[T]) compute() {
-	sc := pushScope(nil)
+func (m *DerivedValue[T]) computeIn(sc *Scope) {
+	pushed := false
+	if sc == nil {
+		sc = pushScope(nil)
+		pushed = true
+	}
 	sc.derivedDepth++
-	outer, wasLayout := sc.measuring, sc.layoutMeasuring
+	prevDeps := sc.depsTarget
+	prevMeasuring, prevLayout := sc.measuring, sc.layoutMeasuring
+	prevBuilding := sc.building
+	sc.setRecorder(nil, false)
+	sc.building = false
+	// A panic leaves an incomplete dependency list. Retry even when detached.
+	m.computed = false
+	if m.deps == nil {
+		m.deps = m.depsBuf[:0]
+	} else {
+		clear(m.deps)
+		m.deps = m.deps[:0]
+	}
+	sc.setDepsTarget(&m.deps)
 	restored := false
 	defer func() {
 		if !restored {
-			sc.setRecorder(outer, wasLayout)
+			sc.setDepsTarget(prevDeps)
+			sc.setRecorder(prevMeasuring, prevLayout)
+			sc.building = prevBuilding
+		}
+		if len(m.deps) > len(m.depsBuf) {
+			m.depsBuf[0] = depVer{}
 		}
 		sc.derivedDepth--
-		popScope(sc)
+		if pushed {
+			popScope(sc)
+		}
 	}()
-	// A panic leaves an incomplete dependency list. Retry even when detached.
-	m.computed = false
-	clear(m.deps)
-	m.deps = m.deps[:0]
-	if m.recordFn == nil {
-		m.recordFn = m.recordDep
-	}
-	sc.setRecorder(m.recordFn, false)
 	value := m.fn()
-	sc.setRecorder(outer, wasLayout)
+	sc.setDepsTarget(prevDeps)
+	sc.setRecorder(prevMeasuring, prevLayout)
+	sc.building = prevBuilding
 	restored = true
-	m.sig.store(sc, value)
+	m.sig.store(sc, value, !m.hasValue)
+	m.hasValue = true
 	m.computed = true
 }
 
-func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
+func (m *DerivedValue[T]) ensureFreshIn(sc *Scope, wantConnect bool) {
 	if m.eff.isDisposed() {
 		return
 	}
@@ -137,29 +168,25 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		panic("ggui: cyclic Derived")
 	}
 	if wantConnect {
-		justConnected := false
 		if !m.connected {
 			m.connected = true
-			justConnected = true
 			// Force a tracked run so m.eff subscribes to upstream sources.
 			m.eff.state = stateDirty
-		}
-		if justConnected {
 			completed := false
 			defer func() {
 				if !completed && !m.sig.hasSubs() {
 					m.disconnect()
 				}
 			}()
-			Refresh(m.eff)
+			refreshIn(sc, &m.eff)
 			completed = true
 			return
 		}
-		Refresh(m.eff)
+		refreshIn(sc, &m.eff)
 		return
 	}
 	if m.connected {
-		Refresh(m.eff)
+		refreshIn(sc, &m.eff)
 		return
 	}
 	// Every write that can move a dependency's version advances genSeq. While
@@ -171,22 +198,28 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		return
 	}
 	if !m.computed || m.depsStale() {
-		sc := pushScope(nil)
+		pushed := false
+		if sc == nil {
+			sc = pushScope(nil)
+			pushed = true
+		}
 		m.eff.setRunning(true)
-		prevListener, prevOwner := sc.listener, sc.owner
-		sc.setListener(nil)
+		prevListener, prevDeps, prevOwner := sc.listener, sc.depsTarget, sc.owner
+		sc.setTracking(nil, nil)
 		sc.owner = nil
 		completed := false
 		defer func() {
-			sc.setListener(prevListener)
+			sc.setTracking(prevListener, prevDeps)
 			sc.owner = prevOwner
 			m.eff.setRunning(false)
 			if !completed && !m.eff.isDisposed() {
 				m.eff.state = stateDirty
 			}
-			popScope(sc)
+			if pushed {
+				popScope(sc)
+			}
 		}()
-		m.compute()
+		m.computeIn(sc)
 		completed = true
 		m.eff.state = stateClean
 	}
@@ -228,7 +261,7 @@ func Combine[A, B, C any](a Readable[A], b Readable[B], fn func(A, B) C) *Derive
 func GetPrimary[T any](m *DerivedValue[T]) T { return m.primary(peekCurrent()) }
 func (m *DerivedValue[T]) primary(sc *Scope) T {
 	m.sig.checkThread("DerivedValue.Get")
-	m.ensureFresh((sc != nil && sc.listener != nil) || m.connected)
+	m.ensureFreshIn(sc, (sc != nil && sc.listener != nil) || m.connected)
 	v := m.sig.getIn(sc)
 	if sc != nil && sc.listener != nil && sc.listener.isDisposed() && m.connected && !m.eff.isDisposed() && !m.sig.hasSubs() {
 		m.disconnect()
@@ -256,6 +289,9 @@ func (m *DerivedValue[T]) Dispose() {
 		return
 	}
 	m.eff.markDisposed()
+	clear(m.deps)
+	m.deps = nil
+	m.depsBuf[0] = depVer{}
 	m.disconnect()
 	if m.onDispose != nil {
 		m.onDispose()

@@ -332,7 +332,7 @@ func (h *dagHarnessHomun) closeAll(t *homun.T) {
 			t.FailureID("reactive:leak_state_subs")
 			t.Fatalf("after closing root, state %d retained %d subs", i, stateSubCount(n.sig))
 		}
-		if !n.isState && (n.memo.connected || stateSubCount(n.memo.sig) != 0 || len(n.memo.eff.sources) != 0) {
+		if !n.isState && (n.memo.connected || stateSubCount(&n.memo.sig) != 0 || len(n.memo.eff.sources) != 0) {
 			t.FailureID("reactive:leak_derived_subs")
 			t.Fatalf("after closing root, derived %d stayed connected", i)
 		}
@@ -741,11 +741,7 @@ func (h *dagHarnessHomun) evalNodeModel(idx int) int {
 
 func (h *dagHarnessHomun) storeDerivedModel(n *hNode, raw int) {
 	if !n.hasComputed {
-		if eqAccepts(n.eq, 0, raw) {
-			n.modelVal = 0
-		} else {
-			n.modelVal = raw
-		}
+		n.modelVal = raw
 		n.hasComputed = true
 		return
 	}
@@ -859,7 +855,7 @@ func checkDerivedPanicRecovery(t *homun.T, tracked, panicOnRetry bool) {
 		defer dispose()
 		// After panicking on the first tracked read (before Observe subscribed to d.sig),
 		// d.sig has zero subscribers so d must NOT remain connected to src.
-		if stateSubCount(d.sig) == 0 && (d.connected || stateSubCount(src) != 0) {
+		if stateSubCount(&d.sig) == 0 && (d.connected || stateSubCount(src) != 0) {
 			t.FailureID("reactive:panic_derived_leaked_connection")
 			t.Fatalf("panicking first tracked Get(d) left d connected with 0 subs: connected=%v srcSubs=%d",
 				d.connected, stateSubCount(src))
@@ -998,10 +994,10 @@ func checkDerivedDisposesListener(t *homun.T) {
 		})
 	})
 	rootDispose()
-	if d.connected || stateSubCount(src) != 0 || stateSubCount(d.sig) != 0 {
+	if d.connected || stateSubCount(src) != 0 || stateSubCount(&d.sig) != 0 {
 		t.FailureID("reactive:derived_disposes_listener_leak")
 		t.Fatalf("Derived that disposed its first listener stayed connected: connected=%v srcSubs=%d cellSubs=%d",
-			d.connected, stateSubCount(src), stateSubCount(d.sig))
+			d.connected, stateSubCount(src), stateSubCount(&d.sig))
 	}
 }
 
@@ -1408,7 +1404,7 @@ func TestReactiveSubIndexLifecycleHomun(t *testing.T) {
 					t.Fatalf("sub %d saw %d, want %d", i, item.seen, curVal*2)
 				}
 			}
-			if got := stateSubCount(d.sig); got != liveCount {
+			if got := stateSubCount(&d.sig); got != liveCount {
 				t.FailureID("reactive:subindex_count")
 				t.Fatalf("cell subs=%d, want liveCount=%d", got, liveCount)
 			}
@@ -1418,10 +1414,10 @@ func TestReactiveSubIndexLifecycleHomun(t *testing.T) {
 			item.stop()
 		}
 		rootDispose()
-		if stateSubCount(s) != 0 || stateSubCount(d.sig) != 0 || d.connected || rt.Count() != 0 {
+		if stateSubCount(s) != 0 || stateSubCount(&d.sig) != 0 || d.connected || rt.Count() != 0 {
 			t.FailureID("reactive:subindex_leak")
 			t.Fatalf("leak after teardown: stateSubs=%d cellSubs=%d connected=%v count=%d",
-				stateSubCount(s), stateSubCount(d.sig), d.connected, rt.Count())
+				stateSubCount(s), stateSubCount(&d.sig), d.connected, rt.Count())
 		}
 	}, homun.WithStrictCoverage(), homun.WithChecks(60))
 }
@@ -1502,9 +1498,9 @@ func TestRegressionDerivedPanicFirstTrackedDisconnects(t *testing.T) {
 	})
 	defer dispose()
 
-	if stateSubCount(d.sig) != 0 || d.connected || stateSubCount(src) != 0 {
+	if stateSubCount(&d.sig) != 0 || d.connected || stateSubCount(src) != 0 {
 		t.Fatalf("first tracked panic leaked connection: cellSubs=%d connected=%v srcSubs=%d",
-			stateSubCount(d.sig), d.connected, stateSubCount(src))
+			stateSubCount(&d.sig), d.connected, stateSubCount(src))
 	}
 	boom = false
 	Set(src, 4)
@@ -1609,9 +1605,9 @@ func TestRegressionDerivedDisposingFirstListenerDisconnects(t *testing.T) {
 	})
 	dispose()
 
-	if d.connected || stateSubCount(src) != 0 || stateSubCount(d.sig) != 0 {
+	if d.connected || stateSubCount(src) != 0 || stateSubCount(&d.sig) != 0 {
 		t.Fatalf("Derived stayed connected after disposing its first listener: connected=%v srcSubs=%d cellSubs=%d",
-			d.connected, stateSubCount(src), stateSubCount(d.sig))
+			d.connected, stateSubCount(src), stateSubCount(&d.sig))
 	}
 }
 

@@ -772,8 +772,8 @@ func TestCursorDiffingPanicTrimsStaleTailAndDisconnectsDerived(t *testing.T) {
 		t.Fatalf("panic = %v, want mid-run boom", v)
 	}
 	// Stale tail source d was not read before panic, so it must be trimmed and disconnected.
-	if d.connected || stateSubCount(b) != 0 || stateSubCount(d.sig) != 0 {
-		t.Fatalf("after panic: connected=%v bSubs=%d dSubs=%d, want false/0/0", d.connected, stateSubCount(b), stateSubCount(d.sig))
+	if d.connected || stateSubCount(b) != 0 || stateSubCount(&d.sig) != 0 {
+		t.Fatalf("after panic: connected=%v bSubs=%d dSubs=%d, want false/0/0", d.connected, stateSubCount(b), stateSubCount(&d.sig))
 	}
 
 	// Recovering and flushing again re-runs and re-subscribes cleanly.

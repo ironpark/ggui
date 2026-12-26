@@ -8,6 +8,20 @@ func ComparableKey(v any) bool {
 	if v == nil {
 		return true
 	}
+	t := reflect.TypeOf(v)
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Chan, reflect.UnsafePointer,
+		reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		return true
+	case reflect.Slice, reflect.Map, reflect.Func:
+		return false
+	}
+	if !t.Comparable() {
+		return false
+	}
 	return comparableValue(reflect.ValueOf(v))
 }
 

@@ -127,75 +127,64 @@ func (o *Owner) EndLayout() {
 // their rendered channels; equal NaNs must not turn a still frame into a loop.
 func Equal[T any](a, b T) bool {
 	// Fast path for built-in primitive types when no RegisterEqual override
-	// has been installed for a built-in primitive or the empty interface.
-	// Named types (e.g. type MyFloat float64) do not match built-in cases and
-	// fall through to the registered/color/reflection path below.
+	// has been installed for a built-in primitive. Switching on (*T)(nil)
+	// checks the static type T without boxing a/b, so named types (including
+	// named empty interfaces holding primitives) fall through to the
+	// registered/color/reflection path below.
 	if !primitiveEqualRegistered.Load() {
-		switch av := any(a).(type) {
-		case float64:
-			bv, ok := any(b).(float64)
-			return ok && (av == bv || (av != av && bv != bv))
-		case int:
-			bv, ok := any(b).(int)
-			return ok && av == bv
-		case bool:
-			bv, ok := any(b).(bool)
-			return ok && av == bv
-		case string:
-			bv, ok := any(b).(string)
-			return ok && av == bv
-		case float32:
-			bv, ok := any(b).(float32)
-			return ok && (av == bv || (av != av && bv != bv))
-		case int64:
-			bv, ok := any(b).(int64)
-			return ok && av == bv
-		case int32:
-			bv, ok := any(b).(int32)
-			return ok && av == bv
-		case uint64:
-			bv, ok := any(b).(uint64)
-			return ok && av == bv
-		case uint32:
-			bv, ok := any(b).(uint32)
-			return ok && av == bv
-		case uint:
-			bv, ok := any(b).(uint)
-			return ok && av == bv
-		case uint8:
-			bv, ok := any(b).(uint8)
-			return ok && av == bv
-		case uint16:
-			bv, ok := any(b).(uint16)
-			return ok && av == bv
-		case int8:
-			bv, ok := any(b).(int8)
-			return ok && av == bv
-		case int16:
-			bv, ok := any(b).(int16)
-			return ok && av == bv
-		case uintptr:
-			bv, ok := any(b).(uintptr)
-			return ok && av == bv
+		switch any((*T)(nil)).(type) {
+		case *float64:
+			av, bv := any(a).(float64), any(b).(float64)
+			return av == bv || (av != av && bv != bv)
+		case *int:
+			return any(a).(int) == any(b).(int)
+		case *bool:
+			return any(a).(bool) == any(b).(bool)
+		case *string:
+			return any(a).(string) == any(b).(string)
+		case *float32:
+			av, bv := any(a).(float32), any(b).(float32)
+			return av == bv || (av != av && bv != bv)
+		case *int64:
+			return any(a).(int64) == any(b).(int64)
+		case *int32:
+			return any(a).(int32) == any(b).(int32)
+		case *uint64:
+			return any(a).(uint64) == any(b).(uint64)
+		case *uint32:
+			return any(a).(uint32) == any(b).(uint32)
+		case *uint:
+			return any(a).(uint) == any(b).(uint)
+		case *uint8:
+			return any(a).(uint8) == any(b).(uint8)
+		case *uint16:
+			return any(a).(uint16) == any(b).(uint16)
+		case *int8:
+			return any(a).(int8) == any(b).(int8)
+		case *int16:
+			return any(a).(int16) == any(b).(int16)
+		case *uintptr:
+			return any(a).(uintptr) == any(b).(uintptr)
 		}
 	}
 	t := reflect.TypeFor[T]()
+	entry := lookupEqualEntry(t)
 	// A type that registered what equal is, as a style holding a color or a
 	// plain struct with custom semantics does, takes precedence over plain ==.
-	if eq, ok := equals.Load(t); ok {
-		return eq.(func(a, b T) bool)(a, b)
+	if entry.eq != nil {
+		return entry.eq.(func(a, b T) bool)(a, b)
 	}
-	// Built-in floats cannot implement color.Color. Avoid boxing them for
-	// sameColors, while preserving color precedence for named numeric types.
-	if t == reflect.TypeFor[float64]() || t == reflect.TypeFor[float32]() {
-		eq, _ := sameFloats(t, a, b)
-		return eq
-	}
-	if t.Kind() != reflect.Float64 && t.Kind() != reflect.Float32 && plain(t) {
+	switch entry.kind {
+	case eqKindPlain:
 		// == is DeepEqual for these, and the values, boxed only to be
 		// compared, stay on the stack. A float alone is below, where a NaN
 		// is the same as another.
 		return any(a) == any(b)
+	case eqKindBuiltinFloat:
+		// Built-in floats cannot implement color.Color. Avoid boxing them for
+		// sameColors, while preserving color precedence for named numeric types.
+		eq, _ := sameFloats(t, a, b)
+		return eq
 	}
 	if eq, ok := sameColors(a, b); ok {
 		return eq
@@ -283,12 +272,30 @@ func isNilColor(c color.Color) bool {
 	return false
 }
 
-// equals are the comparisons RegisterEqual registered, by type.
-var equals sync.Map // reflect.Type → func(a, b T) bool
+const (
+	eqKindGeneral uint8 = iota
+	eqKindPlain
+	eqKindBuiltinFloat
+)
+
+type equalEntry struct {
+	eq   any
+	kind uint8
+}
+
+// equalCache caches both RegisterEqual comparators and plain-value
+// classification in a single sync.Map lookup per type.
+var equalCache sync.Map // reflect.Type → *equalEntry
 
 // primitiveEqualRegistered is set if RegisterEqual is ever called for a
-// built-in primitive type or the empty interface (any).
+// built-in primitive type.
 var primitiveEqualRegistered atomic.Bool
+
+var (
+	colorType   = reflect.TypeFor[color.Color]()
+	float64Type = reflect.TypeFor[float64]()
+	float32Type = reflect.TypeFor[float32]()
+)
 
 // RegisterEqual makes Equal compare values of T with eq, for a type a
 // property holds that is not plain but can say cheaply what equal is: a
@@ -303,51 +310,53 @@ func RegisterEqual[T any](eq func(a, b T) bool) {
 			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 			reflect.Float32, reflect.Float64:
 			primitiveEqualRegistered.Store(true)
-		case reflect.Interface:
-			if t.NumMethod() == 0 {
-				primitiveEqualRegistered.Store(true)
-			}
 		}
 	}
-	equals.Store(t, eq)
+	if eq == nil {
+		equalCache.Delete(t)
+		return
+	}
+	equalCache.Store(t, &equalEntry{eq: eq})
 }
 
-// plainTypes caches plain by type: Equal runs for every property a layout
-// sets, and Same's Comparable allocates as it walks a struct's fields.
-var plainTypes sync.Map // reflect.Type → bool
+func lookupEqualEntry(t reflect.Type) *equalEntry {
+	if v, ok := equalCache.Load(t); ok {
+		return v.(*equalEntry)
+	}
+	kind := eqKindGeneral
+	if t == float64Type || t == float32Type {
+		kind = eqKindBuiltinFloat
+	} else if t.Kind() != reflect.Float64 && t.Kind() != reflect.Float32 && isPlainType(t) {
+		kind = eqKindPlain
+	}
+	actual, _ := equalCache.LoadOrStore(t, &equalEntry{kind: kind})
+	return actual.(*equalEntry)
+}
 
-var colorType = reflect.TypeFor[color.Color]()
-
-// plain reports whether t's values are made of booleans, numbers and
+// isPlainType reports whether t's values are made of booleans, numbers and
 // strings alone, in arrays and structs: values == compares as DeepEqual
 // does, never panicking and never following a reference. A color is not,
 // being compared by what it draws.
-func plain(t reflect.Type) bool {
-	if v, ok := plainTypes.Load(t); ok {
-		return v.(bool)
+func isPlainType(t reflect.Type) bool {
+	if t.Implements(colorType) {
+		return false
 	}
-	var is bool
 	switch t.Kind() {
 	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.String:
-		is = true
+		return true
 	case reflect.Array:
-		is = plain(t.Elem())
+		return isPlainType(t.Elem())
 	case reflect.Struct:
-		is = true
 		for field := range t.Fields() {
-			if !plain(field.Type) {
-				is = false
-				break
+			if !isPlainType(field.Type) {
+				return false
 			}
 		}
+		return true
 	}
-	if t.Implements(colorType) {
-		is = false
-	}
-	plainTypes.Store(t, is)
-	return is
+	return false
 }
 
 // Watch checks a value setter's final result, including compound assignments.
@@ -385,6 +394,23 @@ func Require(v any, name string) {
 func Same(a, b any) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
+	}
+	ta := reflect.TypeOf(a)
+	if ta != reflect.TypeOf(b) {
+		return false
+	}
+	switch ta.Kind() {
+	case reflect.Pointer, reflect.Chan, reflect.UnsafePointer,
+		reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		return a == b
+	case reflect.Func, reflect.Slice, reflect.Map:
+		return false
+	}
+	if !ta.Comparable() {
+		return false
 	}
 	return reflect.ValueOf(a).Comparable() && reflect.ValueOf(b).Comparable() && a == b
 }

@@ -15,12 +15,27 @@ type WrapStyle struct {
 // Wrap measures count children once and packs them into lines.
 func (s *Scratch) Wrap(c Constraints, style WrapStyle, count int, measure MeasureFunc) Result {
 	s.reset(count)
+	gap := sanitizeNonNegFinite(style.Gap)
+	runGap := sanitizeNonNegFinite(style.RunGap)
+	if count > 1 {
+		if math.IsInf(gap*float64(count-1), 1) {
+			gap = 0
+		}
+		if math.IsInf(runGap*float64(count-1), 1) {
+			runGap = 0
+		}
+	}
+	maxW := sanitizeMax(c.MaxW)
+	loose := c.Loosen()
 	for i := range count {
-		s.measured[i] = measure(i, c.Loosen())
-		s.rects[i].Size = s.measured[i].Size
+		m := measure(i, loose)
+		m.Size = Size{W: sanitizeNonNegFinite(m.Size.W), H: sanitizeNonNegFinite(m.Size.H)}
+		s.measured[i] = m
+		s.rects[i].Size = m.Size
 	}
 	var x, y, lineH, width float64
 	start := 0
+	hasOnLine := false
 	place := func(end int) {
 		for i := start; i < end; i++ {
 			s.rects[i].Origin.Y = y + (lineH-s.measured[i].Size.H)*style.Align.Fraction()
@@ -31,19 +46,20 @@ func (s *Scratch) Wrap(c Constraints, style WrapStyle, count int, measure Measur
 			s.rects[i].Origin.X = x
 			continue
 		}
-		if i > start && x+m.Size.W > c.MaxW {
+		if hasOnLine && x+m.Size.W > maxW {
 			place(i)
-			width = max(width, x-style.Gap)
-			y += lineH + style.RunGap
-			x, lineH, start = 0, 0, i
+			width = max(width, x-gap)
+			y += lineH + runGap
+			x, lineH, start, hasOnLine = 0, 0, i, false
 		}
 		s.rects[i].Origin.X = x
-		x += m.Size.W + style.Gap
+		x += m.Size.W + gap
 		lineH = max(lineH, m.Size.H)
+		hasOnLine = true
 	}
 	place(count)
-	if count > 0 {
-		width = max(width, x-style.Gap)
+	if hasOnLine {
+		width = max(width, x-gap)
 		y += lineH
 	}
 	return s.result(c.Constrain(Size{W: width, H: y}), nil)
@@ -67,15 +83,25 @@ type GridResult struct {
 func (s *Scratch) Grid(c Constraints, style GridStyle, count int, measure MeasureFunc) GridResult {
 	s.reset(count)
 	cols := max(style.Columns, 1)
+	gap := sanitizeNonNegFinite(style.Gap)
+	rowGap := sanitizeNonNegFinite(style.RowGap)
+	if cols > 1 && math.IsInf(gap*float64(cols-1), 1) {
+		gap = 0
+	}
+	rows := (count + cols - 1) / cols
+	if rows > 1 && math.IsInf(rowGap*float64(rows-1), 1) {
+		rowGap = 0
+	}
+	maxW := sanitizeMax(c.MaxW)
 	cellW := 0.0
 	inf := math.Inf(1)
-	if math.IsInf(c.MaxW, 1) {
+	if math.IsInf(maxW, 1) {
 		for i := range count {
 			m := measure(i, Constraints{MaxW: inf, MaxH: inf})
-			cellW = max(cellW, m.Size.W)
+			cellW = max(cellW, sanitizeNonNegFinite(m.Size.W))
 		}
 	} else {
-		cellW = max((c.MaxW-style.Gap*float64(cols-1))/float64(cols), 0)
+		cellW = max((maxW-gap*float64(cols-1))/float64(cols), 0)
 	}
 	cell := Constraints{MinW: cellW, MaxW: cellW, MaxH: inf}
 	y := 0.0
@@ -84,17 +110,18 @@ func (s *Scratch) Grid(c Constraints, style GridStyle, count int, measure Measur
 		for col := 0; col < cols && row*cols+col < count; col++ {
 			i := row*cols + col
 			m := measure(i, cell)
+			m.Size = Size{W: sanitizeNonNegFinite(m.Size.W), H: sanitizeNonNegFinite(m.Size.H)}
 			s.measured[i] = m
-			s.rects[i] = Rect{Origin: Point{X: float64(col) * (cellW + style.Gap), Y: y}, Size: m.Size}
+			s.rects[i] = Rect{Origin: Point{X: float64(col) * (cellW + gap), Y: y}, Size: m.Size}
 			rowH = max(rowH, m.Size.H)
 		}
 		y += rowH
 		if (row+1)*cols < count {
-			y += style.RowGap
+			y += rowGap
 		}
 	}
 	usedCols := min(cols, count)
-	width := float64(usedCols)*cellW + style.Gap*float64(max(usedCols-1, 0))
+	width := float64(usedCols)*cellW + gap*float64(max(usedCols-1, 0))
 	return GridResult{Result: s.result(c.Constrain(Size{W: width, H: y}), nil), CellWidth: cellW}
 }
 
@@ -114,9 +141,11 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 	isPos := func(i int) bool { return i < len(positioned) && positioned[i] }
 	var size Size
 	hasNonPos := false
+	hasPos := false
 	loose := c.Loosen()
 	for i := range count {
 		if isPos(i) {
+			hasPos = true
 			continue
 		}
 		m := measure(i, loose)
@@ -129,15 +158,17 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 		size.H = max(size.H, m.Size.H)
 	}
 	if !hasNonPos {
-		for i := range count {
-			if !isPos(i) {
-				continue
+		if hasPos {
+			for i := range count {
+				if !isPos(i) {
+					continue
+				}
+				m := measure(i, loose)
+				s.measured[i] = m
+				s.rects[i].Size = m.Size
+				size.W = max(size.W, m.Size.W)
+				size.H = max(size.H, m.Size.H)
 			}
-			m := measure(i, loose)
-			s.measured[i] = m
-			s.rects[i].Size = m.Size
-			size.W = max(size.W, m.Size.W)
-			size.H = max(size.H, m.Size.H)
 		}
 		if expand {
 			size = Size{W: bounded(c.MaxW, size.W), H: bounded(c.MaxH, size.H)}
@@ -148,14 +179,16 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 		size = Size{W: bounded(c.MaxW, size.W), H: bounded(c.MaxH, size.H)}
 	}
 	stackSize := c.Constrain(size)
-	tight := Tight(stackSize)
-	for i := range count {
-		if !isPos(i) {
-			continue
+	if hasPos {
+		tight := Tight(stackSize)
+		for i := range count {
+			if !isPos(i) {
+				continue
+			}
+			m := measure(i, tight)
+			s.measured[i] = m
+			s.rects[i].Size = m.Size
 		}
-		m := measure(i, tight)
-		s.measured[i] = m
-		s.rects[i].Size = m.Size
 	}
 	return s.result(stackSize, nil)
 }
@@ -264,13 +297,16 @@ type BoxStyle struct {
 // inside the padding. Decoration and clipping are the caller's responsibility.
 func Box(c Constraints, style BoxStyle, measure MeasureFunc) SingleResult {
 	pad := style.Padding.sanitize()
-	width, height := capped(style.Width, style.MaxWidth), capped(style.Height, style.MaxHeight)
+	maxW := sanitizeNonNegFinite(style.MaxWidth)
+	maxH := sanitizeNonNegFinite(style.MaxHeight)
+	width := capped(sanitizeNonNegFinite(style.Width), maxW)
+	height := capped(sanitizeNonNegFinite(style.Height), maxH)
 	inner := pad.Shrink(c).Loosen()
-	if style.MaxWidth > 0 {
-		inner.MaxW = min(inner.MaxW, max(style.MaxWidth-pad.Horizontal(), 0))
+	if maxW > 0 {
+		inner.MaxW = min(inner.MaxW, max(maxW-pad.Horizontal(), 0))
 	}
-	if style.MaxHeight > 0 {
-		inner.MaxH = min(inner.MaxH, max(style.MaxHeight-pad.Vertical(), 0))
+	if maxH > 0 {
+		inner.MaxH = min(inner.MaxH, max(maxH-pad.Vertical(), 0))
 	}
 	if width > 0 {
 		w := max(clamp(width, c.MinW, c.MaxW)-pad.Horizontal(), 0)
@@ -293,9 +329,13 @@ func Box(c Constraints, style BoxStyle, measure MeasureFunc) SingleResult {
 	want := pad.Inflate(m.Size)
 	if width > 0 {
 		want.W = width
+	} else if maxW > 0 {
+		want.W = min(want.W, maxW)
 	}
 	if height > 0 {
 		want.H = height
+	} else if maxH > 0 {
+		want.H = min(want.H, maxH)
 	}
 	size := c.Constrain(want)
 	if measure == nil {

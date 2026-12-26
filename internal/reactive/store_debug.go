@@ -31,14 +31,16 @@ type selectCheck struct {
 }
 
 func watchSelect[M, T any](s *Store[M], d *DerivedValue[T], fn func(*M) T) {
+	wp := weak.Make(d)
 	s.checks = append(s.checks, selectCheck{Origin(), func() (bool, bool) {
-		// A disposed Select keeps its last value, which no one reads.
-		if d.eff.isDisposed() {
+		d := wp.Value()
+		// A collected or disposed Select keeps no live reader.
+		if d == nil || d.eff.isDisposed() {
 			return false, false
 		}
-		// A Select that has not been evaluated yet or is currently dirty from
+		// A Select that has not been evaluated yet or is currently stale from
 		// a published store change must not be eagerly evaluated here.
-		if d.eff.state == stateDirty || len(d.eff.sources) == 0 {
+		if !d.computed || (d.connected && d.eff.state != stateClean) || (!d.connected && d.depsStale()) {
 			return false, true
 		}
 		return !same(d, Peek(d), fn(&s.model)), true

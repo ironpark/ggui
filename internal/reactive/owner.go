@@ -49,9 +49,10 @@ const (
 	flagRegistered
 	flagLiveTracked
 	flagQueued
-	flagPlaced     // place() was called on this Computation
-	flagNamedPlace // place() received a non-empty elem, stored in path until materialized
-	flagPathReady  // path has been materialized into its full "/..." form
+	flagPlaced      // place() was called on this Computation
+	flagNamedPlace  // place() received a non-empty elem, stored in path until materialized
+	flagPathReady   // path has been materialized into its full "/..." form
+	flagHasCleanups // at least one cleanup was registered since the last reset
 )
 
 type Computation struct {
@@ -327,18 +328,32 @@ func (e *Computation) disposeChildren(firstPanic *any, hasPanic *bool) {
 	}
 }
 
+func unsubscribeSafely(s source, e *Computation, firstPanic *any, hasPanic *bool) {
+	defer func() {
+		if r := recover(); r != nil && !*hasPanic {
+			*firstPanic = r
+			*hasPanic = true
+		}
+	}()
+	s.unsubscribe(e)
+}
+
 // reset undoes what the last run set up: child effects, cleanups, and
 // (when clearSubs is true or e is disposed) upstream subscriptions.
 // Re-runs pass clearSubs=false and diff subscriptions in place via trackIdx.
 func (e *Computation) reset(clearSubs bool) {
 	var cleanups []cleanupEntry
+	var firstPanic any
+	var hasPanic bool
 	defer func() {
+		var unsubPanic any
+		var hasUnsubPanic bool
 		disposed := e.isDisposed()
 		if (clearSubs || disposed) && len(e.sources) > 0 {
-			for _, s := range e.sources {
-				s.unsubscribe(e)
+			for i, s := range e.sources {
+				e.sources[i] = nil
+				unsubscribeSafely(s, e, &unsubPanic, &hasUnsubPanic)
 			}
-			clear(e.sources)
 			e.trackIdx = 0
 			e.sourceIndex = nil
 		}
@@ -352,6 +367,9 @@ func (e *Computation) reset(clearSubs bool) {
 			clear(e.cleanups)
 			e.cleanups = nil
 			e.cleanupsMu.Unlock()
+			if hasUnsubPanic && !hasPanic {
+				panic(unsubPanic)
+			}
 			return
 		}
 		if e.cleanups == nil && cleanups != nil {
@@ -361,10 +379,11 @@ func (e *Computation) reset(clearSubs bool) {
 		if clearSubs {
 			e.sources = e.sources[:0]
 		}
+		if hasUnsubPanic && !hasPanic {
+			panic(unsubPanic)
+		}
 	}()
 
-	var firstPanic any
-	var hasPanic bool
 	if e.firstChild != nil {
 		e.disposeChildren(&firstPanic, &hasPanic)
 	}
@@ -378,6 +397,7 @@ func (e *Computation) reset(clearSubs bool) {
 	cleanups = e.cleanups
 	e.cleanups = nil
 	e.cleanupsMu.Unlock()
+	e.flags &^= flagHasCleanups
 	if len(cleanups) > 0 {
 		WithOwner(nil, func() {
 			for _, entry := range slices.Backward(cleanups) {
@@ -493,30 +513,45 @@ func (e *Computation) trimSources() {
 		return
 	}
 	dropIndex := e.sourceIndex != nil && start <= 16
+	var firstPanic any
+	var hasPanic bool
 	for i := start; i < n; i++ {
 		s := e.sources[i]
 		e.sources[i] = nil
 		if e.sourceIndex != nil && !dropIndex {
 			delete(e.sourceIndex, s)
 		}
-		s.unsubscribe(e)
+		unsubscribeSafely(s, e, &firstPanic, &hasPanic)
 	}
 	e.sources = e.sources[:start]
 	if dropIndex {
 		e.sourceIndex = nil
+	}
+	if hasPanic {
+		panic(firstPanic)
 	}
 }
 
 // clearSources unsubscribes e from all upstream sources without disposing e
 // or running cleanups; used when an ownerless DerivedValue detaches on 0 subs.
 func (e *Computation) clearSources() {
-	for _, s := range e.sources {
-		s.unsubscribe(e)
+	if len(e.sources) == 0 {
+		e.trackIdx = 0
+		e.sourceIndex = nil
+		return
 	}
-	clear(e.sources)
+	var firstPanic any
+	var hasPanic bool
+	for i, s := range e.sources {
+		e.sources[i] = nil
+		unsubscribeSafely(s, e, &firstPanic, &hasPanic)
+	}
 	e.sources = e.sources[:0]
 	e.trackIdx = 0
 	e.sourceIndex = nil
+	if hasPanic {
+		panic(firstPanic)
+	}
 }
 
 func (e *Computation) dispose() {
@@ -634,7 +669,7 @@ func EffectWith(fn func()) (*Computation, func()) {
 			e.dispose()
 		}
 	}()
-	runEffect(e)
+	runEffectIn(peekCurrent(), e)
 	ok = true
 	return e, e.dispose
 }
@@ -695,10 +730,10 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 	}
 	r := &Computation{keyRoot: identity, flags: flags}
 	r.setOrigin(effectOrigin())
-	sc, prevListener, prevOwner := enter(rt, nil, r)
+	sc, prevListener, prevDeps, prevOwner := enter(rt, nil, r)
 	ok := false
 	defer func() {
-		sc.setListener(prevListener)
+		sc.setTracking(prevListener, prevDeps)
 		sc.owner = prevOwner
 		if !ok {
 			r.dispose()
@@ -743,9 +778,9 @@ func WithOwner(owner *Computation, fn func()) {
 	if owner != nil {
 		rt = owner.rt
 	}
-	sc, prevListener, prevOwner := enter(rt, nil, owner)
+	sc, prevListener, prevDeps, prevOwner := enter(rt, nil, owner)
 	defer func() {
-		sc.setListener(prevListener)
+		sc.setTracking(prevListener, prevDeps)
 		sc.owner = prevOwner
 		popScope(sc)
 	}()
@@ -775,6 +810,7 @@ func OnCleanup(fn func()) {
 	o.cleanupsMu.Lock()
 	o.cleanups = append(o.cleanups, cleanupEntry{fn: fn})
 	o.cleanupsMu.Unlock()
+	o.flags |= flagHasCleanups
 }
 
 // OnCleanupTicket registers fn on the current owner like OnCleanup and returns
@@ -797,6 +833,7 @@ func OnCleanupTicket(fn func()) (unregister func()) {
 	o.cleanupsMu.Lock()
 	o.cleanups = append(o.cleanups, cleanupEntry{fn: fn, ticket: t})
 	o.cleanupsMu.Unlock()
+	o.flags |= flagHasCleanups
 	return func() {
 		if !t.removed.CompareAndSwap(false, true) {
 			return
@@ -861,14 +898,11 @@ func (e *Computation) Children() []*Computation {
 	return out
 }
 
-// fn runs while the scheduler has installed e as the listener. Count nested
-// callbacks too, so a zero count always means reads can skip scope lookup.
-func (e *Computation) fn() {
-	listenerCount.Add(1)
-	defer listenerCount.Add(-1)
+// fnIn runs while the scheduler has installed e as the listener on sc.
+func (e *Computation) fnIn(sc *Scope) {
 	if e.callback != nil {
 		e.callback()
 	} else if e.cell != nil {
-		e.cell.computeMemo()
+		e.cell.computeMemoIn(sc)
 	}
 }

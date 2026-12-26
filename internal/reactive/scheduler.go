@@ -121,12 +121,8 @@ func WatchWrites(fn func()) (prev func()) {
 // markDirty records that a signal this Computation read has changed, and carries
 // check on to the readers of the memo it computes.
 func markDirty(e *Computation) {
-	if e.rt != nil {
-		if e.isUser() {
-			e.rt.effects.userPending = true
-		} else {
-			e.rt.effects.dirtyGen++
-		}
+	if e.rt != nil && !e.isUser() {
+		e.rt.effects.dirtyGen++
 	}
 	if e.state == stateDirty {
 		return
@@ -151,9 +147,6 @@ func (e *Computation) mark(state uint8) {
 // at an effect that is already dirty or already checked, so the walk is
 // linear and a cycle terminates.
 func markCheck(e *Computation) {
-	if e.rt != nil && e.isUser() {
-		e.rt.effects.userPending = true
-	}
 	if e.state != stateClean {
 		return
 	}
@@ -175,8 +168,15 @@ func Refresh(e *Computation) (ran bool) {
 	if e.isDisposed() || e.isRunning() || e.state == stateClean {
 		return false
 	}
+	return refreshIn(nil, e)
+}
+
+func refreshIn(sc *Scope, e *Computation) (ran bool) {
+	if e.isDisposed() || e.isRunning() || e.state == stateClean {
+		return false
+	}
 	if e.state == stateCheck {
-		e.settleSources()
+		e.settleSourcesIn(sc)
 		if e.isDisposed() || e.state == stateClean {
 			return false
 		}
@@ -185,15 +185,15 @@ func Refresh(e *Computation) (ran bool) {
 		return false
 	}
 	if e.state == stateDirty {
-		return runEffect(e)
+		return runEffectIn(sc, e)
 	}
 	e.state = stateClean
 	return false
 }
 
-// settleSources refreshes the producers e read, stopping once e is dirty,
+// settleSourcesIn refreshes the producers e read, stopping once e is dirty,
 // settled or disposed.
-func (e *Computation) settleSources() {
+func (e *Computation) settleSourcesIn(sc *Scope) {
 	for _, src := range e.sources {
 		p := src.producer()
 		if p == nil {
@@ -202,7 +202,7 @@ func (e *Computation) settleSources() {
 		if p.isRunning() && e.cell != nil {
 			panic("ggui: cyclic Derived")
 		}
-		Refresh(p)
+		refreshIn(sc, p)
 		if e.isDisposed() || e.state == stateClean || e.state == stateDirty {
 			return
 		}
@@ -243,20 +243,88 @@ func drainPendingDisconnect(sc *Scope, base int) {
 	}
 }
 
-func runEffect(e *Computation) bool {
-	sc := pushScope(e.rt)
+func trimSourcesSafely(e *Computation, firstPanic *any, hasPanic *bool) {
+	defer func() {
+		if r := recover(); r != nil && !*hasPanic {
+			*firstPanic = r
+			*hasPanic = true
+		}
+	}()
+	e.trimSources()
+}
+
+func drainPendingDisconnectSafely(sc *Scope, base int, firstPanic *any, hasPanic *bool) {
+	defer func() {
+		if r := recover(); r != nil && !*hasPanic {
+			*firstPanic = r
+			*hasPanic = true
+		}
+	}()
+	drainPendingDisconnect(sc, base)
+}
+
+func runEffectIn(sc *Scope, e *Computation) bool {
+	pushed := false
+	if sc == nil {
+		sc = pushScope(e.rt)
+		pushed = true
+	}
 	basePending := len(sc.pendingDisconnect)
 	sc.runEffectDepth++
+
+	var (
+		prevListener  *Computation
+		prevDeps      *[]depVer
+		prevOwner     *Computation
+		prevBuilding  bool
+		prevMeasuring func(LayoutSource, uint64)
+		prevLayout    bool
+		scopeSaved    bool
+		started       bool
+		completed     bool
+		inRegion      bool
+	)
 	defer func() {
+		if inRegion {
+			sc.contained--
+		}
+		if started {
+			e.setRunning(false)
+			if !completed && !e.isDisposed() {
+				e.mark(stateDirty)
+			}
+		}
+		if scopeSaved {
+			sc.setRecorder(prevMeasuring, prevLayout)
+			sc.setTracking(prevListener, prevDeps)
+			sc.owner, sc.building = prevOwner, prevBuilding
+		}
+		var teardownPanic any
+		var hasTeardownPanic bool
+		if started && !e.isDisposed() && int(e.trackIdx) < len(e.sources) {
+			trimSourcesSafely(e, &teardownPanic, &hasTeardownPanic)
+		}
 		sc.runEffectDepth--
-		drainPendingDisconnect(sc, basePending)
-		popScope(sc)
+		if len(sc.pendingDisconnect) > basePending {
+			drainPendingDisconnectSafely(sc, basePending, &teardownPanic, &hasTeardownPanic)
+		}
+		if pushed {
+			popScope(sc)
+		}
+		if completed && hasTeardownPanic {
+			panic(teardownPanic)
+		}
 	}()
 
-	e.reset(false)
-	if e.isDisposed() {
-		return false
+	// Run reset before modifying scope tracking; memos never have children or cleanups,
+	// and plain computations with no children/cleanups skip reset entirely.
+	if e.cell == nil && (e.firstChild != nil || e.flags&flagHasCleanups != 0) {
+		e.reset(false)
+		if e.isDisposed() {
+			return false
+		}
 	}
+
 	e.seq = 0
 	e.trackIdx = 0
 
@@ -264,45 +332,44 @@ func runEffect(e *Computation) bool {
 	if e.cell != nil {
 		childOwner = nil
 	}
-	prevListener, prevOwner := sc.listener, sc.owner
-	building, prevMeasuring := sc.building, sc.measuring
-	if prevMeasuring != nil {
-		measuringCount.Add(-1)
-	}
-	sc.listener, sc.owner, sc.building, sc.measuring = e, childOwner, false, nil
-	defer func() {
-		if prevMeasuring != nil {
-			measuringCount.Add(1)
-		}
-		sc.listener, sc.owner, sc.building, sc.measuring = prevListener, prevOwner, building, prevMeasuring
-		if !e.isDisposed() && int(e.trackIdx) < len(e.sources) {
-			e.trimSources()
-		}
-	}()
+	prevListener, prevDeps, prevOwner = sc.listener, sc.depsTarget, sc.owner
+	prevBuilding = sc.building
+	prevMeasuring, prevLayout = sc.measuring, sc.layoutMeasuring
+	scopeSaved = true
+	sc.setRecorder(nil, false)
+	sc.owner, sc.building = childOwner, false
 
 	if e.cell == nil {
+		// Notify EffectLoop untracked before installing e as sc.listener so
+		// external EffectRan hooks cannot spuriously subscribe e or unbalance listenerCount.
+		sc.setTracking(nil, nil)
 		if l, ok := e.loop.(EffectLoop); ok {
 			l.EffectRan()
 		} else {
 			e.rt.looseRuns++
 		}
+		if e.isDisposed() {
+			return false
+		}
 	}
+	sc.setTracking(e, nil)
 	e.state = stateClean
 	e.setRunning(true)
-	completed := false
+	started = true
 	if e.region != nil && *e.region {
 		sc.contained++
-		defer func() { sc.contained-- }()
+		inRegion = true
 	}
-	defer func() {
-		e.setRunning(false)
-		if !completed && !e.isDisposed() {
-			e.mark(stateDirty)
-		}
-	}()
-	e.fn()
+	e.fnIn(sc)
 	completed = true
 	return true
+}
+
+type passFrame struct {
+	pass   []*Computation
+	idx    int
+	marked *orderHeap
+	later  []*Computation
 }
 
 type effectSet struct {
@@ -321,8 +388,11 @@ type effectSet struct {
 	// write advances dirtyGen; only a quiet flush records settledGen.
 	// Internal bindings run immediately; new user effects explicitly mark work.
 	dirtyGen, settledGen uint64
-	flushDepth           int
 	userPending          bool
+
+	// Active runPass stack frames; non-empty during a pass so a nested Flush
+	// can reclaim and settle remaining outer computations.
+	frames []passFrame
 
 	// The effects the last pass ran, kept for ErrCycle. The slice is
 	// reused, so a settled frame allocates nothing for it.
@@ -330,8 +400,10 @@ type effectSet struct {
 
 	// passBuf is runPass's sorted copy of the queue, kept from pass to
 	// pass and taken while one runs, so that a flush nested in a binding
-	// makes its own. userPassBuf is the same for flushUsers.
+	// makes its own. laterBuf and userPassBuf are the same for deferred items
+	// and flushUsers.
 	passBuf     []*Computation
+	laterBuf    []*Computation
 	userPassBuf []*Computation
 }
 
@@ -421,7 +493,7 @@ const MaxFlushPasses = 16
 
 // settled reports whether every write this set was told of has been
 // flushed and no outer pass still holds pending computations.
-func (s *effectSet) settled() bool { return s.flushDepth == 0 && s.dirtyGen == s.settledGen }
+func (s *effectSet) settled() bool { return len(s.frames) == 0 && s.dirtyGen == s.settledGen }
 
 // enqueue puts a computation that just stopped being clean in line for
 // the flush that runs its kind. A memo is not queued: it runs when read.
@@ -453,7 +525,50 @@ func (h *orderHeap) Pop() any {
 	return e
 }
 
-// runPass runs the queued bindings oldest first, as a scan of every
+// reclaimOuterFrames pulls any remaining unrun computations from enclosing
+// runPass frames into s.queue so a nested Flush sees and settles them.
+func (s *effectSet) reclaimOuterFrames() {
+	for fi := range s.frames {
+		f := &s.frames[fi]
+		for f.idx < len(f.pass) {
+			e := f.pass[f.idx]
+			f.pass[f.idx] = nil
+			f.idx++
+			if !e.isDisposed() && e.state != stateClean {
+				e.setQueued(true)
+				s.queue = append(s.queue, e)
+			} else {
+				e.setQueued(false)
+			}
+		}
+		if f.marked != nil && len(*f.marked) > 0 {
+			for _, e := range *f.marked {
+				if !e.isDisposed() && e.state != stateClean {
+					e.setQueued(true)
+					s.queue = append(s.queue, e)
+				} else {
+					e.setQueued(false)
+				}
+			}
+			clear(*f.marked)
+			*f.marked = (*f.marked)[:0]
+		}
+		if len(f.later) > 0 {
+			for _, e := range f.later {
+				if !e.isDisposed() && e.state != stateClean {
+					e.setQueued(true)
+					s.queue = append(s.queue, e)
+				} else {
+					e.setQueued(false)
+				}
+			}
+			clear(f.later)
+			f.later = f.later[:0]
+		}
+	}
+}
+
+// runPassIn runs the queued bindings oldest first, as a scan of every
 // computation in creation order would, and reports whether any ran. One
 // marked while the pass runs joins it if it comes later in that order, and
 // waits for the next pass if it comes earlier, as the scan would leave it.
@@ -464,26 +579,23 @@ func (h *orderHeap) Pop() any {
 // container/heap's interface calls. The sorted copy is taken from the set
 // for the length of the pass, since a binding may flush in the middle of
 // one.
-func (s *effectSet) runPass() (ran bool) {
-	s.flushDepth++
+func (s *effectSet) runPassIn(sc *Scope, recordLast bool) (ran bool) {
 	pass := append(s.passBuf[:0], s.queue...)
 	s.passBuf = nil
 	clear(s.queue)
 	s.queue = s.queue[:0]
 	slices.SortFunc(pass, func(a, b *Computation) int { return cmp.Compare(a.order, b.order) })
-	// Only passes that enqueue later work need a heap. Passing its address
-	// to container/heap makes it escape even on an empty pass.
-	var marked *orderHeap
-	var pending [4]*Computation
-	later := pending[:0]
+	depth := len(s.frames)
+	later := s.laterBuf[:0]
+	s.laterBuf = nil
+	s.frames = append(s.frames, passFrame{pass: pass, later: later})
 	var cur *Computation
-	i := 0
 	defer func() {
-		s.flushDepth--
+		f := &s.frames[depth]
 		if cur != nil && !cur.isDisposed() && cur.state != stateClean {
 			s.enqueue(cur)
 		}
-		for _, e := range pass[i:] {
+		for _, e := range f.pass[f.idx:] {
 			if !e.isDisposed() && e.state != stateClean {
 				e.setQueued(true)
 				s.queue = append(s.queue, e)
@@ -491,8 +603,8 @@ func (s *effectSet) runPass() (ran bool) {
 				e.setQueued(false)
 			}
 		}
-		if marked != nil {
-			for _, e := range *marked {
+		if f.marked != nil {
+			for _, e := range *f.marked {
 				if !e.isDisposed() && e.state != stateClean {
 					e.setQueued(true)
 					s.queue = append(s.queue, e)
@@ -501,7 +613,7 @@ func (s *effectSet) runPass() (ran bool) {
 				}
 			}
 		}
-		for _, e := range later {
+		for _, e := range f.later {
 			if !e.isDisposed() && e.state != stateClean {
 				e.setQueued(true)
 				s.queue = append(s.queue, e)
@@ -509,32 +621,63 @@ func (s *effectSet) runPass() (ran bool) {
 				e.setQueued(false)
 			}
 		}
-		clear(pass)
-		s.passBuf = pass[:0]
+		clear(f.pass)
+		if cap(f.pass) > cap(s.passBuf) {
+			s.passBuf = f.pass[:0]
+		}
+		clear(f.later)
+		if cap(f.later) > cap(s.laterBuf) {
+			s.laterBuf = f.later[:0]
+		}
+		s.frames[depth] = passFrame{}
+		s.frames = s.frames[:depth]
 	}()
-	for i < len(pass) || marked != nil && marked.Len() > 0 {
+	for {
+		f := &s.frames[depth]
+		hasMarked := f.marked != nil && f.marked.Len() > 0
+		if f.idx >= len(f.pass) && !hasMarked {
+			break
+		}
 		var e *Computation
-		if marked != nil && marked.Len() > 0 && (i == len(pass) || (*marked)[0].order < pass[i].order) {
-			e = heap.Pop(marked).(*Computation)
+		if hasMarked && (f.idx == len(f.pass) || (*f.marked)[0].order < f.pass[f.idx].order) {
+			e = heap.Pop(f.marked).(*Computation)
 		} else {
-			e = pass[i]
-			i++
+			e = f.pass[f.idx]
+			f.pass[f.idx] = nil
+			f.idx++
+		}
+		if e.isRunning() {
+			// Actively executing in an enclosing stack frame; retain in later
+			// so the enclosing flush re-runs it once it exits.
+			if !e.isDisposed() && e.state != stateClean {
+				f.later = append(f.later, e)
+			} else {
+				e.setQueued(false)
+			}
+			continue
 		}
 		e.setQueued(false)
 		cur = e
-		if Refresh(e) {
+		if refreshIn(sc, e) {
 			ran = true
-			s.lastPass = append(s.lastPass, e)
+			if recordLast {
+				s.lastPass = append(s.lastPass, e)
+			}
 		}
 		cur = nil
+		f = &s.frames[depth]
 		for _, n := range s.queue {
+			if n.isDisposed() || n.state == stateClean {
+				n.setQueued(false)
+				continue
+			}
 			if n.order > e.order {
-				if marked == nil {
-					marked = new(orderHeap)
+				if f.marked == nil {
+					f.marked = new(orderHeap)
 				}
-				heap.Push(marked, n)
+				heap.Push(f.marked, n)
 			} else {
-				later = append(later, n)
+				f.later = append(f.later, n)
 			}
 		}
 		clear(s.queue)
@@ -550,26 +693,36 @@ func (rt *Runtime) Flush() (settled bool) {
 	}
 	sc := pushScope(rt)
 	defer popScope(sc)
-	for range MaxFlushPasses {
-		if !rt.flushPass() {
-			if rt.effects.flushDepth == 0 {
+	for pass := range MaxFlushPasses {
+		recordLast := pass == MaxFlushPasses-1
+		if !rt.flushPassIn(sc, recordLast) {
+			if len(rt.effects.frames) == 0 {
 				rt.effects.settledGen = rt.effects.dirtyGen
 			}
-			return true
+			if len(rt.effects.lastPass) > 0 {
+				clear(rt.effects.lastPass)
+				rt.effects.lastPass = rt.effects.lastPass[:0]
+			}
+			return len(rt.effects.queue) == 0
 		}
 	}
 	return false
 }
 
-// flushPass runs one pass over rt's computations, reporting whether any ran.
-func (rt *Runtime) flushPass() bool {
+// flushPassIn runs one pass over rt's computations, reporting whether any ran.
+func (rt *Runtime) flushPassIn(sc *Scope, recordLast bool) bool {
 	s := &rt.effects
-	clear(s.lastPass)
-	s.lastPass = s.lastPass[:0]
+	if len(s.frames) > 0 {
+		s.reclaimOuterFrames()
+	}
+	if recordLast && len(s.lastPass) > 0 {
+		clear(s.lastPass)
+		s.lastPass = s.lastPass[:0]
+	}
 	if len(s.queue) == 0 || s.settled() {
 		return false
 	}
-	return s.runPass()
+	return s.runPassIn(sc, recordLast)
 }
 
 // EffectLoop is a frame loop told of each run of an effect that belongs to
@@ -594,10 +747,10 @@ func (rt *Runtime) FlushUsers(loop any) bool {
 	}
 	sc := pushScope(rt)
 	defer popScope(sc)
-	return rt.effects.flushUsers(loop)
+	return rt.effects.flushUsersIn(sc, loop)
 }
 
-func (s *effectSet) flushUsers(loop any) (ran bool) {
+func (s *effectSet) flushUsersIn(sc *Scope, loop any) (ran bool) {
 	s.userPending = false
 	pending := s.userPassBuf[:0]
 	s.userPassBuf = nil
@@ -607,7 +760,6 @@ func (s *effectSet) flushUsers(loop any) (ran bool) {
 		case e.isDisposed() || e.state == stateClean:
 			e.setQueued(false)
 		case e.loop == nil || e.loop == loop:
-			e.setQueued(false)
 			pending = append(pending, e)
 		default:
 			kept = append(kept, e)
@@ -619,12 +771,19 @@ func (s *effectSet) flushUsers(loop any) (ran bool) {
 	slices.SortFunc(pending, func(a, b *Computation) int { return cmp.Compare(a.order, b.order) })
 	clear(s.lastPass)
 	s.lastPass = s.lastPass[:0]
+	var cur *Computation
 	i := 0
 	defer func() {
+		if cur != nil && !cur.isDisposed() && cur.state != stateClean {
+			s.enqueue(cur)
+		}
 		for _, e := range pending[i:] {
 			if !e.isDisposed() && e.state != stateClean {
+				e.setQueued(true)
 				s.userPending = true
-				s.enqueue(e)
+				s.userQueue = append(s.userQueue, e)
+			} else {
+				e.setQueued(false)
 			}
 		}
 		clear(pending)
@@ -634,11 +793,24 @@ func (s *effectSet) flushUsers(loop any) (ran bool) {
 	}()
 	for i < len(pending) {
 		e := pending[i]
-		if Refresh(e) {
+		i++
+		if e.isRunning() {
+			if !e.isDisposed() && e.state != stateClean {
+				e.setQueued(true)
+				s.userPending = true
+				s.userQueue = append(s.userQueue, e)
+			} else {
+				e.setQueued(false)
+			}
+			continue
+		}
+		e.setQueued(false)
+		cur = e
+		if refreshIn(sc, e) {
 			ran = true
 			s.lastPass = append(s.lastPass, e)
 		}
-		i++
+		cur = nil
 	}
 	return ran
 }

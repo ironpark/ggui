@@ -1,5 +1,7 @@
 package layout
 
+import "math"
+
 // Number is any built-in numeric type accepted by geometry constructors.
 type Number interface {
 	~int | ~int8 | ~int16 | ~int32 | ~int64 |
@@ -45,7 +47,7 @@ func (r Rect) Intersect(o Rect) Rect {
 	y0 := max(r.Origin.Y, o.Origin.Y)
 	x1 := min(r.Origin.X+r.Size.W, o.Origin.X+o.Size.W)
 	y1 := min(r.Origin.Y+r.Size.H, o.Origin.Y+o.Size.H)
-	if x1 <= x0 || y1 <= y0 {
+	if !(x1 > x0) || !(y1 > y0) {
 		return Rect{}
 	}
 	return Rect{Origin: Point{x0, y0}, Size: Size{x1 - x0, y1 - y0}}
@@ -83,7 +85,9 @@ func (r Rect) Grow(d float64) Rect {
 func (r Rect) Overlaps(o Rect) bool { return !r.Intersect(o).Empty() }
 
 // Empty reports whether r has no area.
-func (r Rect) Empty() bool { return r.Size.W <= 0 || r.Size.H <= 0 }
+func (r Rect) Empty() bool {
+	return !(r.Size.W > 0) || !(r.Size.H > 0) || math.IsNaN(r.Origin.X) || math.IsNaN(r.Origin.Y)
+}
 
 // Contains reports whether p lies inside r. The top and left edges are
 // inside, the bottom and right edges are not.

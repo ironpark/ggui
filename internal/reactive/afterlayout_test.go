@@ -214,3 +214,49 @@ func TestAfterLayoutUnhashableKeysDoNotPanic(t *testing.T) {
 		t.Fatalf("above threshold unhashable ran = %v", ran)
 	}
 }
+
+// BUG-19: SetLayoutDepth(0) leak recovery clears pending afterLayout commits
+// and allows the Scope to be evicted instead of pinning it in activeByGID.
+func TestSetLayoutDepthZeroClearsAfterLayout(t *testing.T) {
+	aborted := 0
+	_ = EnterLayout()
+	for i := range 20 {
+		AfterLayout(i, func() { aborted++ })
+	}
+	// Recover from leaked layout depth without calling leave().
+	SetLayoutDepth(0)
+
+	if s := peekScope(goroutineID()); s != nil {
+		t.Fatalf("scope remained pinned after SetLayoutDepth(0): depth=%d pending=%d indexed=%v",
+			s.layoutDepth, len(s.afterLayout), s.afterLayoutIndexed)
+	}
+
+	// Next layout must not run aborted commits.
+	ran := 0
+	leave := EnterLayout()
+	AfterLayout("fresh", func() { ran++ })
+	leave()
+	if aborted != 0 || ran != 1 {
+		t.Fatalf("aborted=%d ran=%d, want 0 and 1", aborted, ran)
+	}
+}
+
+// PERF-27: ComparableKey fast-paths pointers and primitives with zero allocs.
+func TestComparableKeyFastPaths(t *testing.T) {
+	type ifaceBox struct{ v any }
+	p := new(int)
+	if !ComparableKey(nil) || !ComparableKey(p) || !ComparableKey("abc") || !ComparableKey(42) || !ComparableKey(ifaceBox{v: 1}) {
+		t.Fatal("comparable keys reported false")
+	}
+	if ComparableKey([]int{1}) || ComparableKey(map[int]int{}) || ComparableKey(func() {}) || ComparableKey(ifaceBox{v: []int{1}}) {
+		t.Fatal("uncomparable keys reported true")
+	}
+	var key any = p
+	if allocs := testing.AllocsPerRun(100, func() {
+		if !ComparableKey(key) {
+			t.Fatal("pointer key not comparable")
+		}
+	}); allocs != 0 {
+		t.Fatalf("ComparableKey(pointer) allocated %v times, want 0", allocs)
+	}
+}

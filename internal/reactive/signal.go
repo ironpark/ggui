@@ -30,10 +30,15 @@ type source interface {
 type downstream interface {
 	markSubsCheck()
 	hasSubs() bool
-	computeMemo()
-	refreshVersion()
+	computeMemoIn(sc *Scope)
+	refreshVersionIn(sc *Scope)
 	disconnectMemo()
 }
+
+// versionKeptBit is set in StateValue.version when DevKeep registers s with
+// devstate, enabling s.mu synchronization for cross-goroutine saveKept reads
+// without adding a field to StateValue.
+const versionKeptBit uint64 = 1 << 63
 
 // Format formats like fmt.Sprintf, with each argument that is an AnyReader
 // replaced by the value it holds now. Read inside a computation, those
@@ -268,13 +273,16 @@ func (s *StateValue[T]) WithEqual(eq func(a, b T) bool) *StateValue[T] {
 func (s *StateValue[T]) getIn(sc *Scope) T {
 	s.checkThread("StateValue.Get")
 	if sc == nil {
-		s.mu.Lock()
-		v := s.val
-		s.mu.Unlock()
-		return v
+		if s.version&versionKeptBit != 0 {
+			s.mu.Lock()
+			v := s.val
+			s.mu.Unlock()
+			return v
+		}
+		return s.val
 	}
 	e := sc.listener
-	if Debug && e == nil && sc.building {
+	if Debug && e == nil && sc.depsTarget == nil && sc.building {
 		reportSnapshot()
 	}
 
@@ -289,8 +297,10 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 		}
 	}
 
-	s.mu.Lock()
+	var v T
+	var ver uint64
 	if needSub {
+		s.mu.Lock()
 		if s.subIndex == nil && len(s.subs) == 8 {
 			s.subIndex = make(map[*Computation]int, 16)
 			for i, sub := range s.subs {
@@ -301,16 +311,26 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 			s.subIndex[e] = len(s.subs)
 		}
 		s.subs = append(s.subs, e)
-	}
-	v := s.val
-	ver := s.version
-	s.mu.Unlock()
-
-	if needSub {
+		v = s.val
+		ver = s.version
+		s.mu.Unlock()
 		e.insertSource(s)
+	} else if s.version&versionKeptBit != 0 {
+		s.mu.Lock()
+		v = s.val
+		ver = s.version
+		s.mu.Unlock()
+	} else {
+		v = s.val
+		ver = s.version
 	}
 	if sc.measuring != nil {
 		sc.measuring(s, ver)
+	}
+	if dt := sc.depsTarget; dt != nil {
+		if n := len(*dt); n == 0 || (*dt)[n-1].src != LayoutSource(s) {
+			*dt = append(*dt, depVer{s, ver})
+		}
 	}
 	return v
 }
@@ -319,16 +339,10 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 func (s *StateValue[T]) producer() *Computation { return s.memo }
 
 // markSubsCheck notifies every reader of this memo that it may now be stale.
-// Collected under the lock and marked outside it, as Set does.
+// Marking runs no user code and never mutates s.subs, so iterating s.subs
+// directly needs neither a lock nor a scratch copy.
 func (s *StateValue[T]) markSubsCheck() {
-	// This recurses down a chain of memos, so each level copies into an
-	// array on its own stack: a buffer shared through the scope would be
-	// taken by the outermost level and leave every inner one allocating.
-	var small [8]*Computation
-	s.mu.Lock()
-	subs := append(small[:0], s.subs...)
-	s.mu.Unlock()
-	for _, e := range subs {
+	for _, e := range s.subs {
 		if e.isRunning() && !e.hasTracked(s) {
 			continue
 		}
@@ -366,6 +380,9 @@ func (s *StateValue[T]) unsubscribe(e *Computation) {
 		s.subs = s.subs[:last]
 	}
 	empty := len(s.subs) == 0
+	if empty {
+		s.subIndex = nil
+	}
 	s.mu.Unlock()
 	if empty && s.memo != nil && s.memo.cell != nil {
 		sc := pushScope(nil)
@@ -386,44 +403,37 @@ func (s *StateValue[T]) setIn(sc *Scope, v T) {
 	if sc != nil && sc.derivedDepth > 0 {
 		panic("ggui: state write inside Derived")
 	}
-	s.store(sc, v)
-}
-
-// swapLocked replaces s.val under s.mu and snapshots subscribers, using
-// defer Unlock so a panicking s.eq never leaves s.mu locked.
-func (s *StateValue[T]) swapLocked(sc *Scope, v T, small []*Computation, scratch *[]*Computation) (subs []*Computation, changed bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.eq != nil && s.eq(s.val, v) {
-		return nil, false
-	}
-	s.val = v
-	s.version++
-	if len(s.subs) == 0 {
-		return nil, true
-	}
-	if len(s.subs) <= cap(small) || sc == nil {
-		return append(small, s.subs...), true
-	}
-	// The copy goes into the scope's scratch buffer, taken for the length
-	// of the marking, so a write reaching a thousand readers allocates
-	// nothing. Marking runs no user code, but a write it somehow led to
-	// would find the buffer gone and make its own.
-	large := append(sc.subsScratch[:0], s.subs...)
-	sc.subsScratch = nil
-	*scratch = large
-	return large, true
+	s.store(sc, v, false)
 }
 
 // store is Set without the Derived check, for a memo storing its value; sc
 // is the running goroutine's active Scope, or nil when outside any active scope.
-func (s *StateValue[T]) store(sc *Scope, v T) {
+// When force is true, equality is skipped (used on a DerivedValue's first
+// evaluation so it never compares against an uninitialized zero value).
+func (s *StateValue[T]) store(sc *Scope, v T, force bool) {
 	s.checkThread("StateValue.Set")
-	var small [8]*Computation
-	var scratch []*Computation
-	subs, changed := s.swapLocked(sc, v, small[:0], &scratch)
-	if !changed {
-		return
+	kept := s.version&versionKeptBit != 0
+	if !force && s.eq != nil {
+		var cur T
+		if kept {
+			s.mu.Lock()
+			cur = s.val
+			s.mu.Unlock()
+		} else {
+			cur = s.val
+		}
+		if s.eq(cur, v) {
+			return
+		}
+	}
+	if kept {
+		s.mu.Lock()
+		s.val = v
+		s.version++
+		s.mu.Unlock()
+	} else {
+		s.val = v
+		s.version++
 	}
 	var onFree, onWrite func()
 	// Lazy Derived recomputation derives from upstream StateValues that
@@ -446,15 +456,11 @@ func (s *StateValue[T]) store(sc *Scope, v T) {
 		}
 	}
 
-	for _, e := range subs {
+	for _, e := range s.subs {
 		if e.isRunning() && !e.hasTracked(s) {
 			continue
 		}
 		markDirty(e)
-	}
-	if scratch != nil {
-		clear(scratch)
-		sc.subsScratch = scratch[:0]
 	}
 	if onFree != nil {
 		onFree()
@@ -468,16 +474,21 @@ func (s *StateValue[T]) store(sc *Scope, v T) {
 // it belongs on the UI thread; it is not an atomic read-modify-write for
 // goroutines, which hand their result back with App.Post.
 func (s *StateValue[T]) update(fn func(T) T) {
-	s.mu.Lock()
-	cur := s.val
-	s.mu.Unlock()
+	var cur T
+	if s.version&versionKeptBit != 0 {
+		s.mu.Lock()
+		cur = s.val
+		s.mu.Unlock()
+	} else {
+		cur = s.val
+	}
 	Set(s, fn(cur))
 }
 
 func (s *StateValue[T]) LayoutVersion() uint64 {
 	if s.memo != nil && !s.memo.isDisposed() {
 		if s.memo.cell != nil {
-			s.memo.cell.refreshVersion()
+			s.memo.cell.refreshVersionIn(nil)
 		} else {
 			Refresh(s.memo)
 		}
@@ -519,11 +530,11 @@ func Remove[T any](s Writable[[]T], drop func(T) bool) {
 	}
 }
 
-// Untrack runs fn without subscribing the running Effect to the signals fn
-// reads. Effects created inside still belong to the running Effect.
+// Untrack runs fn without subscribing the running Effect or DerivedValue to
+// the signals fn reads. Effects created inside still belong to the running Effect.
 func Untrack[T any](fn func() T) T {
 	sc := peekCurrent()
-	if sc == nil || (sc.listener == nil && !sc.building) {
+	if sc == nil || (sc.listener == nil && sc.depsTarget == nil && !sc.building) {
 		return fn()
 	}
 	sc.depth++
@@ -537,14 +548,14 @@ func Untrack[T any](fn func() T) T {
 // creates, such as a Derived or an Observe, tracks its own reads as usual.
 func Build[T any](fn func() T) T { return untracked(pushScope(nil), true, fn) }
 
-// untracked runs fn with no listener, building or not. Caller has already
-// incremented sc.depth.
+// untracked runs fn with no listener or DerivedValue dependency recorder,
+// building or not. Caller has already incremented sc.depth.
 func untracked[T any](sc *Scope, building bool, fn func() T) T {
-	prev, wasBuilding := sc.listener, sc.building
-	sc.setListener(nil)
+	prevListener, prevDeps, wasBuilding := sc.listener, sc.depsTarget, sc.building
+	sc.setTracking(nil, nil)
 	sc.building = building
 	defer func() {
-		sc.setListener(prev)
+		sc.setTracking(prevListener, prevDeps)
 		sc.building = wasBuilding
 		popScope(sc)
 	}()

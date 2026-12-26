@@ -216,3 +216,31 @@ func TestGrowAndOverlaps(t *testing.T) {
 		t.Fatal("a grown rect misses its neighbour")
 	}
 }
+
+// BUG-26: Empty, Intersect, and Overlaps treat NaN rects as empty / non-overlapping.
+func TestRectNaNGuards(t *testing.T) {
+	t.Parallel()
+	nan := math.NaN()
+	normal := Rct(Pt(0, 0), Sz(10, 10))
+	nanRects := []Rect{
+		Rct(Pt(0, 0), Sz(nan, 10)),
+		Rct(Pt(0, 0), Sz(10, nan)),
+		Rct(Pt(nan, 0), Sz(10, 10)),
+		Rct(Pt(0, nan), Sz(10, 10)),
+		Rct(Pt(nan, nan), Sz(nan, nan)),
+	}
+	for i, nr := range nanRects {
+		if !nr.Empty() {
+			t.Errorf("nanRect[%d] %+v: Empty() = false, want true", i, nr)
+		}
+		if got := nr.Intersect(normal); got != (Rect{}) {
+			t.Errorf("nanRect[%d].Intersect(normal) = %+v, want zero", i, got)
+		}
+		if got := normal.Intersect(nr); got != (Rect{}) {
+			t.Errorf("normal.Intersect(nanRect[%d]) = %+v, want zero", i, got)
+		}
+		if nr.Overlaps(normal) || normal.Overlaps(nr) || nr.Overlaps(nr) {
+			t.Errorf("nanRect[%d] reported Overlaps=true", i)
+		}
+	}
+}

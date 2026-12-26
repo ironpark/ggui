@@ -418,3 +418,130 @@ func TestAlignWithPerAxisShrink(t *testing.T) {
 		t.Fatalf("Shrink both = %+v", gotBoth)
 	}
 }
+
+// BUG-15: When a shrinking child hits >=1 share and its min equals asked
+// (spent == 0), shrink must still recompute scaled so remaining shrinkers fit.
+func TestShrinkZeroSpentRecomputesScaled(t *testing.T) {
+	var scratch layout.Scratch
+	mins := []float64{50, 0, 0}
+	asked := []float64{50, 80, 80}
+	items := []layout.Item{{Shrink: 100}, {Shrink: 1}, {Shrink: 1}}
+	got := scratch.Flow(layout.Loose(layout.Sz(100, 40)), layout.FlowStyle{Axis: layout.Horizontal}, items, func(i int, c layout.Constraints) layout.Measurement {
+		w := max(min(asked[i], c.MaxW), mins[i])
+		return layout.Measurement{Size: layout.Sz(w, 10)}
+	})
+	if math.Abs(got.Size.W-100) > 1e-6 {
+		t.Fatalf("container width = %v, want 100 (children=%+v)", got.Size.W, got.Children)
+	}
+	wantW := []float64{50, 25, 25}
+	for i, w := range wantW {
+		if math.Abs(got.Children[i].Size.W-w) > 1e-6 {
+			t.Fatalf("child %d width = %v, want %v (children=%+v)", i, got.Children[i].Size.W, w, got.Children)
+		}
+	}
+}
+
+// BUG-17: Leading Absent children in Wrap must not insert a phantom RunGap
+// before a wide child on line 0.
+func TestWrapLeadingAbsentNoPhantomRunGap(t *testing.T) {
+	var scratch layout.Scratch
+	got := scratch.Wrap(layout.Loose(layout.Sz(100, 200)), layout.WrapStyle{Gap: 5, RunGap: 20}, 2, func(i int, _ layout.Constraints) layout.Measurement {
+		if i == 0 {
+			return layout.Measurement{Absent: true}
+		}
+		return layout.Measurement{Size: layout.Sz(150, 30)}
+	})
+	if got.Children[1].Origin != layout.Pt(0, 0) || got.Size.H != 30 {
+		t.Fatalf("Wrap with leading Absent: size=%+v child1=%+v, want H=30 at (0,0)", got.Size, got.Children[1])
+	}
+	allAbsent := scratch.Wrap(layout.Loose(layout.Sz(100, 200)), layout.WrapStyle{Gap: 5, RunGap: 20}, 2, func(_ int, _ layout.Constraints) layout.Measurement {
+		return layout.Measurement{Absent: true}
+	})
+	if allAbsent.Size != (layout.Size{}) {
+		t.Fatalf("Wrap all Absent size = %+v, want zero", allAbsent.Size)
+	}
+}
+
+// BUG-18: layout.Box must clamp to MaxWidth/MaxHeight when Width/Height is
+// unset and padding exceeds the cap (while parent minimums still win).
+func TestBoxMaxClampsPaddingOverflow(t *testing.T) {
+	pad := layout.EdgeInsets{Top: 20, Right: 20, Bottom: 20, Left: 20}
+	got := layout.Box(layout.Loose(layout.Sz(200, 200)), layout.BoxStyle{
+		Padding:   pad,
+		MaxWidth:  30,
+		MaxHeight: 25,
+	}, func(_ int, c layout.Constraints) layout.Measurement {
+		return layout.Measurement{Size: c.Constrain(layout.Sz(10, 10))}
+	})
+	if got.Size != layout.Sz(30, 25) {
+		t.Fatalf("Box with padding > MaxWidth/MaxHeight = %+v, want 30x25", got.Size)
+	}
+	empty := layout.Box(layout.Loose(layout.Sz(200, 200)), layout.BoxStyle{
+		Padding:   pad,
+		MaxWidth:  30,
+		MaxHeight: 25,
+	}, nil)
+	if empty.Size != layout.Sz(30, 25) {
+		t.Fatalf("empty Box with padding > Max = %+v, want 30x25", empty.Size)
+	}
+	parentMin := layout.Box(layout.Constraints{MinW: 50, MaxW: 200, MinH: 45, MaxH: 200}, layout.BoxStyle{
+		Padding:   pad,
+		MaxWidth:  30,
+		MaxHeight: 25,
+	}, nil)
+	if parentMin.Size != layout.Sz(50, 45) {
+		t.Fatalf("Box parent min must win: got %+v, want 50x45", parentMin.Size)
+	}
+}
+
+// BUG-23: Wrap and Grid sanitize NaN, ±Inf, and negative gaps/bounds.
+func TestWrapAndGridSanitizeNonFiniteAndNegativeGaps(t *testing.T) {
+	var scratch layout.Scratch
+	nan, posInf, negInf := math.NaN(), math.Inf(1), math.Inf(-1)
+
+	// 1-column Grid with Gap: +Inf previously evaluated +Inf * 0 = NaN.
+	g := scratch.Grid(layout.Loose(layout.Sz(100, 100)), layout.GridStyle{Columns: 1, Gap: posInf, RowGap: nan}, 2, fixed(layout.Sz(20, 10), layout.Sz(20, 10)))
+	if math.IsNaN(g.CellWidth) || math.IsInf(g.CellWidth, 0) || g.CellWidth != 100 || g.Size != layout.Sz(100, 20) {
+		t.Fatalf("1-col Grid with +Inf gap: %+v", g)
+	}
+
+	// Negative gaps clamp to 0 (no overlapping cells).
+	gNeg := scratch.Grid(layout.Loose(layout.Sz(100, 100)), layout.GridStyle{Columns: 2, Gap: -10, RowGap: -5}, 4, fixed(layout.Sz(10, 10), layout.Sz(10, 10), layout.Sz(10, 10), layout.Sz(10, 10)))
+	if gNeg.CellWidth != 50 || gNeg.Children[1].Origin.X != 50 || gNeg.Children[2].Origin.Y != 10 {
+		t.Fatalf("negative gap Grid: %+v", gNeg)
+	}
+
+	// Wrap with NaN/Inf/negative gaps and NaN MaxW produces finite geometry.
+	for _, bad := range []float64{nan, posInf, negInf, -8} {
+		w := scratch.Wrap(layout.Loose(layout.Sz(100, 100)), layout.WrapStyle{Gap: bad, RunGap: bad}, 3, fixed(layout.Sz(60, 10), layout.Sz(60, 10), layout.Sz(20, 10)))
+		if math.IsNaN(w.Size.W) || math.IsNaN(w.Size.H) || w.Children[1].Origin.X < 0 || w.Children[1].Origin.Y != 10 {
+			t.Fatalf("Wrap bad gap %v: %+v", bad, w)
+		}
+	}
+}
+
+// BUG-24: AlignBaseline sanitizes NaN/±Inf child baselines and heights.
+func TestFlowBaselineSanitizesNonFinite(t *testing.T) {
+	var scratch layout.Scratch
+	badMeasurements := []layout.Measurement{
+		{Size: layout.Sz(20, 20), Baseline: math.NaN(), HasBaseline: true},
+		{Size: layout.Sz(20, 20), Baseline: math.Inf(1), HasBaseline: true},
+		{Size: layout.Sz(20, 20), Baseline: math.Inf(-1), HasBaseline: true},
+		{Size: layout.Sz(20, math.NaN()), HasBaseline: false},
+		{Size: layout.Sz(20, 16), Baseline: 12, HasBaseline: true},
+	}
+	res := scratch.Flow(layout.Loose(layout.Sz(200, 100)), layout.FlowStyle{Axis: layout.Horizontal, Align: layout.AlignBaseline}, make([]layout.Item, len(badMeasurements)), func(i int, _ layout.Constraints) layout.Measurement {
+		return badMeasurements[i]
+	})
+	if math.IsNaN(res.Size.W) || math.IsNaN(res.Size.H) || math.IsInf(res.Size.W, 0) || math.IsInf(res.Size.H, 0) {
+		t.Fatalf("non-finite Flow size under AlignBaseline: %+v", res.Size)
+	}
+	if res.HasBaseline && (math.IsNaN(res.Baseline) || math.IsInf(res.Baseline, 0)) {
+		t.Fatalf("non-finite Flow baseline: %v", res.Baseline)
+	}
+	for i, ch := range res.Children {
+		if math.IsNaN(ch.Origin.X) || math.IsNaN(ch.Origin.Y) || math.IsInf(ch.Origin.X, 0) || math.IsInf(ch.Origin.Y, 0) {
+			t.Fatalf("child %d poisoned with non-finite origin: %+v", i, ch)
+		}
+	}
+}

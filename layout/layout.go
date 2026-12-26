@@ -188,7 +188,11 @@ func (s *Scratch) result(size Size, items []Item) Result {
 	r := Result{Size: size, Children: s.rects}
 	for i, m := range s.measured {
 		if !m.Absent && m.HasBaseline && (items == nil || !items[i].Stretch) {
-			r.Baseline, r.HasBaseline = m.Baseline+s.rects[i].Origin.Y, true
+			b := m.Baseline
+			if !isFinite(b) {
+				b = sanitizeNonNegFinite(m.Size.H)
+			}
+			r.Baseline, r.HasBaseline = b+s.rects[i].Origin.Y, true
 			break
 		}
 	}
