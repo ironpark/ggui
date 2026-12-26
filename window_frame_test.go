@@ -408,3 +408,24 @@ func TestMultiWindowStaticSiblingSkipsDuringAnimation(t *testing.T) {
 		t.Fatalf("static sibling requested next frame while visible Window A drives anims: %+v", frB)
 	}
 }
+
+func TestSkipFrameDoesNotSwallowBareRequestLayout(t *testing.T) {
+	// A bare reactive.RequestLayout() (e.g. from property.Owner.Changed on a
+	// paint-read controller or manual invalidation) advances LayoutGen without
+	// advancing StateGen; skipFrame must not swallow it via unaffected().
+	paints := 0
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(sized(40, 40).Layout, func(*Canvas, Rect) { paints++ })
+	}, Sz(64, 64))
+	defer p.Close()
+
+	p.Step(0)
+	if paints != 1 {
+		t.Fatalf("initial paints = %d, want 1", paints)
+	}
+	reactive.RequestLayout()
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Painted == FrameSkipped || paints != 2 {
+		t.Fatalf("bare RequestLayout was skipped: painted=%v paints=%d, want non-skipped and 2", fr.Painted, paints)
+	}
+}

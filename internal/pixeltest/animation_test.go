@@ -29,55 +29,56 @@ func TestAnAnimationShowsAsPaintedWhole(t *testing.T) {
 	const d = 200 * time.Millisecond
 	tile := func() *widget.BoxWidget { return widget.EmptyBox().Size(60, 40).Fill(red) }
 	for _, tc := range []struct {
-		name string
-		part bool // whether its middle frames are painted in part
-		make func() (w ggui.Widget, start func())
+		name     string
+		part     bool // whether its middle frames are painted in part
+		maxWhole int  // optional cap on whole frames when part is true (defaults to 1)
+		make     func() (w ggui.Widget, start func())
 	}{
-		{"opacity", true, func() (ggui.Widget, func()) {
+		{"opacity", true, 1, func() (ggui.Widget, func()) {
 			v := ggui.Tween(0.2, d)
 			return widget.Opacity(widget.Box(widget.Text("fades")).Pad(10).Fill(red), 1).BindOpacity(v), func() { reactive.Set(v, 0.9) }
 		}},
-		{"opacity to one", true, func() (ggui.Widget, func()) {
+		{"opacity to one", true, 1, func() (ggui.Widget, func()) {
 			v := ggui.Tween(0.2, d)
 			return widget.Opacity(tile(), 1).BindOpacity(v), func() { reactive.Set(v, 1) }
 		}},
-		{"bound fill", true, func() (ggui.Widget, func()) {
+		{"bound fill", true, 1, func() (ggui.Widget, func()) {
 			v := ggui.TweenColor(red, d)
 			return tile().BindFill(v), func() { reactive.Set[color.Color](v, blue) }
 		}},
-		{"bound text color", true, func() (ggui.Widget, func()) {
+		{"bound text color", true, 1, func() (ggui.Widget, func()) {
 			v := ggui.TweenColor(red, d)
 			return widget.Text("colored").BindColor(v), func() { reactive.Set[color.Color](v, blue) }
 		}},
-		{"a spring settling", true, func() (ggui.Widget, func()) {
+		{"a spring settling", true, 1, func() (ggui.Widget, func()) {
 			v := ggui.Spring(4).Stiffness(300).Damping(18)
 			return tile().BindRadius(v), func() { reactive.Set(v, 16) }
 		}},
-		{"a timeline there and back", true, func() (ggui.Widget, func()) {
+		{"a timeline there and back", true, 1, func() (ggui.Widget, func()) {
 			tl := ggui.Timeline(d).Alternate().Repeat(1)
 			return tile().BindRadius(ggui.Interpolate(tl, 2.0, 18.0, ggui.LerpFloat)), tl.Play
 		}},
-		{"transform", false, func() (ggui.Widget, func()) {
+		{"transform", false, 0, func() (ggui.Widget, func()) {
 			v := ggui.Spring(0)
 			return widget.Transform(tile()).BindRotate(v).Offset(ggui.Pt(20, 30)), func() { reactive.Set(v, 1.2) }
 		}},
-		{"a size", false, func() (ggui.Widget, func()) {
+		{"a size", false, 0, func() (ggui.Widget, func()) {
 			v := ggui.Tween(20, d)
 			return tile().BindWidth(v), func() { reactive.Set(v, 120) }
 		}},
-		{"a size and a fill", false, func() (ggui.Widget, func()) {
+		{"a size and a fill", false, 0, func() (ggui.Widget, func()) {
 			size, fill := ggui.Tween(20, d/2), ggui.TweenColor(red, d)
 			return tile().BindWidth(size).BindFill(fill), func() { reactive.Set(size, 80); reactive.Set[color.Color](fill, blue) }
 		}},
-		{"rebuilt with each step", false, func() (ggui.Widget, func()) {
+		{"rebuilt with each step", false, 0, func() (ggui.Widget, func()) {
 			v := ggui.Tween(20, d)
 			return ggui.View(v, func(v float64) ggui.Widget { return widget.EmptyBox().Size(v, 40).Fill(red) }), func() { reactive.Set(v, 90) }
 		}},
-		{"leaving", false, func() (ggui.Widget, func()) {
+		{"leaving", true, 2, func() (ggui.Widget, func()) {
 			show := ggui.State(true)
 			return widget.Presence(show, widget.Transition(tile()).Fade().Slide(0, 12).Duration(d)), func() { reactive.Set(show, false) }
 		}},
-		{"a delay", true, func() (ggui.Widget, func()) {
+		{"a delay", true, 1, func() (ggui.Widget, func()) {
 			v := ggui.TweenColor(red, d).Delay(80 * time.Millisecond)
 			return tile().BindFill(v), func() { reactive.Set[color.Color](v, blue) }
 		}},
@@ -96,7 +97,7 @@ func TestAnAnimationShowsAsPaintedWhole(t *testing.T) {
 					}
 			})
 			c := counts(frames)
-			if tc.part && (c[ggui.FramePartial] < 8 || c[ggui.FrameWhole] > 1) {
+			if tc.part && (c[ggui.FramePartial] < 8 || c[ggui.FrameWhole] > tc.maxWhole) {
 				t.Errorf("frames %v, want them painted in part", c)
 			}
 			if !tc.part && c[ggui.FrameWhole] < 5 {

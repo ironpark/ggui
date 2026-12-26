@@ -132,7 +132,9 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		op.ColorScale.ScaleWithColor(t.muted)
 		fontsys.DrawText(v.clip.Image, placeholderLines(t.placeholder, false)[0], t.face(dst.Scale()), op)
 	} else {
-		t.drawText(&v, 0, t.textColors(shown), op)
+		var batch text.GlyphBatch
+		t.drawText(&batch, &v, 0, t.textColors(shown), op)
+		batch.Flush(v.clip.Image)
 	}
 
 	t.paintComposition(&v)
@@ -214,9 +216,11 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 			}
 		} else {
 			colors := t.textColors(shown)
+			var batch text.GlyphBatch
 			for i := v.first; i < v.last; i++ {
-				t.drawText(&v, i, colors, op)
+				t.drawText(&batch, &v, i, colors, op)
 			}
+			batch.Flush(v.clip.Image)
 		}
 
 		t.paintComposition(&v)
@@ -483,19 +487,19 @@ func (t *TextInputWidget) spanX(line shownLine, lo, hi int, runOn float64, fn fu
 
 // drawText draws line i of v: in the style's colour, and the pieces colors
 // colours each in its own. The line is shaped once, in either direction, and
-// drawn once, glyph by glyph in its piece's colour, or, where it keeps no
-// glyphs, again within where each piece stands. op is reused.
-func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *text.DrawOptions) {
+// queued into batch glyph by glyph in its piece's colour, or, where it keeps
+// no glyphs, again within where each piece stands. op is reused.
+func (t *TextInputWidget) drawText(batch *text.GlyphBatch, v *inputView, i int, colors []TextColor, op *text.DrawOptions) {
 	s, sp, bl := v.shown, v.wrapped.Spans[i], t.bidiAt(v.wrapped, i)
 	origin := ggui.Pt(v.x0, v.top(i))
 	line := s[sp.Start:sp.End]
 	if len(colors) == 0 {
-		t.drawWrappedLine(v.clip, v.wrapped, i, line, bl, origin, op, t.resolved.Color)
+		t.drawWrappedLine(batch, v.clip, v.wrapped, i, line, bl, origin, op, t.resolved.Color)
 		return
 	}
 	t.pieces = colorPieces(t.pieces[:0], sp, colors)
 	if len(t.pieces) == 1 {
-		t.drawWrappedLine(v.clip, v.wrapped, i, line, bl, origin, op, t.pieceColor(t.pieces[0]))
+		t.drawWrappedLine(batch, v.clip, v.wrapped, i, line, bl, origin, op, t.pieceColor(t.pieces[0]))
 		return
 	}
 	if bl == nil {
@@ -503,13 +507,19 @@ func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *
 		if scale := t.measureScale(); !t.password && t.multiline && sanitizeScale(v.clip.Scale()) == scale {
 			if plain := fontsys.PlainFace(t.face(scale), line); plain != nil {
 				glyphs = t.layout.Glyphs(v.wrapped, i, plain)
-				if t.drawGlyphs(v.clip, glyphs, sp, origin, op) {
+				if t.drawGlyphs(batch, v.clip, glyphs, sp, origin, op) {
 					return
 				}
 			}
 		}
+		if batch != nil {
+			batch.Flush(v.clip.Image)
+		}
 		t.drawPieces(v, i, line, glyphs, origin, op)
 		return
+	}
+	if batch != nil {
+		batch.Flush(v.clip.Image)
 	}
 	h := t.height()
 	w := t.wrappedLineWidth(v.wrapped, i, bl)
@@ -524,15 +534,15 @@ func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *
 			if b >= w {
 				b += h
 			}
-			t.drawLine(v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h))), line, bl, origin, op, col)
+			t.drawLine(nil, v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h))), line, bl, origin, op, col)
 		})
 	}
 }
 
-// drawGlyphs draws glyphs, the line sp's, each in the colour of the piece of
-// t.pieces its text is in. It draws nothing and returns false when a glyph
+// drawGlyphs queues glyphs, the line sp's, each in the colour of the piece of
+// t.pieces its text is in. It queues nothing and returns false when a glyph
 // is of two pieces, as a ligature may be.
-func (t *TextInputWidget) drawGlyphs(dst *ggui.Canvas, glyphs []text.LazyGlyph, sp textlayout.Span, origin ggui.Point, op *text.DrawOptions) bool {
+func (t *TextInputWidget) drawGlyphs(batch *text.GlyphBatch, dst *ggui.Canvas, glyphs []text.LazyGlyph, sp textlayout.Span, origin ggui.Point, op *text.DrawOptions) bool {
 	t.pieceColors = t.pieceColors[:0]
 	for _, p := range t.pieces {
 		var c ggfx.ColorScale
@@ -542,6 +552,9 @@ func (t *TextInputWidget) drawGlyphs(dst *ggui.Canvas, glyphs []text.LazyGlyph, 
 	op.GeoM.Reset()
 	op.ColorScale.Reset()
 	op.GeoM.Translate(px(dst, origin.X), px(dst, origin.Y))
+	if batch != nil {
+		return batch.AddColoredGlyphs(dst.Image, glyphs, op, t.pieceColors)
+	}
 	return text.DrawColoredGlyphs(dst.Image, glyphs, op, t.pieceColors)
 }
 
@@ -572,7 +585,7 @@ func (t *TextInputWidget) drawPieces(v *inputView, i int, line string, glyphs []
 		}
 		clipped := v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h)))
 		if glyphs == nil {
-			t.drawLine(clipped, line, nil, origin, op, col)
+			t.drawLine(nil, clipped, line, nil, origin, op, col)
 			continue
 		}
 		op.GeoM.Reset()
@@ -592,8 +605,8 @@ func (t *TextInputWidget) pieceColor(p TextColor) color.Color {
 }
 
 // drawWrappedLine draws line i of r, reusing cached lazy glyphs on r's hard
-// line for plain LTR multiline text.
-func (t *TextInputWidget) drawWrappedLine(dst *ggui.Canvas, r *editlayout.Wrap, i int, line string, bl *editlayout.Line, origin ggui.Point, op *text.DrawOptions, col color.Color) {
+// line for plain LTR multiline text and batching them into batch.
+func (t *TextInputWidget) drawWrappedLine(batch *text.GlyphBatch, dst *ggui.Canvas, r *editlayout.Wrap, i int, line string, bl *editlayout.Line, origin ggui.Point, op *text.DrawOptions, col color.Color) {
 	if bl == nil && !t.password && t.multiline {
 		scale := sanitizeScale(dst.Scale())
 		if scale == t.measureScale() {
@@ -603,12 +616,16 @@ func (t *TextInputWidget) drawWrappedLine(dst *ggui.Canvas, r *editlayout.Wrap, 
 				op.ColorScale.Reset()
 				op.GeoM.Translate(px(dst, origin.X), px(dst, origin.Y))
 				op.ColorScale.ScaleWithColor(col)
-				text.DrawLazyGlyphs(dst.Image, glyphs, op)
+				if batch != nil {
+					batch.AddLazyGlyphs(dst.Image, glyphs, op)
+				} else {
+					text.DrawLazyGlyphs(dst.Image, glyphs, op)
+				}
 				return
 			}
 		}
 	}
-	t.drawLine(dst, line, bl, origin, op, col)
+	t.drawLine(batch, dst, line, bl, origin, op, col)
 }
 
 // wrappedLineWidth is how wide line i of r is laid out as bl, reusing the
@@ -634,8 +651,11 @@ func (t *TextInputWidget) lineWidth(s string, sp textlayout.Span, bl *editlayout
 
 // drawLine draws line, laid out as bl or as it is when bl is nil, with its
 // top left at origin, in col. op is reused.
-func (t *TextInputWidget) drawLine(dst *ggui.Canvas, line string, bl *editlayout.Line, origin ggui.Point, op *text.DrawOptions, col color.Color) {
+func (t *TextInputWidget) drawLine(batch *text.GlyphBatch, dst *ggui.Canvas, line string, bl *editlayout.Line, origin ggui.Point, op *text.DrawOptions, col color.Color) {
 	if bl == nil {
+		if batch != nil {
+			batch.Flush(dst.Image)
+		}
 		op.GeoM.Reset()
 		op.ColorScale.Reset()
 		op.GeoM.Translate(px(dst, origin.X), px(dst, origin.Y))
@@ -645,6 +665,12 @@ func (t *TextInputWidget) drawLine(dst *ggui.Canvas, line string, bl *editlayout
 	}
 	scale := sanitizeScale(dst.Scale())
 	baseline := t.face(scale).Metrics().HAscent
+	if batch != nil {
+		bl.DrawBatch(batch, dst.Image, &t.pieceOp, scale/t.measureScale(), baseline,
+			func(int) color.Color { return col },
+			func(op *text.DrawOptions) { op.GeoM.Translate(px(dst, origin.X), px(dst, origin.Y)) })
+		return
+	}
 	bl.Draw(dst.Image, &t.pieceOp, scale/t.measureScale(), baseline,
 		func(int) color.Color { return col },
 		func(op *text.DrawOptions) { op.GeoM.Translate(px(dst, origin.X), px(dst, origin.Y)) })

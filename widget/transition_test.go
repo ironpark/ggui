@@ -63,6 +63,7 @@ func TestTransitionFadeHoldsALayerOnlyWhileAnimating(t *testing.T) {
 		p := ggui.NewProbe(Transition(Text("fading")), ggui.Sz(120, 80))
 		p.RenderTo(img)
 		p.Frame()
+		p.Advance(50 * time.Millisecond)
 		if n := p.Layers(); n != 1 {
 			t.Fatalf("mid-fade the window pools %d images; want 1", n)
 		}

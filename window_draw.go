@@ -127,7 +127,7 @@ func (w *Window) skipFrame(kept bool, dirtyBits dirtyReason, asked []Rect) bool 
 		w.natives.pendingResync() {
 		return false
 	}
-	if w.stateChanged() && !w.unaffected() {
+	if w.stateChanged() && (reactive.LayoutGen() != reactive.StateGen() || !w.unaffected()) {
 		return false
 	}
 	w.flushAnnouncements()

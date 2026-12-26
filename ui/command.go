@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
+	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -134,6 +135,9 @@ type CommandWidget struct {
 	env           ggui.Env
 	rects         []ggui.Rect
 	revealPending bool
+	motion        controlkit.PointerMotion
+	lastRect      ggui.Rect
+	requireDrift  bool
 }
 
 // commandListHeight is the most a command list's rows take before the
@@ -204,6 +208,8 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 			item.Checked(e.checked)
 			item.markHidden = e.shortcut != ""
 		}
+		item.hoverMotion = &c.motion
+		item.hoverDrift = &c.requireDrift
 		item.onHover = func() { c.highlight = i }
 		c.items = append(c.items, item)
 	}
@@ -596,7 +602,16 @@ func (w *commandSearch) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // Paint implements ggui.Widget.
-func (c *CommandWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(c.panel, r) }
+func (c *CommandWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if !c.lastRect.Empty() && r != c.lastRect {
+		// After resize/reposition a stationary pointer may land on a row;
+		// require actual pointer movement before hover steals keyboard highlight.
+		c.motion = controlkit.PointerMotion{}
+		c.requireDrift = true
+	}
+	c.lastRect = r
+	dst.Paint(c.panel, r)
+}
 
 // commandRow is one matched entry, with the group heading above it when the
 // group changes. Keeping the three together stops them drifting out of step.

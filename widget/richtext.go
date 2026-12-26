@@ -609,6 +609,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	scale := sanitizeScale(dst.Scale())
+	var batch text.GlyphBatch
 	for i := range p.Lines {
 		ln := &p.Lines[i]
 		// A line wholly outside the clip is not shaped and drawn to be
@@ -619,6 +620,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
 		if t.hasBoxes {
+			batch.Flush(dst.Image)
 			t.paintBoxes(dst, r, ln, x)
 		}
 		col := func(style int) color.Color {
@@ -627,18 +629,21 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 			return t.runStyle(ln.Styles[style].Run).Color
 		}
-		paragraph.Draw(dst.Image, &t.pieceOp, paragraph.DrawSpec{
+		paragraph.DrawBatch(&batch, dst.Image, &t.pieceOp, paragraph.DrawSpec{
 			S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale,
 		}, col, func(op *text.DrawOptions) {
 			op.GeoM.Translate(x*scale, r.Origin.Y*scale)
 		})
 		if t.hasDecorations {
+			batch.Flush(dst.Image)
 			t.paintDecorations(dst, r, ln, x)
 		}
 		if t.hasObjects {
+			batch.Flush(dst.Image)
 			t.paintObjects(dst, r, ln, x)
 		}
 	}
+	batch.Flush(dst.Image)
 }
 
 // paintObjects paints the widgets of the WidgetSpans on the line ln, laid

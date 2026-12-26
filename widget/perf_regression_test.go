@@ -435,9 +435,9 @@ func TestStickyDoesNotInvalidateCachedSiblingOnScroll(t *testing.T) {
 }
 
 // TestBoxDashedBorderScrollReusesLocalDashes verifies that translating a
-// dashed Box (e.g. while scrolling) reuses the cached local contour and dash
-// segments without re-running Contour/dashAlong, and that steady frames do not
-// rebuild the path.
+// dashed Box (e.g. while scrolling) keeps the local dash path untouched and
+// translates its cached GPU stroke mask via StrokePathAt without re-running
+// Contour/dashAlong or mutating Path.
 func TestBoxDashedBorderScrollReusesLocalDashes(t *testing.T) {
 	t.Parallel()
 	red := color.NRGBA{R: 255, A: 255}
@@ -450,8 +450,8 @@ func TestBoxDashedBorderScrollReusesLocalDashes(t *testing.T) {
 
 	r1 := ggui.Rct(ggui.Pt(10, 10), ggui.Sz(120, 60))
 	box.Paint(c, r1)
-	if box.deco == nil || box.deco.dashes.whole || len(box.deco.dashes.segs) == 0 {
-		t.Fatal("expected local dash segments to be cached")
+	if box.deco == nil || box.deco.dashes.whole || box.deco.dashes.path.Bounds().Empty() {
+		t.Fatal("expected local dash path to be cached")
 	}
 	key1 := box.deco.dashes.key
 	bounds1 := box.deco.dashes.path.Bounds()
@@ -469,19 +469,16 @@ func TestBoxDashedBorderScrollReusesLocalDashes(t *testing.T) {
 	if box.deco.dashes.line[0] != sentinel {
 		t.Fatal("Contour/dashAlong rebuilt on scroll origin shift")
 	}
-	bounds2 := box.deco.dashes.path.Bounds()
-	if math.Abs(bounds2.Origin.X-bounds1.Origin.X) > 1e-6 ||
-		math.Abs((bounds2.Origin.Y-bounds1.Origin.Y)-32) > 1e-6 ||
-		math.Abs(bounds2.Size.W-bounds1.Size.W) > 1e-6 ||
-		math.Abs(bounds2.Size.H-bounds1.Size.H) > 1e-6 {
-		t.Fatalf("translated dash bounds = %+v, want %+v shifted by (0, 32)", bounds2, bounds1)
+	if bounds2 := box.deco.dashes.path.Bounds(); bounds2 != bounds1 {
+		t.Fatalf("local dash path bounds changed on scroll: got %+v, want %+v", bounds2, bounds1)
 	}
 
-	// Steady frame at the same origin leaves the path untouched.
+	// Scrolling to another origin leaves the cached path untouched without rebuilding.
 	box.deco.dashes.path.Reset()
-	box.Paint(c, r2)
+	r3 := ggui.Rct(ggui.Pt(10, 74), ggui.Sz(120, 60))
+	box.Paint(c, r3)
 	if got := box.deco.dashes.path.Bounds(); got != (ggui.Rect{}) {
-		t.Fatalf("steady frame rebuilt dashed path: %+v", got)
+		t.Fatalf("scroll frame rebuilt dashed path: %+v", got)
 	}
 }
 

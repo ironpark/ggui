@@ -86,9 +86,7 @@ type EachWidget[T any, K comparable] struct {
 	virtualRects []ggui.Rect
 	rowEnv       ggui.InternalViewportFork // what those rows are laid out under
 
-	// Reusable per-list state for zero-closure row mounting and inline
-	// StateValue initialization without touching the active Scope.
-	initScope  reactive.Scope
+	// Reusable per-list state for zero-closure row mounting.
 	rowEnvFn   func() (ggui.Env, bool)
 	mountRowFn func(ggui.Build) ggui.Widget
 	mountEntry *eachEntry[T, K]
@@ -564,10 +562,8 @@ func (f *EachWidget[T, K]) entry(i int) *eachEntry[T, K] {
 
 func (f *EachWidget[T, K]) createEntry(i int, k K) *eachEntry[T, K] {
 	e := &eachEntry[T, K]{key: k}
-	reactive.SetIn(&f.initScope, &e.item, f.items[i])
-	e.item.WithEqual(f.itemEq) // nil, as for State, tells the row of every write
-	reactive.SetIn(&f.initScope, &e.position, i)
-	e.position.WithEqual(intEqual)
+	reactive.InitState(&e.item, f.items[i], f.itemEq) // nil, as for State, tells the row of every write
+	reactive.InitState(&e.position, i, intEqual)
 	prev := f.mountEntry
 	f.mountEntry = e
 	defer func() { f.mountEntry = prev }()

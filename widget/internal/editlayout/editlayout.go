@@ -306,6 +306,12 @@ func (l *Line) Draw(dst *ggfx.Image, op *text.DrawOptions, scale, baseline float
 	paragraph.Draw(dst, op, paragraph.DrawSpec{S: l.s, Pieces: l.pieces, Styles: l.styles, Scale: scale, Baseline: baseline}, col, place)
 }
 
+// DrawBatch queues the line's pieces into batch so callers drawing multiple
+// lines can submit them in a single DrawImages call.
+func (l *Line) DrawBatch(batch *text.GlyphBatch, dst *ggfx.Image, op *text.DrawOptions, scale, baseline float64, col func(int) color.Color, place func(*text.DrawOptions)) {
+	paragraph.DrawBatch(batch, dst, op, paragraph.DrawSpec{S: l.s, Pieces: l.pieces, Styles: l.styles, Scale: scale, Baseline: baseline}, col, place)
+}
+
 // noBidi marks a line that needs no reordering.
 var noBidi = new(Line)
 

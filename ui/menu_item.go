@@ -37,6 +37,8 @@ type menuItemWidget struct {
 	shortcutSize ggui.Size
 	onHover      func()
 	motion       controlkit.PointerMotion
+	hoverMotion  *controlkit.PointerMotion
+	hoverDrift   *bool
 
 	icon        ggui.Widget
 	iconSize    ggui.Size
@@ -474,9 +476,19 @@ func (it *menuItemWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	}
 	if ev.Kind == ggui.PointerMove {
 		var moved bool
-		if it.menu != nil {
+		switch {
+		case it.menu != nil:
 			moved = it.menu.root().motion.Moved(ev.Pos)
-		} else {
+		case it.hoverMotion != nil:
+			if it.hoverDrift != nil && *it.hoverDrift {
+				moved = it.hoverMotion.Drifted(ev.Pos)
+				if moved {
+					*it.hoverDrift = false
+				}
+			} else {
+				moved = it.hoverMotion.Moved(ev.Pos)
+			}
+		default:
 			moved = it.motion.Moved(ev.Pos)
 		}
 		if moved && !it.inter.IsInert() && it.onHover != nil {

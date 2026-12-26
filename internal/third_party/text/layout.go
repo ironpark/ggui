@@ -353,9 +353,22 @@ func (b *GlyphBatch) add(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.Dra
 	}
 }
 
+// maxDrawImagesBatch caps a single ggfx.Image.DrawImages submission so ggfx's
+// internal drawScratch slices (pooled up to 2048 quads) never exceed their
+// pool retention limit and get reallocated on every frame.
+const maxDrawImagesBatch = 1024
+
+func submitDrawImages(dst *ggfx.Image, entries []ggfx.ImageDraw, op *ggfx.DrawImageOptions) {
+	for len(entries) > 0 {
+		n := min(len(entries), maxDrawImagesBatch)
+		dst.DrawImages(entries[:n], op)
+		entries = entries[n:]
+	}
+}
+
 func (b *GlyphBatch) flushKeepPool() {
 	if b.hasEntries && b.entries != nil && len(*b.entries) > 0 && b.dst != nil {
-		b.dst.DrawImages(*b.entries, &b.baseOp)
+		submitDrawImages(b.dst, *b.entries, &b.baseOp)
 	}
 	if b.entries != nil {
 		clear(*b.entries)
@@ -381,7 +394,7 @@ func (b *GlyphBatch) Flush(dst *ggfx.Image) {
 		if target == nil {
 			target = dst
 		}
-		target.DrawImages(*b.entries, &b.baseOp)
+		submitDrawImages(target, *b.entries, &b.baseOp)
 	}
 	clear(*b.entries)
 	if cap(*b.entries) <= maxPooledGlyphEntries {

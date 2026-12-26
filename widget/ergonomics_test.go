@@ -291,8 +291,8 @@ func TestBoxDashedRoundedAndSharpBorder(t *testing.T) {
 	if box.deco == nil || box.deco.dashes.key == (dashKey{}) || box.deco.dashes.whole {
 		t.Fatal("dashed border path was not built")
 	}
-	// Inset centerline is (12, 12) size 116x56.
-	wantInset := ggui.Rct(ggui.Pt(12, 12), ggui.Sz(116, 56))
+	// Local inset centerline is (2, 2) size 116x56 (origin translated on GPU via StrokePathAt).
+	wantInset := ggui.Rct(ggui.Pt(2, 2), ggui.Sz(116, 56))
 	if got := box.deco.dashes.path.Bounds(); math.Abs(got.Origin.X-wantInset.Origin.X) > 0.5 ||
 		math.Abs(got.Origin.Y-wantInset.Origin.Y) > 0.5 ||
 		math.Abs(got.Size.W-wantInset.Size.W) > 0.5 ||
@@ -326,10 +326,10 @@ func TestBoxDashedRoundedAndSharpBorder(t *testing.T) {
 	if got := box.deco.dashes.path.Bounds(); math.Abs(got.Size.W-wantInset.Size.W) > 0.5 || math.Abs(got.Size.H-wantInset.Size.H) > 0.5 {
 		t.Fatalf("the dashes built for the new radius span %+v, want ~%+v", got, wantInset)
 	}
-	// On an unclosed path without sharp corners, (12, 12) lies outside the
-	// rounded corner arc centered at (28, 28) with radius 16 (distance 22.6 > 16).
-	if box.deco.dashes.path.Contains(ggui.Pt(12.5, 12.5)) {
-		t.Fatal("rounded dashPath unexpectedly included sharp corner (12.5, 12.5)")
+	// On an unclosed local path without sharp corners, (2.5, 2.5) lies outside
+	// the rounded corner arc centered at (18, 18) with radius 16 (distance 21.9 > 16).
+	if box.deco.dashes.path.Contains(ggui.Pt(2.5, 2.5)) {
+		t.Fatal("rounded dashPath unexpectedly included sharp corner (2.5, 2.5)")
 	}
 
 	// Dashed(0, 0) on a fresh Box allocates no boxDeco.
@@ -585,9 +585,9 @@ func FuzzBoxDashedBorderGeometry(f *testing.F) {
 			t.Fatalf("dashes with bounds that are not numbers: %+v", b)
 		}
 		const slack = 1e-6
-		if b != (ggui.Rect{}) && (b.Origin.X < at.Origin.X-slack || b.Origin.Y < at.Origin.Y-slack ||
-			b.Origin.X+b.Size.W > at.Origin.X+at.Size.W+slack || b.Origin.Y+b.Size.H > at.Origin.Y+at.Size.H+slack) {
-			t.Fatalf("dashes at %+v leave the box at %+v", b, at)
+		if b != (ggui.Rect{}) && (b.Origin.X < -slack || b.Origin.Y < -slack ||
+			b.Origin.X+b.Size.W > at.Size.W+slack || b.Origin.Y+b.Size.H > at.Size.H+slack) {
+			t.Fatalf("local dashes at %+v leave the box size %+v", b, at.Size)
 		}
 	})
 }

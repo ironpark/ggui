@@ -96,6 +96,15 @@ func State[T any](v T) *StateValue[T] {
 	return &StateValue[T]{valueThread: madeHere(), val: v, eq: ComparableEqual[T]()}
 }
 
+// InitState initializes a zero-value embedded StateValue in place with value v
+// and equality comparator eq, preserving UI-thread ownership in ggui_debug
+// builds without notifying or advancing global generation counters.
+func InitState[T any](s *StateValue[T], v T, eq func(a, b T) bool) {
+	s.valueThread = madeHere()
+	s.val = v
+	s.eq = eq
+}
+
 // equaler is the equality a type declares for itself, as time.Time does.
 // A value that has it is compared with it, so a struct holding a slice or a
 // map still drops redundant writes.

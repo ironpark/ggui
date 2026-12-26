@@ -416,6 +416,9 @@ func (w *SVGWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 	w.retainSlot(dst, r)
 	tl := w.timeline()
+	if w.ctrl != nil {
+		dst.RecordPaintRead(r, &w.ctrl.props)
+	}
 	ph := w.playhead(tl)
 
 	// Offscreen pause: reset clock anchor, avoid waking the frame clock, skip

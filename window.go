@@ -574,7 +574,8 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 				w.markDirty(dirtyEvent)
 			}
 		}
-		if w.frameLoop.setWindowFocus(ev.Focused, w.world().frame.raw()) {
+		prevFocused := w.frameLoop.isWindowFocused()
+		if w.frameLoop.setWindowFocus(ev.Focused, w.world().frame.raw()) || prevFocused != ev.Focused {
 			w.markDirty(dirtyEvent)
 		}
 		w.post(func() {

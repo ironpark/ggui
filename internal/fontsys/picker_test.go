@@ -81,7 +81,8 @@ func TestPickersShareFontsAcrossGoroutines(t *testing.T) {
 }
 
 func TestPickerChainCacheInvalidationAndIsolation(t *testing.T) {
-	t.Parallel()
+	// Does not run in parallel because it asserts stability of package-global
+	// configGen across repeated Picker calls and mutates configGen below.
 	f := mustLoad(t, goregular.TTF)
 	fb := mustLoad(t, goregular.TTF)
 	f.AddFallbacks(fb)
