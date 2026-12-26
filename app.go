@@ -814,13 +814,14 @@ func (a *App) windowFor(nw *ggwd.Window) *Window {
 }
 
 // follow brings every other window up to date with what w's frame wrote,
-// since state is shared and one of them may read it. Each settles now, so
-// its effects run even while the platform sends it no frames, as it does
-// for a window that is covered or minimized, and paints at its next frame.
+// since state is shared and one of them may read it. Each that does settles
+// now, so its effects run even while the platform sends it no frames, as it
+// does for a window that is covered or minimized, and paints at its next
+// frame. One that read none of it is left as it is.
 func (a *App) follow(w *Window) error {
 	gen := layoutGen()
 	for _, o := range a.Windows() {
-		if o == w || o.seenGen == gen {
+		if o == w || o.seenGen == gen || o.unaffected() {
 			continue
 		}
 		if err := o.catchUp(); err != nil {

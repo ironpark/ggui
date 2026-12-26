@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 	"github.com/ironpark/keychain"
@@ -891,6 +892,45 @@ func (w *Window) catchUp() error {
 	}
 	w.seenGen = layoutGen()
 	return nil
+}
+
+// unaffected reports whether nothing the window shows or runs depends on
+// what changed since its last frame, and if so takes the change as seen: the
+// signal, animation or scroll of another window then costs this one no
+// layout and no paint. Its caches and its last paint kept what they read,
+// each at its version, which must still be the version of all of it. Whatever
+// they cannot tell of, an open overlay or a frame already asked for, counts as
+// affected, which costs a frame and never a stale window.
+func (w *Window) unaffected() bool {
+	l := &w.frameLoop
+	if w.closed || w.root == nil || w.dirty.Load() != 0 || w.hasPosted() || w.motionLost ||
+		len(l.contained) > 0 || l.paintDirty || l.paintedLayoutCount == 0 || l.paintedLayoutCount != l.layoutCount ||
+		len(w.shown) > 0 || l.overlays.active() || l.overlays.rev != l.laidOverlayRev || l.overlay != nil || l.inspector != nil ||
+		l.animsDone != l.world().anims.done || !l.runtime().Settled() {
+		return false
+	}
+	prev := runningLoop()
+	setRunning(l)
+	defer restoreRunning(prev, l)
+	c := &l.rootCache
+	if !c.valid || c.dirty || c.cons != Tight(reactive.Peek(w.viewport)) || c.rev != l.layoutEnv().rev ||
+		c.fontGen != fontGen() || c.scale != l.canvas.Scale() || !c.inputsEqual() {
+		return false
+	}
+	for i := range l.paintDeps {
+		if dep := &l.paintDeps[i]; dep.src.LayoutVersion() != dep.version {
+			return false
+		}
+	}
+	// An effect that ran may have changed a field a paint reads, or written
+	// a signal: catching up settles that, and does not run it again.
+	if l.runtime().FlushUsers(l) {
+		return false
+	}
+	w.seenGen, l.laidGen, l.laidFree = layoutGen(), layoutGen(), freeGen()
+	w.motionGen, l.laidStateGen, l.laidPropGen = reactive.StateGen(), reactive.StateGen(), property.ChangeGen()
+	w.freeSeen, w.fontSeen = reactive.FreeGen(), fontGen()
+	return true
 }
 
 // background is what the window clears to before painting.

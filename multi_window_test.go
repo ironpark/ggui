@@ -1,10 +1,12 @@
 package ggui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
 )
 
@@ -52,4 +54,223 @@ func stepIn(t testing.TB, a *App, p *WindowProbe, d time.Duration) WindowFrame {
 		t.Fatal(err)
 	}
 	return fr
+}
+
+// shows is a widget that keeps in *seen what it last painted, which value
+// reads: in its layout, or in its paint.
+func shows(seen *float64, inLayout bool, value func(dst *Canvas, r Rect) float64) Widget {
+	var laid float64
+	return FromFuncs(func(c Constraints, _ Env) Size {
+		if inLayout {
+			laid = value(nil, Rect{})
+		}
+		return c.Constrain(Sz(40, 10))
+	}, func(dst *Canvas, r Rect) {
+		if inLayout {
+			*seen = laid
+		} else {
+			*seen = value(dst, r)
+		}
+	})
+}
+
+// paintOnly reads src as a bound fill does: a paint within r reads it, and
+// nothing else.
+func paintOnly(dst *Canvas, r Rect, src Source[float64]) (v float64) {
+	reactive.Measure(func(dep reactive.LayoutSource, _ uint64) { dst.RecordPaintRead(r, dep) }, func() { v = reactive.Get(src) })
+	return v
+}
+
+// One window's write reaches another that depends on it, however it does,
+// and asks a frame of no other: neither one that shows what it showed nor,
+// while the change goes on, one the pointer crosses.
+func TestAWriteReachesTheWindowsThatDependOnIt(t *testing.T) {
+	envLevel := NewEnvKey[float64]("level")
+	runs := 0 // of the reading window's effect, in the cases it has one
+	for name, reader := range map[string]func(sig *StateValue[float64], seen *float64) Widget{
+		"layout": func(sig *StateValue[float64], seen *float64) Widget {
+			return shows(seen, true, func(*Canvas, Rect) float64 { return reactive.Get(sig) })
+		},
+		"cached layout": func(sig *StateValue[float64], seen *float64) Widget {
+			return Cached(Cached(shows(seen, true, func(*Canvas, Rect) float64 { return reactive.Get(sig) })))
+		},
+		"paint": func(sig *StateValue[float64], seen *float64) Widget {
+			return shows(seen, false, func(*Canvas, Rect) float64 { return reactive.Get(sig) })
+		},
+		"paint alone": func(sig *StateValue[float64], seen *float64) Widget {
+			return shows(seen, false, func(dst *Canvas, r Rect) float64 { return paintOnly(dst, r, sig) })
+		},
+		"derived": func(sig *StateValue[float64], seen *float64) Widget {
+			twice := Derived(func(r Read) float64 { return r.Get(sig) * 2 })
+			return shows(seen, false, func(dst *Canvas, r Rect) float64 { return paintOnly(dst, r, twice) / 2 })
+		},
+		"lifted": func(sig *StateValue[float64], seen *float64) Widget {
+			lifted := NewLift(func(r Read, by float64) float64 { return r.Get(sig) * by }).Bind(1)
+			return shows(seen, true, func(*Canvas, Rect) float64 { return reactive.Get(lifted) })
+		},
+		"rebuild": func(sig *StateValue[float64], seen *float64) Widget {
+			return View(sig, func(v float64) Widget { return shows(seen, false, func(*Canvas, Rect) float64 { return v }) })
+		},
+		"environment": func(sig *StateValue[float64], seen *float64) Widget {
+			return WithEnv(func(env Env) Env { return env.With(envLevel, reactive.Get(sig)) }, FromFuncs(func(c Constraints, env Env) Size {
+				*seen, _ = env.Get(envLevel)
+				return c.Constrain(Sz(40, 10))
+			}, func(*Canvas, Rect) {}))
+		},
+		"effect": func(sig *StateValue[float64], seen *float64) Widget {
+			return Component(func(Build) Widget {
+				field := 0.0
+				reactive.Watch(sig, func(v float64) { field, runs = v, runs+1 })
+				return shows(seen, false, func(*Canvas, Rect) float64 { return field })
+			})
+		},
+		"effect writing on": func(sig *StateValue[float64], seen *float64) Widget {
+			return Component(func(Build) Widget {
+				copied := State(0.0)
+				reactive.Watch(sig, func(v float64) { reactive.Set(copied, v); runs++ })
+				return shows(seen, false, func(dst *Canvas, r Rect) float64 { return paintOnly(dst, r, copied) })
+			})
+		},
+		"overlay": func(sig *StateValue[float64], seen *float64) Widget {
+			return FromFuncs(sized(40, 10).Layout, func(dst *Canvas, _ Rect) {
+				dst.Overlay(func(*Canvas) { *seen = reactive.Get(sig) })
+			})
+		},
+		"field and Invalidate": func(sig *StateValue[float64], seen *float64) Widget {
+			return Component(func(Build) Widget {
+				field, at := 0.0, Env{}
+				reactive.UntrackDo(func() {
+					reactive.Observe(func() {
+						field = reactive.Get(sig)
+						if at.rev != 0 {
+							Invalidate(at)
+						}
+					})
+				})
+				return Cached(FromFuncs(func(c Constraints, env Env) Size {
+					at, *seen = env, field
+					return c.Constrain(Sz(40, 10))
+				}, func(*Canvas, Rect) {}))
+			})
+		},
+		"presented": func(sig *StateValue[float64], seen *float64) Widget {
+			return Component(func(b Build) Widget {
+				b.Present(State(true), NewOverlay(OverlaySpec{Build: func(func()) Widget {
+					return shows(seen, true, func(*Canvas, Rect) float64 { return reactive.Get(sig) })
+				}}))
+				return sized(10, 10)
+			})
+		},
+		"paint under the pointer": func(sig *StateValue[float64], seen *float64) Widget {
+			return shows(seen, false, func(dst *Canvas, r Rect) float64 {
+				if dst.PointerIn(r) {
+					return reactive.Get(sig)
+				}
+				return -1
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sig := State(0.0)
+			var seen, own float64
+			a, ps := probesOf(t, Sz(200, 100),
+				func() Widget {
+					return shows(&own, false, func(dst *Canvas, r Rect) float64 { return paintOnly(dst, r, sig) })
+				},
+				func() Widget { return reader(sig, &seen) },
+				func() Widget { return Cached(sized(10, 10)) })
+			writes, reads, still := ps[0], ps[1], ps[2]
+			// The pointer comes to the reader in a frame painted in part.
+			reads.Move(Pt(150, 50))
+			reads.w.Repaint()
+			stepIn(t, a, reads, 16*time.Millisecond)
+			reads.Move(Pt(5, 5))
+			stepIn(t, a, reads, 16*time.Millisecond)
+			for i := range 4 {
+				ran := runs
+				reactive.Set(sig, float64(i+1))
+				stepIn(t, a, writes, 16*time.Millisecond)
+				if hasEffect := strings.HasPrefix(name, "effect"); hasEffect && runs != ran+1 {
+					t.Fatalf("write %d ran the reading window's effect %d times, want once", i, runs-ran)
+				}
+				if reads.w.dirty.Load() == 0 {
+					t.Fatalf("write %d asked no frame of the window that reads it", i)
+				}
+				stepIn(t, a, reads, 0)
+				if own != float64(i+1) || seen != own {
+					t.Fatalf("write %d: its window shows %v and the other %v", i, own, seen)
+				}
+				if still.w.dirty.Load() != 0 {
+					t.Fatalf("write %d asked a frame of a window that does not read it", i)
+				}
+				if i == 2 {
+					still.Move(Pt(150, 50))
+				}
+				if fr := stepIn(t, a, still, 0); fr.Painted != FrameSkipped {
+					t.Fatalf("write %d had the still window painted %v", i, fr.Painted)
+				}
+			}
+		})
+	}
+}
+
+// What no signal tells of still has the other windows painted: the
+// environment they share, the default font, and what a finished timeline's
+// callback changed.
+func TestWhatNoSignalTellsOfReachesEveryWindow(t *testing.T) {
+	for name, change := range map[string]func(a *App, tl *TimelineValue) time.Duration{
+		"environment": func(a *App, _ *TimelineValue) time.Duration {
+			reactive.Update(a.main.world().environment(), func(e Env) Env { return e.With(ReducedMotionKey, true) })
+			return 0
+		},
+		"font": func(a *App, _ *TimelineValue) time.Duration {
+			a.main.world().bumpFontGen()
+			return 0
+		},
+		"a done callback": func(_ *App, tl *TimelineValue) time.Duration {
+			tl.Play()
+			return 60 * time.Millisecond
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var tl *TimelineValue
+			a, ps := probesOf(t, Sz(100, 100), func() Widget {
+				tl = Timeline(50 * time.Millisecond).OnDone(func() {})
+				return sized(10, 10)
+			}, func() Widget { return Cached(sized(10, 10)) })
+			d := change(a, tl)
+			stepIn(t, a, ps[0], 0)
+			stepIn(t, a, ps[0], d)
+			if ps[1].w.dirty.Load() == 0 {
+				t.Fatal("the other window was asked for no frame")
+			}
+			if fr := stepIn(t, a, ps[1], 0); fr.Painted != FrameWhole {
+				t.Fatalf("the other window was painted %v, want whole", fr.Painted)
+			}
+		})
+	}
+}
+
+// A window minimized or covered while another writes runs no frame, and shows
+// the write once it is back.
+func TestAWindowBackOnScreenShowsWhatWasWrittenMeanwhile(t *testing.T) {
+	sig := State(0.0)
+	var seen float64
+	a, ps := probesOf(t, Sz(100, 100), func() Widget { return sized(10, 10) },
+		func() Widget {
+			return shows(&seen, false, func(dst *Canvas, r Rect) float64 { return paintOnly(dst, r, sig) })
+		})
+	writes, away := ps[0], ps[1]
+	reactive.Set(away.w.state, WindowMinimized)
+	for i := range 3 {
+		reactive.Set(sig, float64(i+1))
+		stepIn(t, a, writes, 16*time.Millisecond)
+	}
+	// A frame that writes nothing leaves what came before it owed.
+	writes.w.Repaint()
+	stepIn(t, a, writes, 16*time.Millisecond)
+	reactive.Set(away.w.state, WindowNormal)
+	if stepIn(t, a, away, 0); seen != 3 {
+		t.Fatalf("the window shows %v, want what was written last", seen)
+	}
 }
