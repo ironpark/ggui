@@ -83,6 +83,7 @@ type EachWidget[T any, K comparable] struct {
 	first, last  int
 	visible      []ggui.Widget
 	virtualRects []ggui.Rect
+	rowEnv       ggui.InternalViewportFork // what those rows are laid out under
 
 	pin eachPin[T] // sticky headers and ScrollToKey; see scroll.go
 }
@@ -583,7 +584,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		f.first, f.last = virtual.Fixed(n, pitch, vp.Offset-f.lead, vp.Extent)
 	}
 	shown := f.last - f.first
-	rowEnv := ggui.InternalForkViewport(env, widgetseal.Token{})
+	rowEnv := f.rowEnv.Env(env, widgetseal.Token{})
 	f.frame++
 	f.seenCount = 0
 	f.visible = resize(f.visible, shown)
@@ -924,7 +925,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 
 	vp, ok := viewportAlong(env, f.horizontal)
 	port := scrollPortAlong(env, f.horizontal)
-	rowEnv := ggui.InternalForkViewport(env, widgetseal.Token{})
+	rowEnv := f.rowEnv.Env(env, widgetseal.Token{})
 	windowed := ok && n > 0
 	// The window, in the list's own coordinates, where it will be once the
 	// Scroll keeps the rows in view in place; and as far again either side,

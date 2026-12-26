@@ -3,6 +3,7 @@ package ggui
 import (
 	"image/color"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -528,6 +529,25 @@ type envNode struct {
 type trackedViewport struct {
 	val  any
 	read atomic.Bool
+
+	// Set in a fork: the binding as of the last layout, which a read
+	// answers with, and the one this was forked from; see
+	// InternalViewportFork.
+	now  *atomic.Pointer[trackedViewport]
+	from *trackedViewport
+}
+
+// get returns the value, noting that it was read when observe is set.
+func (tv *trackedViewport) get(observe bool) any {
+	if observe {
+		for t := tv; t != nil; t = t.from {
+			t.read.Store(true)
+		}
+	}
+	if tv.now != nil {
+		return tv.now.Load().val
+	}
+	return tv.val
 }
 
 // Text returns the inherited text style, the base a Text merges its own
@@ -1271,10 +1291,7 @@ func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
 	for n := e.vals; n != nil; n = n.next {
 		if n.key == k.id {
 			if tv, ok := n.val.(*trackedViewport); ok {
-				if observe {
-					tv.read.Store(true)
-				}
-				return tv.val.(T), true
+				return tv.get(observe).(T), true
 			}
 			return n.val.(T), true
 		}
@@ -1285,46 +1302,77 @@ func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
 
 type viewportValue interface{ GGUIViewport(widgetseal.Token) }
 
-// viewportFork marks the memo entry of an Env's InternalForkViewport.
-type viewportFork struct{}
+// InternalViewportFork gives what is laid out below a widget that reads
+// viewport bindings to choose what that is, as a virtualized list does its
+// rows, bindings of its own to read. A cache there that never looks at them
+// holds as the window moves, though the widget above looked. The widget
+// keeps the fork from layout to layout. It is for this module's widgets.
+type InternalViewportFork struct {
+	from uint64 // the revision of the Env that env was forked from
+	env  Env
+	live []liveBinding
+}
 
-// InternalForkViewport returns env for what is laid out below a widget that
-// reads viewport bindings to choose what that is, as a virtualized list
-// does its rows. The bindings read so far are bound again to the same
-// values, to tell apart whether they are read below: a cache there that
-// never looks at them holds as the window moves, though the list read them.
-// One not read yet stays shared, so that a read of it below still reaches
-// the caches between here and the Scroll. It is for this module's widgets.
-func InternalForkViewport(env Env, _ widgetseal.Token) Env {
-	read := func(n *envNode) *trackedViewport {
-		if tv, ok := n.val.(*trackedViewport); ok && tv.read.Load() {
-			return tv
+// liveBinding is where the binding of key now is, for every Env a fork made.
+type liveBinding struct {
+	key *byte
+	now *atomic.Pointer[trackedViewport]
+}
+
+// Env returns env with its viewport bindings forked. Reading one marks the
+// binding it was forked from too, for the caches between here and the
+// Scroll. What holds is not given the Env of the next step, so one it kept,
+// to ask as it paints or is clicked, answers with where the window is as of
+// this layout and not of its own.
+func (f *InternalViewportFork) Env(env Env, _ widgetseal.Token) Env {
+	depth, forked := 0, 0 // down to the last binding to fork, and how many
+	for n, i := env.vals, 1; n != nil; n, i = n.next, i+1 {
+		if _, ok := n.val.(*trackedViewport); ok {
+			depth, forked = i, forked+1
 		}
-		return nil
 	}
-	n := env.vals
-	for ; n != nil && read(n) == nil; n = n.next {
-	}
-	if n == nil {
+	if forked == 0 {
 		return env
 	}
-	// Remembered, so that laid out again under one Env the rows have one
-	// too: a cache whose content did look holds until the window moves.
-	key := derivedKey{from: env.rev, key: viewportFork{}}
-	out, ok := env.world().envMemo.get(key)
-	if ok {
-		out.w, out.src = env.w, env.src
+	// Laid out again under one Env, what is below has one too: a cache
+	// whose content did look holds until the window moves.
+	if f.from == env.rev && f.env.w == env.w {
+		out := f.env
+		out.src = env.src
 		return out
 	}
-	out = env
-	for ; n != nil; n = n.next {
-		if tv := read(n); tv != nil {
-			out.vals = withEnvValue(out.vals, n.key, &trackedViewport{val: tv.val})
+	nodes, bindings := make([]envNode, depth), make([]trackedViewport, 0, forked)
+	src := env.vals
+	for i := range nodes {
+		nodes[i] = *src
+		if tv, ok := src.val.(*trackedViewport); ok {
+			bindings = append(bindings, trackedViewport{val: tv.val, now: f.follow(src.key, tv), from: tv})
+			nodes[i].val = &bindings[len(bindings)-1]
+		}
+		if src = src.next; i+1 < depth {
+			nodes[i].next = &nodes[i+1]
 		}
 	}
-	out.rev = nextRev()
-	env.world().envMemo.put(key, out)
+	out := env
+	out.vals, out.rev = &nodes[0], nextRev()
+	f.from, f.env = env.rev, out
 	return out
+}
+
+// follow returns where the Envs of f find the binding of key, now tv. One
+// forked already is followed where the fork above it is: that one is laid
+// out whenever the window moves, and f's own widget may hold.
+func (f *InternalViewportFork) follow(key *byte, tv *trackedViewport) *atomic.Pointer[trackedViewport] {
+	if tv.now != nil {
+		return tv.now
+	}
+	i := slices.IndexFunc(f.live, func(l liveBinding) bool { return l.key == key })
+	if i < 0 {
+		i = len(f.live)
+		f.live = append(f.live, liveBinding{key, new(atomic.Pointer[trackedViewport])})
+	}
+	f.live[i].now.Store(tv)
+	return f.live[i].now
 }
 
 // A scroll changes the viewport bindings on every step. During a frame,

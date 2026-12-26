@@ -115,6 +115,70 @@ func TestAVirtualRowThatReadsTheViewportFollowsIt(t *testing.T) {
 	})
 }
 
+// A row that never read where the window is holds its layout, and with it
+// the Env it kept: asked as the row paints or is clicked, that still answers
+// with where the window is, in a list inside a row of another too.
+func TestTheEnvAVirtualRowKeptFollowsTheWindow(t *testing.T) {
+	eachVirtual(t, func(t *testing.T, extent func(*VirtualListWidget[int, int]) *VirtualListWidget[int, int]) {
+		for _, nested := range []bool{false, true} {
+			laid, reads := 0, false
+			kept, painted := map[int]ggui.Env{}, map[int]float64{}
+			list := extent(VirtualList(upTo(100), identity, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+				row := func() ggui.Widget {
+					return cachedRow(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+						laid++
+						kept[id] = env
+						return c.Constrain(ggui.Sz(80, 20))
+					}, func(*ggui.Canvas, ggui.Rect) {
+						if reads {
+							vp, _ := ScrollViewportOf(kept[id])
+							painted[id] = vp.Offset
+						}
+					})
+				}
+				if !nested {
+					return row()
+				}
+				return ggui.Component(func(ggui.Build) ggui.Widget {
+					return VirtualList(upTo(1), identity, func(ggui.Build, int, ggui.Source[int]) ggui.Widget { return row() }).ItemExtent(80).Horizontal()
+				})
+			}))
+			offset := ggui.State(0.)
+			p := ggui.NewProbe(Scroll(list).BindOffset(offset), ggui.Sz(100, 200))
+			defer p.Close()
+			p.ExpectDiagnostics("virtual-list-unbounded") // the lists across are in no Scroll across
+			to := func(at float64) {
+				reactive.Set(offset, at)
+				p.Frame()
+				p.Frame()
+			}
+			p.Frame()
+			to(3)
+			laid = 0
+			to(6)
+			if laid != 0 {
+				t.Errorf("nested %v: %d rows were laid out again as the window moved, want none", nested, laid)
+			}
+			if vp, _ := ScrollViewportOf(kept[5]); vp.Offset != 6 {
+				t.Errorf("nested %v: a row clicked reads the window at %v, want 6", nested, vp.Offset)
+			}
+			// A write past the end is laid out for, then brought back.
+			reads = true
+			to(1790)
+			clear(painted)
+			to(1830)
+			if len(painted) == 0 || reactive.Peek(offset) != 1800 {
+				t.Fatalf("nested %v: at %v, painted %v", nested, reactive.Peek(offset), painted)
+			}
+			for id, got := range painted {
+				if got != 1800 {
+					t.Errorf("nested %v: row %d paints with the window at %v, want 1800", nested, id, got)
+				}
+			}
+		}
+	})
+}
+
 // A list down a page inside a row of a list across it is windowed by the
 // page: its reading reaches the caches between the page and the list
 // across, which has not read where the page is.
