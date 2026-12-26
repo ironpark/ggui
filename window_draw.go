@@ -14,6 +14,10 @@ import (
 // widgets keep working in logical pixels.
 func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setOffload offloadSink) {
 	dirtyBits := w.takeDirty(scale)
+	if done := w.world().anims.done; done != w.animsDone {
+		w.animsDone = done
+		dirtyBits |= dirtyAnim
+	}
 	asked := w.takeRepaints()
 	pointer := w.pointerAsked
 	w.pointerAsked = false
@@ -67,6 +71,9 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 		within = w.containedDamage(target, kept, contained, asked)
 	} else if wanted && w.drawPartial(screen, target, kept, asked, pointer, setDamage, setOffload) {
 		return
+	}
+	if w.animated && dirtyBits == 0 && within.Empty() {
+		w.world().anims.noteDirtiers()
 	}
 	w.drawWhole(screen, target, within, setDamage, setOffload)
 }

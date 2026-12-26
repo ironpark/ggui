@@ -300,7 +300,11 @@ the window paints nothing. Such a widget should draw what follows the
 pointer within what it drew before, its own Rect: one that draws past it,
 or opens an `Overlay`, has that frame painted whole. One under a
 `Transform` or a shape clip is placed where the Transform takes what it
-draws, and `PointerIn` reads `r` there too. An `Overlay` that stays open,
+draws, and `PointerIn` reads `r` there too. A frame an animation steps in, a tween, a
+spring or a timeline, is painted as one for any other write to a signal: where
+only paints read the value, a bound fill, an opacity or `pc.Get`, in part over
+them, and whole where a layout reads it, as a bound width or a `Transform`
+does. An `Overlay` that stays open,
 a hover card or a menu, is kept by such frames as the last whole one
 painted it where what they paint misses the widget that opened it; where
 they paint that widget again, as a button under its tooltip easing its

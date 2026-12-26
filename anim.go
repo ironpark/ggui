@@ -145,6 +145,9 @@ type animator struct {
 	// resolved only when a frame is counted against them.
 	origins  []callStack
 	stepping []stepper // step's copy of list
+	// done counts the steps that ran an OnDone callback, which may change
+	// what no signal tells of: each window's next frame is painted whole.
+	done uint64
 }
 
 // registered reports whether s is in the list, at the place it keeps.
@@ -169,7 +172,7 @@ func (a *animator) add(s stepper) {
 }
 
 // noteDirtiers counts where the running animations were started as having
-// marked a frame dirty.
+// made a frame whole: one whose signals more than a paint reads.
 func (a *animator) noteDirtiers() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -269,7 +269,7 @@ func (w *Window) wantsFrame(drag bool) bool {
 		callback: !w.frame.empty(),
 		input:    drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0,
 	}
-	w.markWanted(wants, &wd.anims)
+	w.markWanted(wants)
 	switch {
 	case wants.relayout:
 		framestats.For(framestats.Layout)
@@ -299,14 +299,12 @@ type frameWants struct {
 }
 
 // markWanted marks the window dirty for each of wants, a layout only when
-// a request for it was not held within a scroll's viewport.
-func (w *Window) markWanted(wants frameWants, anims *animator) {
+// a request for it was not held within a scroll's viewport. An animation
+// marks nothing: it writes a signal as it steps, and the frame it steps in
+// tells from what reads that how much of the window to paint.
+func (w *Window) markWanted(wants frameWants) {
 	if wants.relayout && (freeGen() != w.laidFree || len(w.frameLoop.contained) == 0) {
 		w.dirty.Or(uint32(dirtyLayout))
-	}
-	if wants.anim {
-		w.dirty.Or(uint32(dirtyAnim))
-		anims.noteDirtiers()
 	}
 	if wants.callback {
 		w.dirty.Or(uint32(dirtyCallback))

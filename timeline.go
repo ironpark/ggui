@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"math"
+	"reflect"
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
@@ -199,6 +200,19 @@ func (tl *TimelineValue) finish() {
 	}
 }
 
+// finishStep is finish for a run that ends as a frame steps it. A callback
+// there answers to no event whose region is painted again.
+func (tl *TimelineValue) finishStep() {
+	if len(tl.done) == 0 {
+		return
+	}
+	tl.w.anims.done++
+	for _, fn := range tl.done {
+		noteDirtier(dirtyAnim, reflect.ValueOf(fn).Pointer())
+	}
+	tl.finish()
+}
+
 // end is the progress the current run is heading for.
 func (tl *TimelineValue) end() float64 { return xutil.Pick(tl.dir > 0, 1.0, 0.0) }
 
@@ -227,7 +241,7 @@ func (tl *TimelineValue) step(now time.Time) bool {
 		// loop for ever.
 		tl.setRunning(false)
 		reactive.Set(tl.sig, tl.end())
-		tl.finish()
+		tl.finishStep()
 		return tl.running
 	}
 	if tl.start.IsZero() {
@@ -245,7 +259,7 @@ func (tl *TimelineValue) step(now time.Time) bool {
 		if tl.left == 0 {
 			tl.setRunning(false)
 			reactive.Set(tl.sig, end)
-			tl.finish()
+			tl.finishStep()
 			return tl.running
 		}
 		// The cycle ended inside this frame: start the next where it did.
@@ -260,7 +274,7 @@ func (tl *TimelineValue) step(now time.Time) bool {
 			tl.left--
 		}
 		reactive.Set(tl.sig, end) // what a done callback reads
-		tl.finish()
+		tl.finishStep()
 		if !tl.running || tl.start.IsZero() {
 			// A done callback stopped it, or played it again from where it
 			// stands: that new run takes its start from the next step.

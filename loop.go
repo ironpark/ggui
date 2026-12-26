@@ -212,6 +212,8 @@ type frameLoop struct {
 	paintDamages       []Rect
 	lastDamage         []Rect
 	laidThisFrame      bool
+	animated           bool   // an animation wrote a signal as the frame stepped it
+	animsDone          uint64 // the animator's done as of the last frame drawn
 	strictRunning      bool
 	envCache           layoutEnvCache
 
@@ -730,11 +732,12 @@ func (l *frameLoop) tick(exact bool) error {
 	if exp := l.overlays.nextExpiry(); !exp.IsZero() {
 		clk.requestWake(exp)
 	}
-	w := l.world()
+	w, before := l.world(), reactive.StateGen()
 	w.anims.step(now)
 	if p := w.unattachedParent(); p != nil {
 		p.anims.step(now)
 	}
+	l.animated = reactive.StateGen() != before
 	if rt := l.runtime(); !rt.Flush() {
 		return cycle(rt)
 	}

@@ -37,7 +37,9 @@ animation created without an owner runs until it settles or `Jump` stops it.
 A tween restarts from wherever it is when retargeted; a spring keeps its
 momentum, overshoots a little and settles (`.Stiffness`, `.Damping`). Easings:
 `EaseLinear`, `EaseIn`, `EaseOut`, `EaseInOut`. The runtime steps running
-animations once per frame, before effects are flushed. For a look that moves
+animations once per frame, before effects are flushed; the frame repaints what
+reads the value, so a field changed beside it with no signal needs
+`Window.Repaint`. For a look that moves
 inside one widget, `Motion` is the same tween driven from `Paint` with the
 current time and no signal; `ui.Switch` slides its knob with one.
 `Target()` is where a `Motion` is heading, and `At(now)` its position and
@@ -120,7 +122,8 @@ runs `e` within a stretch of `[0, 1]`, zero before and one after, and
 
 `Timeline(d)` is one progress from zero to one that several values move by:
 `Play`, `Reverse`, `Stop` and `Seek`, with `.Repeat(n)` (negative repeats until
-`Stop`), `.Alternate()` to ping-pong and `.OnDone(fn)`. It is a `Readable`, and
+`Stop`), `.Alternate()` to ping-pong and `.OnDone(fn)`; the frame `fn` ran in
+is painted whole, so what it changes shows. It is a `Readable`, and
 so are the values derived from it: `tl.Interval(begin, end, e)`,
 `tl.Stagger(i, n, span, e)` for item `i` of `n` each playing for `span` of the
 timeline, and `Interpolate(p, from, to, lerp)` to turn a progress into a value
