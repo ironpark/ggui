@@ -34,7 +34,11 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 	cursor := w.cursor
 	view, _ := wdfx.Frame(ev)
 	w.natives.sink = w.windowUnderlaySink(ev.Window, view.SupportsUnderlay, view.SetOpaque, view.SyncNextPresent)
-	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, offloadSink{set: view.SetMotion, caps: view.Motion})
+	next, wake, err := w.frameOn(view.Screen, ev.Scale, view.Kept, view.SetDamage, offloadSink{
+		set:       view.SetMotion,
+		hasSprite: view.HasMotionSprite,
+		caps:      view.Motion,
+	})
 	if err != nil {
 		return err
 	}
@@ -317,6 +321,9 @@ func (w *Window) wantsFrame(drag bool) bool {
 	case wants.input:
 		framestats.For(framestats.Input)
 	case !w.semBehind.IsZero():
+		w.dirty.Or(uint32(dirtyOther))
+		framestats.For(framestats.Time)
+	case w.offloadForceUpload:
 		w.dirty.Or(uint32(dirtyOther))
 		framestats.For(framestats.Time)
 	default:

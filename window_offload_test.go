@@ -5,9 +5,11 @@ import (
 	"image/color"
 	"maps"
 	"math"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggwd"
@@ -440,15 +442,24 @@ func TestFlushOffloadsResendsOnEveryFieldChange(t *testing.T) {
 		{"content_corner_radius", nil, func(fx *fixture) { fx.layers[0].Content.CornerRadius = 6 }},
 		{"sprite_id", nil, func(fx *fixture) { fx.layers[0].Content.SpriteID = 11 }},
 		{"sprite_version", nil, func(fx *fixture) { fx.layers[0].Content.SpriteVersion = 2 }},
-		{"sprite_pointer", nil, func(fx *fixture) { fx.layers[0].Content.Sprite = testOffloadSprite(6, 6, 200, 100, 50, 255) }},
+		{"keyed_sprite_dims", nil, func(fx *fixture) { fx.layers[0].Content.Sprite = testOffloadSprite(8, 8, 200, 100, 50, 255) }},
+		{"unversioned_sprite_pointer", func(fx *fixture) { fx.layers[0].Content.SpriteVersion = 0 }, func(fx *fixture) {
+			fx.layers[0].Content.Sprite = testOffloadSprite(6, 6, 200, 100, 50, 255)
+		}},
 		{"unkeyed_sprite_pixels_in_place", func(fx *fixture) { fx.layers[0].Content.SpriteID = 0 }, func(fx *fixture) {
 			fx.sprite.Pix[0] ^= 0xff
 		}},
-		{"frames_element_mutated_in_place", nil, func(fx *fixture) {
+		{"unversioned_frames_element_mutated_in_place", func(fx *fixture) { fx.layers[1].Content.SpriteVersion = 0 }, func(fx *fixture) {
 			fx.frames[1] = testOffloadSprite(4, 4, 99, 99, 99, 255)
 		}},
 		{"frames_len", nil, func(fx *fixture) {
 			fx.layers[1].Content.Frames = fx.frames[:1]
+		}},
+		{"keyed_frames_dims", nil, func(fx *fixture) {
+			fx.layers[1].Content.Frames = []*image.RGBA{
+				testOffloadSprite(6, 6, 10, 20, 30, 255),
+				testOffloadSprite(6, 6, 40, 50, 60, 255),
+			}
 		}},
 		{"unkeyed_frames_pixels_in_place", func(fx *fixture) { fx.layers[1].Content.SpriteID = 0 }, func(fx *fixture) {
 			fx.frames[0].Pix[0] ^= 0xff
@@ -1091,5 +1102,428 @@ func BenchmarkOffloadSteadyStateFlush(b *testing.B) {
 			step()
 		}
 		b.ReportMetric(float64(submits)/float64(b.N), "submits/op")
+	})
+}
+
+func TestOffloadResidentSpritesZeroPinningAndSkip(t *testing.T) {
+	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	const (
+		spriteID   uint64 = 701
+		flipbookID uint64 = 702
+	)
+
+	resident := make(map[[2]uint64]bool)
+	setCalls := 0
+	uploadedCalls := 0
+	var gotSupportsResident, gotHasBefore, gotHasAfter bool
+	var spriteWP, frame0WP, frame1WP weak.Pointer[image.RGBA]
+	var spritePixWP, frame0PixWP weak.Pointer[byte]
+
+	spec := OffloadSpec{
+		ID: 700,
+		Layers: []MotionLayer{
+			{
+				ID:      700,
+				Frame:   image.Rect(0, 0, 24, 24),
+				Content: MotionContent{Kind: MotionSprite, SpriteID: spriteID, SpriteVersion: 1},
+			},
+			{
+				ID:      701,
+				Parent:  700,
+				Frame:   image.Rect(0, 0, 16, 16),
+				Content: MotionContent{Kind: MotionFrames, SpriteID: flipbookID, SpriteVersion: 1},
+				Tracks: []MotionTrack{{
+					Property: MotionFrame,
+					Values:   []float32{0, 1, 1},
+					Times:    []float32{0, 0.5, 1},
+					Eases:    []MotionEase{{Kind: MotionStep}, {Kind: MotionStep}},
+					Duration: 500 * time.Millisecond,
+					Repeat:   math.Inf(1),
+					Hold:     true,
+					Begin:    t0,
+				}},
+			},
+		},
+	}
+
+	r := Rct(Pt(10, 10), Sz(24, 24))
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+			gotSupportsResident = dst.SupportsResidentOffloadSprites()
+			hasSp := dst.HasOffloadSprite(spriteID, 1)
+			hasFb := dst.HasOffloadSprite(flipbookID, 1)
+			if !hasSp && !hasFb {
+				gotHasBefore = false
+				sp := testOffloadSprite(16, 16, 255, 0, 0, 255)
+				f0 := testOffloadSprite(16, 16, 0, 255, 0, 255)
+				f1 := testOffloadSprite(16, 16, 0, 0, 255, 255)
+				spriteWP = weak.Make(sp)
+				frame0WP = weak.Make(f0)
+				frame1WP = weak.Make(f1)
+				spritePixWP = weak.Make(&sp.Pix[0])
+				frame0PixWP = weak.Make(&f0.Pix[0])
+				spec.Layers[0].Content.Sprite = sp
+				spec.Layers[1].Content.Frames = []*image.RGBA{f0, f1}
+				spec.OnUploaded = func() {
+					uploadedCalls++
+					spec.Layers[0].Content.Sprite = nil
+					spec.Layers[1].Content.Frames = nil
+					spec.OnUploaded = nil
+				}
+			} else {
+				gotHasAfter = hasSp && hasFb
+			}
+			if !dst.Offload(r, spec) {
+				t.Error("expected Offload to be accepted")
+			}
+		})
+	}, Sz(160, 120))
+	defer p.Close()
+
+	p.SetMotionHook(func(layers []MotionLayer) bool {
+		setCalls++
+		for _, l := range layers {
+			switch l.Content.Kind {
+			case MotionSprite:
+				if l.Content.Sprite == nil {
+					if !resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] {
+						return false
+					}
+				} else {
+					resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] = true
+				}
+			case MotionFrames:
+				if len(l.Content.Frames) == 0 {
+					if !resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] {
+						return false
+					}
+				} else {
+					resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] = true
+				}
+			}
+		}
+		return true
+	})
+	p.SetMotionSpriteResidency(func(id, version uint64) bool {
+		return resident[[2]uint64{id, version}]
+	})
+
+	// Frame 1: uploads CPU pixels, runs OnUploaded, strips all Window/flush pixel refs.
+	p.Step(0)
+	if !gotSupportsResident || gotHasBefore {
+		t.Fatalf("frame 1 residency flags: supports=%v hasBefore=%v, want true and false", gotSupportsResident, gotHasBefore)
+	}
+	if setCalls != 1 || uploadedCalls != 1 {
+		t.Fatalf("frame 1 counts: setCalls=%d uploadedCalls=%d, want 1 and 1", setCalls, uploadedCalls)
+	}
+	// Verify Window and offloadFlush retain zero *image.RGBA references.
+	for i, l := range p.w.offloadLayers {
+		if l.Content.Sprite != nil || l.Content.Frames != nil {
+			t.Fatalf("w.offloadLayers[%d] still retains CPU pixels", i)
+		}
+	}
+	for i, l := range p.w.offloadFlush.layers {
+		if l.Content.Sprite != nil || l.Content.Frames != nil {
+			t.Fatalf("w.offloadFlush.layers[%d] still retains CPU pixels", i)
+		}
+	}
+	if len(p.w.offloadFlush.frames) != 0 {
+		t.Fatalf("w.offloadFlush.frames has %d retained entries, want 0", len(p.w.offloadFlush.frames))
+	}
+	for i := range p.w.activeOffloads {
+		if p.w.activeOffloads[i].onUploaded != nil {
+			t.Fatalf("w.activeOffloads[%d] retained onUploaded closure", i)
+		}
+	}
+	// Prove CPU *image.RGBA buffers and pixel backing arrays are GC-collected right after upload.
+	for range 40 {
+		runtime.GC()
+		runtime.Gosched()
+		if spriteWP.Value() == nil && frame0WP.Value() == nil && frame1WP.Value() == nil &&
+			spritePixWP.Value() == nil && frame0PixWP.Value() == nil {
+			break
+		}
+	}
+	if spriteWP.Value() != nil || frame0WP.Value() != nil || frame1WP.Value() != nil ||
+		spritePixWP.Value() != nil || frame0PixWP.Value() != nil {
+		t.Fatalf("CPU pixels still pinned after upload: sprite=%v f0=%v f1=%v spPix=%v f0Pix=%v",
+			spriteWP.Value() != nil, frame0WP.Value() != nil, frame1WP.Value() != nil,
+			spritePixWP.Value() != nil, frame0PixWP.Value() != nil)
+	}
+
+	// Frame 2+: newly-stripped resident refs must match uploaded flush state and skip SetMotionLayers.
+	for range 3 {
+		p.Window().Repaint()
+		p.Step(16 * time.Millisecond)
+	}
+	if !gotHasAfter {
+		t.Fatal("expected HasOffloadSprite == true on subsequent frames")
+	}
+	if setCalls != 1 {
+		t.Fatalf("resident refs triggered SetMotionLayers %d times, want 1", setCalls)
+	}
+
+	// Steady-state flush with keyed resident layers allocates 0 allocs/run.
+	var sw Window
+	sw.canvas.window = true
+	sw.canvas.scale = 1
+	sfs := sw.canvas.fs()
+	sfs.logical = Sz(200, 200)
+	sfs.offloadCaps = MotionCaps{Tracks: true, Frames: true, ClipFade: true, ResidentSprites: true}
+	hasFn := func(id, version uint64) bool { return resident[[2]uint64{id, version}] }
+	sfs.nativeWindow = &sw
+	steadySubmits := 0
+	steadySink := offloadSink{
+		set:       func([]MotionLayer, MotionCommit) bool { steadySubmits++; return true },
+		hasSprite: hasFn,
+		caps:      sfs.offloadCaps,
+	}
+	steadyStep := func() {
+		sfs.beginPass(nil)
+		sfs.offloadEnabled = true
+		sfs.offloadHasSprite = hasFn
+		sfs.coveredLoops = sw.coveredLoops
+		if !sw.canvas.Offload(r, spec) {
+			t.Fatal("steady resident Offload refused")
+		}
+		sw.finishOffloads(sfs, image.Rectangle{}, steadySink)
+	}
+	steadyStep()
+	if steadySubmits != 1 {
+		t.Fatalf("steady warmup submits = %d, want 1", steadySubmits)
+	}
+	if allocs := testing.AllocsPerRun(100, steadyStep); allocs != 0 {
+		t.Fatalf("steady-state keyed resident Offload allocated %.2f allocs/run, want 0", allocs)
+	}
+	if steadySubmits != 1 {
+		t.Fatalf("steady-state keyed resident submits = %d, want 1", steadySubmits)
+	}
+}
+
+func TestOffloadResidentRefRejectionRecovery(t *testing.T) {
+	t.Run("eviction_race_and_tint_mismatch_recover_in_one_frame", func(t *testing.T) {
+		const spriteID uint64 = 801
+		resident := make(map[[2]uint64]bool)
+		rejectNextResidentRef := false
+		xPos := 10.0
+		setCalls := 0
+		uploadedCalls := 0
+		pixelsSent := 0
+
+		spec := OffloadSpec{
+			ID: 800,
+			Layers: []MotionLayer{{
+				ID:      800,
+				Frame:   image.Rect(0, 0, 16, 16),
+				Content: MotionContent{Kind: MotionSprite, SpriteID: spriteID, SpriteVersion: 1},
+			}},
+		}
+
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+				if !dst.HasOffloadSprite(spriteID, 1) {
+					spec.Layers[0].Content.Sprite = testOffloadSprite(16, 16, 255, 128, 0, 255)
+					spec.OnUploaded = func() {
+						uploadedCalls++
+						spec.Layers[0].Content.Sprite = nil
+						spec.OnUploaded = nil
+					}
+				} else {
+					spec.Layers[0].Content.Sprite = nil
+					spec.OnUploaded = nil
+				}
+				dst.Offload(Rct(Pt(xPos, 10), Sz(16, 16)), spec)
+			})
+		}, Sz(160, 120))
+		defer p.Close()
+
+		p.SetMotionHook(func(layers []MotionLayer) bool {
+			setCalls++
+			for _, l := range layers {
+				if l.Content.Kind == MotionSprite {
+					if l.Content.Sprite == nil {
+						if rejectNextResidentRef || !resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] {
+							rejectNextResidentRef = false
+							return false
+						}
+					} else {
+						pixelsSent++
+						resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] = true
+					}
+				}
+			}
+			return true
+		})
+		p.SetMotionSpriteResidency(func(id, version uint64) bool {
+			return resident[[2]uint64{id, version}]
+		})
+
+		// Frame 1: initial upload.
+		fr1 := p.Step(0)
+		if fr1.Next || setCalls != 1 || pixelsSent != 1 || uploadedCalls != 1 {
+			t.Fatalf("frame 1: next=%v set=%d pix=%d up=%d", fr1.Next, setCalls, pixelsSent, uploadedCalls)
+		}
+
+		// Frame 2: simulate eviction/tint-mismatch race where HasOffloadSprite returned true,
+		// layer moved so SetMotionLayers runs, and SetMotionLayers rejects the resident ref
+		// EVEN WHILE resident[801,1] remains true (covering both eviction race and tint mismatch).
+		xPos = 24.0
+		rejectNextResidentRef = true
+		p.Window().Repaint()
+		fr2 := p.Step(16 * time.Millisecond)
+		if !fr2.Next {
+			t.Fatal("rejected resident ref did not request recovery frame (Next=false)")
+		}
+		if setCalls != 2 || pixelsSent != 1 || uploadedCalls != 1 {
+			t.Fatalf("rejected frame 2: set=%d pix=%d up=%d, want 2/1/1", setCalls, pixelsSent, uploadedCalls)
+		}
+		if len(p.w.activeOffloads) != 0 {
+			t.Fatalf("rejected frame 2 left %d active offloads, want 0", len(p.w.activeOffloads))
+		}
+
+		// Frame 3: recovery frame forces HasOffloadSprite=false -> widget supplies CPU pixels -> succeeds!
+		fr3 := p.Step(16 * time.Millisecond)
+		if fr3.Next {
+			t.Fatal("recovery frame still requested Next=true")
+		}
+		if setCalls != 3 || pixelsSent != 2 || uploadedCalls != 2 {
+			t.Fatalf("recovery frame 3: set=%d pix=%d up=%d, want 3/2/2", setCalls, pixelsSent, uploadedCalls)
+		}
+		if len(p.w.activeOffloads) != 1 || p.w.offloadLayers[0].Content.Sprite != nil {
+			t.Fatalf("after recovery: active=%d spriteNil=%v", len(p.w.activeOffloads), p.w.offloadLayers[0].Content.Sprite == nil)
+		}
+	})
+
+	t.Run("partial_pass_surviving_evicted_layer_recovers", func(t *testing.T) {
+		const spriteID uint64 = 811
+		resident := make(map[[2]uint64]bool)
+		rA := Rct(Pt(8, 8), Sz(16, 16))
+		rB := Rct(Pt(100, 8), Sz(16, 16))
+		colB := color.NRGBA{R: 10, G: 20, B: 30, A: 255}
+		pixelsSent := 0
+
+		specA := OffloadSpec{
+			ID: 810,
+			Layers: []MotionLayer{{
+				ID:      810,
+				Frame:   image.Rect(0, 0, 16, 16),
+				Content: MotionContent{Kind: MotionSprite, SpriteID: spriteID, SpriteVersion: 1},
+			}},
+		}
+		widgetA := FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(rA.Size) }, func(dst *Canvas, r Rect) {
+			if !dst.HasOffloadSprite(spriteID, 1) {
+				specA.Layers[0].Content.Sprite = testOffloadSprite(16, 16, 255, 0, 0, 255)
+				specA.OnUploaded = func() {
+					specA.Layers[0].Content.Sprite = nil
+					specA.OnUploaded = nil
+				}
+			} else {
+				specA.Layers[0].Content.Sprite = nil
+				specA.OnUploaded = nil
+			}
+			dst.Offload(r, specA)
+		})
+		widgetB := FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(rB.Size) }, func(dst *Canvas, r Rect) {
+			dst.Offload(r, OffloadSpec{
+				ID: 812,
+				Layers: []MotionLayer{{
+					ID:      812,
+					Frame:   image.Rect(0, 0, 16, 16),
+					Content: MotionContent{Kind: MotionRect, Color: colB},
+				}},
+			})
+		})
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+				dst.Paint(widgetA, rA)
+				dst.Paint(widgetB, rB)
+			})
+		}, Sz(200, 80))
+		defer p.Close()
+
+		p.SetMotionHook(func(layers []MotionLayer) bool {
+			for _, l := range layers {
+				if l.Content.Kind == MotionSprite {
+					if l.Content.Sprite == nil {
+						if !resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] {
+							return false
+						}
+					} else {
+						pixelsSent++
+						resident[[2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}] = true
+					}
+				}
+			}
+			return true
+		})
+		p.SetMotionSpriteResidency(func(id, version uint64) bool {
+			return resident[[2]uint64{id, version}]
+		})
+
+		p.Step(0)
+		if pixelsSent != 1 || len(p.w.activeOffloads) != 2 {
+			t.Fatalf("initial: pixelsSent=%d active=%d", pixelsSent, len(p.w.activeOffloads))
+		}
+
+		// Evict group A from GPU, then partially repaint only group B.
+		delete(resident, [2]uint64{spriteID, 1})
+		colB = color.NRGBA{R: 200, G: 100, B: 50, A: 255}
+		p.Window().RepaintRect(rB)
+		fr2 := p.Step(16 * time.Millisecond)
+		if !fr2.Next {
+			t.Fatal("partial pass with evicted surviving resident layer did not request whole recovery")
+		}
+
+		// Recovery whole frame re-uploads group A and preserves group B.
+		fr3 := p.Step(16 * time.Millisecond)
+		if fr3.Painted != FrameWhole || fr3.Next || pixelsSent != 2 || len(p.w.activeOffloads) != 2 {
+			t.Fatalf("recovery: painted=%v next=%v pixelsSent=%d active=%d", fr3.Painted, fr3.Next, pixelsSent, len(p.w.activeOffloads))
+		}
+	})
+
+	t.Run("permanent_rejection_does_not_spin_infinitely", func(t *testing.T) {
+		const spriteID uint64 = 821
+		failAll := false
+		setCalls := 0
+		resident := map[[2]uint64]bool{{spriteID, 1}: true}
+
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+				var sp *image.RGBA
+				if !dst.HasOffloadSprite(spriteID, 1) {
+					sp = testOffloadSprite(8, 8, 255, 255, 255, 255)
+				}
+				dst.Offload(Rct(Pt(4, 4), Sz(8, 8)), OffloadSpec{
+					ID: 820,
+					Layers: []MotionLayer{{
+						ID:      820,
+						Frame:   image.Rect(0, 0, 8, 8),
+						Content: MotionContent{Kind: MotionSprite, SpriteID: spriteID, SpriteVersion: 1, Sprite: sp},
+					}},
+				})
+			})
+		}, Sz(80, 80))
+		defer p.Close()
+
+		p.SetMotionHook(func(layers []MotionLayer) bool {
+			setCalls++
+			return !failAll
+		})
+		p.SetMotionSpriteResidency(func(id, version uint64) bool {
+			return resident[[2]uint64{id, version}]
+		})
+
+		failAll = true
+		fr1 := p.Step(0) // resident ref rejected -> schedules 1 recovery frame
+		if !fr1.Next {
+			t.Fatal("expected 1 recovery frame after resident ref rejection")
+		}
+		fr2 := p.Step(16 * time.Millisecond) // full CPU pixels still rejected -> must stop
+		if fr2.Next {
+			t.Fatal("permanent SetMotionLayers failure spun into infinite recovery loop")
+		}
+		if setCalls != 2 {
+			t.Fatalf("setCalls = %d, want 2", setCalls)
+		}
 	})
 }

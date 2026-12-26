@@ -355,6 +355,16 @@ func (p *WindowProbe) SetMotionCaps(caps MotionCaps) {
 	p.setOffload.caps = caps
 }
 
+// SetMotionSpriteResidency stands for a surface whose compositor supports
+// GPU-resident keyed sprites and flip books (MotionCaps.ResidentSprites):
+// fn reports whether (id, version) is currently resident on the surface.
+// Passing a non-nil fn sets ResidentSprites true; passing nil clears it.
+// Call after SetMotionHook.
+func (p *WindowProbe) SetMotionSpriteResidency(fn func(id, version uint64) bool) {
+	p.setOffload.hasSprite = fn
+	p.setOffload.caps.ResidentSprites = fn != nil
+}
+
 // Press pushes the left button down at pos, for the next frame.
 func (p *WindowProbe) Press(pos Point) {
 	p.handle(ggwd.MouseButtonEvent{Button: MouseButtonLeft, Pressed: true, X: pos.X, Y: pos.Y})

@@ -763,7 +763,10 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	defer endPaint(f)
 	f.offloadEnabled = setOffload.set != nil && !w.inspect && len(w.sinks) == 0 && target == screen
 	f.offloadCaps = setOffload.caps
+	f.offloadHasSprite = setOffload.hasSprite
+	f.offloadForceUpload = false
 	f.coveredLoops = w.coveredLoops
+	f.nativeWindow = w
 	// Painted inert, nothing registers input, requests focus or a reveal,
 	// observes input or listens for a shortcut: what the last whole frame
 	// registered stands.
@@ -813,6 +816,8 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	w.setDrew(FramePartial)
 	w.reportDamage(target, damage, setDamage)
 	w.finishPartialOffloads(f, damage, setOffload)
+	clear(f.offloads)
+	f.offloads = f.offloads[:0]
 	w.noteMotion(target)
 	w.noteSemantics(len(asked) > 0)
 	w.flushAnnouncements()
@@ -824,6 +829,8 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 // previously active loops lying outside all repainted damage rects.
 func (w *Window) finishPartialOffloads(f *frameState, damage []Rect, setOffload offloadSink) {
 	if !f.offloadEnabled {
+		clear(f.offloads)
+		f.offloads = f.offloads[:0]
 		return
 	}
 	// Convert each region once, even when several groups survive it.

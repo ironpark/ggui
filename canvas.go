@@ -105,13 +105,15 @@ type passState struct {
 
 	// Motion handed to the OS compositor during this paint pass, watched
 	// against later overlapping draws (popups, menus, toasts) via noteCover.
-	offloadEnabled bool
-	offloadCaps    MotionCaps // what of motion the compositor runs
-	coveredLoops   map[uint64]bool
-	offloads       []offloadGroup
-	loopWatches    []loopWatch
-	unarmedLoops   int // count of loopWatches with !armed
-	activeLoops    int // count of loopWatches with armed && !covered
+	offloadEnabled     bool
+	offloadCaps        MotionCaps // what of motion the compositor runs
+	offloadHasSprite   func(id, version uint64) bool
+	offloadForceUpload bool // true on a recovery pass after a rejected resident ref
+	coveredLoops       map[uint64]bool
+	offloads           []offloadGroup
+	loopWatches        []loopWatch
+	unarmedLoops       int // count of loopWatches with !armed
+	activeLoops        int // count of loopWatches with armed && !covered
 
 	// Native view slots painted in this pass, reconciled after paint.
 	nativeWindow *Window
@@ -358,6 +360,7 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.caretReported = false
 	f.caretOccluded = false
 	f.caretRect = Rect{}
+	clear(f.offloads)
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
 	f.unarmedLoops = 0
@@ -403,6 +406,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	clear(f.retained.keeps)
 	clear(f.overlays)
 	f.overlays = f.overlays[:0]
+	clear(f.offloads)
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
 	f.unarmedLoops = 0
@@ -426,6 +430,8 @@ func (f *frameState) endPass() {
 	f.resetCanvases()
 	f.clock = nil
 	f.world = nil
+	f.offloadHasSprite = nil
+	f.offloadForceUpload = false
 	f.focusRequestFromPaint = false
 	f.savedFocusRequest = nil
 	clear(f.consumedFocusRefs)

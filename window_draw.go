@@ -190,6 +190,9 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	fs := w.canvas.fs()
 	fs.offloadEnabled = setOffload.set != nil && !d.tracing && target == screen
 	fs.offloadCaps = setOffload.caps
+	fs.offloadHasSprite = setOffload.hasSprite
+	fs.offloadForceUpload = w.offloadForceUpload
+	w.offloadForceUpload = false
 	fs.coveredLoops = w.coveredLoops
 	fs.nativeWindow = w
 	w.resetPassOffloadLayers()
@@ -207,6 +210,8 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	}
 	_, err := w.paint(pass)
 	if err != nil || w.closed {
+		clear(fs.offloads)
+		fs.offloads = fs.offloads[:0]
 		w.resetPassOffloadLayers()
 		w.frameErr = err
 		return
@@ -222,6 +227,8 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		effectiveWithin = image.Rectangle{}
 	}
 	w.finishOffloads(fs, effectiveWithin, setOffload)
+	clear(fs.offloads)
+	fs.offloads = fs.offloads[:0]
 	w.reconcileNativeViews(fs, w.canvas.Scale(), w.natives.sink)
 	clear(fs.nativeSlots)
 	fs.nativeSlots = fs.nativeSlots[:0]
@@ -298,13 +305,24 @@ groups:
 		kept++
 	}
 	oldLen := len(w.activeOffloads)
+	startNew := kept
 	w.activeOffloads = append(w.activeOffloads[:kept], f.offloads...)
+	for i := startNew; i < len(w.activeOffloads); i++ {
+		w.activeOffloads[i].onUploaded = nil
+	}
 	if len(w.activeOffloads) < oldLen {
 		clear(w.activeOffloads[len(w.activeOffloads):oldLen])
 	}
 	w.compactActiveOffloadLayers()
 	w.resetPassOffloadLayers()
-	w.flushOffloadLayers(sink)
+	if w.flushOffloadLayers(sink) {
+		for i := range f.offloads {
+			if fn := f.offloads[i].onUploaded; fn != nil {
+				f.offloads[i].onUploaded = nil
+				fn()
+			}
+		}
+	}
 }
 
 func (w *Window) coverLoop(id uint64) {
@@ -329,6 +347,7 @@ func (w *Window) resetOffloadState() {
 	w.resetPassOffloadLayers()
 	clear(w.coveredLoops)
 	w.hadOffloads = false
+	w.offloadForceUpload = false
 	w.offloadFlush.invalidate()
 }
 
@@ -408,34 +427,54 @@ func (w *Window) clearOffloads(setOffload offloadSink) {
 	w.offloadLayers = w.offloadLayers[:0]
 	w.resetPassOffloadLayers()
 	clear(w.coveredLoops)
+	w.offloadForceUpload = false
 	w.offloadFlush.invalidate()
 	w.flushOffloadLayers(setOffload)
 }
 
-func (w *Window) flushOffloadLayers(setOffload offloadSink) {
+func (w *Window) flushOffloadLayers(setOffload offloadSink) bool {
 	if setOffload.set == nil {
 		w.hadOffloads = false
 		w.offloadFlush.invalidate()
-		return
+		return false
 	}
 	if len(w.offloadLayers) == 0 && !w.hadOffloads {
-		return
+		return true
 	}
 	size := w.offloadSurfaceSize()
 	const commit = host.MotionWithFrame
 	if w.offloadFlush.matches(w.offloadLayers, setOffload, size, commit) {
-		return
+		if setOffload.caps.ResidentSprites {
+			stripResidentPixels(w.offloadLayers)
+		}
+		return true
 	}
 	if setOffload.set(w.offloadLayers, commit) {
 		w.hadOffloads = len(w.offloadLayers) > 0
 		if w.hadOffloads {
 			w.offloadFlush.save(w.offloadLayers, setOffload, size, commit)
+			if setOffload.caps.ResidentSprites {
+				stripResidentPixels(w.offloadLayers)
+			}
 		} else {
 			w.offloadFlush.invalidate()
 		}
-	} else {
-		w.offloadFlush.invalidate()
+		return true
 	}
+	w.offloadFlush.invalidate()
+	if setOffload.caps.ResidentSprites && hasPixelLessResidentLayer(w.offloadLayers) {
+		// A resident sprite or flip book was evicted, dropped, or tint-mismatched
+		// between HasOffloadSprite and SetMotionLayers (or on a surviving partial
+		// layer). Clear retained active layers and schedule a whole recovery frame
+		// with HasOffloadSprite forced false so widgets supply fresh CPU pixels.
+		clear(w.activeOffloads)
+		w.activeOffloads = w.activeOffloads[:0]
+		clear(w.offloadLayers)
+		w.offloadLayers = w.offloadLayers[:0]
+		w.offloadForceUpload = true
+		w.markDirty(dirtyOther)
+	}
+	return false
 }
 
 // windowDraw is what a Window's whole frame keeps while it paints, the

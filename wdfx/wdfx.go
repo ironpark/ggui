@@ -34,6 +34,11 @@ type View struct {
 	// SetMotion gives the OS compositor the layers it moves over the
 	// surface. It is nil when the surface's compositor runs none.
 	SetMotion func(layers []host.MotionLayer, commit host.MotionCommit) bool
+	// HasMotionSprite reports whether the surface currently holds a
+	// GPU-resident sprite or flip book for (id, version), so callers may
+	// omit CPU pixels on subsequent SetMotion calls. It is nil when the
+	// surface's compositor does not support resident sprites.
+	HasMotionSprite func(id, version uint64) bool
 	// Motion is what of motion SetMotion takes.
 	Motion host.MotionCaps
 	// SupportsUnderlay reports whether the surface supports dynamic opacity
@@ -57,6 +62,7 @@ func Frame(ev ggwd.FrameEvent) (View, bool) {
 		Kept:             s.hs.Kept(),
 		SetDamage:        s.setDamage,
 		SetMotion:        s.setMotion,
+		HasMotionSprite:  s.hasMotionSprite,
 		Motion:           s.motion,
 		SupportsUnderlay: s.supportsUnderlay,
 		SetOpaque:        s.setOpaque,

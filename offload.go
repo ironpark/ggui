@@ -77,20 +77,23 @@ const (
 // layer of MotionFrames.
 func MotionFramesFit(w, h, n int) bool { return host.MotionFramesFit(w, h, n) }
 
-// offloadSink is a surface's SetMotionLayers, and what of motion its
-// compositor runs; zero for a surface whose compositor runs none.
+// offloadSink is a surface's SetMotionLayers, optional resident-sprite query,
+// and what of motion its compositor runs; zero for a surface whose compositor
+// runs none.
 type offloadSink struct {
-	set  func([]host.MotionLayer, host.MotionCommit) bool
-	caps host.MotionCaps
+	set       func([]host.MotionLayer, host.MotionCommit) bool
+	hasSprite func(id, version uint64) bool
+	caps      host.MotionCaps
 }
 
 // offloadGroup is what one Offload handed the compositor: its layers, the
 // first the root of the rest, and all the window's pixels they reach as
 // they move, which a frame painting there paints them again.
 type offloadGroup struct {
-	id     uint64
-	reach  image.Rectangle
-	layers []host.MotionLayer
+	id         uint64
+	reach      image.Rectangle
+	layers     []host.MotionLayer
+	onUploaded func() // pass-only callback; cleared before retaining in activeOffloads
 }
 
 // OffloadSpec is motion for the OS compositor to run at a Rect: layers in
@@ -104,6 +107,12 @@ type OffloadSpec struct {
 	// Reach is all of the Rect's pixels the layers reach as they move,
 	// from its top left corner; empty for the Rect itself.
 	Reach image.Rectangle
+	// OnUploaded, if non-nil, is called on the UI thread immediately after
+	// this frame's offload layers are accepted by the compositor surface
+	// (including when unchanged layers skip re-submission). Widgets using
+	// SupportsResidentOffloadSprites use it to release CPU pixel buffers
+	// right after GPU upload.
+	OnUploaded func()
 }
 
 // SupportsOffloadFrames reports whether the compositor Offload hands
@@ -111,6 +120,34 @@ type OffloadSpec struct {
 // of MotionFrame. Ask it once SupportsOffload says yes.
 func (c *Canvas) SupportsOffloadFrames() bool {
 	return c != nil && c.fs().offloadCaps.Frames
+}
+
+// SupportsResidentOffloadSprites reports whether the compositor Offload hands
+// motion to accepts keyed MotionSprite and MotionFrames layers without CPU
+// pixels once resident on this surface, and answers residency via
+// HasOffloadSprite. Ask it once SupportsOffload says yes.
+func (c *Canvas) SupportsResidentOffloadSprites() bool {
+	if c == nil {
+		return false
+	}
+	f := c.fs()
+	return f.offloadEnabled && f.offloadCaps.ResidentSprites && f.offloadHasSprite != nil
+}
+
+// HasOffloadSprite reports whether this canvas's compositor surface currently
+// holds GPU-resident pixels for the keyed sprite or flip book (id, version).
+// It returns false when id == 0, version == 0, the surface does not support
+// resident offload sprites, or the window is recovering from a rejected
+// resident reference.
+func (c *Canvas) HasOffloadSprite(id, version uint64) bool {
+	if c == nil || id == 0 || version == 0 {
+		return false
+	}
+	f := c.fs()
+	if !f.offloadEnabled || !f.offloadCaps.ResidentSprites || f.offloadHasSprite == nil || f.offloadForceUpload {
+		return false
+	}
+	return f.offloadHasSprite(id, version)
 }
 
 // SupportsOffload reports whether c can hand motion to the OS compositor
@@ -262,7 +299,7 @@ func (c *Canvas) Offload(r Rect, spec OffloadSpec) bool {
 	if !spec.Reach.Empty() {
 		reach = spec.Reach.Add(at.Min)
 	}
-	if !c.offloadCommit(vis, spec.ID, ownerScope, armed, layers, clip, reach) {
+	if !c.offloadCommit(vis, spec.ID, ownerScope, armed, layers, clip, reach, spec.OnUploaded) {
 		if w != nil && passStart >= 0 {
 			clear(w.passOffloadLayers[passStart:])
 			w.passOffloadLayers = w.passOffloadLayers[:passStart]
@@ -281,7 +318,7 @@ func (c *Canvas) offload(r Rect, id uint64, build func(at, clip image.Rectangle)
 		return result
 	}
 	layers, reach := build(at, clip)
-	return c.offloadCommit(vis, id, ownerScope, armed, layers, clip, reach)
+	return c.offloadCommit(vis, id, ownerScope, armed, layers, clip, reach, nil)
 }
 
 func (c *Canvas) offloadPrepare(r Rect, id uint64) (vis Rect, at, clip image.Rectangle, ownerScope int, armed, result, proceed bool) {
@@ -324,7 +361,7 @@ func (c *Canvas) offloadPrepare(r Rect, id uint64) (vis Rect, at, clip image.Rec
 	return vis, at, clip, ownerScope, armed, false, true
 }
 
-func (c *Canvas) offloadCommit(vis Rect, id uint64, ownerScope int, armed bool, layers []host.MotionLayer, clip, reach image.Rectangle) bool {
+func (c *Canvas) offloadCommit(vis Rect, id uint64, ownerScope int, armed bool, layers []host.MotionLayer, clip, reach image.Rectangle, onUploaded func()) bool {
 	if len(layers) == 0 {
 		return false
 	}
@@ -345,7 +382,7 @@ func (c *Canvas) offloadCommit(vis Rect, id uint64, ownerScope int, armed bool, 
 			return false
 		}
 	}
-	g := offloadGroup{id: id, reach: reach, layers: layers}
+	g := offloadGroup{id: id, reach: reach, layers: layers, onUploaded: onUploaded}
 	// Deduplicate by ID (e.g. if one spans two damage rects during drawPartial).
 	if i := offloadIndex(f.offloads, id); i >= 0 {
 		f.offloads[i] = g
@@ -470,13 +507,15 @@ func offloadIndex(groups []offloadGroup, id uint64) int {
 // offloadFlushState keeps an independent deep snapshot of the motion layers
 // last accepted by SetMotionLayers, together with the sink identity, surface
 // size, capabilities, and commit mode, so unchanged frames can skip redundant
-// SetMotionLayers submissions without aliasing caller-owned slices.
+// SetMotionLayers submissions without aliasing caller-owned slices or pinning
+// CPU pixel buffers for keyed sprites and flip books.
 type offloadFlushState struct {
-	valid  bool
-	set    func([]host.MotionLayer, host.MotionCommit) bool // retained while valid so closure address cannot be reused by GC
-	caps   host.MotionCaps
-	size   image.Point
-	commit host.MotionCommit
+	valid     bool
+	set       func([]host.MotionLayer, host.MotionCommit) bool // retained while valid so closure address cannot be reused by GC
+	hasSprite func(id, version uint64) bool                    // retained while valid so closure address cannot be reused by GC
+	caps      host.MotionCaps
+	size      image.Point
+	commit    host.MotionCommit
 
 	layers []host.MotionLayer
 	meta   []offloadLayerMeta
@@ -484,13 +523,44 @@ type offloadFlushState struct {
 	values []float32
 	times  []float32
 	eases  []host.MotionEase
-	frames []*image.RGBA
+	frames []*image.RGBA // only populated for unkeyed/unversioned MotionFrames layers
 }
 
 type offloadLayerMeta struct {
 	spriteRect   image.Rectangle
 	spriteStride int
+	frameCount   int
+	hasDims      bool
 	pixelHash    uint64 // content hash when SpriteID == 0 for MotionSprite or MotionFrames
+}
+
+func isKeyedMotionContent(c *host.MotionContent) bool {
+	return (c.Kind == host.MotionSprite || c.Kind == host.MotionFrames) &&
+		c.SpriteID != 0 && c.SpriteVersion != 0
+}
+
+func stripResidentPixels(layers []host.MotionLayer) {
+	for i := range layers {
+		c := &layers[i].Content
+		if isKeyedMotionContent(c) {
+			c.Sprite = nil
+			c.Frames = nil
+		}
+	}
+}
+
+func hasPixelLessResidentLayer(layers []host.MotionLayer) bool {
+	for i := range layers {
+		c := &layers[i].Content
+		if !isKeyedMotionContent(c) {
+			continue
+		}
+		if (c.Kind == host.MotionSprite && c.Sprite == nil) ||
+			(c.Kind == host.MotionFrames && len(c.Frames) == 0) {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -504,6 +574,13 @@ var (
 // valid, a distinct closure allocated for a recreated surface or replacement
 // test hook cannot reuse the same address.
 func offloadSetKey(fn func([]host.MotionLayer, host.MotionCommit) bool) uintptr {
+	if fn == nil {
+		return 0
+	}
+	return *(*uintptr)(unsafe.Pointer(&fn))
+}
+
+func offloadHasSpriteKey(fn func(id, version uint64) bool) uintptr {
 	if fn == nil {
 		return 0
 	}
@@ -526,6 +603,7 @@ func (s *offloadFlushState) clearSlices() {
 func (s *offloadFlushState) invalidate() {
 	s.clearSlices()
 	s.set = nil
+	s.hasSprite = nil
 	s.caps = host.MotionCaps{}
 	s.size = image.Point{}
 	s.commit = 0
@@ -533,14 +611,19 @@ func (s *offloadFlushState) invalidate() {
 }
 
 func (s *offloadFlushState) matches(layers []host.MotionLayer, sink offloadSink, size image.Point, commit host.MotionCommit) bool {
-	if !s.valid || offloadSetKey(s.set) != offloadSetKey(sink.set) || s.caps != sink.caps || s.size != size || s.commit != commit {
+	if !s.valid ||
+		offloadSetKey(s.set) != offloadSetKey(sink.set) ||
+		offloadHasSpriteKey(s.hasSprite) != offloadHasSpriteKey(sink.hasSprite) ||
+		s.caps != sink.caps ||
+		s.size != size ||
+		s.commit != commit {
 		return false
 	}
 	if len(layers) != len(s.layers) {
 		return false
 	}
 	for i := range layers {
-		if !motionLayerEqual(&layers[i], &s.layers[i], &s.meta[i]) {
+		if !motionLayerEqual(&layers[i], &s.layers[i], &s.meta[i], sink) {
 			return false
 		}
 	}
@@ -553,7 +636,9 @@ func (s *offloadFlushState) save(layers []host.MotionLayer, sink offloadSink, si
 	totalTracks, totalValues, totalTimes, totalEases, totalFrames := 0, 0, 0, 0, 0
 	for i := range layers {
 		l := &layers[i]
-		totalFrames += len(l.Content.Frames)
+		if !isKeyedMotionContent(&l.Content) {
+			totalFrames += len(l.Content.Frames)
+		}
 		totalTracks += len(l.Tracks)
 		for j := range l.Tracks {
 			t := &l.Tracks[j]
@@ -587,21 +672,42 @@ func (s *offloadFlushState) save(layers []host.MotionLayer, sink offloadSink, si
 	for i := range layers {
 		l := layers[i]
 		var m offloadLayerMeta
-		if l.Content.Kind == host.MotionSprite && l.Content.Sprite != nil {
-			m.spriteRect = l.Content.Sprite.Rect
-			m.spriteStride = l.Content.Sprite.Stride
-			if l.Content.SpriteID == 0 {
-				m.pixelHash = spritePixelHash(l.Content.Sprite)
+		if isKeyedMotionContent(&l.Content) {
+			switch l.Content.Kind {
+			case host.MotionSprite:
+				if l.Content.Sprite != nil {
+					m.spriteRect = l.Content.Sprite.Rect
+					m.spriteStride = l.Content.Sprite.Stride
+					m.hasDims = true
+				}
+			case host.MotionFrames:
+				m.frameCount = len(l.Content.Frames)
+				if len(l.Content.Frames) > 0 && l.Content.Frames[0] != nil {
+					m.spriteRect = l.Content.Frames[0].Rect
+					m.spriteStride = l.Content.Frames[0].Stride
+					m.hasDims = true
+				}
 			}
-		} else if l.Content.Kind == host.MotionFrames && l.Content.SpriteID == 0 && len(l.Content.Frames) > 0 {
-			m.pixelHash = framesPixelHash(l.Content.Frames)
-		}
-		if len(l.Content.Frames) > 0 {
-			start := len(s.frames)
-			s.frames = append(s.frames, l.Content.Frames...)
-			l.Content.Frames = s.frames[start:len(s.frames):len(s.frames)]
-		} else {
+			// Never pin CPU pixel buffers for keyed sprites or flip books.
+			l.Content.Sprite = nil
 			l.Content.Frames = nil
+		} else {
+			if l.Content.Kind == host.MotionSprite && l.Content.Sprite != nil {
+				m.spriteRect = l.Content.Sprite.Rect
+				m.spriteStride = l.Content.Sprite.Stride
+				if l.Content.SpriteID == 0 {
+					m.pixelHash = spritePixelHash(l.Content.Sprite)
+				}
+			} else if l.Content.Kind == host.MotionFrames && l.Content.SpriteID == 0 && len(l.Content.Frames) > 0 {
+				m.pixelHash = framesPixelHash(l.Content.Frames)
+			}
+			if len(l.Content.Frames) > 0 {
+				start := len(s.frames)
+				s.frames = append(s.frames, l.Content.Frames...)
+				l.Content.Frames = s.frames[start:len(s.frames):len(s.frames)]
+			} else {
+				l.Content.Frames = nil
+			}
 		}
 		if len(l.Tracks) > 0 {
 			tStart := len(s.tracks)
@@ -639,13 +745,14 @@ func (s *offloadFlushState) save(layers []host.MotionLayer, sink offloadSink, si
 	}
 
 	s.set = sink.set
+	s.hasSprite = sink.hasSprite
 	s.caps = sink.caps
 	s.size = size
 	s.commit = commit
 	s.valid = true
 }
 
-func motionLayerEqual(a, b *host.MotionLayer, meta *offloadLayerMeta) bool {
+func motionLayerEqual(a, b *host.MotionLayer, meta *offloadLayerMeta, sink offloadSink) bool {
 	if a.ID != b.ID ||
 		a.Parent != b.Parent ||
 		a.Frame != b.Frame ||
@@ -657,7 +764,7 @@ func motionLayerEqual(a, b *host.MotionLayer, meta *offloadLayerMeta) bool {
 		a.AnchorY != b.AnchorY {
 		return false
 	}
-	if !motionContentEqual(&a.Content, &b.Content, meta) {
+	if !motionContentEqual(&a.Content, &b.Content, meta, sink) {
 		return false
 	}
 	if len(a.Tracks) != len(b.Tracks) {
@@ -671,13 +778,40 @@ func motionLayerEqual(a, b *host.MotionLayer, meta *offloadLayerMeta) bool {
 	return true
 }
 
-func motionContentEqual(a, b *host.MotionContent, meta *offloadLayerMeta) bool {
+func motionContentEqual(a, b *host.MotionContent, meta *offloadLayerMeta, sink offloadSink) bool {
 	if a.Kind != b.Kind ||
 		a.Color != b.Color ||
 		a.CornerRadius != b.CornerRadius ||
 		a.SpriteID != b.SpriteID ||
-		a.SpriteVersion != b.SpriteVersion ||
-		a.Sprite != b.Sprite {
+		a.SpriteVersion != b.SpriteVersion {
+		return false
+	}
+	if isKeyedMotionContent(a) {
+		if sink.caps.ResidentSprites && sink.hasSprite != nil && !sink.hasSprite(a.SpriteID, a.SpriteVersion) {
+			return false
+		}
+		switch a.Kind {
+		case host.MotionSprite:
+			if a.Sprite == nil {
+				return sink.caps.ResidentSprites || !meta.hasDims
+			}
+			if meta.hasDims && (a.Sprite.Rect != meta.spriteRect || a.Sprite.Stride != meta.spriteStride) {
+				return false
+			}
+		case host.MotionFrames:
+			if len(a.Frames) == 0 {
+				return sink.caps.ResidentSprites || meta.frameCount == 0
+			}
+			if meta.frameCount > 0 && len(a.Frames) != meta.frameCount {
+				return false
+			}
+			if meta.hasDims && a.Frames[0] != nil && (a.Frames[0].Rect != meta.spriteRect || a.Frames[0].Stride != meta.spriteStride) {
+				return false
+			}
+		}
+		return true
+	}
+	if a.Sprite != b.Sprite {
 		return false
 	}
 	if a.Kind == host.MotionSprite && a.Sprite != nil {

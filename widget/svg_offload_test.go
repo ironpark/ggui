@@ -1213,7 +1213,7 @@ func TestSVGOffloadOverridesContentFingerprinting(t *testing.T) {
 		layer:         0,
 	}
 	b1 := svgMaxBookBytes
-	a1, ok := c.getOrBuild(doc, key, ov1, &b1, func(rem *int) (svgOffloadBuilt, bool) {
+	a1, _, _, _, ok := c.getOrBuild(doc, key, ov1, &b1, nil, func(rem *int) (svgOffloadBuilt, bool) {
 		img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 		*rem -= len(img.Pix)
 		return svgOffloadBuilt{kind: ggui.MotionSprite, frame: img.Rect, sprite: img, bytes: int64(len(img.Pix))}, true
@@ -1222,7 +1222,7 @@ func TestSVGOffloadOverridesContentFingerprinting(t *testing.T) {
 		t.Fatal("getOrBuild ov1 failed")
 	}
 	b2 := svgMaxBookBytes
-	a2, ok := c.getOrBuild(doc, key, ov2, &b2, func(rem *int) (svgOffloadBuilt, bool) {
+	a2, _, _, _, ok := c.getOrBuild(doc, key, ov2, &b2, nil, func(rem *int) (svgOffloadBuilt, bool) {
 		img := image.NewRGBA(image.Rect(0, 0, 4, 4))
 		*rem -= len(img.Pix)
 		return svgOffloadBuilt{kind: ggui.MotionSprite, frame: img.Rect, sprite: img, bytes: int64(len(img.Pix))}, true
@@ -1233,7 +1233,7 @@ func TestSVGOffloadOverridesContentFingerprinting(t *testing.T) {
 	if a1 == a2 || a1.spriteID == a2.spriteID {
 		t.Fatal("hash collision returned wrong cached asset instead of distinguishing via overrides.Equal")
 	}
-	c.releaseAssets([]*svgOffloadAsset{a1, a2})
+	c.releaseAssets([]*svgOffloadAsset{a1, a2}, []*svgOffloadAsset{a1, a2})
 	runtime.KeepAlive(doc)
 }
 
@@ -1727,8 +1727,13 @@ func TestSVGOffloadCacheConcurrentRace(t *testing.T) {
 						}
 					}
 				}
+				// Simulate resident upload release on alternating iterations to stress
+				// concurrent pixel drop and on-demand re-rasterization under -race.
+				if iter%2 == 0 {
+					off.onUploaded()
+				}
 				off.detachPixels()
-				if off.ensureAssets(nil) {
+				if off.ensureAssets(nil, nil) {
 					for _, l := range off.spec.Layers {
 						if l.Content.Kind == ggui.MotionFrames && len(l.Content.Frames) == 0 {
 							t.Errorf("worker %d: reattached layer has empty Frames", worker)
@@ -1746,9 +1751,9 @@ func TestSVGOffloadCacheConcurrentRace(t *testing.T) {
 		wp := weak.Make(d)
 		svgOffloadAssets.mu.Lock()
 		for _, e := range svgOffloadAssets.byDoc[wp] {
-			if e.refs != 0 {
+			if e.refs != 0 || e.pixelRefs != 0 {
 				svgOffloadAssets.mu.Unlock()
-				t.Fatalf("after concurrent stress test: entry still pinned (refs=%d)", e.refs)
+				t.Fatalf("after concurrent stress test: entry still pinned (refs=%d pixelRefs=%d)", e.refs, e.pixelRefs)
 			}
 		}
 		svgOffloadAssets.mu.Unlock()
@@ -1928,4 +1933,696 @@ func BenchmarkSVGOffloadBuildOnlyN10Flipbook(b *testing.B) {
 	}
 	b.ReportMetric(float64(lastPixBytes)/(1<<20), "unique_pix_MiB")
 	b.ReportMetric(float64(lastSpriteIDs), "unique_sprites")
+}
+
+// residentMotionSurface simulates ggfx v0.17.0's per-surface GPU resident
+// sprite/flipbook cache: SetMotionLayers uploads keyed CPU pixels into the
+// surface's GPU set, accepts pixel-less resident refs iff currently resident,
+// and returns false atomically without mutating state when a resident ref is
+// missing or evicted.
+type residentMotionSurface struct {
+	mu                sync.Mutex
+	resident          map[[2]uint64]int // (id, version) -> frame count (1 for sprite, N for flipbook)
+	setCalls          int
+	pixelUploads      int
+	residentRefAccept int
+	lastLayers        []ggui.MotionLayer
+	weakImgs          []weak.Pointer[image.RGBA]
+	weakPix           []weak.Pointer[byte]
+	evictOnNextSet    bool // simulates an eviction race right as SetMotionLayers runs
+}
+
+func newResidentMotionSurface() *residentMotionSurface {
+	return &residentMotionSurface{
+		resident: make(map[[2]uint64]int),
+	}
+}
+
+func (s *residentMotionSurface) attach(p *ggui.WindowProbe) {
+	p.SetMotionHook(s.setMotion)
+	p.SetMotionSpriteResidency(s.hasSprite)
+}
+
+func (s *residentMotionSurface) hasSprite(id, version uint64) bool {
+	if id == 0 || version == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resident[[2]uint64{id, version}] > 0
+}
+
+func (s *residentMotionSurface) evictAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.resident)
+}
+
+func (s *residentMotionSurface) setMotion(layers []ggui.MotionLayer) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setCalls++
+	if s.evictOnNextSet {
+		s.evictOnNextSet = false
+		clear(s.resident)
+	}
+	// Validate atomically before committing any new resident entries.
+	pending := make(map[[2]uint64]int)
+	for _, l := range layers {
+		switch l.Content.Kind {
+		case ggui.MotionSprite:
+			key := [2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}
+			if l.Content.Sprite == nil {
+				if key[0] == 0 || key[1] == 0 || (s.resident[key] == 0 && pending[key] == 0) {
+					return false
+				}
+			} else if key[0] != 0 && key[1] != 0 {
+				pending[key] = 1
+			}
+		case ggui.MotionFrames:
+			key := [2]uint64{l.Content.SpriteID, l.Content.SpriteVersion}
+			if len(l.Content.Frames) == 0 {
+				if key[0] == 0 || key[1] == 0 || (s.resident[key] == 0 && pending[key] == 0) {
+					return false
+				}
+			} else if key[0] != 0 && key[1] != 0 {
+				pending[key] = len(l.Content.Frames)
+			}
+		}
+	}
+	for k, n := range pending {
+		s.resident[k] = n
+	}
+	for _, l := range layers {
+		switch l.Content.Kind {
+		case ggui.MotionSprite:
+			if sp := l.Content.Sprite; sp != nil {
+				s.pixelUploads++
+				s.weakImgs = append(s.weakImgs, weak.Make(sp))
+				if len(sp.Pix) > 0 {
+					s.weakPix = append(s.weakPix, weak.Make(&sp.Pix[0]))
+				}
+			} else {
+				s.residentRefAccept++
+			}
+		case ggui.MotionFrames:
+			if len(l.Content.Frames) > 0 {
+				s.pixelUploads++
+				for _, f := range l.Content.Frames {
+					if f != nil {
+						s.weakImgs = append(s.weakImgs, weak.Make(f))
+						if len(f.Pix) > 0 {
+							s.weakPix = append(s.weakPix, weak.Make(&f.Pix[0]))
+						}
+					}
+				}
+			} else {
+				s.residentRefAccept++
+			}
+		}
+	}
+	// Save metadata-only layer snapshot (strip CPU pixel pointers so the test
+	// harness itself never pins *image.RGBA!).
+	s.lastLayers = make([]ggui.MotionLayer, len(layers))
+	copy(s.lastLayers, layers)
+	for i := range s.lastLayers {
+		s.lastLayers[i].Content.Sprite = nil
+		s.lastLayers[i].Content.Frames = nil
+	}
+	return true
+}
+
+func assertAllWeakCollected(t *testing.T, imgs []weak.Pointer[image.RGBA], pix []weak.Pointer[byte]) {
+	t.Helper()
+	if len(imgs) == 0 || len(pix) == 0 {
+		t.Fatalf("expected tracked CPU pixel buffers, got imgs=%d pix=%d", len(imgs), len(pix))
+	}
+	for range 60 {
+		runtime.GC()
+		runtime.Gosched()
+		liveImg, livePix := 0, 0
+		for _, wp := range imgs {
+			if wp.Value() != nil {
+				liveImg++
+			}
+		}
+		for _, wp := range pix {
+			if wp.Value() != nil {
+				livePix++
+			}
+		}
+		if liveImg == 0 && livePix == 0 {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	liveImg, livePix := 0, 0
+	for _, wp := range imgs {
+		if wp.Value() != nil {
+			liveImg++
+		}
+	}
+	for _, wp := range pix {
+		if wp.Value() != nil {
+			livePix++
+		}
+	}
+	t.Fatalf("CPU pixel buffers were NOT garbage-collected after GPU upload: liveImgs=%d/%d livePix=%d/%d",
+		liveImg, len(imgs), livePix, len(pix))
+}
+
+func drainSVGOffloadCacheForTest() svgOffloadCacheStats {
+	for range 4 {
+		runtime.GC()
+		runtime.Gosched()
+	}
+	svgOffloadAssets.drain()
+	return svgOffloadAssets.stats()
+}
+
+func docPixelBytes(doc *svgx.Document) int64 {
+	svgOffloadAssets.mu.Lock()
+	defer svgOffloadAssets.mu.Unlock()
+	var total int64
+	for _, e := range svgOffloadAssets.byDoc[weak.Make(doc)] {
+		total += e.pixBytes
+	}
+	return total
+}
+
+// On ResidentSprites surfaces (ggfx v0.17.0+), CPU *image.RGBA buffers and pixel
+// slices for both sprites and flipbooks must be released immediately after
+// SetMotionLayers confirms upload — and be genuinely GC-reclaimed while the
+// SVGWidgets stay actively playing and offloaded on screen.
+func TestSVGOffloadResidentPixelsGCReclaimedAfterUpload(t *testing.T) {
+	base := drainSVGOffloadCacheForTest()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	count := ggui.State(5)
+	var widgets []*SVGWidget
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			n := reactive.Get(count)
+			widgets = make([]*SVGWidget, n)
+			kids := make([]ggui.Widget, n)
+			for i := range n {
+				widgets[i] = SVG(doc).Key(i).Size(120, 120)
+				kids[i] = widgets[i]
+			}
+			return Align(Row(kids...)).At(0, 0)
+		})
+	}, ggui.Sz(120*6, 140))
+	t.Cleanup(func() {
+		p.Close()
+		for _, w := range widgets {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+	})
+
+	surf := newResidentMotionSurface()
+	surf.attach(p)
+
+	// Frame 1: rasterizes once (shared across all 5 widgets), uploads to GPU,
+	// and immediately releases all CPU pixel buffers.
+	fr := p.Step(0)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("offloaded resident SVGs asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if surf.setCalls != 1 {
+		t.Fatalf("frame 1 setCalls = %d, want 1", surf.setCalls)
+	}
+	if got := docPixelBytes(doc); got != 0 {
+		t.Fatalf("doc retained %d CPU pixel bytes after resident GPU upload, want 0", got)
+	}
+	if st := svgOffloadAssets.stats(); st.bytes != base.bytes {
+		t.Fatalf("cache bytes = %d after resident GPU upload, want baseline %d", st.bytes, base.bytes)
+	}
+	for i, w := range widgets {
+		off := w.slot.offload
+		if off == nil || !off.active {
+			t.Fatalf("widget %d not actively offloaded", i)
+		}
+		if off.hasSpecPixels() || off.spec.OnUploaded != nil {
+			t.Fatalf("widget %d still holds CPU pixels or OnUploaded callback after upload", i)
+		}
+	}
+
+	// Prove every single *image.RGBA and Pix slice is GC-reclaimed right after frame 1
+	// while all 5 SVGWidgets remain mounted and playing on screen!
+	assertAllWeakCollected(t, surf.weakImgs, surf.weakPix)
+
+	// Steady-state repaints (whole + partial outside widgets) must skip SetMotionLayers and rasterize 0 times.
+	rastersBefore := svgOffloadAssets.stats().rasters
+	for range 3 {
+		p.Window().Repaint()
+		fr = p.Step(16 * time.Millisecond)
+		if fr.Next || !fr.Wake.IsZero() {
+			t.Fatalf("steady repaint asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+		}
+	}
+	if surf.setCalls != 1 {
+		t.Fatalf("steady whole repaints called SetMotionLayers %d times, want 1", surf.setCalls)
+	}
+	// Partial repaint touching an unrelated strip (outside all 5 SVGs' damageReach)
+	// leaves activeOffloads order untouched and also skips SetMotionLayers.
+	p.Window().RepaintRect(ggui.Rct(ggui.Pt(120*5+60, 0), ggui.Sz(40, 40)))
+	if fr = p.Step(16 * time.Millisecond); fr.Painted != ggui.FramePartial {
+		t.Fatalf("expected FramePartial, got %v", fr.Painted)
+	}
+	if surf.setCalls != 1 {
+		t.Fatalf("steady partial repaint called SetMotionLayers %d times, want 1", surf.setCalls)
+	}
+	if got := svgOffloadAssets.stats().rasters; got != rastersBefore {
+		t.Fatalf("steady repaints re-rasterized: before=%d after=%d", rastersBefore, got)
+	}
+
+	// Mounting a 6th identical SVGWidget on the SAME window after CPU pixels were
+	// already GC-collected must reuse the resident GPU sprites with 0 rasterizations!
+	reactive.Set(count, 6)
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("6th widget asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if surf.setCalls != 2 {
+		t.Fatalf("mounting 6th widget setCalls = %d, want 2", surf.setCalls)
+	}
+	if got := svgOffloadAssets.stats().rasters; got != rastersBefore {
+		t.Fatalf("6th widget on warm surface re-rasterized: before=%d after=%d", rastersBefore, got)
+	}
+	if surf.residentRefAccept == 0 {
+		t.Fatal("expected 6th widget to submit pixel-less resident refs")
+	}
+	if got := docPixelBytes(doc); got != 0 {
+		t.Fatalf("doc pixel bytes after mounting 6th resident widget = %d, want 0", got)
+	}
+	runtime.KeepAlive(widgets)
+}
+
+// Multi-window with ResidentSprites: Window A uploads and releases CPU pixels
+// (GC-reclaimed); Window B later opens cold, re-rasterizes CPU pixels on demand
+// under the SAME (SpriteID, SpriteVersion), uploads, and releases CPU pixels right
+// after upload. Both windows remain active with 0 retained CPU pixel bytes.
+func TestSVGOffloadResidentMultiWindowColdOpenAndGC(t *testing.T) {
+	base := drainSVGOffloadCacheForTest()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wA, wB *SVGWidget
+	pA := ggui.NewWindowProbe(func() ggui.Widget {
+		wA = SVG(doc).Key("winA").Size(120, 120)
+		return Align(wA).At(0, 0)
+	}, ggui.Sz(200, 200))
+	t.Cleanup(func() {
+		pA.Close()
+		if wA != nil && wA.slot != nil && wA.slot.offload != nil {
+			wA.slot.offload.release()
+		}
+	})
+	surfA := newResidentMotionSurface()
+	surfA.attach(pA)
+
+	// Window A uploads and releases CPU pixels completely.
+	frA := pA.Step(0)
+	if frA.Next || surfA.setCalls != 1 {
+		t.Fatalf("window A frame 1: next=%v setCalls=%d", frA.Next, surfA.setCalls)
+	}
+	if got := docPixelBytes(doc); got != 0 {
+		t.Fatalf("after window A upload: doc pixel bytes = %d, want 0", got)
+	}
+	if got := svgOffloadAssets.stats().bytes; got != base.bytes {
+		t.Fatalf("after window A upload: cache bytes = %d, want baseline %d", got, base.bytes)
+	}
+	assertAllWeakCollected(t, surfA.weakImgs, surfA.weakPix)
+
+	// Record Window A's (SpriteID, SpriteVersion) pairs.
+	idsA := make([][2]uint64, 0)
+	for _, l := range surfA.lastLayers {
+		if l.Content.Kind == ggui.MotionSprite || l.Content.Kind == ggui.MotionFrames {
+			idsA = append(idsA, [2]uint64{l.Content.SpriteID, l.Content.SpriteVersion})
+		}
+	}
+	if len(idsA) == 0 {
+		t.Fatal("window A had no keyed sprite/flipbook layers")
+	}
+
+	// Window B opens cold on a separate surface (HasMotionSprite == false for all sprites).
+	pB := ggui.NewWindowProbe(func() ggui.Widget {
+		wB = SVG(doc).Key("winB").Size(120, 120)
+		return Align(wB).At(0, 0)
+	}, ggui.Sz(200, 200))
+	t.Cleanup(func() {
+		pB.Close()
+		if wB != nil && wB.slot != nil && wB.slot.offload != nil {
+			wB.slot.offload.release()
+		}
+	})
+	surfB := newResidentMotionSurface()
+	surfB.attach(pB)
+
+	frB := pB.Step(0)
+	if frB.Next || surfB.setCalls != 1 {
+		t.Fatalf("window B frame 1: next=%v setCalls=%d", frB.Next, surfB.setCalls)
+	}
+	if surfB.pixelUploads == 0 {
+		t.Fatal("cold window B did not upload CPU pixels")
+	}
+	if got := docPixelBytes(doc); got != 0 {
+		t.Fatalf("after window B upload: doc pixel bytes = %d, want 0", got)
+	}
+	// Verify Window B reused the EXACT SAME (SpriteID, SpriteVersion) pairs as Window A.
+	idsB := make([][2]uint64, 0)
+	for _, l := range surfB.lastLayers {
+		if l.Content.Kind == ggui.MotionSprite || l.Content.Kind == ggui.MotionFrames {
+			idsB = append(idsB, [2]uint64{l.Content.SpriteID, l.Content.SpriteVersion})
+		}
+	}
+	if !slices.Equal(idsA, idsB) {
+		t.Fatalf("window B SpriteID/Version pairs %v != window A %v", idsB, idsA)
+	}
+	// Prove Window B's freshly re-rasterized CPU pixels were ALSO GC-collected right after upload!
+	assertAllWeakCollected(t, surfB.weakImgs, surfB.weakPix)
+
+	// Both windows stay active and skip SetMotionLayers on repaints.
+	pA.Window().Repaint()
+	pA.Step(16 * time.Millisecond)
+	pB.Window().Repaint()
+	pB.Step(16 * time.Millisecond)
+	if surfA.setCalls != 1 || surfB.setCalls != 1 {
+		t.Fatalf("steady repaints resending: setCallsA=%d setCallsB=%d, want 1 and 1", surfA.setCalls, surfB.setCalls)
+	}
+
+	// Closing Window A leaves Window B completely intact with 0 CPU pixels retained.
+	if wA.slot != nil && wA.slot.offload != nil {
+		wA.slot.offload.release()
+	}
+	pA.Close()
+	runtime.GC()
+	pB.Window().Repaint()
+	frB = pB.Step(16 * time.Millisecond)
+	if frB.Next || surfB.setCalls != 1 || !wB.slot.offload.active {
+		t.Fatalf("window B disrupted after window A closed: next=%v setCalls=%d active=%v",
+			frB.Next, surfB.setCalls, wB.slot.offload.active)
+	}
+}
+
+// GPU eviction recovery (both proactive HasOffloadSprite==false and race between
+// HasOffloadSprite and SetMotionLayers), cover/uncover fast-path when still GPU-resident,
+// and mixed resident + non-resident windows sharing one svgOffloadAsset.
+func TestSVGOffloadResidentEvictionRaceAndMixedWindows(t *testing.T) {
+	drainSVGOffloadCacheForTest()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("evict_before_repaint_and_cover_uncover", func(t *testing.T) {
+		covered := ggui.State(false)
+		var svgW *SVGWidget
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return ggui.Reactive(func() ggui.Widget {
+				svgW = SVG(doc).Key("evict").Size(120, 120)
+				base := Align(svgW).At(0, 0)
+				if reactive.Get(covered) {
+					return Stack(base).Over(EmptyBox().Size(140, 140).Fill(color.NRGBA{R: 10, G: 10, B: 20, A: 120}))
+				}
+				return base
+			})
+		}, ggui.Sz(200, 200))
+		t.Cleanup(func() {
+			p.Close()
+			if svgW != nil && svgW.slot != nil && svgW.slot.offload != nil {
+				svgW.slot.offload.release()
+			}
+		})
+		surf := newResidentMotionSurface()
+		surf.attach(p)
+
+		// Frame 1: upload and release CPU pixels.
+		p.Step(0)
+		assertAllWeakCollected(t, surf.weakImgs, surf.weakPix)
+		initialIDs := make([][2]uint64, 0)
+		for _, l := range surf.lastLayers {
+			if l.Content.Kind == ggui.MotionSprite || l.Content.Kind == ggui.MotionFrames {
+				initialIDs = append(initialIDs, [2]uint64{l.Content.SpriteID, l.Content.SpriteVersion})
+			}
+		}
+
+		// Cover and uncover while GPU STILL holds sprites: must resume with 0 rasterizations and 0 builds!
+		rastersBefore := svgOffloadAssets.stats().rasters
+		buildsBefore := svgW.slot.offloadBuilds
+		reactive.Set(covered, true)
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+		reactive.Set(covered, false)
+		now = now.Add(16 * time.Millisecond)
+		p.Step(16 * time.Millisecond)
+		now = now.Add(16 * time.Millisecond)
+		fr := p.Step(16 * time.Millisecond)
+		if fr.Next || !svgW.slot.offload.active {
+			t.Fatalf("uncover while GPU-resident did not resume idle: next=%v active=%v", fr.Next, svgW.slot.offload.active)
+		}
+		if svgW.slot.offloadBuilds != buildsBefore || svgOffloadAssets.stats().rasters != rastersBefore {
+			t.Fatalf("uncover while GPU-resident rebuilt/re-rasterized: builds %d->%d rasters %d->%d",
+				buildsBefore, svgW.slot.offloadBuilds, rastersBefore, svgOffloadAssets.stats().rasters)
+		}
+
+		// Now evict GPU cache while active and repaint: must transparently re-upload under same SpriteIDs
+		// and immediately release CPU pixels again!
+		surf.weakImgs = nil
+		surf.weakPix = nil
+		surf.evictAll()
+		uploadsBefore := surf.pixelUploads
+		p.Window().Repaint()
+		now = now.Add(16 * time.Millisecond)
+		fr = p.Step(16 * time.Millisecond)
+		if fr.Next || !svgW.slot.offload.active {
+			t.Fatalf("after eviction repaint: next=%v active=%v", fr.Next, svgW.slot.offload.active)
+		}
+		if surf.pixelUploads <= uploadsBefore {
+			t.Fatalf("evicted sprites were not re-uploaded: uploadsBefore=%d after=%d", uploadsBefore, surf.pixelUploads)
+		}
+		afterIDs := make([][2]uint64, 0)
+		for _, l := range surf.lastLayers {
+			if l.Content.Kind == ggui.MotionSprite || l.Content.Kind == ggui.MotionFrames {
+				afterIDs = append(afterIDs, [2]uint64{l.Content.SpriteID, l.Content.SpriteVersion})
+			}
+		}
+		if !slices.Equal(initialIDs, afterIDs) {
+			t.Fatalf("eviction recovery changed SpriteIDs: before=%v after=%v", initialIDs, afterIDs)
+		}
+		if got := docPixelBytes(doc); got != 0 {
+			t.Fatalf("doc retained %d bytes after eviction re-upload, want 0", got)
+		}
+		assertAllWeakCollected(t, surf.weakImgs, surf.weakPix)
+	})
+
+	t.Run("eviction_race_between_hasSprite_and_SetMotionLayers", func(t *testing.T) {
+		shift := ggui.State(0.0)
+		var svgW *SVGWidget
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return ggui.Reactive(func() ggui.Widget {
+				svgW = SVG(doc).Key("race").Size(120, 120)
+				return Align(svgW).At(reactive.Get(shift), 0)
+			})
+		}, ggui.Sz(240, 200))
+		t.Cleanup(func() {
+			p.Close()
+			if svgW != nil && svgW.slot != nil && svgW.slot.offload != nil {
+				svgW.slot.offload.release()
+			}
+		})
+		surf := newResidentMotionSurface()
+		surf.attach(p)
+
+		p.Step(0)
+		assertAllWeakCollected(t, surf.weakImgs, surf.weakPix)
+
+		// Move SVG so SetMotionLayers runs, and arm evictOnNextSet so GPU evicts right
+		// AFTER HasOffloadSprite returned true during Paint!
+		surf.weakImgs = nil
+		surf.weakPix = nil
+		surf.evictOnNextSet = true
+		reactive.Set(shift, 0.5)
+		now = now.Add(16 * time.Millisecond)
+		frRace := p.Step(16 * time.Millisecond)
+		if !frRace.Next {
+			t.Fatal("eviction race rejection did not request recovery frame")
+		}
+
+		// Recovery frame re-rasterizes CPU pixels, uploads, and drops them immediately.
+		now = now.Add(16 * time.Millisecond)
+		frRec := p.Step(16 * time.Millisecond)
+		if frRec.Next || !svgW.slot.offload.active {
+			t.Fatalf("race recovery frame did not settle: next=%v active=%v", frRec.Next, svgW.slot.offload.active)
+		}
+		if got := docPixelBytes(doc); got != 0 {
+			t.Fatalf("doc retained %d bytes after race recovery, want 0", got)
+		}
+		assertAllWeakCollected(t, surf.weakImgs, surf.weakPix)
+	})
+
+	t.Run("mixed_resident_and_nonresident_windows", func(t *testing.T) {
+		drainSVGOffloadCacheForTest()
+		var wRes, wNonRes *SVGWidget
+		pNonRes := ggui.NewWindowProbe(func() ggui.Widget {
+			wNonRes = SVG(doc).Key("nonres").Size(100, 100)
+			return Align(wNonRes).At(0, 0)
+		}, ggui.Sz(160, 160))
+		var nonResLayers []ggui.MotionLayer
+		pNonRes.SetMotionHook(func(l []ggui.MotionLayer) bool {
+			nonResLayers = append(nonResLayers[:0], l...)
+			return true
+		})
+
+		pRes := ggui.NewWindowProbe(func() ggui.Widget {
+			wRes = SVG(doc).Key("res").Size(100, 100)
+			return Align(wRes).At(0, 0)
+		}, ggui.Sz(160, 160))
+		t.Cleanup(func() {
+			pRes.Close()
+			if wRes != nil && wRes.slot != nil && wRes.slot.offload != nil {
+				wRes.slot.offload.release()
+			}
+			pNonRes.Close()
+			if wNonRes != nil && wNonRes.slot != nil && wNonRes.slot.offload != nil {
+				wNonRes.slot.offload.release()
+			}
+		})
+		surfRes := newResidentMotionSurface()
+		surfRes.attach(pRes)
+
+		// Non-resident window populates cache and pins pixelRefs.
+		pNonRes.Step(0)
+		nonResBytes := docPixelBytes(doc)
+		if nonResBytes <= 0 {
+			t.Fatal("non-resident window did not retain CPU pixels")
+		}
+
+		// Resident window shares the asset and uploads: must NOT drop CPU pixels while
+		// non-resident window still pins them!
+		pRes.Step(0)
+		if got := docPixelBytes(doc); got != nonResBytes {
+			t.Fatalf("resident upload dropped pixels still pinned by non-resident window: got=%d want=%d", got, nonResBytes)
+		}
+		if wRes.slot.offload.hasSpecPixels() {
+			t.Fatal("resident window's own spec still holds CPU pixels")
+		}
+		if !wNonRes.slot.offload.hasSpecPixels() || len(nonResLayers) == 0 {
+			t.Fatal("non-resident window lost its CPU pixels")
+		}
+
+		// Once the non-resident window releases, remaining active holder is resident-only
+		// so CPU pixels drop immediately to 0!
+		wNonRes.slot.offload.release()
+		pNonRes.Close()
+		nonResLayers = nil
+		if got := docPixelBytes(doc); got != 0 {
+			t.Fatalf("after non-resident window closed, doc still retains %d bytes while only resident window is active, want 0", got)
+		}
+	})
+}
+
+func BenchmarkSVGOffloadResidentMultiFlipbook(b *testing.B) {
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		b.Fatal(err)
+	}
+	const n = 10
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	b.Cleanup(ggui.SetClock(func() time.Time { return now }))
+	b.Cleanup(svgOffloadAssets.drain)
+
+	b.Run("upload_and_release", func(b *testing.B) {
+		var retainedBytes int64
+		drainSVGOffloadCacheForTest()
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			widgets := make([]*SVGWidget, n)
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				kids := make([]ggui.Widget, n)
+				for i := range kids {
+					widgets[i] = SVG(doc).Key(i).Size(180, 180)
+					kids[i] = widgets[i]
+				}
+				return Align(Row(kids...)).At(0, 0)
+			}, ggui.Sz(180*n, 200))
+			surf := newResidentMotionSurface()
+			surf.attach(p)
+			p.Step(0)
+			retainedBytes = docPixelBytes(doc)
+			p.Close()
+
+			b.StopTimer()
+			for _, w := range widgets {
+				if w != nil && w.slot != nil && w.slot.offload != nil {
+					w.slot.offload.release()
+				}
+			}
+			svgOffloadAssets.drain()
+			b.StartTimer()
+		}
+		b.ReportMetric(float64(retainedBytes), "retained_cpu_pix_B")
+	})
+
+	b.Run("steady_repaint", func(b *testing.B) {
+		drainSVGOffloadCacheForTest()
+		widgets := make([]*SVGWidget, n)
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			kids := make([]ggui.Widget, n)
+			for i := range kids {
+				widgets[i] = SVG(doc).Key(i).Size(180, 180)
+				kids[i] = widgets[i]
+			}
+			return Align(Row(kids...)).At(0, 0)
+		}, ggui.Sz(180*n, 200))
+		defer func() {
+			p.Close()
+			for _, w := range widgets {
+				if w != nil && w.slot != nil && w.slot.offload != nil {
+					w.slot.offload.release()
+				}
+			}
+		}()
+		surf := newResidentMotionSurface()
+		surf.attach(p)
+		p.Step(0)
+		runtime.GC()
+		retainedBytes := docPixelBytes(doc)
+		submitsBefore := surf.setCalls
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			p.Window().Repaint()
+			p.Step(16 * time.Millisecond)
+		}
+		b.ReportMetric(float64(retainedBytes), "retained_cpu_pix_B")
+		b.ReportMetric(float64(surf.setCalls-submitsBefore)/float64(b.N), "submits/op")
+	})
 }

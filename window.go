@@ -105,22 +105,23 @@ type Window struct {
 	// Motion the OS compositor runs over this window's surface, the layers
 	// last given it, and the offloads currently occluded by overlays
 	// (falling back to GPU).
-	activeOffloads    []offloadGroup
-	offloadLayers     []host.MotionLayer // activeOffloads' layers, packed contiguously
-	passOffloadLayers []host.MotionLayer // per-pass scratch buffer reused by Canvas.Offload
-	offloadFlush      offloadFlushState  // last-submitted SetMotionLayers snapshot for change skipping
-	hadOffloads       bool
-	coveredLoops      map[uint64]bool
-	natives           nativeWindowHost
-	webDriver         webview.Driver // a test's, for the WebViews it shows; nil for the default
-	releasing         atomic.Bool    // set at entry to release() before hooks run
-	dirty             atomic.Uint32
-	repaintMu         sync.Mutex
-	repaints          []Rect         // asked for by RepaintRect since the last frame
-	repaintsBuf       []Rect         // double buffer swapped with repaints in takeRepaints
-	repaintsBy        []uintptr      // who asked for them, each once, for a frame they made whole
-	shown             []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
-	askedBy           []uintptr      // who asked for the regions the frame running paints
+	activeOffloads     []offloadGroup
+	offloadLayers      []host.MotionLayer // activeOffloads' layers, packed contiguously
+	passOffloadLayers  []host.MotionLayer // per-pass scratch buffer reused by Canvas.Offload
+	offloadFlush       offloadFlushState  // last-submitted SetMotionLayers snapshot for change skipping
+	hadOffloads        bool
+	offloadForceUpload bool // next frame must supply CPU pixels after a rejected resident ref
+	coveredLoops       map[uint64]bool
+	natives            nativeWindowHost
+	webDriver          webview.Driver // a test's, for the WebViews it shows; nil for the default
+	releasing          atomic.Bool    // set at entry to release() before hooks run
+	dirty              atomic.Uint32
+	repaintMu          sync.Mutex
+	repaints           []Rect         // asked for by RepaintRect since the last frame
+	repaintsBuf        []Rect         // double buffer swapped with repaints in takeRepaints
+	repaintsBy         []uintptr      // who asked for them, each once, for a frame they made whole
+	shown              []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
+	askedBy            []uintptr      // who asked for the regions the frame running paints
 
 	// semBehind is since when frames painted in part have left what they
 	// changed out of the accessibility tree, or zero; followed says the

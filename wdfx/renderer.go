@@ -96,6 +96,9 @@ func (g *gfx) NewSurface(t renderer.Target, transparent bool) (renderer.Surface,
 	s.setDamage = hs.SetDamage
 	if caps := hs.MotionCaps(); caps.Tracks {
 		s.setMotion, s.motion = hs.SetMotionLayers, caps
+		if caps.ResidentSprites {
+			s.hasMotionSprite = hs.HasMotionSprite
+		}
 	}
 	if hs.SupportsUnderlay() {
 		s.supportsUnderlay = true
@@ -133,6 +136,7 @@ type surface struct {
 	screen           *ggfx.Image
 	setDamage        func([]image.Rectangle)
 	setMotion        func([]host.MotionLayer, host.MotionCommit) bool
+	hasMotionSprite  func(id, version uint64) bool
 	motion           host.MotionCaps
 	supportsUnderlay bool
 	setOpaque        func(bool)
