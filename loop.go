@@ -798,10 +798,25 @@ func (l *frameLoop) recordImplicitPaintDep(src reactive.LayoutSource, version ui
 		return
 	}
 	var bounds Rect
-	if scopes := l.paintRecordFS.scopes; len(scopes) > 0 {
+	// A frame painted in part adds to what the last whole one read, and
+	// keeps each source once, wherever a widget that moves reads it.
+	if scopes := l.paintRecordFS.scopes; len(scopes) > 0 && !l.paintRecordFS.partial {
 		bounds = scopes[len(scopes)-1].rect
 	}
 	l.recordPaintDep(bounds, src, version, false)
+}
+
+// recordPaint runs paint, a pass over f, noting what it reads outside the
+// Paint channel. That is all of a pass, overlays included, whole or in part:
+// a widget may read a source only once the pointer is over it. A write to
+// one missed would pass for one that nothing shows.
+func (l *frameLoop) recordPaint(f *frameState, paint func()) {
+	l.paintRecordFS = f
+	if l.paintRecordFn == nil {
+		l.paintRecordFn = l.recordImplicitPaintDep
+	}
+	reactive.Measure(l.paintRecordFn, paint)
+	l.paintRecordFS = nil
 }
 
 func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, version uint64, pure bool) {
@@ -1001,23 +1016,18 @@ func (l *frameLoop) paintTree(c *Canvas) {
 	if l.overlays.active() {
 		baseEnv = l.surfaceEnv()
 	}
-	l.paintRecordFS = c.fs()
-	if l.paintRecordFn == nil {
-		l.paintRecordFn = l.recordImplicitPaintDep
-	}
-	reactive.Measure(l.paintRecordFn, func() {
+	l.recordPaint(c.fs(), func() {
 		c.Paint(l.root, Rect{Size: l.rootSize})
-	})
-	l.paintRecordFS = nil
-	if l.owner != nil {
-		reactive.WithOwner(l.owner, func() {
+		if l.owner != nil {
+			reactive.WithOwner(l.owner, func() {
+				c.paintOverlays()
+				l.overlays.paint(c, baseEnv)
+			})
+		} else {
 			c.paintOverlays()
 			l.overlays.paint(c, baseEnv)
-		})
-	} else {
-		c.paintOverlays()
-		l.overlays.paint(c, baseEnv)
-	}
+		}
+	})
 }
 
 // paintPass is what one paint of a frame takes from the host running it,

@@ -721,7 +721,8 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 			f.retained.abortPartial()
 		}
 	}()
-	changed := w.paintDamage(f, damage, background)
+	var changed bool
+	w.recordPaint(f, func() { changed = w.paintDamage(f, damage, background) })
 	switch {
 	case changed:
 		framestats.Refuse("overlay")
