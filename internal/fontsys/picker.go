@@ -25,27 +25,98 @@ type Picker struct {
 	runes  map[rune]int // cached pick index for non-primary runes, -1 for none
 }
 
+// resolvedChain is a cached fallback chain and its cmaps for one weight.
+// fonts and metas are clipped to len == cap and immutable once published.
+type resolvedChain struct {
+	weight Weight
+	fonts  []ChainFont
+	metas  []*text.GoTextFaceSource
+	sys    bool
+}
+
+type chainCache struct {
+	gen     uint64
+	entries []resolvedChain
+}
+
 // Picker returns a Picker for f's chain at weight w.
 func (f *Font) Picker(w Weight) *Picker {
 	f = f.Resolve()
+	if f == nil {
+		return &Picker{weight: w}
+	}
+	c := f.cachedChain(w)
+	return &Picker{fonts: c.fonts, metas: c.metas, system: c.sys, weight: w}
+}
+
+func (f *Font) cachedChain(w Weight) resolvedChain {
+	gen := configGen.Load()
+	if cc := f.chains.Load(); cc != nil && cc.gen == gen {
+		for i := range cc.entries {
+			if cc.entries[i].weight == w {
+				return cc.entries[i]
+			}
+		}
+	}
+	return f.buildCachedChain(w)
+}
+
+func (f *Font) buildCachedChain(w Weight) resolvedChain {
+	gen := configGen.Load()
 	f.mu.RLock()
 	own, axis := f.forWeightLocked(w)
-	fallbacks := slices.Clone(f.fallbacks)
+	var fallbacks []*Font
+	if len(f.fallbacks) > 0 {
+		fallbacks = slices.Clone(f.fallbacks)
+	}
 	sys := f.systemFallbackLocked()
 	noFb := f.noFallback.Load()
+	hasAlias := f.hasAliasFallback
 	f.mu.RUnlock()
+
 	fonts, _ := f.resolveChain(chainSpec{own: own, axis: axis, sys: sys, noFb: noFb}, fallbacks, w)
-	p := &Picker{fonts: fonts, system: sys, weight: w}
-	p.metas = make([]*text.GoTextFaceSource, 0, len(fonts))
-	for _, cf := range fonts {
-		p.metas = append(p.metas, cf.Font.Meta())
+	metas := make([]*text.GoTextFaceSource, len(fonts))
+	for i, cf := range fonts {
+		metas[i] = cf.Font.Meta()
 	}
-	return p
+	// Clip capacities so Picker.pickFallback appending system fonts allocates
+	// its own backing array without mutating the shared cache entry.
+	fonts = fonts[:len(fonts):len(fonts)]
+	metas = metas[:len(metas):len(metas)]
+	rc := resolvedChain{weight: w, fonts: fonts, metas: metas, sys: sys}
+
+	if !hasAlias && configGen.Load() == gen {
+		f.mu.Lock()
+		if configGen.Load() == gen && !f.hasAliasFallback {
+			old := f.chains.Load()
+			var entries []resolvedChain
+			if old != nil && old.gen == gen {
+				for i := range old.entries {
+					if old.entries[i].weight == w {
+						f.mu.Unlock()
+						return old.entries[i]
+					}
+				}
+				if len(old.entries) < 16 {
+					entries = make([]resolvedChain, len(old.entries)+1)
+					copy(entries, old.entries)
+					entries[len(old.entries)] = rc
+				}
+			}
+			if entries == nil {
+				entries = []resolvedChain{rc}
+			}
+			f.chains.Store(&chainCache{gen: gen, entries: entries})
+		}
+		f.mu.Unlock()
+	}
+	return rc
 }
 
 // DrawsEmoji reports whether f's faces set an emoji font beside its own.
 func (f *Font) DrawsEmoji() bool {
-	return !f.Resolve().noFallback.Load()
+	f = f.Resolve()
+	return f != nil && !f.noFallback.Load()
 }
 
 // Len is how many fonts the chain has: its own, and the system fonts Pick

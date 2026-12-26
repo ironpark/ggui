@@ -11,13 +11,55 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 	"unsafe"
 
 	"github.com/ironpark/ggui/internal/third_party/typesetting/segmenter"
 )
 
-const clusterCacheSize = 512
+const (
+	clusterCacheSize  = 512
+	clusterCacheBytes = 1 << 20 // 1 MiB per generation
+)
+
+type clusterScratch struct {
+	seg      segmenter.Segmenter
+	zwjSeg   segmenter.Segmenter
+	runes    []rune
+	offsets  []int
+	zwjLarge bool
+}
+
+var (
+	fastClusterScratch atomic.Pointer[clusterScratch]
+	clusterScratchPool = sync.Pool{New: func() any { return new(clusterScratch) }}
+)
+
+func getClusterScratch() *clusterScratch {
+	if sc := fastClusterScratch.Swap(nil); sc != nil {
+		return sc
+	}
+	return clusterScratchPool.Get().(*clusterScratch)
+}
+
+func putClusterScratch(sc *clusterScratch) {
+	if cap(sc.runes) > maxClusterScratch {
+		sc.runes = nil
+		sc.seg = segmenter.Segmenter{}
+	}
+	if cap(sc.offsets) > maxClusterScratch {
+		sc.offsets = nil
+	}
+	if sc.zwjLarge {
+		sc.zwjSeg = segmenter.Segmenter{}
+		sc.zwjLarge = false
+	}
+	if fastClusterScratch.CompareAndSwap(nil, sc) {
+		return
+	}
+	clusterScratchPool.Put(sc)
+}
 
 // clusterCache holds the cluster boundaries of the strings last stepped
 // through: lines, for Next and Prev. An entry holds a copy of its string,
@@ -26,12 +68,10 @@ const clusterCacheSize = 512
 // copies anew; and a line an edit left alone is found again in the text the
 // edit made.
 var clusterCache struct {
-	mu      sync.Mutex
-	seg     segmenter.Segmenter
-	runes   []rune
-	offsets []int
-	cur     map[string][]int
-	prev    map[string][]int
+	mu    sync.Mutex
+	cur   map[string][]int
+	prev  map[string][]int
+	bytes int // text and bounds bytes in cur
 
 	// last is the line Next or Prev stepped in last, in the string it was
 	// found in, which it keeps alive: one string, the one being stepped
@@ -48,36 +88,51 @@ type lineEntry struct {
 }
 
 // clusterBounds returns the byte offsets where the clusters of s start, and
-// len(s), in order.
+// len(s), in order. Segmentation runs outside clusterCache.mu so concurrent
+// callers never block each other on segmentation.
 func clusterBounds(s string) []int {
 	c := &clusterCache
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return clusterBoundsLocked(s)
-}
-
-// clusterBoundsLocked is clusterBounds for a caller that holds the cache's
-// lock.
-func clusterBoundsLocked(s string) []int {
-	c := &clusterCache
 	if bounds, ok := c.cur[s]; ok {
+		c.mu.Unlock()
 		return bounds
 	}
-	bounds, ok := c.prev[s]
-	if !ok {
-		// One more than the runes is the most bounds there can be, so the
-		// slice is allocated once.
-		bounds = appendBoundsLocked(make([]int, 0, utf8.RuneCountInString(s)+1), s)
+	if bounds, ok := c.prev[s]; ok {
+		storeClusterBoundsLocked(s, bounds)
+		c.mu.Unlock()
+		return bounds
 	}
-	if len(c.cur) >= clusterCacheSize {
-		c.prev, c.cur = c.cur, c.prev
+	c.mu.Unlock()
+
+	// One more than the runes is the most bounds there can be, so the
+	// slice is allocated once.
+	bounds := appendBounds(make([]int, 0, utf8.RuneCountInString(s)+1), s)
+
+	c.mu.Lock()
+	if existing, ok := c.cur[s]; ok {
+		c.mu.Unlock()
+		return existing
+	}
+	storeClusterBoundsLocked(s, bounds)
+	c.mu.Unlock()
+	return bounds
+}
+
+func storeClusterBoundsLocked(s string, bounds []int) {
+	c := &clusterCache
+	entryBytes := len(s) + 8*cap(bounds)
+	if entryBytes > clusterCacheBytes {
+		return
+	}
+	if len(c.cur) >= clusterCacheSize || c.bytes+entryBytes > clusterCacheBytes {
+		c.prev, c.cur, c.bytes = c.cur, c.prev, 0
 		clear(c.cur)
 	}
 	if c.cur == nil {
 		c.cur = make(map[string][]int, clusterCacheSize)
 	}
 	c.cur[strings.Clone(s)] = bounds
-	return bounds
+	c.bytes += entryBytes
 }
 
 func loadLE64(s string, i int) uint64 {
@@ -132,10 +187,15 @@ func appendASCIIBounds(bounds []int, s string, off int) []int {
 
 const maxClusterScratch = 65536
 
-// appendBoundsLocked appends the bounds of s to bounds, segmenting with the
-// cache's buffers, whose lock the caller holds.
-func appendBoundsLocked(bounds []int, s string) []int {
-	c := &clusterCache
+// appendBounds appends the bounds of s to bounds using a pooled scratch
+// segmenter with no global lock held.
+func appendBounds(bounds []int, s string) []int {
+	var sc *clusterScratch
+	defer func() {
+		if sc != nil {
+			putClusterScratch(sc)
+		}
+	}()
 	for start := 0; start < len(s); {
 		end := len(s)
 		if i := strings.IndexByte(s[start:], '\n'); i >= 0 {
@@ -146,34 +206,30 @@ func appendBoundsLocked(bounds []int, s string) []int {
 			start = end
 			continue
 		}
+		if sc == nil {
+			sc = getClusterScratch()
+		}
 		// Decode by hand rather than with InitWithString, so that a byte of
 		// invalid UTF-8 is one rune and every rune has its offset.
-		c.runes, c.offsets = c.runes[:0], c.offsets[:0]
+		sc.runes, sc.offsets = sc.runes[:0], sc.offsets[:0]
 		for i := start; i < end; {
 			r, n := utf8.DecodeRuneInString(s[i:end])
-			c.runes = append(c.runes, r)
-			c.offsets = append(c.offsets, i)
+			sc.runes = append(sc.runes, r)
+			sc.offsets = append(sc.offsets, i)
 			i += n
 		}
-		c.seg.Init(c.runes)
+		sc.seg.Init(sc.runes)
 		first := len(bounds)
-		for it := c.seg.GraphemeIterator(); it.Next(); {
+		for it := sc.seg.GraphemeIterator(); it.Next(); {
 			bounds = append(bounds, it.Grapheme().Offset)
 		}
-		bounds = append(bounds[:first], joinEmojiSequences(c.runes, bounds[first:])...)
+		bounds = append(bounds[:first], joinEmojiSequences(sc, sc.runes, bounds[first:])...)
 		for k := first; k < len(bounds); k++ {
-			bounds[k] = c.offsets[bounds[k]]
+			bounds[k] = sc.offsets[bounds[k]]
 		}
 		start = end
 	}
-	bounds = append(bounds, len(s))
-	if cap(c.runes) > maxClusterScratch {
-		c.runes = nil
-	}
-	if cap(c.offsets) > maxClusterScratch {
-		c.offsets = nil
-	}
-	return bounds
+	return append(bounds, len(s))
 }
 
 // joinEmojiSequences mends the cluster starts of runes, as rune indices,
@@ -182,7 +238,7 @@ func appendBoundsLocked(bounds []int, s string) []int {
 // pictograph that follows, so the next "👩🏽‍💻" splits after its joiner
 // (UAX #29 GB11). A segmenter started afresh at the cluster before the
 // joiner finds the whole sequence.
-func joinEmojiSequences(runes []rune, starts []int) []int {
+func joinEmojiSequences(sc *clusterScratch, runes []rune, starts []int) []int {
 	out := starts[:0]
 	for k := 0; k < len(starts); k++ {
 		b := starts[k]
@@ -190,12 +246,31 @@ func joinEmojiSequences(runes []rune, starts []int) []int {
 			out = append(out, b)
 			continue
 		}
-		var seg segmenter.Segmenter
 		from := out[len(out)-1]
-		seg.Init(runes[from:])
-		it := seg.GraphemeIterator()
-		it.Next()
-		end := from + len(it.Grapheme().Text)
+		// Bound re-segmentation to a small window around the ZWJ split,
+		// doubling only if a single cluster reaches the window edge.
+		var end int
+		for win := 8; ; win *= 2 {
+			m := k
+			for m-k < win && m+1 < len(starts) && starts[m+1] > 0 && runes[starts[m+1]-1] == 0x200D {
+				m++
+			}
+			hitCap := m-k == win
+			limit := len(runes)
+			if m+1 < len(starts) {
+				limit = min(starts[m+1]+1, len(runes))
+			}
+			if limit-from > maxClusterScratch {
+				sc.zwjLarge = true
+			}
+			sc.zwjSeg.Init(runes[from:limit])
+			it := sc.zwjSeg.GraphemeIterator()
+			it.Next()
+			end = from + len(it.Grapheme().Text)
+			if !hitCap || limit == len(runes) || end < limit-1 {
+				break
+			}
+		}
 		if end <= b {
 			out = append(out, b)
 			continue
@@ -228,10 +303,7 @@ func AppendBounds(dst []int, s string) []int {
 		dst = appendASCIIBounds(dst, s, 0)
 		return append(dst, len(s))
 	}
-	c := &clusterCache
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return appendBoundsLocked(dst, s)
+	return appendBounds(dst, s)
 }
 
 // Next returns the byte offset after the cluster starting at i.
@@ -276,13 +348,36 @@ func Prev(s string, i int) int {
 func lineClusters(s string, i int) (int, []int) {
 	c := &clusterCache
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if l := &c.last; len(l.s) == len(s) && unsafe.StringData(l.s) == unsafe.StringData(s) && l.start <= i && i < l.end {
-		return l.start, l.bounds
+		start, bounds := l.start, l.bounds
+		c.mu.Unlock()
+		return start, bounds
 	}
 	start, end := lineAround(s, i)
-	bounds := clusterBoundsLocked(s[start:end])
+	sub := s[start:end]
+	if bounds, ok := c.cur[sub]; ok {
+		c.last = lineEntry{s: s, start: start, end: end, bounds: bounds}
+		c.mu.Unlock()
+		return start, bounds
+	}
+	if bounds, ok := c.prev[sub]; ok {
+		storeClusterBoundsLocked(sub, bounds)
+		c.last = lineEntry{s: s, start: start, end: end, bounds: bounds}
+		c.mu.Unlock()
+		return start, bounds
+	}
+	c.mu.Unlock()
+
+	bounds := appendBounds(make([]int, 0, utf8.RuneCountInString(sub)+1), sub)
+
+	c.mu.Lock()
+	if existing, ok := c.cur[sub]; ok {
+		bounds = existing
+	} else {
+		storeClusterBoundsLocked(sub, bounds)
+	}
 	c.last = lineEntry{s: s, start: start, end: end, bounds: bounds}
+	c.mu.Unlock()
 	return start, bounds
 }
 

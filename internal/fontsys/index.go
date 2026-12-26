@@ -48,12 +48,17 @@ func systemFamily(family string) *Font {
 }
 
 // indexedFamily returns the upright faces of the normalized family among
-// fps as one Font: the face nearest regular weight, with the faces of other
-// weights as its weights; nil when fps has no such face. No font file is
-// read until a face is asked about, as the index knows each face's weight.
+// fps as one Font, or its non-upright faces when the family has no upright
+// face: the face nearest regular weight, with the faces of other weights as
+// its weights; nil when fps has no such face. No font file is read until a
+// face is asked about, as the index knows each face's weight.
 func indexedFamily(fps []fontscan.Footprint, family string) *Font {
+	return indexedFamilyFromFaces(familyFaces(fps, family))
+}
+
+func indexedFamilyFromFaces(faces []fontscan.Footprint) *Font {
 	var base *Font
-	for _, fp := range familyFaces(fps, family) {
+	for _, fp := range faces {
 		w := Weight(fp.Aspect.Weight)
 		if base != nil && (base.weight == w || slices.ContainsFunc(base.weights, func(f *Font) bool { return f.weight == w })) {
 			continue
@@ -68,12 +73,34 @@ func indexedFamily(fps []fontscan.Footprint, family string) *Font {
 	return base
 }
 
-// familyFaces returns the upright faces of the normalized family among
-// fps, the one nearest regular weight first.
+// familyFaces returns the upright faces of the normalized family among fps,
+// or its non-upright faces when no upright face exists, the one nearest
+// regular weight first.
 func familyFaces(fps []fontscan.Footprint, family string) []fontscan.Footprint {
+	if faces := familyFacesStyle(fps, family, font.StyleNormal); len(faces) > 0 {
+		return faces
+	}
 	var faces []fontscan.Footprint
 	for _, fp := range fps {
-		if fp.Family == family && fp.Aspect.Style == font.StyleNormal {
+		if fp.Family == family {
+			faces = append(faces, fp)
+		}
+	}
+	slices.SortStableFunc(faces, func(a, b fontscan.Footprint) int {
+		if a.Aspect.Style != b.Aspect.Style {
+			return int(a.Aspect.Style) - int(b.Aspect.Style)
+		}
+		return weightDistance(a.Aspect.Weight) - weightDistance(b.Aspect.Weight)
+	})
+	return faces
+}
+
+// familyFacesStyle returns the faces of the normalized family matching style
+// among fps, the one nearest regular weight first.
+func familyFacesStyle(fps []fontscan.Footprint, family string, style font.Style) []fontscan.Footprint {
+	var faces []fontscan.Footprint
+	for _, fp := range fps {
+		if fp.Family == family && fp.Aspect.Style == style {
 			faces = append(faces, fp)
 		}
 	}
@@ -81,6 +108,32 @@ func familyFaces(fps []fontscan.Footprint, family string) []fontscan.Footprint {
 		return weightDistance(a.Aspect.Weight) - weightDistance(b.Aspect.Weight)
 	})
 	return faces
+}
+
+// familyFacesStyleIndexed returns the faces of the normalized family matching
+// style along with the fps index of the base (first) face.
+func familyFacesStyleIndexed(fps []fontscan.Footprint, family string, style font.Style) ([]fontscan.Footprint, int) {
+	type item struct {
+		idx int
+		fp  fontscan.Footprint
+	}
+	var items []item
+	for i, fp := range fps {
+		if fp.Family == family && fp.Aspect.Style == style {
+			items = append(items, item{idx: i, fp: fp})
+		}
+	}
+	if len(items) == 0 {
+		return nil, -1
+	}
+	slices.SortStableFunc(items, func(a, b item) int {
+		return weightDistance(a.fp.Aspect.Weight) - weightDistance(b.fp.Aspect.Weight)
+	})
+	faces := make([]fontscan.Footprint, len(items))
+	for i, it := range items {
+		faces[i] = it.fp
+	}
+	return faces, items[0].idx
 }
 
 // familyFiles returns the upright faces of the normalized family among
@@ -100,15 +153,30 @@ func weightDistance(w font.Weight) int {
 	return int(max(w-font.WeightNormal, font.WeightNormal-w))
 }
 
-// fallbackChoices are the fonts SystemFallback chose, by normalized family,
-// and its answer for each rune asked about.
+type familyStyleKey struct {
+	family string
+	style  font.Style
+}
+
+type cachedFallbackFamily struct {
+	font    *Font
+	baseIdx int
+}
+
+// fallbackChoices are the fonts SystemFallback chose, by normalized family
+// and style, and its answer for each rune asked about.
 type fallbackChoices struct {
 	sync.Mutex
-	families map[string]*Font
+	families map[familyStyleKey]cachedFallbackFamily
+	files    map[fontFile]*Font
 	runes    map[rune]*Font
 }
 
-var systemFallbacks = fallbackChoices{families: map[string]*Font{}, runes: map[rune]*Font{}}
+var systemFallbacks = fallbackChoices{
+	families: map[familyStyleKey]cachedFallbackFamily{},
+	files:    map[fontFile]*Font{},
+	runes:    map[rune]*Font{},
+}
 
 // systemFallbackOrder holds the indices into systemIndex of eligible fallback
 // footprints, pre-filtered and pre-sorted by fallback priority so that
@@ -181,14 +249,15 @@ func orderFallbackIndices(fps []fontscan.Footprint) []int {
 // load. Placeholder fonts, emoji fonts, which have their own place, and
 // fonts private to the platform are never chosen.
 func SystemFallback(r rune) *Font {
-	s := &systemFallbacks
+	return selectFallback(systemIndex(), systemFallbackOrder(), &systemFallbacks, r)
+}
+
+func selectFallback(fps []fontscan.Footprint, order []int, s *fallbackChoices, r rune) *Font {
 	s.Lock()
 	defer s.Unlock()
 	if f, ok := s.runes[r]; ok {
 		return f
 	}
-	fps := systemIndex()
-	order := systemFallbackOrder()
 	best := -1
 	for _, i := range order {
 		if fps[i].Runes.Contains(r) {
@@ -198,13 +267,31 @@ func SystemFallback(r rune) *Font {
 	}
 	var f *Font
 	if best >= 0 {
-		family := fps[best].Family
-		var ok bool
-		if f, ok = s.families[family]; !ok {
-			if f = indexedFamily(fps, family); f != nil {
-				f.noFallback.Store(true)
+		fp := &fps[best]
+		key := familyStyleKey{family: fp.Family, style: fp.Aspect.Style}
+		cf, ok := s.families[key]
+		if !ok {
+			faces, baseIdx := familyFacesStyleIndexed(fps, fp.Family, fp.Aspect.Style)
+			if fam := indexedFamilyFromFaces(faces); fam != nil {
+				fam.noFallback.Store(true)
+				cf = cachedFallbackFamily{font: fam, baseIdx: baseIdx}
+			} else {
+				cf = cachedFallbackFamily{baseIdx: -1}
 			}
-			s.families[family] = f
+			s.families[key] = cf
+		}
+		if cf.font != nil && cf.baseIdx >= 0 && fps[cf.baseIdx].Runes.Contains(r) {
+			f = cf.font
+		} else {
+			// The family's nearest-regular face lacks r (for example, only a
+			// bold or variant cut covers it); return the matched face directly
+			// so default-weight lookups resolve a face containing r.
+			file := fontFile{path: fp.Location.File, index: int(fp.Location.Index)}
+			if f, ok = s.files[file]; !ok {
+				f = indexedFont(file, Weight(fp.Aspect.Weight))
+				f.noFallback.Store(true)
+				s.files[file] = f
+			}
 		}
 	}
 	s.runes[r] = f

@@ -123,7 +123,9 @@ func MustFont(data []byte) *Font {
 //		WithWeight(ggui.WeightBold, ggui.MustFont(interBold))
 func (f *Font) WithWeight(w FontWeight, face *Font) *Font {
 	reactive.CheckUIThread("Font.WithWeight")
-	f.f.WithWeight(fontsys.Weight(w), face.engine())
+	if f != nil {
+		f.f.WithWeight(fontsys.Weight(w), face.engine())
+	}
 	return f
 }
 
@@ -136,6 +138,9 @@ func (f *Font) WithWeight(w FontWeight, face *Font) *Font {
 //	inter := ggui.MustFont(interRegular).WithItalic(ggui.MustFont(interItalic))
 func (f *Font) WithItalic(face *Font) *Font {
 	reactive.CheckUIThread("Font.WithItalic")
+	if f == nil {
+		return nil
+	}
 	f.italic = face
 	if face != nil && face.italic == nil {
 		face.italic = face // its own italic, so that styling it again keeps it
@@ -176,9 +181,17 @@ func (f *Font) italicFace() *Font {
 // preference. A Font with none set falls back to SystemFonts.
 func (f *Font) Fallback(fonts ...*Font) *Font {
 	reactive.CheckUIThread("Font.Fallback")
+	if f == nil {
+		return nil
+	}
 	fs := make([]*fontsys.Font, 0, len(fonts))
 	for _, fb := range fonts {
-		fs = append(fs, fb.engine())
+		if e := fb.engine(); e != nil {
+			fs = append(fs, e)
+		}
+	}
+	if len(fs) == 0 {
+		return f
 	}
 	f.f.AddFallbacks(fs...)
 	return f
@@ -187,7 +200,9 @@ func (f *Font) Fallback(fonts ...*Font) *Font {
 // NoFallback draws only f's own glyphs, with no system fonts behind it.
 func (f *Font) NoFallback() *Font {
 	reactive.CheckUIThread("Font.NoFallback")
-	f.f.SetNoFallback()
+	if f != nil {
+		f.f.SetNoFallback()
+	}
 	return f
 }
 

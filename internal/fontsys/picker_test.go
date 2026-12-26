@@ -79,3 +79,34 @@ func TestPickersShareFontsAcrossGoroutines(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPickerChainCacheInvalidationAndIsolation(t *testing.T) {
+	t.Parallel()
+	f := mustLoad(t, goregular.TTF)
+	fb := mustLoad(t, goregular.TTF)
+	f.AddFallbacks(fb)
+
+	p1 := f.Picker(400)
+	p2 := f.Picker(400)
+	if len(p1.fonts) != 2 || &p1.fonts[0] != &p2.fonts[0] || &p1.metas[0] != &p2.metas[0] {
+		t.Fatal("expected repeated Picker(400) calls to share cached (fonts, metas) slices")
+	}
+	if cap(p1.fonts) != len(p1.fonts) || cap(p1.metas) != len(p1.metas) {
+		t.Fatalf("cached slices must be capacity-clipped: fonts=%d/%d metas=%d/%d",
+			len(p1.fonts), cap(p1.fonts), len(p1.metas), cap(p1.metas))
+	}
+
+	// Mutating a fallback's weights must invalidate f's cached chain.
+	bold := mustLoad(t, goregular.TTF)
+	fb.WithWeight(700, bold)
+	pBold := f.Picker(700)
+	if pBold.Len() != 2 || pBold.Font(1).Font != bold {
+		t.Fatalf("Picker(700) after fallback WithWeight = %v, want bold %p", pBold.Font(1), bold)
+	}
+
+	// Mutating f directly must invalidate f's cached chain.
+	f.SetNoFallback()
+	if f.Picker(400).system {
+		t.Fatal("Picker(400) kept stale system=true after SetNoFallback")
+	}
+}

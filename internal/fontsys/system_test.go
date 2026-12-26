@@ -166,3 +166,100 @@ func familyAt(fps []fontscan.Footprint, i int) string {
 	}
 	return fps[i].Family
 }
+
+func TestSystemFallbackHandlesNonUprightAndVariantWeightFootprints(t *testing.T) {
+	t.Parallel()
+	const (
+		rItalicOnly   = rune(0xE100)
+		rUprightMixed = rune(0xE101)
+		rItalicMixed  = rune(0xE102)
+		rBoldOnly     = rune(0xE103)
+		rRegularOnly  = rune(0xE104)
+	)
+	mkRunes := func(rs ...rune) fontscan.RuneSet {
+		var s fontscan.RuneSet
+		for _, r := range rs {
+			s.Add(r)
+		}
+		return s
+	}
+	fps := []fontscan.Footprint{
+		// 0: italic-only family (no upright face at all)
+		{
+			Location: fontscan.Location{File: "/fake/italic-only.ttf", Index: 0},
+			Family:   "italiconly",
+			Runes:    mkRunes(rItalicOnly),
+			Aspect:   gofont.Aspect{Style: gofont.StyleItalic, Weight: gofont.WeightNormal},
+		},
+		// 1: mixed family upright face (lacks rItalicMixed)
+		{
+			Location: fontscan.Location{File: "/fake/mixed-regular.ttf", Index: 0},
+			Family:   "mixedfam",
+			Runes:    mkRunes(rUprightMixed),
+			Aspect:   gofont.Aspect{Style: gofont.StyleNormal, Weight: gofont.WeightNormal},
+		},
+		// 2: mixed family italic face (covers rItalicMixed)
+		{
+			Location: fontscan.Location{File: "/fake/mixed-italic.ttf", Index: 0},
+			Family:   "mixedfam",
+			Runes:    mkRunes(rItalicMixed),
+			Aspect:   gofont.Aspect{Style: gofont.StyleItalic, Weight: gofont.WeightNormal},
+		},
+		// 3: weight-split family upright regular (lacks rBoldOnly)
+		{
+			Location: fontscan.Location{File: "/fake/weight-regular.ttf", Index: 0},
+			Family:   "weightfam",
+			Runes:    mkRunes(rRegularOnly),
+			Aspect:   gofont.Aspect{Style: gofont.StyleNormal, Weight: gofont.WeightNormal},
+		},
+		// 4: weight-split family upright bold (covers rBoldOnly)
+		{
+			Location: fontscan.Location{File: "/fake/weight-bold.ttf", Index: 0},
+			Family:   "weightfam",
+			Runes:    mkRunes(rBoldOnly),
+			Aspect:   gofont.Aspect{Style: gofont.StyleNormal, Weight: gofont.WeightBold},
+		},
+	}
+
+	// indexedFamily on an italic-only family must return a font instead of nil.
+	if got := indexedFamily(fps, "italiconly"); got == nil {
+		t.Fatal("indexedFamily(italic-only) = nil, want non-nil Font")
+	}
+
+	order := orderFallbackIndices(fps)
+	choices := &fallbackChoices{
+		families: map[familyStyleKey]cachedFallbackFamily{},
+		files:    map[fontFile]*Font{},
+		runes:    map[rune]*Font{},
+	}
+
+	// 1. Italic-only family returns non-nil fallback (not cached nil/tofu).
+	fItalicOnly := selectFallback(fps, order, choices, rItalicOnly)
+	if fItalicOnly == nil {
+		t.Fatal("selectFallback(rItalicOnly) = nil, want italic font")
+	}
+	if !fItalicOnly.noFallback.Load() {
+		t.Fatal("fallback font did not set noFallback")
+	}
+
+	// 2. Mixed family returns upright for rUprightMixed and distinct italic for rItalicMixed.
+	fUp := selectFallback(fps, order, choices, rUprightMixed)
+	fIt := selectFallback(fps, order, choices, rItalicMixed)
+	if fUp == nil || fIt == nil {
+		t.Fatalf("mixed family fallbacks: upright=%v italic=%v, want both non-nil", fUp, fIt)
+	}
+	if fUp == fIt {
+		t.Fatal("selectFallback returned the upright font (lacking rItalicMixed) instead of the italic cut")
+	}
+
+	// 3. When only Bold covers rBoldOnly while Regular lacks it, selectFallback returns
+	// a font whose base face is the Bold cut rather than the Regular face lacking the rune.
+	fReg := selectFallback(fps, order, choices, rRegularOnly)
+	fBold := selectFallback(fps, order, choices, rBoldOnly)
+	if fReg == nil || fBold == nil {
+		t.Fatalf("weight-split fallbacks: reg=%v bold=%v, want both non-nil", fReg, fBold)
+	}
+	if fBold == fReg || fBold.weight != Weight(gofont.WeightBold) {
+		t.Fatalf("selectFallback(rBoldOnly) returned weight %d (same as reg=%v), want bold cut", fBold.weight, fBold == fReg)
+	}
+}

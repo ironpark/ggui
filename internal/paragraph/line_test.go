@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 	"unsafe"
@@ -533,4 +534,167 @@ func TestPiecePackingAndInPlaceBidiReorder(t *testing.T) {
 			}
 		}
 	}
+}
+
+// BUG-51: Paragraph.Layout with maxW <= 0 (unconstrained width) must not erase
+// lines to "…" when ellipsis or maxLines is set.
+func TestParagraphLayoutUnconstrainedMaxWWithEllipsisAndMaxLines(t *testing.T) {
+	t.Parallel()
+	st := Style{Font: fontsys.Builtin(), Size: 14, Weight: 400, LineHeight: 1.2}
+	makePara := func(s string) *Paragraph {
+		return &Paragraph{
+			Text: s,
+			Runs: []Run{{Start: 0, End: len(s), Style: st}},
+			Base: st,
+		}
+	}
+
+	for _, maxW := range []float64{0, -10, math.NaN()} {
+		// ellipsis=true with unconstrained maxW must keep full text untouched.
+		p := makePara("Hello unconstrained world")
+		p.Layout(maxW, false, 0, true)
+		if len(p.Lines) != 1 || p.Lines[0].S != "Hello unconstrained world" {
+			t.Fatalf("maxW=%v ellipsis=true: got %+v, want full line preserved", maxW, p.Lines)
+		}
+		p.Layout(maxW, true, 0, true)
+		if len(p.Lines) != 1 || p.Lines[0].S != "Hello unconstrained world" {
+			t.Fatalf("maxW=%v wrap=true ellipsis=true: got %+v, want full line preserved", maxW, p.Lines)
+		}
+
+		// maxLines truncation with unconstrained maxW appends "…" to the last
+		// kept line without erasing its text.
+		pMulti := makePara("alpha\nbeta  \ngamma")
+		pMulti.Layout(maxW, false, 2, false)
+		if len(pMulti.Lines) != 2 || pMulti.Lines[0].S != "alpha" || pMulti.Lines[1].S != "beta…" {
+			t.Fatalf("maxW=%v maxLines=2: got lines [%q, %q], want [\"alpha\", \"beta…\"]",
+				maxW, pMulti.Lines[0].S, pMulti.Lines[1].S)
+		}
+		pMulti.Layout(maxW, true, 2, true)
+		if len(pMulti.Lines) != 2 || pMulti.Lines[0].S != "alpha" || pMulti.Lines[1].S != "beta…" {
+			t.Fatalf("maxW=%v wrap=true maxLines=2 ellipsis=true: got lines [%q, %q], want [\"alpha\", \"beta…\"]",
+				maxW, pMulti.Lines[0].S, pMulti.Lines[1].S)
+		}
+
+		// When maxLines >= line count and maxW <= 0, no truncation happens.
+		pTwo := makePara("alpha\nbeta")
+		pTwo.Layout(maxW, true, 5, true)
+		if len(pTwo.Lines) != 2 || pTwo.Lines[0].S != "alpha" || pTwo.Lines[1].S != "beta" {
+			t.Fatalf("maxW=%v maxLines=5: got lines %+v, want unchanged", maxW, pTwo.Lines)
+		}
+	}
+}
+
+// BUG-51: CaretAt picks the closer visual edge inside inline Run.Pad gaps
+// adjacent to RTL pieces instead of unconditionally picking the right piece.
+func TestCaretAtPaddingGapAdjacentToRTL(t *testing.T) {
+	t.Parallel()
+	st := Style{Font: fontsys.Builtin(), Size: 14, Weight: 400, LineHeight: 1.2}
+	const shalom = "שלום"
+
+	// Case 1: LTR "abc " followed by padded RTL "שלום".
+	// Visual order: [0] LTR "abc " (right edge=4) | gap | [1] RTL "שלום" (left edge=4+len(shalom)).
+	s1 := "abc " + shalom
+	st1 := []LineStyle{
+		{Start: 0, End: 4, Style: st},
+		{Start: 4, End: len(s1), Style: st, PadStart: 20, PadEnd: 20},
+	}
+	ps1 := LayoutLine(s1, st1, false, "")
+	if len(ps1) != 2 || ps1[0].RTL || !ps1[1].RTL {
+		t.Fatalf("unexpected pieces for %q: %+v", s1, ps1)
+	}
+	gapStart := ps1[0].X + ps1[0].W
+	gapEnd := ps1[1].X
+	if gapEnd-gapStart < 15 {
+		t.Fatalf("expected padding gap >= 15px, got [%v, %v]", gapStart, gapEnd)
+	}
+	if got := CaretAt(s1, ps1, st1, gapStart+1); got != 4 {
+		t.Errorf("click 1px right of LTR piece in RTL gap: got %d, want 4", got)
+	}
+	if got := CaretAt(s1, ps1, st1, gapEnd-1); got != len(s1) {
+		t.Errorf("click 1px left of RTL piece in gap: got %d, want %d", got, len(s1))
+	}
+
+	// Case 2: padded RTL "שלום" followed by LTR " def".
+	// Visual order: [0] RTL "שלום" (right edge=0) | gap | [1] LTR " def" (left edge=len(shalom)).
+	s2 := shalom + " def"
+	st2 := []LineStyle{
+		{Start: 0, End: len(shalom), Style: st, PadStart: 20, PadEnd: 20},
+		{Start: len(shalom), End: len(s2), Style: st},
+	}
+	ps2 := LayoutLine(s2, st2, false, "")
+	if len(ps2) != 2 || !ps2[0].RTL || ps2[1].RTL {
+		t.Fatalf("unexpected pieces for %q: %+v", s2, ps2)
+	}
+	gapStart = ps2[0].X + ps2[0].W
+	gapEnd = ps2[1].X
+	if gapEnd-gapStart < 15 {
+		t.Fatalf("expected padding gap >= 15px, got [%v, %v]", gapStart, gapEnd)
+	}
+	if got := CaretAt(s2, ps2, st2, gapStart+1); got != 0 {
+		t.Errorf("click 1px right of RTL piece in LTR gap: got %d, want 0", got)
+	}
+	if got := CaretAt(s2, ps2, st2, gapEnd-1); got != len(shalom) {
+		t.Errorf("click 1px left of LTR piece in gap: got %d, want %d", got, len(shalom))
+	}
+}
+
+// PERF-12: LTR pieces containing emoji cache shaped LazyGlyph runs across frames
+// and invalidate cleanly on scale change.
+func TestDrawCachesLTREmojiRuns(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../assets/testdata/emoji-subset.ttf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	em, err := fontsys.Load(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := Style{Font: fontsys.Builtin(), Size: 16, Weight: 400, LineHeight: 1.2, Emoji: &fontsys.EmojiChoice{Font: em}}
+	s := "Hello 👍🏽 world 👩🏽\u200d💻!"
+	styles := []LineStyle{{Start: 0, End: len(s), Style: st}}
+	ps := LayoutLine(s, styles, false, "")
+	img := ggfx.NewImage(300, 40)
+	var op text.DrawOptions
+	col := func(int) color.Color { return color.Black }
+	place := func(*text.DrawOptions) {}
+
+	spec := DrawSpec{S: s, Pieces: ps, Styles: styles, Scale: 1, Baseline: 24}
+	Draw(img, &op, spec, col, place)
+	if ps[0].plainState != 2 || len(ps[0].segs) < 3 || ps[0].drawFace == nil {
+		t.Fatalf("expected cached emoji runs on LTR piece, got plainState=%d segs=%d drawFace=%v",
+			ps[0].plainState, len(ps[0].segs), ps[0].drawFace)
+	}
+	cachedFace := ps[0].drawFace
+	// Steady-frame draw reuses cached runs without rebuilding drawFace.
+	Draw(img, &op, spec, col, place)
+	if ps[0].drawFace != cachedFace {
+		t.Fatal("steady-frame emoji draw unexpectedly replaced cached drawFace")
+	}
+	// Scale change invalidates and rebuilds cached emoji runs.
+	spec.Scale = 2
+	Draw(img, &op, spec, col, place)
+	if ps[0].drawFace == cachedFace {
+		t.Fatal("scale change did not invalidate cached LTR emoji runs")
+	}
+}
+
+// PERF-26: rtlFaces releases rtlCache.Mutex during newRTLChain and is race-free
+// under concurrent cache misses across goroutines.
+func TestRTLFacesConcurrentCacheMiss(t *testing.T) {
+	t.Parallel()
+	lang := newShapeLang("ar", "مرحبا")
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for k := range 8 {
+				st := Style{Font: fontsys.Builtin(), Size: 10 + float64((g+k)%6), Weight: 400, LineHeight: 1.2}
+				c := rtlFaces(st, 1+float64(k%2)*0.5, lang)
+				if c == nil || len(c.faces) == 0 {
+					t.Errorf("rtlFaces returned invalid chain: %v", c)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

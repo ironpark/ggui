@@ -1,8 +1,10 @@
 package grapheme
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -126,13 +128,13 @@ func TestAppendBoundsFindsBoundsWithoutAllocating(t *testing.T) {
 }
 
 func TestClusterScratchCapped(t *testing.T) {
-	// Huge single line must not pin clusterCache scratch buffers above maxClusterScratch.
-	AppendBounds(nil, strings.Repeat("a", maxClusterScratch+1024))
-	clusterCache.mu.Lock()
-	rc, oc := cap(clusterCache.runes), cap(clusterCache.offsets)
-	clusterCache.mu.Unlock()
+	// Huge single non-ASCII line must not pin cached clusterScratch buffers above maxClusterScratch.
+	AppendBounds(nil, strings.Repeat("한", maxClusterScratch+1024))
+	sc := getClusterScratch()
+	rc, oc := cap(sc.runes), cap(sc.offsets)
+	putClusterScratch(sc)
 	if rc > maxClusterScratch || oc > maxClusterScratch {
-		t.Fatalf("clusterCache scratch retained cap runes=%d offsets=%d > %d", rc, oc, maxClusterScratch)
+		t.Fatalf("clusterScratch retained cap runes=%d offsets=%d > %d", rc, oc, maxClusterScratch)
 	}
 }
 
@@ -232,4 +234,115 @@ func TestRunsGroupsMaximalGraphemeRuns(t *testing.T) {
 	if got := collect(mixed, isASCII, 2); !slices.Equal(got, want[:2]) {
 		t.Fatalf("Runs(%q) early stop = %v, want %v", mixed, got, want[:2])
 	}
+}
+
+// PERF-12: clusterCache stays bounded by its 1 MiB per-generation byte cap
+// and skips caching single strings larger than the budget.
+func TestClusterCacheIsBoundedInBytes(t *testing.T) {
+	c := &clusterCache
+	c.mu.Lock()
+	cur, prev, bytesHeld, last := c.cur, c.prev, c.bytes, c.last
+	c.cur, c.prev, c.bytes, c.last = nil, nil, 0, lineEntry{}
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.cur, c.prev, c.bytes, c.last = cur, prev, bytesHeld, last
+		c.mu.Unlock()
+	}()
+
+	held := func() (n int) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, gen := range []map[string][]int{c.cur, c.prev} {
+			for s, bounds := range gen {
+				n += len(s) + 8*cap(bounds)
+			}
+		}
+		return n
+	}
+
+	// Stream 200 distinct ~40 KiB non-ASCII lines (~8 MiB total, well under 512 entry cap).
+	base := strings.Repeat("한글😀", 1600)
+	for i := range 200 {
+		s := fmt.Sprintf("%04d:%s", i, base)
+		_ = Bounds(s)
+		if n := held(); n > 2*clusterCacheBytes {
+			t.Fatalf("after %d strings clusterCache holds %d bytes, want <= %d", i+1, n, 2*clusterCacheBytes)
+		}
+	}
+
+	// A single giant string exceeding clusterCacheBytes must not bloat or flush the cache.
+	giant := strings.Repeat("한", clusterCacheBytes/8)
+	_ = Bounds(giant)
+	if n := held(); n > 2*clusterCacheBytes {
+		t.Fatalf("after giant string clusterCache holds %d bytes, want <= %d", n, 2*clusterCacheBytes)
+	}
+}
+
+// PERF-12: bounded ZWJ re-segmentation handles repeated ZWJ emojis, arbitrarily
+// long ZWJ chains (doubling window), and non-emoji ZWJ sequences accurately.
+func TestJoinEmojiSequencesBounded(t *testing.T) {
+	t.Parallel()
+	// 1. Many consecutive ZWJ emojis stay intact as one cluster each.
+	const n = 200
+	const unit = "👩🏽\u200d💻"
+	repeated := strings.Repeat(unit, n)
+	got := clusters(repeated)
+	if len(got) != n {
+		t.Fatalf("repeated ZWJ emojis split into %d clusters, want %d", len(got), n)
+	}
+	for i, g := range got {
+		if g != unit {
+			t.Fatalf("cluster %d = %q, want %q", i, g, unit)
+		}
+	}
+
+	// 2. Single mega-ZWJ chain longer than the initial window (win=8) stays one cluster.
+	mega := strings.Repeat("👩\u200d", 20) + "💻x"
+	if got := clusters(mega); !slices.Equal(got, []string{strings.Repeat("👩\u200d", 20) + "💻", "x"}) {
+		t.Fatalf("mega ZWJ chain split into %d clusters: %q", len(got), got)
+	}
+
+	// 3. Repeated non-emoji letter+ZWJ sequences split after every joiner.
+	nonEmoji := strings.Repeat("a\u200d", 50) + "b"
+	gotNE := clusters(nonEmoji)
+	if len(gotNE) != 51 || gotNE[0] != "a\u200d" || gotNE[50] != "b" {
+		t.Fatalf("non-emoji ZWJ split into %d clusters (first=%q last=%q), want 51", len(gotNE), gotNE[0], gotNE[len(gotNE)-1])
+	}
+}
+
+// PERF-12: concurrent Bounds/AppendBounds/Next/Prev with clusterCache.mu unlocked
+// during segmentation must be race-free and deterministic.
+func TestBoundsConcurrentNoRace(t *testing.T) {
+	t.Parallel()
+	lines := make([]string, 32)
+	want := make([][]int, 32)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("row-%02d: 빠른 갈색 여우 👩🏽\u200d💻 e\u0301 %d", i, i*17)
+		want[i] = AppendBounds(nil, lines[i])
+	}
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			var dst []int
+			for iter := range 16 {
+				idx := (g + iter) % len(lines)
+				s := lines[idx]
+				if b := Bounds(s); !slices.Equal(b, want[idx]) {
+					t.Errorf("Bounds mismatch on %d: got %v want %v", idx, b, want[idx])
+				}
+				dst = AppendBounds(dst[:0], s)
+				if !slices.Equal(dst, want[idx]) {
+					t.Errorf("AppendBounds mismatch on %d: got %v want %v", idx, dst, want[idx])
+				}
+				for pos := 0; pos < len(s); {
+					pos = Next(s, pos)
+				}
+				for pos := len(s); pos > 0; {
+					pos = Prev(s, pos)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

@@ -7,7 +7,6 @@ import (
 	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
-	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 )
 
@@ -146,6 +145,9 @@ type Line struct {
 	textAscent, textDescent float64
 	objAscent, objDescent   float64
 	hasText, hasObject      bool
+
+	// rtlSegs backs all RTL pieces' segs on this line, reused across Layout calls.
+	rtlSegs []rtlSeg
 }
 
 // StyleOf returns run i's style, or the base style for -1.
@@ -185,13 +187,34 @@ func (p *Paragraph) firstRunAfter(pos int) int {
 	return lo
 }
 
+// faceFrom returns run i's pre-resolved face when available, or resolves it
+// from the run/base style.
+func (p *Paragraph) faceFrom(i int, sc float64, faces []text.Face, baseFace *text.Face) text.Face {
+	if i >= 0 && i < len(faces) {
+		if f := faces[i]; f != nil {
+			return f
+		}
+		return p.Runs[i].Style.Face(sc)
+	}
+	if baseFace != nil {
+		if *baseFace == nil {
+			*baseFace = p.Base.Face(sc)
+		}
+		return *baseFace
+	}
+	return p.Base.Face(sc)
+}
+
 // width measures Text[a:b] in logical pixels, each run's part in its own
 // face, with the padding of the runs' ends it holds.
 func (p *Paragraph) width(a, b int) float64 {
+	return p.widthWith(a, b, p.scale(), nil, nil)
+}
+
+func (p *Paragraph) widthWith(a, b int, sc float64, faces []text.Face, baseFace *text.Face) float64 {
 	if a >= b {
 		return 0
 	}
-	sc := p.scale()
 	w := 0.0
 	for i := p.firstRunAfter(a); i < len(p.Runs); i++ {
 		r := &p.Runs[i]
@@ -201,7 +224,15 @@ func (p *Paragraph) width(a, b int) float64 {
 		lo, hi := max(a, r.Start), min(b, r.End)
 		if lo < hi {
 			before, after := p.pads(r, a, b, lo, hi)
-			w += before + r.measure(p.Text[lo:hi], p.face(i), sc) + after
+			var face text.Face
+			if r.Object == nil {
+				if i < len(faces) && faces[i] != nil {
+					face = faces[i]
+				} else {
+					face = r.Style.Face(sc)
+				}
+			}
+			w += before + r.measure(p.Text[lo:hi], face, sc) + after
 		}
 	}
 	return w
@@ -211,13 +242,16 @@ func (p *Paragraph) width(a, b int) float64 {
 // shaping each run once. A run's padding counts from its first character
 // on, and the padding after it once x is past its last.
 func (p *Paragraph) prefix(a, b int) func(x int) float64 {
+	return p.prefixWith(a, b, p.scale(), nil, nil)
+}
+
+func (p *Paragraph) prefixWith(a, b int, sc float64, faces []text.Face, baseFace *text.Face) func(x int) float64 {
 	type part struct {
 		lo, hi         int
 		before         float64 // the width of the parts before this one
 		padded, closed float64 // the padding before the part's text, and after it
 		w              func(int) float64
 	}
-	sc := p.scale()
 	var parts []part
 	total := 0.0
 	if a < b {
@@ -230,7 +264,11 @@ func (p *Paragraph) prefix(a, b int) func(x int) float64 {
 			if lo >= hi {
 				continue
 			}
-			w := r.prefixWidths(p.Text[lo:hi], p.face(i), sc)
+			var face text.Face
+			if r.Object == nil {
+				face = p.faceFrom(i, sc, faces, baseFace)
+			}
+			w := r.prefixWidths(p.Text[lo:hi], face, sc)
 			padded, closed := p.pads(r, a, b, lo, hi)
 			parts = append(parts, part{lo, hi, total, padded, closed, w})
 			total += padded + w(hi-lo) + closed
@@ -280,7 +318,29 @@ func (p *Paragraph) RunAt(pos int) int {
 // that is positive, the last cut with "…" when text goes on past it; and
 // with ellipsis every line too wide cut to fit.
 func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool) {
-	spans := textlayout.WrapSpansBy(p.Text, p.width, xutil.Pick(wrap, maxW, 0))
+	sc := p.scale()
+	var faceBuf [8]text.Face
+	var faces []text.Face
+	if len(p.Runs) <= len(faceBuf) {
+		faces = faceBuf[:len(p.Runs)]
+	} else {
+		faces = make([]text.Face, len(p.Runs))
+	}
+	for i := range p.Runs {
+		if p.Runs[i].Object == nil {
+			faces[i] = p.Runs[i].Style.Face(sc)
+		}
+	}
+	var baseFace text.Face
+	widthFn := func(a, b int) float64 { return p.widthWith(a, b, sc, faces, &baseFace) }
+
+	hasWidthLimit := maxW > 0
+	wrapMaxW := 0.0
+	if wrap && hasWidthLimit {
+		wrapMaxW = maxW
+	}
+	var spanBuf [16]textlayout.Span
+	spans := textlayout.WrapSpansByInto(spanBuf[:0], p.Text, widthFn, wrapMaxW)
 	truncated := maxLines > 0 && len(spans) > maxLines
 	if truncated {
 		spans = spans[:maxLines]
@@ -298,13 +358,43 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 		clear(styles)
 		pieces := p.Lines[i].Pieces
 		clear(pieces)
-		p.Lines[i] = Line{Start: sp.Start, End: sp.End, Styles: styles[:0], Pieces: pieces[:0]}
+		rtlSegs := p.Lines[i].rtlSegs
+		clear(rtlSegs)
+		p.Lines[i] = Line{Start: sp.Start, End: sp.End, Styles: styles[:0], Pieces: pieces[:0], rtlSegs: rtlSegs[:0]}
 		ln := &p.Lines[i]
-		ell, cut := -1, truncated && i == len(spans)-1 || ellipsis && !textlayout.Fits(p.width(sp.Start, sp.End), maxW)
-		if cut {
-			ln.End, ell = p.cut(sp.Start, sp.End, maxW)
+		if truncated && i == len(spans)-1 {
+			var ell int
+			ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, sc, faces, &baseFace)
+			p.buildLineWith(ln, true, ell, sc, faces, &baseFace)
+			continue
 		}
-		p.buildLine(ln, cut, ell)
+		if ellipsis && hasWidthLimit {
+			if wrap {
+				// Wrapped lines already fit maxW except for a single cluster or
+				// object wider than maxW; build once and re-cut only on overflow.
+				p.buildLineWith(ln, false, -1, sc, faces, &baseFace)
+				if !textlayout.Fits(ln.Width, maxW) {
+					styles = ln.Styles
+					clear(styles)
+					pieces = ln.Pieces
+					clear(pieces)
+					rtlSegs = ln.rtlSegs
+					clear(rtlSegs)
+					*ln = Line{Start: sp.Start, End: sp.End, Styles: styles[:0], Pieces: pieces[:0], rtlSegs: rtlSegs[:0]}
+					var ell int
+					ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, sc, faces, &baseFace)
+					p.buildLineWith(ln, true, ell, sc, faces, &baseFace)
+				}
+				continue
+			}
+			if !textlayout.Fits(widthFn(sp.Start, sp.End), maxW) {
+				var ell int
+				ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, sc, faces, &baseFace)
+				p.buildLineWith(ln, true, ell, sc, faces, &baseFace)
+				continue
+			}
+		}
+		p.buildLineWith(ln, false, -1, sc, faces, &baseFace)
 	}
 	// Baselines: a line's ascent below the previous one's descent, with
 	// the larger of the two lines' leading between, so that one style
@@ -392,12 +482,23 @@ func (p *Paragraph) reach(ln *Line) (above, below float64) {
 
 // cut returns where Text[a:b] ends so that it and "…" fit in maxW, at a
 // grapheme boundary with the spaces before it dropped, and the run whose
-// style draws the "…".
+// style draws the "…". When maxW <= 0 (unconstrained width), the line's text
+// is kept intact (with trailing spaces trimmed before "…").
 func (p *Paragraph) cut(a, b int, maxW float64) (int, int) {
-	sc := p.scale()
+	return p.cutWith(a, b, maxW, p.scale(), nil, nil)
+}
+
+func (p *Paragraph) cutWith(a, b int, maxW, sc float64, faces []text.Face, baseFace *text.Face) (int, int) {
 	ell := p.RunAt(max(b-1, a))
-	room := maxW - textlayout.Width(textlayout.Ellipsis, p.face(ell))/sc
-	keep := textlayout.EllipsizeBy(p.Text, a, b, p.prefix(a, b), room)
+	if !(maxW > 0) {
+		keep := b
+		for keep > a && (p.Text[keep-1] == ' ' || p.Text[keep-1] == '\t') {
+			keep--
+		}
+		return keep, ell
+	}
+	room := maxW - textlayout.Width(textlayout.Ellipsis, p.faceFrom(ell, sc, faces, baseFace))/sc
+	keep := textlayout.EllipsizeBy(p.Text, a, b, p.prefixWith(a, b, sc, faces, baseFace), room)
 	for keep > a && (p.Text[keep-1] == ' ' || p.Text[keep-1] == '\t') {
 		keep--
 	}
@@ -407,6 +508,10 @@ func (p *Paragraph) cut(a, b int, maxW float64) (int, int) {
 // buildLine fills in ln's styles, pieces and metrics. A cut line ends in
 // "…" drawn in run ell's style, or the base style for -1.
 func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
+	p.buildLineWith(ln, cut, ell, p.scale(), nil, nil)
+}
+
+func (p *Paragraph) buildLineWith(ln *Line, cut bool, ell int, sc float64, faces []text.Face, baseFace *text.Face) {
 	ln.S = p.Text[ln.Start:ln.End]
 	if ln.Start < ln.End {
 		for i := p.firstRunAfter(ln.Start); i < len(p.Runs); i++ {
@@ -429,7 +534,6 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 		ln.S += textlayout.Ellipsis
 		ln.Styles = append(ln.Styles, LineStyle{Start: n, End: len(ln.S), Style: p.StyleOf(ell), Run: ell})
 	}
-	sc := p.scale()
 	for _, st := range ln.Styles {
 		if st.Object != nil {
 			if !ln.hasObject {
@@ -439,15 +543,15 @@ func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
 			ln.objAscent, ln.objDescent = max(ln.objAscent, st.Object.Ascent), max(ln.objDescent, st.Object.Descent)
 			continue
 		}
-		m := st.Style.Face(sc).Metrics()
+		m := p.faceFrom(st.Run, sc, faces, baseFace).Metrics()
 		ln.textAscent, ln.textDescent, ln.hasText = max(ln.textAscent, m.HAscent/sc), max(ln.textDescent, m.HDescent/sc), true
 	}
 	if len(ln.Styles) == 0 {
-		m := p.face(p.RunAt(ln.Start)).Metrics()
+		m := p.faceFrom(p.RunAt(ln.Start), sc, faces, baseFace).Metrics()
 		ln.textAscent, ln.textDescent, ln.hasText = m.HAscent/sc, m.HDescent/sc, true
 	}
 	ln.Ascent, ln.Descent = max(ln.textAscent, ln.objAscent), max(ln.textDescent, ln.objDescent)
-	ln.Pieces = LayoutLineAtInto(ln.Pieces, ln.S, ln.Styles, p.RTL, p.Lang, sc)
+	ln.Pieces, ln.rtlSegs = layoutLineAtInto(ln.Pieces, ln.rtlSegs, ln.S, ln.Styles, p.RTL, p.Lang, sc, faces, baseFace)
 	ln.Width = Width(ln.Pieces)
 }
 

@@ -1,8 +1,7 @@
 package bidi
 
 import (
-	"container/list"
-	"sort"
+	"slices"
 
 	ucd "github.com/ironpark/ggui/internal/third_party/typesetting/internal/unicodedata"
 )
@@ -68,7 +67,8 @@ func (b bracketPairs) Less(i, j int) bool { return b[i].opener < b[j].opener }
 func resolvePairedBrackets(s *isolatingRunSequence) {
 	p := bracketPairer{
 		sos:              s.sos,
-		openers:          list.New(),
+		openers:          s.p.bracketOpeners[:0],
+		pairPositions:    s.p.bracketPairs[:0],
 		codesIsolatedRun: s.types,
 		indexes:          s.indexes,
 	}
@@ -78,6 +78,8 @@ func resolvePairedBrackets(s *isolatingRunSequence) {
 	}
 	p.locateBrackets(s.p.pairTypes, s.p.pairValues)
 	p.resolveBrackets(dirEmbed, s.p.initialTypes)
+	s.p.bracketOpeners = p.openers[:0]
+	s.p.bracketPairs = p.pairPositions[:0]
 }
 
 type bracketPairer struct {
@@ -102,7 +104,7 @@ type bracketPairer struct {
 	// slices contain the rune of the opening bracket after normalization for
 	// any opening or closing bracket.
 
-	openers *list.List // list of positions for opening brackets
+	openers []int // stack of positions for opening brackets (most recent at end)
 
 	// bracket pair positions sorted by location of opening bracket
 	pairPositions bracketPairs
@@ -129,10 +131,6 @@ func (p *bracketPairer) matchOpener(pairValues []rune, opener, closer int) bool 
 const maxPairingDepth = 63
 
 // locateBrackets locates matching bracket pairs according to BD16.
-//
-// This implementation uses a linked list instead of a stack, because, while
-// elements are added at the front (like a push) they are not generally removed
-// in atomic 'pop' operations, reducing the benefit of the stack archetype.
 func (p *bracketPairer) locateBrackets(pairTypes []bracketType, pairValues []rune) {
 	// traverse the run
 	// do that explicitly (not in a for-each) so we can record position
@@ -146,33 +144,34 @@ func (p *bracketPairer) locateBrackets(pairTypes []bracketType, pairValues []run
 		switch pairTypes[index] {
 		case bpOpen:
 			// check if maximum pairing depth reached
-			if p.openers.Len() == maxPairingDepth {
-				p.openers.Init()
+			if len(p.openers) == maxPairingDepth {
+				p.openers = p.openers[:0]
+				if len(p.pairPositions) > 1 {
+					slices.SortFunc(p.pairPositions, func(a, b bracketPair) int { return a.opener - b.opener })
+				}
 				return
 			}
-			// remember opener location, most recent first
-			p.openers.PushFront(i)
+			// remember opener location, most recent at top of stack
+			p.openers = append(p.openers, i)
 
 		case bpClose:
-			// see if there is a match
-			count := 0
-			for elem := p.openers.Front(); elem != nil; elem = elem.Next() {
-				count++
-				opener := elem.Value.(int)
+			// see if there is a match, scanning from most recent opener
+			for j := len(p.openers) - 1; j >= 0; j-- {
+				opener := p.openers[j]
 				if p.matchOpener(pairValues, opener, i) {
-					// if the opener matches, add nested pair to the ordered list
+					// if the opener matches, add nested pair to the list
 					p.pairPositions = append(p.pairPositions, bracketPair{opener, i})
 					// remove up to and including matched opener
-					for ; count > 0; count-- {
-						p.openers.Remove(p.openers.Front())
-					}
+					p.openers = p.openers[:j]
 					break
 				}
 			}
-			sort.Sort(p.pairPositions)
 			// if we get here, the closing bracket matched no openers
 			// and gets ignored
 		}
+	}
+	if len(p.pairPositions) > 1 {
+		slices.SortFunc(p.pairPositions, func(a, b bracketPair) int { return a.opener - b.opener })
 	}
 }
 

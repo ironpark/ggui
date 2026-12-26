@@ -400,6 +400,11 @@ func (r *textRenderer) shapeRun(in shaping.Input, spacing fixed.Int26_6) shaping
 	return out
 }
 
+var noLigatureFeatures = []shaping.FontFeature{
+	{Tag: opentype.MustNewTag("liga"), Value: 0},
+	{Tag: opentype.MustNewTag("clig"), Value: 0},
+}
+
 // shapeLine shapes line into runs in visual order, with the runes their
 // offsets index: each emoji grapheme in the emoji font, the rest split by
 // direction, script and the face that has each rune.
@@ -420,11 +425,15 @@ func (r *textRenderer) shapeLine(line string) (shaping.Line, []rune) {
 	sc.outs = sc.outs[:0]
 	size := fixed.Int26_6(math.Round(r.style.Size * 64))
 	spacing := fixed.Int26_6(math.Round(r.style.Tracking * r.style.Size * 64))
+	var features []shaping.FontFeature
+	if spacing != 0 {
+		features = noLigatureFeatures
+	}
 	if r.emoji == nil {
 		if len(runes) == 0 {
 			return nil, retRunes
 		}
-		in := shaping.Input{Text: runes, RunStart: 0, RunEnd: len(runes), Direction: di.DirectionLTR, Size: size}
+		in := shaping.Input{Text: runes, RunStart: 0, RunEnd: len(runes), Direction: di.DirectionLTR, Size: size, FontFeatures: features}
 		for _, part := range sc.seg.Split(in, r) {
 			sc.outs = append(sc.outs, r.shapeRun(part, spacing))
 		}
@@ -444,6 +453,7 @@ func (r *textRenderer) shapeLine(line string) (shaping.Line, []rune) {
 				sc.outs = append(sc.outs, r.shapeRun(in, spacing))
 				return true
 			}
+			in.FontFeatures = features
 			for _, part := range sc.seg.Split(in, r) {
 				sc.outs = append(sc.outs, r.shapeRun(part, spacing))
 			}

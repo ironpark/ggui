@@ -77,6 +77,7 @@ func (ef *EmojiFace) ColorFace() text.Face {
 		} else {
 			f = SystemEmoji()
 		}
+		f = f.Resolve()
 		if f == nil {
 			return
 		}

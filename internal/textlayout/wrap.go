@@ -251,8 +251,28 @@ func EllipsizeBy(s string, a, b int, width func(int) float64, room float64) int 
 	return keep
 }
 
+func loadLE64(s string, i int) uint64 {
+	b := s[i:]
+	_ = b[7]
+	return uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+		uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56
+}
+
 func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	i := 0
+	for len(s)-i >= 16 {
+		if (loadLE64(s, i)|loadLE64(s, i+8))&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 16
+	}
+	if len(s)-i >= 8 {
+		if loadLE64(s, i)&0x8080808080808080 != 0 {
+			return false
+		}
+		i += 8
+	}
+	for ; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
 			return false
 		}
@@ -284,13 +304,21 @@ func WrapSpans(s string, face text.Face, maxW float64) []Span {
 // WrapSpansBy is WrapSpans with width measuring s[a:b] however the caller
 // draws it, so text in several styles wraps as one paragraph.
 func WrapSpansBy(s string, width func(a, b int) float64, maxW float64) []Span {
-	var out []Span
-	for start, line := range Lines(s) {
-		for _, sp := range wrapParagraph(line, func(a, b int) float64 { return width(start+a, start+b) }, maxW) {
-			out = append(out, Span{start + sp.Start, start + sp.End})
+	return WrapSpansByInto(nil, s, width, maxW)
+}
+
+// WrapSpansByInto is WrapSpansBy appending directly into dst[:0], reusing
+// its backing array when capacity permits.
+func WrapSpansByInto(dst []Span, s string, width func(a, b int) float64, maxW float64) []Span {
+	out := dst[:0]
+	for start := 0; ; {
+		end, n := grapheme.NextLineBreak(s, start)
+		out = wrapParagraphInto(out, s[start:end], start, width, maxW)
+		if n == 0 {
+			return out
 		}
+		start = end + n
 	}
-	return out
 }
 
 // Lines yields the hard lines of s, each without its line break, and the
@@ -401,30 +429,46 @@ func LineCount(s string) int {
 
 type wrapWord struct{ start, end int }
 
+const maxPooledWrapWords = 16384
+
+var wrapWordPool = xutil.Pool[*[]wrapWord]{
+	New: func() *[]wrapWord {
+		s := make([]wrapWord, 0, 256)
+		return &s
+	},
+}
+
 // wrapParagraph wraps text without hard breaks, width measuring p[a:b]:
 // greedily at the break opportunities of UAX #14, and between grapheme
 // clusters when a word alone is wider than maxW. The spaces before a soft
 // break end no line: they lie between it and the next.
 func wrapParagraph(p string, width func(a, b int) float64, maxW float64) []Span {
+	return wrapParagraphInto(nil, p, 0, width, maxW)
+}
+
+// wrapParagraphInto wraps p (located at byte offset base in the caller's
+// string, with width taking offsets in the caller's string) and appends the
+// resulting spans directly into dst.
+func wrapParagraphInto(dst []Span, p string, base int, width func(a, b int) float64, maxW float64) []Span {
 	if !(maxW > 0) {
-		return []Span{{0, len(p)}}
+		return append(dst, Span{base, base + len(p)})
 	}
 	n := headEnd(p)
-	w := width(0, n)
+	w := width(base, base+n)
 	// Lines get wider as text goes on, and a head cut from the rest is as
 	// wide as in it but for a letter or two that join or kern across the
 	// cut: one wider than a line by a quarter says that p does not fit.
 	if n < len(p) && !(w > 1.25*maxW) {
-		n, w = len(p), width(0, len(p))
+		n, w = len(p), width(base, base+len(p))
 	}
 	if n == len(p) && Fits(w, maxW) {
-		return []Span{{0, len(p)}}
+		return append(dst, Span{base, base + len(p)})
 	}
 	bytesPerPx := 0.0
 	if w > 0 && !math.IsInf(w, 0) {
 		bytesPerPx = float64(n) / w
 	}
-	return wrapWide(p, width, maxW, bytesPerPx)
+	return wrapWideInto(dst, p, base, width, maxW, bytesPerPx)
 }
 
 // headBytes is how much of a long paragraph wrapParagraph measures first.
@@ -455,14 +499,29 @@ func headEnd(p string) int {
 // wrapWide is wrapParagraph for text known to be wider than maxW, of about
 // bytesPerPx bytes to a pixel, or 0 when that is not known.
 func wrapWide(p string, width func(a, b int) float64, maxW, bytesPerPx float64) []Span {
+	return wrapWideInto(nil, p, 0, width, maxW, bytesPerPx)
+}
+
+func putWrapWords(pooled *[]wrapWord, words []wrapWord) {
+	if pooled != nil && cap(words) <= maxPooledWrapWords {
+		*pooled = words[:0]
+		wrapWordPool.Put(pooled)
+	}
+}
+
+// wrapWideInto is wrapParagraphInto for text known to be wider than maxW, of
+// about bytesPerPx bytes to a pixel, or 0 when that is not known.
+func wrapWideInto(dst []Span, p string, base int, width func(a, b int) float64, maxW, bytesPerPx float64) []Span {
 	breaks := lineBreaks(p)
 	if len(breaks) <= 4 {
-		return wrapParagraphLinear(p, breaks, width, maxW)
+		return wrapParagraphLinearInto(dst, p, base, breaks, width, maxW, bytesPerPx)
 	}
 	var wordBuf [64]wrapWord
 	words := wordBuf[:0]
+	var pooled *[]wrapWord
 	if len(breaks) > len(wordBuf) {
-		words = make([]wrapWord, 0, len(breaks))
+		pooled = wrapWordPool.Get()
+		words = slices.Grow((*pooled)[:0], len(breaks))
 	}
 	wstart := 0
 	for _, brk := range breaks {
@@ -476,36 +535,43 @@ func wrapWide(p string, width func(a, b int) float64, maxW, bytesPerPx float64) 
 		wstart = brk
 	}
 	if len(words) == 0 {
+		putWrapWords(pooled, words)
 		if len(p) > 0 {
-			lines, lineStart := breakWord(p, 0, len(p), width, maxW, nil)
-			return append(lines, Span{lineStart, len(p)})
+			dst, lineStart := breakWordInto(p, base, 0, len(p), width, maxW, dst, bytesPerPx)
+			return append(dst, Span{base + lineStart, base + len(p)})
 		}
-		return []Span{{0, 0}}
+		return append(dst, Span{base, base})
 	}
-	var lines []Span
+	est := 4
+	if bytesPerPx > 0 && maxW > 0 {
+		if e := int(float64(len(p))/(maxW*bytesPerPx)*1.2) + 4; e > est {
+			est = min(e, len(words)+1)
+		}
+	}
+	dst = slices.Grow(dst, est)
 	lineStart, lineEnd := 0, 0
 	for i := 0; i < len(words); {
 		if lineEnd > lineStart {
-			if !Fits(width(lineStart, words[i].end), maxW) {
-				lines = append(lines, Span{lineStart, lineEnd})
+			if !Fits(width(base+lineStart, base+words[i].end), maxW) {
+				dst = append(dst, Span{base + lineStart, base + lineEnd})
 				lineStart, lineEnd = words[i].start, words[i].start
 				continue
 			}
-			j := fitWords(lineStart, words, i, width, maxW, &bytesPerPx)
+			j := fitWords(base, lineStart, words, i, width, maxW, &bytesPerPx)
 			if j < i {
 				j = i
 			}
 			lineEnd = words[j].end
 			i = j + 1
 			if i < len(words) {
-				lines = append(lines, Span{lineStart, lineEnd})
+				dst = append(dst, Span{base + lineStart, base + lineEnd})
 				lineStart, lineEnd = words[i].start, words[i].start
 			}
 			continue
 		}
-		j := fitWords(lineStart, words, i, width, maxW, &bytesPerPx)
+		j := fitWords(base, lineStart, words, i, width, maxW, &bytesPerPx)
 		if j < 0 {
-			lines, lineStart = breakWord(p, lineStart, words[i].end, width, maxW, lines)
+			dst, lineStart = breakWordInto(p, base, lineStart, words[i].end, width, maxW, dst, bytesPerPx)
 			lineEnd = words[i].end
 			i++
 			continue
@@ -513,18 +579,19 @@ func wrapWide(p string, width func(a, b int) float64, maxW, bytesPerPx float64) 
 		lineEnd = words[j].end
 		i = j + 1
 		if i < len(words) {
-			lines = append(lines, Span{lineStart, lineEnd})
+			dst = append(dst, Span{base + lineStart, base + lineEnd})
 			lineStart, lineEnd = words[i].start, words[i].start
 		}
 	}
-	return append(lines, Span{lineStart, lineEnd})
+	putWrapWords(pooled, words)
+	return append(dst, Span{base + lineStart, base + lineEnd})
 }
 
 // fitWords finds the largest word index j in [i, len(words)-1] such that
-// Fits(width(lineStart, words[j].end), maxW), or -1 if words[i] does not fit.
+// Fits(width(base+lineStart, base+words[j].end), maxW), or -1 if words[i] does not fit.
 // It uses bytesPerPx to jump straight to the expected break point, then
 // gallops and binary-searches around it, verifying exact width at the boundary.
-func fitWords(lineStart int, words []wrapWord, i int, width func(a, b int) float64, maxW float64, bytesPerPx *float64) int {
+func fitWords(base, lineStart int, words []wrapWord, i int, width func(a, b int) float64, maxW float64, bytesPerPx *float64) int {
 	n := len(words)
 	g := i
 	if *bytesPerPx > 0 {
@@ -534,7 +601,7 @@ func fitWords(lineStart int, words []wrapWord, i int, width func(a, b int) float
 			g = i + k - 1
 		}
 	}
-	w := width(lineStart, words[g].end)
+	w := width(base+lineStart, base+words[g].end)
 	if w > 0 && !math.IsInf(w, 0) {
 		*bytesPerPx = float64(words[g].end-lineStart) / w
 	}
@@ -543,12 +610,12 @@ func fitWords(lineStart int, words []wrapWord, i int, width func(a, b int) float
 		step := 1
 		for lo+1 < n {
 			probe := min(lo+step, n-1)
-			pw := width(lineStart, words[probe].end)
+			pw := width(base+lineStart, base+words[probe].end)
 			if !Fits(pw, maxW) {
 				hi := probe
 				for lo+1 < hi {
 					mid := int(uint(lo+hi) >> 1)
-					if Fits(width(lineStart, words[mid].end), maxW) {
+					if Fits(width(base+lineStart, base+words[mid].end), maxW) {
 						lo = mid
 					} else {
 						hi = mid
@@ -571,7 +638,7 @@ func fitWords(lineStart int, words []wrapWord, i int, width func(a, b int) float
 	step := 1
 	for hi > i {
 		probe := max(hi-step, i)
-		pw := width(lineStart, words[probe].end)
+		pw := width(base+lineStart, base+words[probe].end)
 		if Fits(pw, maxW) {
 			if pw > 0 && !math.IsInf(pw, 0) {
 				*bytesPerPx = float64(words[probe].end-lineStart) / pw
@@ -579,7 +646,7 @@ func fitWords(lineStart int, words []wrapWord, i int, width func(a, b int) float
 			lo := probe
 			for lo+1 < hi {
 				mid := int(uint(lo+hi) >> 1)
-				if Fits(width(lineStart, words[mid].end), maxW) {
+				if Fits(width(base+lineStart, base+words[mid].end), maxW) {
 					lo = mid
 				} else {
 					hi = mid
@@ -594,7 +661,11 @@ func fitWords(lineStart int, words []wrapWord, i int, width func(a, b int) float
 }
 
 func wrapParagraphLinear(p string, breaks []int, width func(a, b int) float64, maxW float64) []Span {
-	var lines []Span
+	return wrapParagraphLinearInto(nil, p, 0, breaks, width, maxW, 0)
+}
+
+func wrapParagraphLinearInto(dst []Span, p string, base int, breaks []int, width func(a, b int) float64, maxW, bytesPerPx float64) []Span {
+	startLen := len(dst)
 	lineStart, lineEnd := 0, 0
 	wstart := 0
 	for _, brk := range breaks {
@@ -607,24 +678,24 @@ func wrapParagraphLinear(p string, breaks []int, width func(a, b int) float64, m
 		if wend == start {
 			continue // spaces alone, before the first word
 		}
-		w := width(lineStart, wend)
+		w := width(base+lineStart, base+wend)
 		if lineEnd > lineStart && !Fits(w, maxW) {
-			lines = append(lines, Span{lineStart, lineEnd})
+			dst = append(dst, Span{base + lineStart, base + lineEnd})
 			lineStart = start
-			w = width(lineStart, wend)
+			w = width(base+lineStart, base+wend)
 		}
 		if Fits(w, maxW) {
 			lineEnd = wend
 			continue
 		}
-		lines, lineStart = breakWord(p, lineStart, wend, width, maxW, lines)
+		dst, lineStart = breakWordInto(p, base, lineStart, wend, width, maxW, dst, bytesPerPx)
 		lineEnd = wend
 	}
-	if len(lines) == 0 && lineEnd == 0 && len(p) > 0 {
-		lines, lineStart = breakWord(p, 0, len(p), width, maxW, lines)
+	if len(dst) == startLen && lineEnd == 0 && len(p) > 0 {
+		dst, lineStart = breakWordInto(p, base, 0, len(p), width, maxW, dst, bytesPerPx)
 		lineEnd = len(p)
 	}
-	return append(lines, Span{lineStart, lineEnd})
+	return append(dst, Span{base + lineStart, base + lineEnd})
 }
 
 // breakWord breaks p[lineStart:wend], a word too wide for a line, between
@@ -632,31 +703,71 @@ func wrapParagraphLinear(p string, breaks []int, width func(a, b int) float64, m
 // and where the last, which may take more words, starts. A line ends
 // before the first cluster that takes it past maxW, and holds one cluster
 // at least.
-//
-// Line widths grow with the clusters on them, so where a line ends is
-// found by doubling the clusters tried and then halving between the last
-// two tries: a few measures a line, where trying each cluster in turn
-// would measure the line once per cluster on it, which for a long URL or
-// a pasted run of text is thousands of measures of a line's length.
 func breakWord(p string, lineStart, wend int, width func(a, b int) float64, maxW float64, lines []Span) ([]Span, int) {
-	// The word's clusters alone, as offsets from its start, base: the
+	return breakWordInto(p, 0, lineStart, wend, width, maxW, lines, 0)
+}
+
+func breakWordInto(p string, base, lineStart, wend int, width func(a, b int) float64, maxW float64, lines []Span, bytesPerPx float64) ([]Span, int) {
+	wordBase := lineStart
+	word := p[wordBase:wend]
+	if bytesPerPx > 0 && maxW > 0 {
+		if est := int(float64(len(word))/(maxW*bytesPerPx)) + 2; est > 4 {
+			lines = slices.Grow(lines, min(est, len(word)+1))
+		}
+	}
+	// Fast path for pure ASCII without CR: every byte is one grapheme cluster,
+	// avoiding grapheme.Bounds's mutex and clusterCache allocation.
+	if isASCII(word) && strings.IndexByte(word, '\r') < 0 {
+		end := wend - wordBase
+		for k := 1; k < end; {
+			first, step := end, 1
+			for k < end {
+				probe := min(k+step-1, end-1)
+				if !Fits(width(base+lineStart, base+wordBase+probe+1), maxW) {
+					lo, hi := k, probe
+					for lo < hi {
+						mid := int(uint(lo+hi) >> 1)
+						if !Fits(width(base+lineStart, base+wordBase+mid+1), maxW) {
+							hi = mid
+						} else {
+							lo = mid + 1
+						}
+					}
+					first = lo
+					break
+				}
+				k, step = probe+1, step*2
+			}
+			if first == end {
+				break
+			}
+			atFirst := wordBase + first
+			lines = append(lines, Span{base + lineStart, base + atFirst})
+			lineStart, k = atFirst, first+1
+		}
+		return lines, lineStart
+	}
+
+	// The word's clusters alone, as offsets from its start, wordBase: the
 	// whole paragraph's would cost each long word in it the paragraph.
-	// They are kept, by the word, for the next wrap of it at another
-	// width.
-	base := lineStart
-	bounds := grapheme.Bounds(p[base:wend])
-	at := func(k int) int { return base + bounds[k] }
-	// A line from lineStart ending at cluster k is too wide when the
-	// cluster after it would not fit on it as well: it ends there.
-	too := func(k int) bool { return !Fits(width(lineStart, at(k+1)), maxW) }
+	bounds := grapheme.Bounds(word)
 	end := len(bounds) - 1 // the lines end before cluster end, the word's end
 	for k := 1; k < end; {
 		// Every candidate before k fits; find the first that does not.
 		first, step := end, 1
 		for k < end {
 			probe := min(k+step-1, end-1)
-			if too(probe) {
-				first = k + sort.Search(probe-k, func(i int) bool { return too(k + i) })
+			if !Fits(width(base+lineStart, base+wordBase+bounds[probe+1]), maxW) {
+				lo, hi := k, probe
+				for lo < hi {
+					mid := int(uint(lo+hi) >> 1)
+					if !Fits(width(base+lineStart, base+wordBase+bounds[mid+1]), maxW) {
+						hi = mid
+					} else {
+						lo = mid + 1
+					}
+				}
+				first = lo
 				break
 			}
 			k, step = probe+1, step*2
@@ -664,8 +775,9 @@ func breakWord(p string, lineStart, wend int, width func(a, b int) float64, maxW
 		if first == end {
 			break
 		}
-		lines = append(lines, Span{lineStart, at(first)})
-		lineStart, k = at(first), first+1
+		atFirst := wordBase + bounds[first]
+		lines = append(lines, Span{base + lineStart, base + atFirst})
+		lineStart, k = atFirst, first+1
 	}
 	return lines, lineStart
 }

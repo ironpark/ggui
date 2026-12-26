@@ -521,15 +521,79 @@ func NextRune(s string, i int) int {
 // spaceClass is the runeClass of spaces.
 const spaceClass = 0
 
+// asciiWordClass maps ASCII bytes to their runeClass (0=space, 1=word, 2=other)
+// for fast-path word movement without UTF-8 decoding or unicode range lookups.
+var asciiWordClass = func() [utf8.RuneSelf]uint8 {
+	var t [utf8.RuneSelf]uint8
+	for b := range utf8.RuneSelf {
+		r := rune(b)
+		switch {
+		case unicode.IsSpace(r):
+			t[b] = spaceClass
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
+			t[b] = 1
+		default:
+			t[b] = 2
+		}
+	}
+	return t
+}()
+
+// isStandaloneCJKLetter reports whether r is a precomposed Hangul syllable,
+// CJK Unified Ideograph, Hiragana letter, or Katakana letter that is always
+// class 1 (letter) and never joins with an immediately following ASCII byte or
+// another standalone CJK letter in UAX #29.
+func isStandaloneCJKLetter(r rune) bool {
+	return (r >= 0xAC00 && r <= 0xD7A3) ||
+		(r >= 0x4E00 && r <= 0x9FFF) ||
+		(r >= 0x3041 && r <= 0x3096) ||
+		(r >= 0x30A1 && r <= 0x30FA)
+}
+
+// isNonASCIISpace reports whether r (>= utf8.RuneSelf) satisfies unicode.IsSpace.
+func isNonASCIISpace(r rune) bool {
+	switch {
+	case r == 0x0085 || r == 0x00A0 || r == 0x1680 || r == 0x3000:
+		return true
+	case r >= 0x2000 && r <= 0x200A:
+		return true
+	case r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F:
+		return true
+	}
+	return false
+}
+
+// isNonASCIISpaceLead reports whether lead byte b (>= 0x80) can start a UTF-8
+// encoding of a Unicode whitespace rune.
+func isNonASCIISpaceLead(b byte) bool {
+	return b == 0xC2 || b == 0xE1 || b == 0xE2 || b == 0xE3
+}
+
+// isStandalonePunct reports whether r is in General Punctuation U+2010..U+2027
+// (hyphens, dashes such as '—', quotes, bullets), which is always class 2 and
+// never joins with a following ASCII byte in UAX #29.
+func isStandalonePunct(r rune) bool {
+	return r >= 0x2010 && r <= 0x2027
+}
+
 // runeClass groups runes for word movement: spaces, word characters and
 // punctuation each form their own runs. A rune that extends a cluster, a
 // combining mark or a joiner, has no class of its own: it goes with the
 // rune it is attached to; see runStart and runEnd.
 func runeClass(r rune) int {
-	switch {
-	case unicode.IsSpace(r):
+	if uint32(r) < utf8.RuneSelf {
+		return int(asciiWordClass[r])
+	}
+	if isStandaloneCJKLetter(r) {
+		return 1
+	}
+	if isStandalonePunct(r) || (r >= 0x1F300 && r <= 0x1FAFF) {
+		return 2
+	}
+	if isNonASCIISpace(r) {
 		return spaceClass
-	case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
+	}
+	if unicode.IsLetter(r) || unicode.IsDigit(r) {
 		return 1
 	}
 	return 2
@@ -542,15 +606,53 @@ func prevWord(s string, i int) int {
 	if i == 0 {
 		return 0
 	}
-	r, _ := utf8.DecodeRuneInString(s[grapheme.Prev(s, i):])
-	return runStart(s, i, runeClass(r))
+	if b := s[i-1]; b < utf8.RuneSelf && (i < 2 || s[i-2] < utf8.RuneSelf) {
+		if b == '\n' && i >= 2 && s[i-2] == '\r' {
+			return runStart(s, i-2, spaceClass)
+		}
+		return runStart(s, i-1, int(asciiWordClass[b]))
+	}
+	start := grapheme.Prev(s, i)
+	r, _ := utf8.DecodeRuneInString(s[start:])
+	return runStart(s, start, runeClass(r))
 }
 
 // runStart returns the start of the run of class that ends at i, cluster
 // by cluster, each taking the class of its first rune.
 func runStart(s string, i, class int) int {
 	for i > 0 {
+		if b := s[i-1]; b < utf8.RuneSelf && (i < 2 || s[i-2] < utf8.RuneSelf) {
+			if b == '\n' && i >= 2 && s[i-2] == '\r' {
+				if spaceClass != class {
+					return i
+				}
+				i -= 2
+				continue
+			}
+			if int(asciiWordClass[b]) != class {
+				return i
+			}
+			i--
+			continue
+		}
 		start := grapheme.Prev(s, i)
+		if class == spaceClass {
+			b := s[start]
+			if b < utf8.RuneSelf {
+				if asciiWordClass[b] != spaceClass {
+					return i
+				}
+			} else if !isNonASCIISpaceLead(b) {
+				return i
+			} else {
+				r, _ := utf8.DecodeRuneInString(s[start:])
+				if !isNonASCIISpace(r) {
+					return i
+				}
+			}
+			i = start
+			continue
+		}
 		if r, _ := utf8.DecodeRuneInString(s[start:]); runeClass(r) != class {
 			return i
 		}
@@ -562,9 +664,101 @@ func runStart(s string, i, class int) int {
 // runEnd returns the end of the run of class that starts at i, cluster by
 // cluster, each taking the class of its first rune.
 func runEnd(s string, i, class int) int {
-	for i < len(s) {
-		if r, _ := utf8.DecodeRuneInString(s[i:]); runeClass(r) != class {
-			break
+	n := len(s)
+	if class == spaceClass {
+		for i < n {
+			b := s[i]
+			if b < utf8.RuneSelf {
+				if asciiWordClass[b] != spaceClass {
+					return i
+				}
+				if b == '\r' {
+					if i+1 < n && s[i+1] == '\n' {
+						i += 2
+					} else {
+						i++
+					}
+					continue
+				}
+				if b == '\n' || i+1 == n || s[i+1] < utf8.RuneSelf {
+					i++
+					continue
+				}
+				i = grapheme.Next(s, i)
+				continue
+			}
+			if !isNonASCIISpaceLead(b) {
+				return i
+			}
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			if !isNonASCIISpace(r) {
+				return i
+			}
+			if i+sz == n || s[i+sz] < utf8.RuneSelf {
+				i += sz
+				continue
+			}
+			i = grapheme.Next(s, i)
+		}
+		return i
+	}
+	for i < n {
+		if b := s[i]; b < utf8.RuneSelf {
+			if int(asciiWordClass[b]) != class {
+				return i
+			}
+			if b == '\r' {
+				if i+1 < n && s[i+1] == '\n' {
+					i += 2
+				} else {
+					i++
+				}
+				continue
+			}
+			if b == '\n' || i+1 == n || s[i+1] < utf8.RuneSelf {
+				i++
+				continue
+			}
+			i = grapheme.Next(s, i)
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if isStandaloneCJKLetter(r) {
+			if class != 1 {
+				return i
+			}
+			for {
+				next := i + sz
+				if next == n || s[next] < utf8.RuneSelf {
+					i = next
+					break
+				}
+				r2, sz2 := utf8.DecodeRuneInString(s[next:])
+				if isStandaloneCJKLetter(r2) {
+					i, sz = next, sz2
+					continue
+				}
+				if isStandalonePunct(r2) || isNonASCIISpace(r2) {
+					return next
+				}
+				i = grapheme.Next(s, i)
+				break
+			}
+			continue
+		}
+		if isStandalonePunct(r) {
+			if class != 2 {
+				return i
+			}
+			if next := i + sz; next == n || s[next] < utf8.RuneSelf {
+				i = next
+				continue
+			}
+			i = grapheme.Next(s, i)
+			continue
+		}
+		if runeClass(r) != class {
+			return i
 		}
 		i = grapheme.Next(s, i)
 	}
@@ -574,9 +768,51 @@ func runEnd(s string, i, class int) int {
 // nextWord returns the end of the word after i: the run of same-class runes
 // at i, then the spaces after it.
 func nextWord(s string, i int) int {
-	if i >= len(s) {
-		return len(s)
+	n := len(s)
+	if i >= n {
+		return n
 	}
-	r, _ := utf8.DecodeRuneInString(s[i:])
-	return runEnd(s, runEnd(s, i, runeClass(r)), spaceClass)
+	var class int
+	if b := s[i]; b < utf8.RuneSelf {
+		class = int(asciiWordClass[b])
+		if b == '\r' {
+			if i+1 < n && s[i+1] == '\n' {
+				i += 2
+			} else {
+				i++
+			}
+		} else if b == '\n' || i+1 == n || s[i+1] < utf8.RuneSelf {
+			i++
+		} else {
+			i = grapheme.Next(s, i)
+		}
+	} else {
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		if isStandaloneCJKLetter(r) {
+			class = 1
+			next := i + sz
+			if next == n || s[next] < utf8.RuneSelf {
+				i = next
+			} else if r2, _ := utf8.DecodeRuneInString(s[next:]); isStandaloneCJKLetter(r2) {
+				i = next
+			} else {
+				i = grapheme.Next(s, i)
+			}
+		} else if isStandalonePunct(r) {
+			class = 2
+			if next := i + sz; next == n || s[next] < utf8.RuneSelf {
+				i = next
+			} else {
+				i = grapheme.Next(s, i)
+			}
+		} else {
+			class = runeClass(r)
+			i = grapheme.Next(s, i)
+		}
+	}
+	end := runEnd(s, i, class)
+	if class == spaceClass {
+		return end
+	}
+	return runEnd(s, end, spaceClass)
 }

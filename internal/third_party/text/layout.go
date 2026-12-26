@@ -215,18 +215,87 @@ func (c *glyphColors) of(g *LazyGlyph) *ggfx.ColorScale {
 	return &c.colors[c.i].Scale
 }
 
-// drawLazyGlyphs draws the glyphs that reach dst, with drawOp, and in
-// colors, which has one for each glyph, unless it is empty.
-func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImageOptions, colors []GlyphColor) {
+const maxPooledGlyphEntries = 4096
+
+// GlyphBatch collects realized glyph draws across multiple pieces, runs, or
+// lines so they are submitted to dst in a single DrawImages call on Flush.
+// The zero value is ready to use. Always call Flush(dst) to submit queued
+// glyphs and return the pooled scratch buffer.
+type GlyphBatch struct {
+	dst        *ggfx.Image
+	entries    *[]ggfx.ImageDraw
+	baseOp     ggfx.DrawImageOptions
+	pureTrans  bool
+	hasEntries bool
+}
+
+// AddLazyGlyphs queues glyphs to be drawn on dst with options.
+func (b *GlyphBatch) AddLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, options *DrawOptions) {
+	var drawOp ggfx.DrawImageOptions
+	if options != nil {
+		drawOp = options.DrawImageOptions
+	}
+	b.add(dst, glyphs, &drawOp, nil)
+}
+
+// AddColoredGlyphs queues glyphs to be drawn on dst with per-range colors,
+// matching DrawColoredGlyphs. It queues nothing and returns false when a glyph
+// spans multiple colors or extends past colors.
+func (b *GlyphBatch) AddColoredGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, options *DrawOptions, colors []GlyphColor) bool {
+	find := glyphColors{colors: colors}
+	for i := range glyphs {
+		if find.of(&glyphs[i]) == nil {
+			return false
+		}
+	}
+	var drawOp ggfx.DrawImageOptions
+	if options != nil {
+		drawOp = options.DrawImageOptions
+	}
+	b.add(dst, glyphs, &drawOp, colors)
+	return true
+}
+
+func isPureTranslation(g ggfx.GeoM) bool {
+	return g.Element(0, 0) == 1 && g.Element(0, 1) == 0 &&
+		g.Element(1, 0) == 0 && g.Element(1, 1) == 1
+}
+
+func translatedRectOverlaps(tx, ty float64, rect, dst image.Rectangle) bool {
+	minX := int(math.Floor(float64(rect.Min.X) + tx))
+	minY := int(math.Floor(float64(rect.Min.Y) + ty))
+	maxX := int(math.Ceil(float64(rect.Max.X) + tx))
+	maxY := int(math.Ceil(float64(rect.Max.Y) + ty))
+	return image.Rect(minX, minY, maxX, maxY).Overlaps(dst)
+}
+
+func (b *GlyphBatch) add(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImageOptions, colors []GlyphColor) {
+	if dst == nil || len(glyphs) == 0 {
+		return
+	}
+	dstBounds := dst.Bounds()
+	if dstBounds.Empty() {
+		return
+	}
+
 	drawOp := *drawOpIn
 	geoM := drawOp.GeoM
-	dstBounds := dst.Bounds()
+	pure := isPureTranslation(geoM)
+	var tx, ty float64
+	if pure {
+		tx, ty = geoM.Element(0, 2), geoM.Element(1, 2)
+	}
 
-	entries := theDrawGlyphEntriesPool.Get()
-	defer func() {
-		*entries = slices.Delete(*entries, 0, len(*entries))
-		theDrawGlyphEntriesPool.Put(entries)
-	}()
+	if b.hasEntries {
+		compatible := b.dst == dst &&
+			b.baseOp.Blend == drawOp.Blend &&
+			b.baseOp.Filter == drawOp.Filter &&
+			b.baseOp.DisableMipmaps == drawOp.DisableMipmaps &&
+			((b.pureTrans && pure) || (!b.pureTrans && !pure && b.baseOp.GeoM == geoM))
+		if !compatible {
+			b.flushKeepPool()
+		}
+	}
 
 	find := glyphColors{colors: colors}
 
@@ -240,14 +309,36 @@ func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImag
 		}
 		// Cull glyphs whose transformed bounding box does not overlap dst.
 		// This avoids rasterizing offscreen glyphs.
-		if !transformedRectOverlaps(geoM, g.ImageBounds, dstBounds) {
+		if pure {
+			if !translatedRectOverlaps(tx, ty, g.ImageBounds, dstBounds) {
+				continue
+			}
+		} else if !transformedRectOverlaps(geoM, g.ImageBounds, dstBounds) {
 			continue
 		}
 		img := g.Image()
 		if img == nil {
 			continue
 		}
-		e := ggfx.ImageDraw{Image: img, X: float64(g.ImageBounds.Min.X), Y: float64(g.ImageBounds.Min.Y), ColorScale: drawOp.ColorScale}
+		if b.entries == nil {
+			b.entries = theDrawGlyphEntriesPool.Get()
+		}
+		if !b.hasEntries {
+			b.dst = dst
+			b.baseOp = drawOp
+			b.baseOp.ColorScale.Reset()
+			if pure {
+				b.baseOp.GeoM.Reset()
+			}
+			b.pureTrans = pure
+			b.hasEntries = true
+		}
+		e := ggfx.ImageDraw{
+			Image:      img,
+			X:          float64(g.ImageBounds.Min.X) + tx,
+			Y:          float64(g.ImageBounds.Min.Y) + ty,
+			ColorScale: drawOp.ColorScale,
+		}
 		if len(colors) > 0 {
 			e.ColorScale = *find.of(g)
 		}
@@ -258,11 +349,58 @@ func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImag
 			e.ColorScale.Reset()
 			e.ColorScale.ScaleAlpha(alpha)
 		}
-		*entries = append(*entries, e)
+		*b.entries = append(*b.entries, e)
 	}
+}
 
-	// The glyphs on one atlas page are drawn as one.
-	dst.DrawImages(*entries, &drawOp)
+func (b *GlyphBatch) flushKeepPool() {
+	if b.hasEntries && b.entries != nil && len(*b.entries) > 0 && b.dst != nil {
+		b.dst.DrawImages(*b.entries, &b.baseOp)
+	}
+	if b.entries != nil {
+		clear(*b.entries)
+		*b.entries = (*b.entries)[:0]
+	}
+	b.dst = nil
+	b.baseOp = ggfx.DrawImageOptions{}
+	b.pureTrans = false
+	b.hasEntries = false
+}
+
+// Flush draws any queued glyphs onto dst and returns the pooled scratch buffer.
+func (b *GlyphBatch) Flush(dst *ggfx.Image) {
+	if b.entries == nil {
+		b.dst = nil
+		b.baseOp = ggfx.DrawImageOptions{}
+		b.pureTrans = false
+		b.hasEntries = false
+		return
+	}
+	if b.hasEntries && len(*b.entries) > 0 && dst != nil {
+		target := b.dst
+		if target == nil {
+			target = dst
+		}
+		target.DrawImages(*b.entries, &b.baseOp)
+	}
+	clear(*b.entries)
+	if cap(*b.entries) <= maxPooledGlyphEntries {
+		*b.entries = (*b.entries)[:0]
+		theDrawGlyphEntriesPool.Put(b.entries)
+	}
+	b.entries = nil
+	b.dst = nil
+	b.baseOp = ggfx.DrawImageOptions{}
+	b.pureTrans = false
+	b.hasEntries = false
+}
+
+// drawLazyGlyphs draws the glyphs that reach dst, with drawOp, and in
+// colors, which has one for each glyph, unless it is empty.
+func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImageOptions, colors []GlyphColor) {
+	var b GlyphBatch
+	b.add(dst, glyphs, drawOpIn, colors)
+	b.Flush(dst)
 }
 
 // glyphCull drops the glyphs whose text-space origin, after a geoM

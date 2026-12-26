@@ -407,3 +407,51 @@ func TestTextStylesCompareWithoutAllocating(t *testing.T) {
 		t.Fatalf("comparing two styles took %v allocations", n)
 	}
 }
+
+func TestFontNilAndAliasFallbacksNoPanic(t *testing.T) {
+	t.Parallel()
+	// Nil Font receiver is safe across modifier methods.
+	var nilFont *Font
+	if got := nilFont.Fallback(nil); got != nil {
+		t.Fatalf("nil.Fallback = %v, want nil", got)
+	}
+	if got := nilFont.NoFallback(); got != nil {
+		t.Fatalf("nil.NoFallback = %v, want nil", got)
+	}
+	if got := nilFont.WithWeight(WeightBold, MustFont(gobold.TTF)); got != nil {
+		t.Fatalf("nil.WithWeight = %v, want nil", got)
+	}
+	if got := nilFont.WithItalic(MustFont(gobold.TTF)); got != nil {
+		t.Fatalf("nil.WithItalic = %v, want nil", got)
+	}
+
+	p := NewProbe(labelled("x"), Sz(40, 40)).Setup(func() {
+		mono := MustFont(gomono.TTF)
+		SetDefaultMonoFont(mono)
+		// Alias receiver and nil/Alias fallbacks must resolve without panicking.
+		DefaultMonoFont().WithWeight(WeightBold, MustFont(gobold.TTF))
+		DefaultMonoFont().Fallback(nil)
+		SetEmojiFont(DefaultMonoFont())
+	})
+	defer p.Close()
+	p.Frame()
+
+	var w1, w2 float64
+	p.Post(func() {
+		// Filtering nil fallbacks keeps system fallback behavior intact, and
+		// passing DefaultMonoFont() (an Alias) as a fallback resolves cleanly.
+		fNil := MustFont(goregular.TTF).Fallback(nil)
+		w1 = textlayout.Width("hello 👍", fNil.face(14, WeightBold))
+		fAlias := MustFont(goregular.TTF).Fallback(nil, DefaultMonoFont(), nil)
+		w2 = textlayout.Width("hello 👍", fAlias.face(14, WeightBold))
+		if ef, ok := fAlias.face(14, WeightRegular).(*fontsys.EmojiFace); ok {
+			if ef.ColorFace() == nil {
+				t.Errorf("EmojiFace.ColorFace() with DefaultMonoFont() alias = nil, want resolved face")
+			}
+		}
+	})
+	p.Frame()
+	if w1 <= 0 || w2 <= 0 {
+		t.Fatalf("unexpected non-positive widths w1=%v w2=%v", w1, w2)
+	}
+}

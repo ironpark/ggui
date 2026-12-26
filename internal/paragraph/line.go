@@ -182,6 +182,24 @@ func LayoutLineAt(s string, styles []LineStyle, rtl bool, lang string, scale flo
 // LayoutLineAtInto is LayoutLineAt appending into dst[:0], reusing its backing
 // array when it has sufficient capacity.
 func LayoutLineAtInto(dst []Piece, s string, styles []LineStyle, rtl bool, lang string, scale float64) []Piece {
+	out, _ := layoutLineAtInto(dst, nil, s, styles, rtl, lang, scale, nil, nil)
+	return out
+}
+
+func lineStyleFace(st LineStyle, sc float64, runFaces []text.Face, baseFace *text.Face) text.Face {
+	if runFaces != nil {
+		if st.Run >= 0 && st.Run < len(runFaces) {
+			if f := runFaces[st.Run]; f != nil {
+				return f
+			}
+		} else if st.Run < 0 && baseFace != nil && *baseFace != nil {
+			return *baseFace
+		}
+	}
+	return st.Style.Face(sc)
+}
+
+func layoutLineAtInto(dst []Piece, segBuf []rtlSeg, s string, styles []LineStyle, rtl bool, lang string, scale float64, runFaces []text.Face, baseFace *text.Face) ([]Piece, []rtlSeg) {
 	out := dst[:0]
 	sc := sanitizeScale(scale)
 	if !NeedsBidi(s, rtl) {
@@ -195,18 +213,19 @@ func LayoutLineAtInto(dst []Piece, s string, styles []LineStyle, rtl bool, lang 
 			if st.Object != nil {
 				w = st.Object.W
 			} else {
-				w = textlayout.Width(s[st.Start:st.End], st.Style.Face(sc)) / sc
+				w = textlayout.Width(s[st.Start:st.End], lineStyleFace(st, sc, runFaces, baseFace)) / sc
 			}
 			x += st.PadStart
 			out = append(out, Piece{Start: st.Start, End: st.End, Style: i, X: x, W: w, Before: st.PadStart, After: st.PadEnd, Object: st.Object != nil, scale: sc})
 			x += w + st.PadEnd
 		}
-		return out
+		return out, segBuf
 	}
 	bs := bidiPool.Get().(*bidiScratch)
 	defer func() {
 		if cap(bs.starts) > maxBidiScratch {
 			bs.starts = nil
+			bs.para = bidi.Paragraph{}
 		}
 		if cap(bs.levels) > maxBidiScratch {
 			bs.levels = nil
@@ -308,6 +327,17 @@ func LayoutLineAtInto(dst []Piece, s string, styles []LineStyle, rtl bool, lang 
 			}
 		}
 	}
+	if segBuf == nil {
+		rtlCount := 0
+		for i := range out {
+			if out[i].RTL && !out[i].Object {
+				rtlCount++
+			}
+		}
+		if rtlCount > 0 {
+			segBuf = make([]rtlSeg, 0, rtlCount*2)
+		}
+	}
 	x := 0.0
 	for i := range out {
 		p := &out[i]
@@ -317,14 +347,14 @@ func LayoutLineAtInto(dst []Piece, s string, styles []LineStyle, rtl bool, lang 
 			p.RTL, p.W = false, st.Object.W
 		} else if p.RTL {
 			p.lang = newShapeLang(lang, s[p.Start:p.End])
-			p.segs, p.W = rtlSegs(s[p.Start:p.End], p.Start, rtlFaces(st.Style, sc, p.lang), sc)
+			p.segs, segBuf, p.W = rtlSegsInto(segBuf, s[p.Start:p.End], p.Start, rtlFaces(st.Style, sc, p.lang), sc)
 		} else {
-			p.W = textlayout.Width(s[p.Start:p.End], st.Style.Face(sc)) / sc
+			p.W = textlayout.Width(s[p.Start:p.End], lineStyleFace(st, sc, runFaces, baseFace)) / sc
 		}
 		p.X = x + p.Before
 		x = p.X + p.W + p.After
 	}
-	return out
+	return out, segBuf
 }
 
 // visualOrder returns the indexes of runs at levels in left-to-right
@@ -380,6 +410,14 @@ func Width(ps []Piece) float64 {
 // runs by the face of chain that draws each grapheme, and measures them in
 // logical pixels (dividing by scale).
 func rtlSegs(s string, off int, chain *rtlChain, scale float64) ([]rtlSeg, float64) {
+	segs, _, total := rtlSegsInto(nil, s, off, chain, scale)
+	return segs, total
+}
+
+// rtlSegsInto appends the segments of s into dst and returns the piece's
+// sub-slice (capacity-clipped), the updated dst buffer, and the total logical
+// width.
+func rtlSegsInto(dst []rtlSeg, s string, off int, chain *rtlChain, scale float64) ([]rtlSeg, []rtlSeg, float64) {
 	type rawSeg struct {
 		start, end int
 		faceIdx    int
@@ -406,14 +444,16 @@ func rtlSegs(s string, off int, chain *rtlChain, scale float64) ([]rtlSeg, float
 		return true
 	})
 	chain.mu.Unlock()
-	segs := make([]rtlSeg, len(raw))
+	startIdx := len(dst)
+	dst = slices.Grow(dst, len(raw))
 	total := 0.0
-	for i, rs := range raw {
+	for _, rs := range raw {
 		w := text.AdvanceAt(s[rs.start:rs.end], rs.end-rs.start, rs.face) / scale
-		segs[i] = rtlSeg{Start: off + rs.start, End: off + rs.end, face: rs.faceIdx, W: w}
+		dst = append(dst, rtlSeg{Start: off + rs.start, End: off + rs.end, face: rs.faceIdx, W: w})
 		total += w
 	}
-	return segs, total
+	endIdx := len(dst)
+	return dst[startIdx:endIdx:endIdx], dst, total
 }
 
 // rtlChain is a Font's faces at one size, weight and language, set right
@@ -511,6 +551,8 @@ var rtlCache struct {
 const rtlCacheMin = 64
 
 // rtlFaces returns st's chain at scale, shaping in lang.
+// rtlCache.Mutex is released across newRTLChain so font I/O does not stall
+// concurrent layouts on other goroutines.
 func rtlFaces(st Style, scale float64, lang *shapeLang) *rtlChain {
 	var langKey string
 	var langTag language.Tag
@@ -521,18 +563,40 @@ func rtlFaces(st Style, scale float64, lang *shapeLang) *rtlChain {
 	spacing := st.Tracking * size
 	gen := fontsys.Generation()
 	key := rtlKey{f, size, st.Weight, spacing, st.Emoji, langKey, gen}
+
 	rtlCache.Lock()
-	defer rtlCache.Unlock()
 	if rtlCache.gen != gen {
 		rtlCache.cur, rtlCache.prev, rtlCache.gen = nil, nil, gen
 	}
 	if c, ok := rtlCache.cur[key]; ok {
+		rtlCache.Unlock()
 		return c
 	}
-	c, ok := rtlCache.prev[key]
-	if !ok {
-		c = newRTLChain(f, size, st.Weight, spacing, st.Emoji, langTag)
+	if c, ok := rtlCache.prev[key]; ok {
+		storeRTLChainLocked(key, c)
+		rtlCache.Unlock()
+		return c
 	}
+	rtlCache.Unlock()
+
+	c := newRTLChain(f, size, st.Weight, spacing, st.Emoji, langTag)
+
+	rtlCache.Lock()
+	defer rtlCache.Unlock()
+	if curGen := fontsys.Generation(); curGen != gen {
+		return c
+	}
+	if rtlCache.gen != gen {
+		rtlCache.cur, rtlCache.prev, rtlCache.gen = nil, nil, gen
+	}
+	if existing, ok := rtlCache.cur[key]; ok {
+		return existing
+	}
+	storeRTLChainLocked(key, c)
+	return c
+}
+
+func storeRTLChainLocked(key rtlKey, c *rtlChain) {
 	if rtlCache.cur == nil {
 		rtlCache.cur = map[rtlKey]*rtlChain{}
 	}
@@ -544,14 +608,21 @@ func rtlFaces(st Style, scale float64, lang *shapeLang) *rtlChain {
 		clear(rtlCache.cur)
 	}
 	rtlCache.cur[key] = c
-	return c
 }
 
 // newRTLChain builds f's chain at size and weight, shaping in tag: the
 // same faces fontsys.Font.Face puts in its fallback chain, in its order,
 // with the emoji font choice resolves to.
 func newRTLChain(f *fontsys.Font, size float64, sw fontsys.Weight, spacing float64, choice *fontsys.EmojiChoice, tag language.Tag) *rtlChain {
-	c := &rtlChain{picker: f.Picker(sw), size: size, weight: sw, spacing: spacing, tag: tag}
+	picker := f.Picker(sw)
+	c := &rtlChain{
+		picker:  picker,
+		faces:   make([]text.Face, 0, picker.Len()),
+		size:    size,
+		weight:  sw,
+		spacing: spacing,
+		tag:     tag,
+	}
 	for i := range c.picker.Len() {
 		cf := c.picker.Font(i)
 		c.faces = append(c.faces, cf.Font.ChainFaceWith(size, sw, cf.Axis, c.setRTL))
@@ -727,6 +798,13 @@ func CaretAt(s string, ps []Piece, styles []LineStyle, x float64) int {
 		return len(s)
 	}
 	p := &ps[pi]
+	if pi > 0 && x < p.X {
+		prev := &ps[pi-1]
+		if x-(prev.X+prev.W) <= p.X-x {
+			return edge(prev, true)
+		}
+		return edge(p, false)
+	}
 	if p.Object {
 		d0 := absFloat(p.OffsetX(s, styles, p.Start) - x)
 		d1 := absFloat(p.OffsetX(s, styles, p.End) - x)
@@ -857,6 +935,18 @@ func Draw(dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style i
 	if dst == nil || dst.Bounds().Empty() {
 		return
 	}
+	var batch text.GlyphBatch
+	DrawBatch(&batch, dst, op, spec, col, place)
+	batch.Flush(dst)
+}
+
+// DrawBatch queues a laid-out line's pieces and RTL segments into batch so
+// callers drawing multiple lines can submit them in a single DrawImages call
+// when batch.Flush(dst) is called.
+func DrawBatch(batch *text.GlyphBatch, dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style int) color.Color, place func(op *text.DrawOptions)) {
+	if dst == nil || dst.Bounds().Empty() {
+		return
+	}
 	for i := range spec.Pieces {
 		p := &spec.Pieces[i]
 		if p.Object {
@@ -871,11 +961,23 @@ func Draw(dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style i
 		op.ColorScale.ScaleWithColor(c)
 		if !p.RTL {
 			face := st.Style.Face(spec.Scale)
-			op.GeoM.Translate(p.X*spec.Scale, spec.Baseline-face.Metrics().HAscent)
-			place(op)
-			if p.glyphFace != nil && p.drawFace == face {
-				text.DrawLazyGlyphs(dst, p.glyphs, op)
-				continue
+			if p.drawFace == face {
+				if p.glyphFace != nil {
+					op.GeoM.Translate(p.X*spec.Scale, spec.Baseline-face.Metrics().HAscent)
+					place(op)
+					batch.AddLazyGlyphs(dst, p.glyphs, op)
+					continue
+				}
+				if p.plainState == 2 {
+					for j := range p.segs {
+						sg := &p.segs[j]
+						op.GeoM.Reset()
+						op.GeoM.Translate(p.X*spec.Scale+sg.W, spec.Baseline-sg.glyphAsc)
+						place(op)
+						batch.AddLazyGlyphs(dst, sg.glyphs, op)
+					}
+					continue
+				}
 			}
 			t := spec.S[p.Start:p.End]
 			var plain text.Face
@@ -894,15 +996,59 @@ func Draw(dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style i
 				plain = face
 			}
 			if plain == nil {
-				fontsys.DrawText(dst, t, face, op)
+				// Cache shaped LazyGlyph runs on LTR pieces that may contain
+				// emoji (reusing Piece.segs, which is unused for LTR pieces)
+				// so steady frames skip grapheme.Runs and shaping and batch
+				// all runs into one DrawImages call.
+				x := 0.0
+				n := 0
+				for run, f := range fontsys.TextRuns(t, face) {
+					var glyphs []text.LazyGlyph
+					if n < len(p.segs) {
+						glyphs = p.segs[n].glyphs[:0]
+					}
+					glyphs = text.AppendLazyGlyphs(glyphs, run, f, nil)
+					sg := rtlSeg{
+						glyphFace: f,
+						glyphs:    glyphs,
+						W:         x,
+						glyphAsc:  f.Metrics().HAscent,
+					}
+					if n < len(p.segs) {
+						p.segs[n] = sg
+					} else {
+						p.segs = append(p.segs, sg)
+					}
+					n++
+					x += text.AdvanceAt(run, len(run), f)
+				}
+				if n < len(p.segs) {
+					clear(p.segs[n:])
+					p.segs = p.segs[:n]
+				}
+				p.glyphFace = nil
+				p.drawFace = face
+				for j := range p.segs {
+					sg := &p.segs[j]
+					op.GeoM.Reset()
+					op.GeoM.Translate(p.X*spec.Scale+sg.W, spec.Baseline-sg.glyphAsc)
+					place(op)
+					batch.AddLazyGlyphs(dst, sg.glyphs, op)
+				}
 				continue
 			}
 			if p.glyphFace != plain {
 				p.glyphs = text.AppendLazyGlyphs(p.glyphs[:0], t, plain, nil)
 				p.glyphFace = plain
 			}
+			if len(p.segs) > 0 {
+				clear(p.segs)
+				p.segs = nil
+			}
 			p.drawFace = face
-			text.DrawLazyGlyphs(dst, p.glyphs, op)
+			op.GeoM.Translate(p.X*spec.Scale, spec.Baseline-face.Metrics().HAscent)
+			place(op)
+			batch.AddLazyGlyphs(dst, p.glyphs, op)
 			continue
 		}
 		gen := fontsys.Generation()
@@ -931,7 +1077,7 @@ func Draw(dst *ggfx.Image, op *text.DrawOptions, spec DrawSpec, col func(style i
 			op.GeoM.Reset()
 			op.GeoM.Translate(right*spec.Scale, spec.Baseline-sg.glyphAsc)
 			place(op)
-			text.DrawLazyGlyphs(dst, sg.glyphs, op)
+			batch.AddLazyGlyphs(dst, sg.glyphs, op)
 		}
 	}
 }

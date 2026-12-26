@@ -3,11 +3,13 @@ package paragraph
 import (
 	"bytes"
 	"image/color"
+	"math"
 	"os"
 	"sync"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/fontsys"
+	"github.com/ironpark/ggui/internal/textlayout"
 )
 
 func TestRenderLazyFallbackChain(t *testing.T) {
@@ -115,4 +117,39 @@ func TestRenderConcurrentPoolSafety(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// BUG-53: shapeLine disables liga/clig features when Tracking != 0 so Render
+// widths and glyph counts match textlayout/fontsys.SetLetterSpacing.
+func TestRenderDisablesLigaturesWhenTracked(t *testing.T) {
+	t.Parallel()
+	// Use a font known to have standard 'fi' ligature (prefer system sans or fall back to builtin).
+	f := fontsys.Builtin()
+	if sans, _ := fontsys.SystemUI(); sans != nil {
+		f = sans
+	}
+	base := Style{Font: f, Size: 20, Weight: 400, LineHeight: 1.2}
+	tracked := base
+	tracked.Tracking = 0.15
+
+	const sample = "fi fl office affine"
+	r := newTextRenderer(tracked, false)
+	line, _ := r.shapeLine(sample)
+	glyphs := 0
+	shapedW := 0.0
+	for _, run := range line {
+		glyphs += len(run.Glyphs)
+		shapedW += float64(run.Advance) / 64
+	}
+	if glyphs != len(sample) {
+		t.Fatalf("tracked shapeLine(%q) produced %d glyphs, want %d (ligatures should be disabled)", sample, glyphs, len(sample))
+	}
+	wantW := textlayout.Width(sample, tracked.Face(1))
+	if math.Abs(shapedW-wantW) > 1.0 {
+		t.Fatalf("tracked shapeLine width = %v, want textlayout.Width %v", shapedW, wantW)
+	}
+	img := Render(sample, tracked, color.Black, 0)
+	if math.Abs(float64(img.Bounds().Dx())-wantW) > 2.0 {
+		t.Fatalf("tracked Render width = %d, want ~%v", img.Bounds().Dx(), wantW)
+	}
 }

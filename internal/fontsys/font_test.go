@@ -159,3 +159,65 @@ func TestAxisWeight(t *testing.T) {
 		t.Errorf("static font AxisWeight(700) = %v, want 700", got)
 	}
 }
+
+func TestAliasAndNilFallbacksSafe(t *testing.T) {
+	t.Parallel()
+	target := mustLoad(t, goregular.TTF)
+	bold := mustLoad(t, gobold.TTF)
+	med := mustLoad(t, gomedium.TTF)
+	alias := Alias(func() *Font { return target })
+	boldAlias := Alias(func() *Font { return bold })
+	nilAlias := Alias(func() *Font { return nil })
+
+	// Calling Font methods directly on an Alias must resolve cleanly without panicking.
+	if alias.Source() != target.Source() {
+		t.Fatal("alias.Source() != target.Source()")
+	}
+	if alias.Meta() != target.Meta() {
+		t.Fatal("alias.Meta() != target.Meta()")
+	}
+	if got := alias.AxisWeight(0); got != 400 {
+		t.Fatalf("alias.AxisWeight(0) = %v, want 400", got)
+	}
+	alias.WithWeight(700, boldAlias)
+	if got, _ := alias.ForWeight(700); got != bold {
+		t.Fatalf("alias.ForWeight(700) = %p, want bold %p", got, bold)
+	}
+
+	// AddFallbacks filters nil entries and leaves fallbacks == nil when only nil was passed.
+	onlyNil := mustLoad(t, goregular.TTF)
+	onlyNil.AddFallbacks(nil, nil)
+	if onlyNil.fallbacks != nil {
+		t.Fatalf("AddFallbacks(nil) made fallbacks non-nil: %v", onlyNil.fallbacks)
+	}
+	if !onlyNil.systemFallbackLocked() {
+		t.Fatal("AddFallbacks(nil) disabled system fallback")
+	}
+
+	// Adding an Alias (and nil/nilAlias) as fallback resolves cleanly in resolveChain, Face, and Picker.
+	host := mustLoad(t, gomedium.TTF)
+	host.AddFallbacks(nil, alias, nilAlias, nil)
+	if face := host.Face(14, 700, nil); face == nil {
+		t.Fatal("host.Face with alias/nil fallbacks returned nil")
+	}
+	p := host.Picker(700)
+	if p.Len() != 2 || p.Font(1).Font != bold {
+		t.Fatalf("Picker with alias fallback = len %d font[1]=%v, want len 2 bold", p.Len(), p.Font(1))
+	}
+
+	// EmojiFace.ColorFace resolves Alias emoji fonts and handles nil-resolving aliases safely.
+	efAlias := WithEmoji(med.FaceFor(14, 400, &EmojiChoice{}), 14, &EmojiChoice{Font: alias}).(*EmojiFace)
+	if efAlias.ColorFace() == nil {
+		t.Fatal("EmojiFace.ColorFace with alias font returned nil")
+	}
+	efNilAlias := WithEmoji(med.FaceFor(14, 400, &EmojiChoice{}), 14, &EmojiChoice{Font: nilAlias}).(*EmojiFace)
+	if efNilAlias.ColorFace() != nil {
+		t.Fatal("EmojiFace.ColorFace with nil-resolving alias returned non-nil")
+	}
+
+	// SetNoFallback on an Alias applies to the resolved target.
+	alias.SetNoFallback()
+	if target.DrawsEmoji() {
+		t.Fatal("alias.SetNoFallback did not disable fallback on resolved target")
+	}
+}

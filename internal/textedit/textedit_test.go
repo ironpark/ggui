@@ -5,7 +5,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 	"unsafe"
+
+	"github.com/ironpark/ggui/internal/grapheme"
 )
 
 func TestEditorMovesByRuneAndWord(t *testing.T) {
@@ -530,5 +534,103 @@ func TestSnapKeepsOutOfACRLF(t *testing.T) {
 	e.SetText("a\r\nb")
 	if e.Caret != 1 || e.Anchor != 1 {
 		t.Fatalf("the caret is at %d and %d after the text changed under it, want 1", e.Anchor, e.Caret)
+	}
+}
+
+// PERF-21: verify ASCII/CJK fast-path classification and word movement match
+// the reference unicode/grapheme definitions across all Unicode code points
+// and mixed-script edge cases.
+func TestWordMovementFastPathMatchesReference(t *testing.T) {
+	t.Parallel()
+	refClass := func(r rune) int {
+		switch {
+		case unicode.IsSpace(r):
+			return spaceClass
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
+			return 1
+		}
+		return 2
+	}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		if got, want := runeClass(r), refClass(r); got != want {
+			t.Fatalf("runeClass(%U) = %d, want %d", r, got, want)
+		}
+		if r >= utf8.RuneSelf {
+			isSp := unicode.IsSpace(r)
+			if got := isNonASCIISpace(r); got != isSp {
+				t.Fatalf("isNonASCIISpace(%U) = %v, want %v", r, got, isSp)
+			}
+			if isSp {
+				var buf [4]byte
+				utf8.EncodeRune(buf[:], r)
+				if !isNonASCIISpaceLead(buf[0]) {
+					t.Fatalf("isNonASCIISpaceLead(%#x) = false for space %U", buf[0], r)
+				}
+			}
+		}
+	}
+
+	refRunEnd := func(s string, i, class int) int {
+		for i < len(s) {
+			if r, _ := utf8.DecodeRuneInString(s[i:]); refClass(r) != class {
+				break
+			}
+			i = grapheme.Next(s, i)
+		}
+		return i
+	}
+	refRunStart := func(s string, i, class int) int {
+		for i > 0 {
+			start := grapheme.Prev(s, i)
+			if r, _ := utf8.DecodeRuneInString(s[start:]); refClass(r) != class {
+				return i
+			}
+			i = start
+		}
+		return i
+	}
+	refNextWord := func(s string, i int) int {
+		if i >= len(s) {
+			return len(s)
+		}
+		r, _ := utf8.DecodeRuneInString(s[i:])
+		return refRunEnd(s, refRunEnd(s, i, refClass(r)), spaceClass)
+	}
+	refPrevWord := func(s string, i int) int {
+		i = refRunStart(s, i, spaceClass)
+		if i == 0 {
+			return 0
+		}
+		r, _ := utf8.DecodeRuneInString(s[grapheme.Prev(s, i):])
+		return refRunStart(s, i, refClass(r))
+	}
+
+	samples := []string{
+		"The quick brown fox jumps over the lazy dog, 123_456!",
+		"a\r\nb\r\n  c\t\td\ne\u0301 f\u0301",
+		"The quick brown fox — 빠른 갈색 여우 — 素早い茶色の狐 👩‍👩‍👧 e\u0301\n",
+		"한\u11a8글\u0301abc\u00a0def\u3000ghi—\u0301jkl",
+		"\u0600a b\u200dc 👩🏽\u200d💻x",
+		"   ",
+		"",
+	}
+	for _, s := range samples {
+		for i := 0; i <= len(s); i++ {
+			if i < len(s) && !utf8.RuneStart(s[i]) {
+				continue
+			}
+			if i > 0 && i < len(s) && s[i-1] == '\r' && s[i] == '\n' {
+				continue
+			}
+			if got, want := nextWord(s, i), refNextWord(s, i); got != want {
+				t.Errorf("nextWord(%q, %d) = %d, want %d", s, i, got, want)
+			}
+			if got, want := prevWord(s, i), refPrevWord(s, i); got != want {
+				t.Errorf("prevWord(%q, %d) = %d, want %d", s, i, got, want)
+			}
+		}
 	}
 }

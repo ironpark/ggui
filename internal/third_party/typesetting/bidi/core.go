@@ -84,7 +84,9 @@ func (p *Paragraph) run() {
 
 	// Rule X10.
 	// Run remainder of algorithm one isolating run sequence at a time
-	for _, seq := range p.determineIsolatingRunSequences() {
+	seqs := p.determineIsolatingRunSequences()
+	for i := range seqs {
+		seq := &seqs[i]
 		// 3) resolving weak types
 		// Rules W1-W7.
 		seq.resolveWeakTypes()
@@ -337,8 +339,8 @@ func (p *Paragraph) determineExplicitEmbeddingLevels() {
 type isolatingRunSequence struct {
 	p *Paragraph
 
-	indexes []int // indexes to the original string
-
+	start, end     int             // range in p.seqIdxBuf and p.seqTypesBuf
+	indexes        []int           // indexes to the original string
 	types          []ucd.BidiClass // type of each character using the index
 	resolvedLevels []Level         // resolved levels after application of rules
 	level          Level
@@ -349,12 +351,13 @@ func (i *isolatingRunSequence) Len() int { return len(i.indexes) }
 
 // Rule X10, second bullet: Determine the start-of-sequence (sos) and end-of-sequence (eos) types,
 // either L or R, for each isolating run sequence.
-func (p *Paragraph) isolatingRunSequence(indexes []int) *isolatingRunSequence {
+func (p *Paragraph) initIsolatingRunSequence(start, end int) isolatingRunSequence {
+	indexes := p.seqIdxBuf[start:end]
 	length := len(indexes)
-	types := make([]ucd.BidiClass, length)
-	for i, x := range indexes {
-		types[i] = p.resultTypes[x]
+	for _, x := range indexes {
+		p.seqTypesBuf = append(p.seqTypesBuf, p.resultTypes[x])
 	}
+	types := p.seqTypesBuf[start:end]
 
 	// assign level, sos and eos
 	prevChar := indexes[0] - 1
@@ -381,13 +384,13 @@ func (p *Paragraph) isolatingRunSequence(indexes []int) *isolatingRunSequence {
 		}
 	}
 	level := p.resultLevels[indexes[0]]
-	return &isolatingRunSequence{
-		p:       p,
-		indexes: indexes,
-		types:   types,
-		level:   level,
-		sos:     typeForLevel(max(prevLevel, level)),
-		eos:     typeForLevel(max(succLevel, level)),
+	return isolatingRunSequence{
+		p:     p,
+		start: start,
+		end:   end,
+		level: level,
+		sos:   typeForLevel(max(prevLevel, level)),
+		eos:   typeForLevel(max(succLevel, level)),
 	}
 }
 
@@ -582,7 +585,13 @@ func (s *isolatingRunSequence) resolveImplicitLevels() {
 	// on entry, only these types can be in resultTypes
 	// s.assertOnly(L, R, EN, AN)
 
-	s.resolvedLevels = make([]Level, len(s.types))
+	n := len(s.types)
+	if cap(s.p.resolvedLevels) < n {
+		s.p.resolvedLevels = make([]Level, n)
+	} else {
+		s.p.resolvedLevels = s.p.resolvedLevels[:n]
+	}
+	s.resolvedLevels = s.p.resolvedLevels
 	setLevels(s.resolvedLevels, s.level)
 
 	if (s.level & 1) == 0 { // even level
@@ -645,74 +654,89 @@ func (s *isolatingRunSequence) findRunLimit(index int, validSet ucd.BidiClass) i
 // 	}
 // }
 
-// determineLevelRuns returns an array of level runs. Each level run is
-// described as an array of indexes into the input string.
+// determineLevelRuns fills p.levelRunIdx and p.levelRunBounds and returns the
+// number of level runs. Run k consists of p.levelRunIdx[bounds[k]:bounds[k+1]].
 //
 // Determines the level runs. Rule X9 will be applied in determining the
 // runs, in the way that makes sure the characters that are supposed to be
 // removed are not included in the runs.
-func (p *Paragraph) determineLevelRuns() [][]int {
-	run := []int{}
-	allRuns := [][]int{}
+func (p *Paragraph) determineLevelRuns() int {
+	p.levelRunIdx = p.levelRunIdx[:0]
+	p.levelRunBounds = append(p.levelRunBounds[:0], 0)
 	currentLevel := implicitLevel
 
-	for i := range p.initialTypes {
-		if !isRemovedByX9(p.initialTypes[i]) {
+	for i, t := range p.initialTypes {
+		if !isRemovedByX9(t) {
 			if p.resultLevels[i] != currentLevel {
 				// we just encountered a new run; wrap up last run
 				if currentLevel >= 0 { // only wrap it up if there was a run
-					allRuns = append(allRuns, run)
-					run = nil
+					p.levelRunBounds = append(p.levelRunBounds, len(p.levelRunIdx))
 				}
 				// Start new run
 				currentLevel = p.resultLevels[i]
 			}
-			run = append(run, i)
+			p.levelRunIdx = append(p.levelRunIdx, i)
 		}
 	}
 	// Wrap up the final run, if any
-	if len(run) > 0 {
-		allRuns = append(allRuns, run)
+	if currentLevel >= 0 {
+		p.levelRunBounds = append(p.levelRunBounds, len(p.levelRunIdx))
 	}
-	return allRuns
+	return len(p.levelRunBounds) - 1
 }
 
 // Definition BD13. Determine isolating run sequences.
-func (p *Paragraph) determineIsolatingRunSequences() []*isolatingRunSequence {
-	levelRuns := p.determineLevelRuns()
+func (p *Paragraph) determineIsolatingRunSequences() []isolatingRunSequence {
+	numRuns := p.determineLevelRuns()
 
 	// Compute the run that each character belongs to
-	for i, run := range levelRuns {
-		for _, index := range run {
+	for i := range numRuns {
+		for _, index := range p.levelRunIdx[p.levelRunBounds[i]:p.levelRunBounds[i+1]] {
 			p.runForCharacter[index] = i
 		}
 	}
 
-	sequences := []*isolatingRunSequence{}
+	p.seqs = p.seqs[:0]
+	nIdx := len(p.levelRunIdx)
+	if cap(p.seqIdxBuf) < nIdx {
+		p.seqIdxBuf = make([]int, 0, nIdx)
+	} else {
+		p.seqIdxBuf = p.seqIdxBuf[:0]
+	}
+	if cap(p.seqTypesBuf) < nIdx {
+		p.seqTypesBuf = make([]ucd.BidiClass, 0, nIdx)
+	} else {
+		p.seqTypesBuf = p.seqTypesBuf[:0]
+	}
 
-	var currentRunSequence []int
-
-	for _, run := range levelRuns {
+	for i := range numRuns {
+		run := p.levelRunIdx[p.levelRunBounds[i]:p.levelRunBounds[i+1]]
 		first := run[0]
 		if p.initialTypes[first] != ucd.BD_PDI || p.matchingIsolateInitiator[first] == -1 {
-			currentRunSequence = nil
-			// int run = i;
+			start := len(p.seqIdxBuf)
 			for {
-				// Copy this level run into currentRunSequence
-				currentRunSequence = append(currentRunSequence, run...)
+				// Copy this level run into p.seqIdxBuf
+				p.seqIdxBuf = append(p.seqIdxBuf, run...)
 
-				last := currentRunSequence[len(currentRunSequence)-1]
+				last := p.seqIdxBuf[len(p.seqIdxBuf)-1]
 				lastT := p.initialTypes[last]
 				if lastT&(ucd.BD_LRI|ucd.BD_RLI|ucd.BD_FSI) != 0 && p.matchingPDI[last] != p.len() {
-					run = levelRuns[p.runForCharacter[p.matchingPDI[last]]]
+					nextRun := p.runForCharacter[p.matchingPDI[last]]
+					run = p.levelRunIdx[p.levelRunBounds[nextRun]:p.levelRunBounds[nextRun+1]]
 				} else {
 					break
 				}
 			}
-			sequences = append(sequences, p.isolatingRunSequence(currentRunSequence))
+			end := len(p.seqIdxBuf)
+			p.seqs = append(p.seqs, p.initIsolatingRunSequence(start, end))
 		}
 	}
-	return sequences
+	for i := range p.seqs {
+		seq := &p.seqs[i]
+		seq.indexes = p.seqIdxBuf[seq.start:seq.end]
+		seq.types = p.seqTypesBuf[seq.start:seq.end]
+	}
+	return p.seqs
 }
 
 // Assign level information to characters removed by rule X9. This is for

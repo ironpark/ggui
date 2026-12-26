@@ -40,6 +40,17 @@ type Paragraph struct {
 
 	// exclusive indice of output runs: the run is at text[previousEnd:end]
 	runsEnd []int
+
+	// Reusable scratch buffers for run(), determineLevelRuns(),
+	// determineIsolatingRunSequences(), and resolvePairedBrackets().
+	levelRunIdx    []int
+	levelRunBounds []int
+	seqIdxBuf      []int
+	seqTypesBuf    []ucd.BidiClass
+	seqs           []isolatingRunSequence
+	resolvedLevels []Level
+	bracketOpeners []int
+	bracketPairs   bracketPairs
 }
 
 // Run is a slice of text with a constant direction.

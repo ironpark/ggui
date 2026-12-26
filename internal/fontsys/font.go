@@ -37,19 +37,21 @@ type Font struct {
 	// variation axes and coverage, read without its glyphs: what a
 	// fallback chain asks of a font before text needs one of its glyphs.
 	// Until then its glyphs stay unread; see chainFace.
-	light      *text.GoTextFaceSource
-	lightLoad  func() *text.GoTextFaceSource // reads light on first use, for a font of the system's index
-	lightOnce  sync.Once
-	loaded     atomic.Bool // source has parsed src
-	axisOnce   sync.Once   // caches the weight variation axis range from Meta()
-	axisLo     float32
-	axisHi     float32
-	hasAxis    bool
-	weight     Weight       // what src draws, from its metadata
-	weights    []*Font      // the faces WithWeight added; guarded by mu
-	alias      func() *Font // draws in the font this returns, as ggui's default mono font does
-	fallbacks  []*Font      // guarded by mu
-	noFallback atomic.Bool
+	light            *text.GoTextFaceSource
+	lightLoad        func() *text.GoTextFaceSource // reads light on first use, for a font of the system's index
+	lightOnce        sync.Once
+	loaded           atomic.Bool // source has parsed src
+	axisOnce         sync.Once   // caches the weight variation axis range from Meta()
+	axisLo           float32
+	axisHi           float32
+	hasAxis          bool
+	weight           Weight       // what src draws, from its metadata
+	weights          []*Font      // the faces WithWeight added; guarded by mu
+	alias            func() *Font // draws in the font this returns, as ggui's default mono font does
+	fallbacks        []*Font      // guarded by mu
+	hasAliasFallback bool         // guarded by mu; true when fallbacks holds an Alias
+	noFallback       atomic.Bool
+	chains           atomic.Pointer[chainCache] // lock-free cache of resolved chains per (weight, configGen)
 
 	// mu guards the cache, which probes on goroutines of their own fill
 	// at once from a font they share.
@@ -88,6 +90,11 @@ type faceKey struct {
 // generation counts the changes to fonts something has measured with. It
 // is shared by probes on goroutines of their own, so it is atomic.
 var generation atomic.Uint64
+
+// configGen counts every font configuration mutation (weights, fallbacks,
+// noFallback) so cached fallback chains invalidate immediately without
+// invalidating layout measurements of other probes' unused fonts.
+var configGen atomic.Uint64
 
 // Generation changes whenever a Font that something measured with
 // changes, so a measurement made with it may no longer hold.
@@ -158,7 +165,7 @@ var Builtin = sync.OnceValue(func() *Font { return lazy(goregular.TTF, weightReg
 
 // Resolve follows f's aliases to the font it draws in now.
 func (f *Font) Resolve() *Font {
-	for f.alias != nil {
+	for f != nil && f.alias != nil {
 		f = f.alias()
 	}
 	return f
@@ -166,6 +173,10 @@ func (f *Font) Resolve() *Font {
 
 // Source returns the parsed face source, parsing it now for a lazy font.
 func (f *Font) Source() *text.GoTextFaceSource {
+	f = f.Resolve()
+	if f == nil {
+		return nil
+	}
 	if f.load != nil {
 		f.loadOnce.Do(func() {
 			f.src = f.load()
@@ -178,6 +189,10 @@ func (f *Font) Source() *text.GoTextFaceSource {
 // Meta is what f's metadata, variation axes and metrics are read from:
 // its light source, for a font of a file, which does not parse its glyphs.
 func (f *Font) Meta() *text.GoTextFaceSource {
+	f = f.Resolve()
+	if f == nil {
+		return nil
+	}
 	if l := f.lightSource(); l != nil {
 		return l
 	}
@@ -195,47 +210,76 @@ func (f *Font) lightSource() *text.GoTextFaceSource {
 
 // WithWeight adds face as f's face for weight w.
 func (f *Font) WithWeight(w Weight, face *Font) {
-	if face == nil || face == f {
+	f = f.Resolve()
+	face = face.Resolve()
+	if f == nil || face == nil || face == f {
 		return
 	}
 	face.weight = w
 	f.mu.Lock()
 	f.weights = append(f.weights, face)
+	used := f.changedLocked()
 	f.mu.Unlock()
-	f.changed()
+	if used {
+		generation.Add(1)
+	}
 }
 
 // AddFallbacks appends fonts to draw the glyphs f lacks, in order of
 // preference. A Font with none set falls back to SystemFonts.
 func (f *Font) AddFallbacks(fonts ...*Font) {
+	f = f.Resolve()
+	if f == nil {
+		return
+	}
 	f.mu.Lock()
-	f.fallbacks = append(f.fallbacks, fonts...)
+	added := false
+	for _, fb := range fonts {
+		if fb == nil {
+			continue
+		}
+		if fb.alias != nil {
+			f.hasAliasFallback = true
+		}
+		f.fallbacks = append(f.fallbacks, fb)
+		added = true
+	}
+	var used bool
+	if added {
+		used = f.changedLocked()
+	}
 	f.mu.Unlock()
-	f.changed()
+	if used {
+		generation.Add(1)
+	}
 }
 
 // SetNoFallback makes f draw only its own glyphs, with no system fonts
 // behind it.
 func (f *Font) SetNoFallback() {
+	f = f.Resolve()
+	if f == nil {
+		return
+	}
 	f.mu.Lock()
 	f.noFallback.Store(true)
-	f.mu.Unlock()
-	f.changed()
-}
-
-// changed drops f's faces and, if anything has measured with f, every
-// measurement everywhere, which is what the generation guards. A font
-// configured before its first use, as a loaded font nearly always is, has
-// nothing measured with it, and a probe setting one up on its own goroutine
-// must not lay out every other probe again.
-func (f *Font) changed() {
-	f.mu.Lock()
-	used := f.used
-	f.faces, f.oldFaces = nil, nil
+	used := f.changedLocked()
 	f.mu.Unlock()
 	if used {
 		generation.Add(1)
 	}
+}
+
+// changedLocked drops f's cached faces and resolved chains and reports whether
+// anything has measured with f. f.mu must be held. A font configured before
+// its first use, as a loaded font nearly always is, has nothing measured with
+// it, and a probe setting one up on its own goroutine must not lay out every
+// other probe again.
+func (f *Font) changedLocked() bool {
+	configGen.Add(1)
+	f.chains.Store(nil)
+	f.faces, f.oldFaces = nil, nil
+	return f.used
 }
 
 // ForWeight returns the face of f nearest w, and whether it has a weight
@@ -244,6 +288,10 @@ func (f *Font) changed() {
 // no weight and is f itself, drawn regular if it has a weight axis: a
 // variable font's default can be any weight, Thin in Noto Sans CJK.
 func (f *Font) ForWeight(w Weight) (*Font, bool) {
+	f = f.Resolve()
+	if f == nil {
+		return nil, false
+	}
 	if w == 0 {
 		_, _, axis := f.weightAxis()
 		return f, axis
@@ -320,8 +368,12 @@ func (f *Font) setWeight(g *text.GoTextFace, w Weight, axis bool) {
 // the axis, and regular for zero, which asks for no weight. If f has no
 // weight axis, it returns w (or regular for zero) unclamped.
 func (f *Font) AxisWeight(w Weight) float32 {
+	f = f.Resolve()
 	if w == 0 {
 		w = weightRegular
+	}
+	if f == nil {
+		return float32(w)
 	}
 	lo, hi, ok := f.weightAxis()
 	if !ok {
@@ -361,6 +413,7 @@ func SetLetterSpacing(g *text.GoTextFace, spacing float64) {
 // GoTextFace made, the light one and the loaded one alike: to shape right
 // to left, say.
 func (f *Font) ChainFaceWith(size float64, w Weight, axis bool, set func(*text.GoTextFace)) text.Face {
+	f = f.Resolve()
 	face := func() text.Face {
 		g := f.goFace(size, w, axis)
 		if set != nil {
@@ -504,7 +557,12 @@ func (f *Font) buildFace(spec chainSpec, fallbacks []*Font, size float64, weight
 	fonts, multi := f.resolveChain(spec, fallbacks, weight)
 	var face text.Face = fonts[0].Font.chainFace(size, weight, fonts[0].Axis, spacing)
 	if multi {
-		faces := []text.Face{face}
+		extra := 0
+		if spec.sys {
+			extra = 1
+		}
+		faces := make([]text.Face, 1, len(fonts)+extra)
+		faces[0] = face
 		for _, cf := range fonts[1:] {
 			faces = append(faces, cf.Font.chainFace(size, weight, cf.Axis, spacing))
 		}
@@ -548,15 +606,20 @@ func (f *Font) systemFallbackLocked() bool {
 // its own or the system's, which makes the face a fallback chain even when
 // the only one is f itself.
 func (f *Font) resolveChain(spec chainSpec, fallbacks []*Font, w Weight) (fonts []ChainFont, multi bool) {
-	fonts = []ChainFont{{spec.own, spec.axis}}
 	if fallbacks == nil && !spec.noFb {
 		fallbacks = SystemFonts()
 	}
+	fonts = make([]ChainFont, 1, 1+len(fallbacks))
+	fonts[0] = ChainFont{spec.own, spec.axis}
 	for _, fb := range fallbacks {
-		if fb != f {
-			fbFont, fbAxis := fb.ForWeight(w)
+		fb = fb.Resolve()
+		if fb == nil || fb == f {
+			continue
+		}
+		fbFont, fbAxis := fb.ForWeight(w)
+		if fbFont != nil {
 			fonts = append(fonts, ChainFont{fbFont, fbAxis})
 		}
 	}
-	return fonts, len(fallbacks) > 0 || spec.sys
+	return fonts, len(fonts) > 1 || spec.sys
 }

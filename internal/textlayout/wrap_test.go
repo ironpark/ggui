@@ -397,3 +397,35 @@ func TestEllipsizeByMatchesLinear(t *testing.T) {
 		t.Errorf("EllipsizeBy non-monotonic = %d, want %d", got, want)
 	}
 }
+
+func TestWrapSpansByIntoReusesBufferAndMatchesWrapSpansBy(t *testing.T) {
+	t.Parallel()
+	face := wrapFace()
+	s := "line one is long enough to wrap cleanly\nline two\n\n" + benchParagraph()
+	width := func(a, b int) float64 { return Width(s[a:b], face) }
+
+	want := WrapSpansBy(s, width, 180)
+	buf := make([]Span, 0, len(want)+8)
+	got := WrapSpansByInto(buf, s, width, 180)
+	if !slices.Equal(got, want) {
+		t.Fatalf("WrapSpansByInto = %v, want %v", got, want)
+	}
+	if cap(got) != cap(buf) || &got[0] != &buf[:1][0] {
+		t.Fatal("WrapSpansByInto did not reuse caller-provided backing array")
+	}
+
+	// Verify ASCII breakWord fast path matches cluster-by-cluster with and without CR.
+	for _, word := range []string{
+		strings.Repeat("abcdefghij", 20),
+		"abc\r\ndef\r\nghi\r\njklmnop",
+	} {
+		wfn := func(a, b int) float64 { return Width(word[a:b], face) }
+		for _, maxW := range []float64{5, 25, 80} {
+			g, gs := breakWord(word, 0, len(word), wfn, maxW, nil)
+			w, ws := breakWordByCluster(word, 0, len(word), wfn, maxW, nil)
+			if !slices.Equal(g, w) || gs != ws {
+				t.Errorf("breakWord(%q, %v) = %v/%d, want %v/%d", word, maxW, g, gs, w, ws)
+			}
+		}
+	}
+}
