@@ -390,3 +390,38 @@ func TestAnEffectsFieldShowsBesideAPaintOnlyWrite(t *testing.T) {
 		}
 	}
 }
+
+// A FocusRef focused from one window's handler moves the focus in the window
+// its widget stands in, with nothing written that the window reads.
+func TestAFocusRefFocusesInTheWindowItsWidgetStandsIn(t *testing.T) {
+	var ref FocusRef
+	field := &focusLog{}
+	a, ps := probesOf(t, Sz(100, 100), func() Widget { return sized(10, 10) }, func() Widget {
+		return ref.Attach(FromFuncs(sized(40, 10).Layout, func(dst *Canvas, r Rect) { dst.HitKey(r, field) }))
+	})
+	stepIn(t, a, ps[0], 16*time.Millisecond) // the window the call is from
+	ref.Focus()
+	if ps[1].w.dirty.Load() == 0 {
+		t.Fatal("the widget's window was asked for no frame")
+	}
+	if stepIn(t, a, ps[1], 0); !field.focused {
+		t.Error("the widget was not focused")
+	}
+	ps[1].w.Close()
+	stepIn(t, a, ps[0], 16*time.Millisecond)
+	ref.Focus()
+	if ps[0].w.dirty.Load() == 0 {
+		t.Error("with the widget's window closed, the caller's was asked for no frame")
+	}
+}
+
+type focusLog struct{ focused bool }
+
+func (l *focusLog) HandleKey(e KeyEvent) {
+	switch e.Kind {
+	case KeyFocus:
+		l.focused = true
+	case KeyBlur:
+		l.focused = false
+	}
+}

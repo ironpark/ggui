@@ -262,6 +262,7 @@ func (s *Interactive) Adopt(prev any) {
 //	...
 //	name.Focus()
 type FocusRef struct {
+	in      *Window // the window that last painted the attached widget, if one has
 	pending bool
 	focused bool
 }
@@ -273,10 +274,14 @@ type FocusRef struct {
 // widget with nothing focusable, such as a disabled field.
 func (f *FocusRef) Focus() {
 	f.pending = true
-	if h, ok := LookupHost(); ok {
-		if w, ok := h.(*Window); ok {
-			w.markDirty(dirtyOther)
-		}
+	// The widget may stand in another window than the one the call is from.
+	w := f.in
+	if w == nil || w.closed {
+		h, _ := LookupHost()
+		w, _ = h.(*Window)
+	}
+	if w != nil {
+		w.markDirty(dirtyOther)
 	}
 }
 
@@ -314,7 +319,7 @@ func (w *focusRefWidget) Paint(dst *Canvas, r Rect) {
 		dst.Paint(w.child, r)
 		return
 	}
-	w.ref.focused = dst.FocusWithin(r)
+	w.ref.focused, w.ref.in = dst.FocusWithin(r), dst.fs().nativeWindow
 	if !w.ref.pending {
 		dst.Paint(w.child, r)
 		return
