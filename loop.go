@@ -205,6 +205,7 @@ type frameLoop struct {
 	ownEffectRuns      uint64 // the runs of the loop's effects, in any loop's flush
 	paintedEffectRuns  uint64 // effectRuns as of the last whole paint
 	paintDeps          []paintDep
+	paintedDeps        int // len(paintDeps) as of the last whole paint
 	paintDepIdx        map[paintDepKey]int
 	paintDamageSeen    map[Rect]struct{}
 	paintRecordFn      func(reactive.LayoutSource, uint64)
@@ -913,6 +914,13 @@ func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
 	}
 }
 
+// readsPiledUp reports whether frames painted in part have left many more
+// reads than the last whole one made. forgetPaintDeps cannot tell that a read
+// is made no more where the regions do not hold it: one a clip cuts, one
+// larger than what its widget moves, or one with no size. A whole frame starts
+// over from the reads there are, however many, so that it is not soon due again.
+func (l *frameLoop) readsPiledUp() bool { return len(l.paintDeps) > 2*l.paintedDeps+64 }
+
 // checkPaintDeps checks whether any Paint-channel dependency changed version
 // since the last paint and accumulates damaged bounds into l.paintDamages.
 // If any implicit (non-pure) Paint-pass dependency changed, it returns false so
@@ -1070,6 +1078,9 @@ func (l *frameLoop) paintTree(c *Canvas) {
 			l.overlays.paint(c, baseEnv)
 		}
 	})
+	if !l.strictRunning && !c.fs().partial {
+		l.paintedDeps = len(l.paintDeps)
+	}
 }
 
 // paintPass is what one paint of a frame takes from the host running it,

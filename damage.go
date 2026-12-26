@@ -730,6 +730,10 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		framestats.Refuse("state changed")
 		return false
 	}
+	if w.readsPiledUp() {
+		framestats.Refuse("reads piled up")
+		return false
+	}
 	window := Rct(Point{}, logical)
 	damage, why := w.partialRegions(kept, asked, window)
 	if why != "" {

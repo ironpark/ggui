@@ -569,7 +569,8 @@ func Dirtied(why string, pc uintptr) {
 // in part but were painted whole, by why: "dirty" when something else
 // asked for them, "state changed", "overlay", "unplaced" when what moved
 // was under a transform, "inspected", "resized", "not kept" when the last
-// frame was not, "too much changed", "spilled" when a widget that moves
+// frame was not, "too much changed", "reads piled up" when frames painted
+// in part left too many reads behind, "spilled" when a widget that moves
 // drew past every region the frame painted, "pointer unplaced" when the
 // pointer moved over a widget that read it under a transform.
 //
