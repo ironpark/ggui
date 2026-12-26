@@ -333,6 +333,11 @@ One that claims an event but changes nothing it shows, a canvas claiming
 every move over it that hovers what it hovered already, calls
 `ggui.NoRepaint()`, and its region is left as it was.
 
+Only a frame that paints the whole tree describes it to accessibility. While
+something reads that, a screen reader or a caller of `Window.Semantics`, one
+whole frame follows those painted in part, once what moves has come to rest or
+after a second of it. A caret's blink asks for none.
+
 ## Retained paint state
 
 State that has no signal and must outlive a rebuild can be kept on the

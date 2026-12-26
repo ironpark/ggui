@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"image"
+	"time"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
@@ -17,6 +18,9 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	if done := w.world().anims.done; done != w.animsDone {
 		w.animsDone = done
 		dirtyBits |= dirtyAnim
+	}
+	if !w.semBehind.IsZero() && FrameTime().Sub(w.semBehind) >= mostSemBehind {
+		dirtyBits |= dirtyOther
 	}
 	asked := w.takeRepaints()
 	pointer := w.pointerAsked
@@ -192,6 +196,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		w.frameErr = err
 		return
 	}
+	w.semBehind = time.Time{}
 	if !d.filled {
 		d.dst.Fill(w.background())
 	}

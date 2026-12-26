@@ -118,6 +118,12 @@ type Window struct {
 	shown          []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
 	askedBy        []uintptr      // who asked for the regions the frame running paints
 
+	// semBehind is since when frames painted in part have left what they
+	// changed out of the accessibility tree, or zero; followed says the
+	// last frame asked for the one after it at once. See noteSemantics.
+	semBehind time.Time
+	followed  bool
+
 	// pointerAsked is that the pointer moved over widgets that read it,
 	// whose regions are among those asked for.
 	pointerAsked bool
@@ -618,8 +624,9 @@ func (w *Window) wakeFrame() {
 	}
 }
 
-// Semantics returns the accessibility tree as the last frame left it. The
-// tree is finished and frozen, so it may be read from any goroutine and
+// Semantics returns the accessibility tree as the last whole frame left it:
+// frames painted in part leave it be, and one whole frame follows them once
+// what moves has come to rest, or after a second. The tree is finished and frozen, so it may be read from any goroutine and
 // held for as long as it is useful; a changed frame publishes another rather
 // than changing this one. Unchanged descriptions reuse the snapshot. A platform
 // accessibility bridge answers queries from it, since the live frame belongs
@@ -633,6 +640,23 @@ func (w *Window) wakeFrame() {
 func (w *Window) Semantics() *SemTree {
 	w.wantSemantics()
 	return w.semantics()
+}
+
+// mostSemBehind is how long the accessibility tree may stay behind what is
+// on the screen while something keeps moving.
+const mostSemBehind = time.Second
+
+// noteSemantics notes, after a frame painted in part, that the accessibility
+// tree, which only a whole frame builds, may be behind: a text field that
+// scrolled has its lines elsewhere, a drag selects more. While something
+// reads the tree, one whole frame follows once the motion rests (see
+// wantsFrame). A frame that nothing asked for but a wake, for a caret to
+// blink, changes nothing the tree tells of, and does not count: a window
+// with the focus in a field would never rest.
+func (w *Window) noteSemantics(asked bool) {
+	if w.semBehind.IsZero() && (asked || w.followed) && (w.semWanted.Load() || w.ax.Listening()) {
+		w.semBehind = FrameTime()
+	}
 }
 
 // wantSemantics makes every frame from the next on build the tree.

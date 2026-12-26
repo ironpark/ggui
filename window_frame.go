@@ -240,7 +240,8 @@ func (w *Window) endFrame(drag bool) (bool, time.Time) {
 	if exp := w.overlays.nextExpiry(); !exp.IsZero() {
 		w.world().frame.requestWake(exp)
 	}
-	if w.wantsFrame(drag) {
+	w.followed = w.wantsFrame(drag)
+	if w.followed {
 		w.pacedStep.Store(int64(w.world().frame.takePacedStep(&w.frameLoop)))
 		return true, time.Time{}
 	}
@@ -287,6 +288,9 @@ func (w *Window) wantsFrame(drag bool) bool {
 		framestats.For(framestats.Posted)
 	case wants.input:
 		framestats.For(framestats.Input)
+	case !w.semBehind.IsZero():
+		w.dirty.Or(uint32(dirtyOther))
+		framestats.For(framestats.Time)
 	default:
 		return false
 	}

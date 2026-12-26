@@ -809,6 +809,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	w.reportDamage(target, damage, setDamage)
 	w.finishPartialOffloads(f, damage, setOffload)
 	w.noteMotion(target)
+	w.noteSemantics(len(asked) > 0)
 	w.finishBackdrop(screen, target, true)
 	return true
 }
