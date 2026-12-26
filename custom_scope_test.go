@@ -1,10 +1,12 @@
 package ggui_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -289,6 +291,64 @@ func TestAComponentEndsItsNodesWithTheBuildThatMadeIt(t *testing.T) {
 			}
 			if mounts, _, _ := ggui.CustomRegistryCounts(p); mounts != 1 {
 				t.Errorf("%d mounts in the registry, want 1", mounts)
+			}
+		})
+	}
+}
+
+// A ggui_debug build reports, once, a View whose builds leave node after
+// node mounted, and says nothing of nodes shown again, by turns, or gone
+// with their build.
+func TestNodesABuildLeavesMountedAreReported(t *testing.T) {
+	t.Parallel()
+	if !reactive.Debug {
+		t.Skip("only a ggui_debug build counts them")
+	}
+	const rebuilds = 300
+	for name, tc := range map[string]struct {
+		want int
+		tree func(leaf func() ggui.Widget) func(int) ggui.Widget
+	}{
+		"left": {1, func(leaf func() ggui.Widget) func(int) ggui.Widget {
+			return func(int) ggui.Widget { return widget.Scroll(widget.Row(leaf())) }
+		}},
+		"in a component": {0, func(leaf func() ggui.Widget) func(int) ggui.Widget {
+			return func(int) ggui.Widget {
+				return ggui.Component(func(ggui.Build) ggui.Widget { return widget.Row(leaf()) })
+			}
+		}},
+		"kept, two shown by turns": {0, func(leaf func() ggui.Widget) func(int) ggui.Widget {
+			rows := map[int]ggui.Widget{}
+			return func(v int) ggui.Widget {
+				if rows[v%2] == nil {
+					rows[v%2] = ggui.Cached(widget.Row(leaf()))
+				}
+				return widget.Column(rows[v%2])
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var log mountLog
+			n := ggui.State(0)
+			p := ggui.NewProbe(ggui.Component(func(ggui.Build) ggui.Widget { return ggui.View(n, tc.tree(log.leaf)) }), ggui.Sz(100, 100))
+			defer p.Close()
+			p.Frame()
+			for i := range rebuilds {
+				p.Set(n, i+1)
+				p.Frame()
+			}
+			var got []ggui.Diagnostic
+			for _, d := range p.Diagnostics() {
+				if d.Kind == "custom-nodes-left" {
+					got = append(got, d)
+				}
+			}
+			if len(got) != tc.want {
+				t.Fatalf("%d reports for %d live nodes, want %d: %v", len(got), log.live, tc.want, got)
+			}
+			if tc.want > 0 && !strings.Contains(got[0].Origin, "custom_scope_test.go:") {
+				t.Errorf("the report does not say where the nodes are made: %v", got[0])
 			}
 		})
 	}

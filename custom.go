@@ -456,6 +456,7 @@ type CustomWidget struct {
 	nodeType reflect.Type
 	mount    func(m *Mount) CustomNode
 	userKey  any
+	maker    *reactive.Computation // the build that made it, in a ggui_debug build; see watchMaker
 }
 
 // Custom builds an immutable CustomWidget blueprint backed by a stateful CustomNode.
@@ -465,7 +466,7 @@ func Custom[N CustomNode](mount func(m *Mount) N) CustomWidget {
 	if mount == nil {
 		panic("ggui: Custom requires a non-nil mount function")
 	}
-	return CustomWidget{
+	b := CustomWidget{
 		id:       blueprintSeq.Add(1),
 		funcPC:   reflect.ValueOf(mount).Pointer(),
 		nodeType: reflect.TypeFor[N](),
@@ -473,6 +474,10 @@ func Custom[N CustomNode](mount func(m *Mount) N) CustomWidget {
 			return mount(m)
 		},
 	}
+	if reactive.Debug {
+		b.maker = reactive.CurrentOwner()
+	}
+	return b
 }
 
 // Key assigns a comparable explicit identity key to this CustomWidget placement
@@ -725,6 +730,7 @@ type customMount struct {
 	hasBaseline bool
 	lastEnv     Env
 	hasEnv      bool
+	left        bool // see countLeft
 	lastWinRect Rect
 }
 
@@ -850,6 +856,7 @@ func (cm *customMount) layout(c Constraints, env Env) Size {
 }
 
 func (cm *customMount) paint(dst *Canvas, r Rect) {
+	cm.left = false
 	winRect := r
 	if dst != nil {
 		winRect = dst.toWindow(r)
@@ -1226,6 +1233,7 @@ type customRegistry struct {
 	lastBySlot        map[slotBPKey]*customMount
 	layoutOcc         map[any]int
 	paintOcc          map[any]int
+	made              map[*reactive.Computation]*madeNodes // see watchMaker
 }
 
 func (w *world) ensureCustomReg() *customRegistry {
@@ -1488,6 +1496,7 @@ func (w *world) disposeScope(owner *reactive.Computation) {
 	r := w.custom
 	delete(r.scopeWatched, owner)
 	delete(r.keeps, owner)
+	r.forgetMakers()
 	keys := r.byScope[owner]
 	delete(r.byScope, owner)
 	var dead []*customMount
@@ -1647,6 +1656,7 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 	if existing, ok := r.mounts[key]; ok {
 		if existing.bpID == bpID && existing.scopeOwner == scopeOwner {
 			existing.ownerCache = curCache
+			existing.left = false
 			existing.lastSlot = slotIdx
 			if pv != nil {
 				existing.lastParentGen = pv.gen
@@ -1693,6 +1703,9 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 		r.mountsByParent[key.parent] = append(r.mountsByParent[key.parent], key)
 	} else if !slotted && key.scope == nil && !hadKey {
 		r.unslottedByParent[key.parent] = append(r.unslottedByParent[key.parent], key)
+	}
+	if cw, ok := bp.(CustomWidget); ok && reactive.Debug {
+		w.watchMaker(cw.maker, cm)
 	}
 	cm.runMount(bp)
 	return cm

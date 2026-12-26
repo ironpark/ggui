@@ -123,7 +123,8 @@ ggui.View(doc, func(d Doc) ggui.Widget {
 ```
 
 A widget kept from one build to the next starts afresh in each such
-`Component`: leave it outside.
+`Component`: leave it outside. A `ggui_debug` build reports a `View` whose
+builds have left more than a hundred nodes mounted.
 
 Call `lc.Present()` when the node draws content of its own. Otherwise the
 runtime infers presence from the measured children. An absent node takes
