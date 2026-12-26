@@ -409,10 +409,52 @@ func wrapParagraph(p string, width func(a, b int) float64, maxW float64) []Span 
 	if !(maxW > 0) {
 		return []Span{{0, len(p)}}
 	}
-	totalW := width(0, len(p))
-	if Fits(totalW, maxW) {
+	n := headEnd(p)
+	w := width(0, n)
+	// Lines get wider as text goes on, and a head cut from the rest is as
+	// wide as in it but for a letter or two that join or kern across the
+	// cut: one wider than a line by a quarter says that p does not fit.
+	if n < len(p) && !(w > 1.25*maxW) {
+		n, w = len(p), width(0, len(p))
+	}
+	if n == len(p) && Fits(w, maxW) {
 		return []Span{{0, len(p)}}
 	}
+	bytesPerPx := 0.0
+	if w > 0 && !math.IsInf(w, 0) {
+		bytesPerPx = float64(n) / w
+	}
+	return wrapWide(p, width, maxW, bytesPerPx)
+}
+
+// headBytes is how much of a long paragraph wrapParagraph measures first.
+const headBytes = 256
+
+// headEnd returns where the head of p ends, which wrapParagraph measures to
+// learn that p is wider than a line: at p's end when p is short. Measuring
+// all of a long paragraph would shape it once for that alone, and keep it
+// shaped beside its lines.
+//
+// The head ends before a space, where letters neither join nor kern to
+// speak of, or in text without them between two grapheme clusters: part of
+// a cluster can be wider than the whole, as an emoji cut from its sequence.
+func headEnd(p string) int {
+	if len(p) < 2*headBytes {
+		return len(p)
+	}
+	if n := strings.LastIndexByte(p[:headBytes], ' '); n > 0 {
+		return n
+	}
+	n := headBytes
+	for n > 0 && !utf8.RuneStart(p[n]) {
+		n--
+	}
+	return grapheme.Prev(p[:n], n)
+}
+
+// wrapWide is wrapParagraph for text known to be wider than maxW, of about
+// bytesPerPx bytes to a pixel, or 0 when that is not known.
+func wrapWide(p string, width func(a, b int) float64, maxW, bytesPerPx float64) []Span {
 	breaks := lineBreaks(p)
 	if len(breaks) <= 4 {
 		return wrapParagraphLinear(p, breaks, width, maxW)
@@ -439,10 +481,6 @@ func wrapParagraph(p string, width func(a, b int) float64, maxW float64) []Span 
 			return append(lines, Span{lineStart, len(p)})
 		}
 		return []Span{{0, 0}}
-	}
-	bytesPerPx := 0.0
-	if totalW > 0 && !math.IsInf(totalW, 0) {
-		bytesPerPx = float64(len(p)) / totalW
 	}
 	var lines []Span
 	lineStart, lineEnd := 0, 0
