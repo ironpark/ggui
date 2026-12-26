@@ -49,9 +49,9 @@ func lineBreaks(p string) []int {
 
 func storeLineBreaksLocked(p string, breaks []int) {
 	c := &lineBreakCache
-	if len(c.cur) >= lineBreakCacheSize {
+	if len(c.cur) >= lineBreakCacheSize || c.bytes >= lineBreakCacheBytes {
 		// Forget what was not asked about since the last turnover.
-		c.prev, c.cur = c.cur, make(map[string][]int, lineBreakCacheSize)
+		c.prev, c.cur, c.bytes = c.cur, make(map[string][]int, lineBreakCacheSize), 0
 	}
 	if c.cur == nil {
 		c.cur = make(map[string][]int, lineBreakCacheSize)
@@ -60,12 +60,19 @@ func storeLineBreaksLocked(p string, breaks []int) {
 	// an editor's document, which a new one replaces at each keystroke,
 	// and as a key it would keep that whole text alive for each line.
 	c.cur[strings.Clone(p)] = breaks
+	c.bytes += len(p) + 8*cap(breaks)
 }
 
 // lineBreakCacheSize is how many paragraphs' breaks lineBreakCache holds at
-// least: every paragraph of a window of text, which a resize wraps again
-// all at once.
+// least, unless they are long (see lineBreakCacheBytes): every paragraph of
+// a window of text, which a resize wraps again all at once.
 const lineBreakCacheSize = 1024
+
+// lineBreakCacheBytes is how many bytes of text and breaks one generation of
+// lineBreakCache takes in before it turns over early. A long paragraph being
+// typed, or a reply streaming in, is a new string at each change: counted in
+// strings alone, a thousand copies of it would be kept.
+const lineBreakCacheBytes = 1 << 20
 
 // lineBreakCache holds the breaks of the strings lineBreaks found last, in
 // two generations: a lookup that finds its string in prev moves it to cur,
@@ -73,6 +80,7 @@ const lineBreakCacheSize = 1024
 var lineBreakCache struct {
 	sync.Mutex
 	cur, prev map[string][]int
+	bytes     int // the text and breaks in cur
 }
 
 func findLineBreaks(p string) []int {
