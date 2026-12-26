@@ -45,3 +45,6 @@ included, nor is anything that only they use.
   Upstream reversed both always and sliced `Pos` past its end when morx
   reversed a buffer it had inserted glyphs into: Bengali such as "ঢ়ূ" set
   in an AAT font, which macOS's own is.
+- `fontscan` keeps the cached index of the system's fonts as it is when a
+  scan finds the files it was made of: upstream loaded a font to check it
+  and wrote it back, compressed, at every start of the program.

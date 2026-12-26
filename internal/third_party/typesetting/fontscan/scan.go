@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -191,6 +192,15 @@ func (sfi systemFontsIndex) assertValid() error {
 	}
 
 	return errors.New("no valid font")
+}
+
+// sameFiles reports whether sfi is of the files other is, as they were then:
+// each at the same path, with the same modification time, in the same order,
+// which is that of the directories and so holds between scans.
+func (sfi systemFontsIndex) sameFiles(other systemFontsIndex) bool {
+	return slices.EqualFunc(sfi, other, func(a, b fileFootprints) bool {
+		return a.path == b.path && a.modTime == b.modTime
+	})
 }
 
 // groups the footprints by origin file
