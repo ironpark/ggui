@@ -562,3 +562,209 @@ func TestTransformBoundsSizeClippingAndPartialStability(t *testing.T) {
 	root.fs().endPass()
 	root.freeLayers()
 }
+
+// BUG-31 + PERF-10: FadeEdges sanitizes negative/NaN lead & trail, never
+// fabricates a non-empty clear rect via Canon() when lead+trail > extent, and
+// skips allocating fadeClip when offload is disabled.
+func TestFadeEdgesSanitizeClearAndOffloadGuard(t *testing.T) {
+	t.Parallel()
+	img := ggfx.NewImage(200, 200)
+	defer img.Deallocate()
+
+	// Narrow bounds (lead + trail > extent): clear must be empty (not inverted by Canon).
+	c := &Canvas{Image: img, window: true}
+	c.fs().offloadEnabled = true
+	var gotClear image.Rectangle
+	var gotFade *fadeClip
+	c.FadeEdges(Rct(Pt(10, 10), Sz(20, 40)), true, 15, 15, func(dst *Canvas) {
+		gotClear, gotFade = dst.clear, dst.fade
+	})
+	if !gotClear.Empty() {
+		t.Fatalf("narrow FadeEdges clear = %v, want empty", gotClear)
+	}
+	if gotFade == nil || gotFade.lead != 15 || gotFade.trail != 15 {
+		t.Fatalf("offload fadeClip = %+v, want lead=15 trail=15", gotFade)
+	}
+
+	// Negative / NaN lead must clamp to 0 and never leak into fadeClip.
+	c.FadeEdges(Rct(Pt(10, 10), Sz(100, 40)), true, -12, 20, func(dst *Canvas) {
+		gotClear, gotFade = dst.clear, dst.fade
+	})
+	if gotFade == nil || gotFade.lead != 0 || gotFade.trail != 20 {
+		t.Fatalf("negative lead fadeClip = %+v, want lead=0 trail=20", gotFade)
+	}
+	if gotClear != image.Rect(10, 10, 90, 50) {
+		t.Fatalf("negative lead clear = %v, want (10,10)-(90,50)", gotClear)
+	}
+	c.FadeEdges(Rct(Pt(10, 10), Sz(100, 40)), false, math.NaN(), 20, func(dst *Canvas) {
+		gotFade = dst.fade
+	})
+	if gotFade == nil || gotFade.lead != 0 || gotFade.trail != 20 {
+		t.Fatalf("NaN lead fadeClip = %+v, want lead=0 trail=20", gotFade)
+	}
+	// Both NaN / negative returns directly without borrowing layers.
+	c.freeLayers()
+	called := false
+	c.FadeEdges(Rct(Pt(10, 10), Sz(100, 40)), true, math.NaN(), -5, func(dst *Canvas) {
+		called = dst == c
+	})
+	if !called || layerCount(c) != 0 {
+		t.Fatalf("both invalid: called=%v layers=%d", called, layerCount(c))
+	}
+
+	// Offload disabled: dst.fade must remain nil (PERF-10).
+	c.fs().offloadEnabled = false
+	c.FadeEdges(Rct(Pt(10, 10), Sz(100, 40)), true, 10, 10, func(dst *Canvas) {
+		gotFade = dst.fade
+	})
+	if gotFade != nil {
+		t.Fatalf("offload disabled allocated fadeClip %+v, want nil", gotFade)
+	}
+	c.freeLayers()
+}
+
+// BUG-38: FadeEdges at fractional boundaries must cover the full cross-axis
+// and clear any subpixel fringe between area's integer edges and r's fractional
+// edges, while emitting no extra clear strip on integer boundaries.
+func TestFadeEdgesFractionalBoundaryNoUnfadedFringe(t *testing.T) {
+	t.Parallel()
+	img := ggfx.NewImage(200, 200)
+	defer img.Deallocate()
+
+	// Integer-aligned boundaries emit no extra fringe clear strip.
+	intArea := image.Rect(10, 10, 70, 40)
+	for _, horiz := range []bool{true, false} {
+		if _, _, _, _, ok := fadeEdgeClearStrip(intArea, horiz, 10, false); ok {
+			t.Fatalf("horiz=%v: unexpected leading clear strip on integer boundary", horiz)
+		}
+		stop := float64(xutilPickInt(horiz, intArea.Max.X, intArea.Max.Y))
+		if _, _, _, _, ok := fadeEdgeClearStrip(intArea, horiz, stop, true); ok {
+			t.Fatalf("horiz=%v: unexpected trailing clear strip on integer boundary", horiz)
+		}
+	}
+
+	// Fractional boundaries in both axes & scales cover [area.Min, startPx] and
+	// [stopPx, area.Max] across the full cross-axis of area.
+	for _, scale := range []float64{1, 1.25, 1.5} {
+		c := &Canvas{Image: img, scale: scale}
+		for _, horiz := range []bool{true, false} {
+			for _, frac := range []float64{0.3, 0.5, 0.7} {
+				r := Rct(Pt(10+frac, 10+frac), Sz(40.6, 30.6))
+				area := c.physical(r).Intersect(img.Bounds())
+				startPx := c.px(r.Origin.X)
+				stopPx := c.px(r.Origin.X + r.Size.W)
+				if !horiz {
+					startPx = c.px(r.Origin.Y)
+					stopPx = c.px(r.Origin.Y + r.Size.H)
+				}
+				if float64(xutilPickInt(horiz, area.Min.X, area.Min.Y)) < startPx {
+					cx, cy, cw, ch, ok := fadeEdgeClearStrip(area, horiz, startPx, false)
+					if !ok {
+						t.Fatalf("scale=%g horiz=%v frac=%g: missing leading fringe clear strip", scale, horiz, frac)
+					}
+					if horiz {
+						if cx != float64(area.Min.X) || cx+cw != startPx || cy != float64(area.Min.Y) || ch != float64(area.Dy()) {
+							t.Fatalf("horiz leading strip (%g,%g,%g,%g) mismatch area=%v startPx=%g", cx, cy, cw, ch, area, startPx)
+						}
+					} else {
+						if cy != float64(area.Min.Y) || cy+ch != startPx || cx != float64(area.Min.X) || cw != float64(area.Dx()) {
+							t.Fatalf("vert leading strip (%g,%g,%g,%g) mismatch area=%v startPx=%g", cx, cy, cw, ch, area, startPx)
+						}
+					}
+				}
+				if stopPx < float64(xutilPickInt(horiz, area.Max.X, area.Max.Y)) {
+					cx, cy, cw, ch, ok := fadeEdgeClearStrip(area, horiz, stopPx, true)
+					if !ok {
+						t.Fatalf("scale=%g horiz=%v frac=%g: missing trailing fringe clear strip", scale, horiz, frac)
+					}
+					if horiz {
+						if cx != stopPx || cx+cw != float64(area.Max.X) || cy != float64(area.Min.Y) || ch != float64(area.Dy()) {
+							t.Fatalf("horiz trailing strip (%g,%g,%g,%g) mismatch area=%v stopPx=%g", cx, cy, cw, ch, area, stopPx)
+						}
+					} else {
+						if cy != stopPx || cy+ch != float64(area.Max.Y) || cx != float64(area.Min.X) || cw != float64(area.Dx()) {
+							t.Fatalf("vert trailing strip (%g,%g,%g,%g) mismatch area=%v stopPx=%g", cx, cy, cw, ch, area, stopPx)
+						}
+					}
+				}
+				// Exercise end-to-end FadeEdges cleanly with no leaked layers.
+				c.FadeEdges(r, horiz, 12, 12, func(in *Canvas) {
+					in.FillRect(r.Grow(2), color.White)
+				})
+				if c.fs().layers.Depth() != 0 {
+					t.Fatalf("leaked layer depth %d", c.fs().layers.Depth())
+				}
+			}
+		}
+		c.freeLayers()
+	}
+}
+
+func xutilPickInt(cond bool, a, b int) int {
+	if cond {
+		return a
+	}
+	return b
+}
+
+// PERF-10: Blur clipped completely outside c.Image.Bounds() (while still inside
+// root image bounds) must cull without borrowing a layer.
+func TestBlurOffscreenClippedCulled(t *testing.T) {
+	t.Parallel()
+	img := ggfx.NewImage(200, 200)
+	defer img.Deallocate()
+	root := &Canvas{Image: img}
+	clipped := root.Clip(Rct(Pt(0, 0), Sz(20, 20)))
+	var gotImg *ggfx.Image = img
+	clipped.Blur(Rct(Pt(80, 80), Sz(30, 30)), 4, func(dst *Canvas) {
+		gotImg = dst.Image
+	})
+	if gotImg != nil || layerCount(root) != 0 {
+		t.Fatalf("clipped offscreen Blur: img=%v layers=%d; want nil and 0", gotImg != nil, layerCount(root))
+	}
+}
+
+// BUG-32: Canvas.enter saves/clears layoutClip when entering a transformed
+// space so visible transformed widgets are not falsely hidden and nested local
+// clips are not corrupted by pre-transform coordinates.
+func TestTransformEnterLayoutClipSpaceAware(t *testing.T) {
+	t.Parallel()
+	var visHidden, offHidden bool
+	var nestedClip Rect
+	var nestedHas bool
+
+	visChild := FromFuncs(func(cs Constraints, _ Env) Size { return cs.Max() }, func(dst *Canvas, r Rect) {
+		visHidden = dst.fs().hiddenDepth > 0
+		sub := dst.Clip(Rct(Pt(0, 0), Sz(50, 50)))
+		nestedClip, nestedHas = sub.enclosingLayoutClip()
+	})
+	offChild := FromFuncs(func(cs Constraints, _ Env) Size { return cs.Max() }, func(dst *Canvas, r Rect) {
+		offHidden = dst.fs().hiddenDepth > 0
+	})
+
+	p := NewProbe(FromFuncs(
+		func(cs Constraints, _ Env) Size { return cs.Max() },
+		func(dst *Canvas, _ Rect) {
+			// Outer layout clip is [100,100)-(200,200). Translate(100,100)
+			// maps local (0,0)-(50,50) right inside the clip, and local
+			// (200,0)-(250,50) outside the clip.
+			outer := dst.Clip(Rct(Pt(100, 100), Sz(100, 100)))
+			outer.Transform(Affine{}.Translate(100, 100), func(tDst *Canvas) {
+				tDst.Paint(visChild, Rct(Pt(0, 0), Sz(50, 50)))
+				tDst.Paint(offChild, Rct(Pt(200, 0), Sz(50, 50)))
+			})
+		},
+	), Sz(400, 400))
+	defer p.Close()
+	p.Frame()
+
+	if visHidden {
+		t.Fatal("visible transformed child was falsely marked hidden by pre-transform layoutClip")
+	}
+	if !offHidden {
+		t.Fatal("off-clip transformed child should be marked hidden")
+	}
+	if !nestedHas || nestedClip != Rct(Pt(0, 0), Sz(50, 50)) {
+		t.Fatalf("nested layoutClip inside Transform = (%v, %v), want ({0 0 50 50}, true)", nestedClip, nestedHas)
+	}
+}

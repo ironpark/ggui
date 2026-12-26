@@ -172,7 +172,7 @@ func (c *Canvas) FillRect(r Rect, col color.Color) {
 
 // FillCircle fills a circle of logical radius around center with col.
 func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
-	if c == nil || col == nil || radius <= 0 {
+	if c == nil || col == nil || !(radius > 0) {
 		return
 	}
 	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
@@ -191,14 +191,14 @@ func (c *Canvas) FillCircle(center Point, radius float64, col color.Color) {
 // rounds corners in, as FillCircle's is, where a StrokeRoundRect rounded
 // by half its size takes that shape. A ring, a hollow bullet.
 func (c *Canvas) StrokeCircle(center Point, radius, w float64, col color.Color) {
-	if c == nil || col == nil || radius <= 0 || w <= 0 {
+	if c == nil || col == nil || !(radius > 0) || !(w > 0) {
 		return
 	}
-	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
 	if w >= radius {
 		c.FillCircle(center, radius, col)
 		return
 	}
+	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
 	c.noteStrictDraw(strictDrawStrokeCircle, r, col, "")
 	if c.Image == nil || c.Image.Bounds().Empty() {
 		return
@@ -273,12 +273,12 @@ func (c *Canvas) StrokeRoundRect(r Rect, radius, w float64, col color.Color) {
 
 // StrokeRounded is StrokeRoundRect with a radius for each corner.
 func (c *Canvas) StrokeRounded(r Rect, k Corners, w float64, col color.Color) {
-	if c == nil || col == nil || w <= 0 {
+	if c == nil || col == nil || !(r.Size.W > 0) || !(r.Size.H > 0) || !(w > 0) {
 		return
 	}
-	// A border as thick as the box it outlines leaves no hole to draw
-	// around, so it is that box filled.
-	if w >= r.Size.W || w >= r.Size.H {
+	// A border at least half as thick as the box leaves no interior hole
+	// (and at exactly half would leave a 50%-alpha center seam), so fill it.
+	if 2*w >= r.Size.W || 2*w >= r.Size.H {
 		c.FillRounded(r, k, col)
 		return
 	}
@@ -286,7 +286,7 @@ func (c *Canvas) StrokeRounded(r Rect, k Corners, w float64, col color.Color) {
 	if c.Image == nil || c.Image.Bounds().Empty() {
 		return
 	}
-	if w <= r.Size.W && w <= r.Size.H && !c.visiblePaintBounds(r, w) {
+	if !c.visiblePaintBounds(r, w) {
 		return
 	}
 	c.shade(r, c.rounding(k), w, col)
@@ -345,9 +345,18 @@ func (c *Canvas) maskRounded(img *ggfx.Image, r Rect, k Corners, inset float64) 
 	render.MaskRoundRect(c.Image, img, Pt(c.px(centre.X), c.px(centre.Y)), Sz(r.Size.W*scale/2, r.Size.H*scale/2), c.rounding(k), inset*scale)
 }
 
-// scratch lends fn the part of a cleared layer image within area, the whole
+// clearMode says how scratch clears a borrowed pooled layer image before use.
+type clearMode uint8
+
+const (
+	clearNone   clearMode = iota // caller overwrites every pixel via BlendCopy
+	clearExact                   // clear area itself (1:1 translate or shader within area)
+	clearPad1px                  // clear area.Inset(-1) intersected with backing image (FilterLinear scaled/turned)
+)
+
+// scratch lends fn the part of a borrowed layer image within area, the whole
 // window when empty: a Layer's, or one more for an effect that needs it.
-func (c *Canvas) scratch(area image.Rectangle, fn func(img *ggfx.Image)) {
+func (c *Canvas) scratch(area image.Rectangle, mode clearMode, fn func(img *ggfx.Image)) {
 	f := c.fs()
 	whole := c.root().Image.Bounds()
 	if area.Empty() {
@@ -355,19 +364,24 @@ func (c *Canvas) scratch(area image.Rectangle, fn func(img *ggfx.Image)) {
 	}
 	img := f.layers.Borrow(whole, area, newLayerImage)
 	defer f.layers.Return()
-	// A layer scaled or turned is filtered with the texels beside it, which
-	// are cleared too: they hold what a layer before it left.
-	if around := area.Inset(-1).Intersect(img.Bounds()); around != img.Bounds() {
-		sub := img.RecyclableSubImage(around)
-		sub.Clear()
-		sub.Recycle()
-	} else {
-		img.Clear()
+	if mode == clearPad1px {
+		// A layer scaled or turned is filtered with the texels beside it, which
+		// are cleared too: they hold what a layer before it left.
+		if around := area.Inset(-1).Intersect(img.Bounds()); around != img.Bounds() {
+			sub := img.RecyclableSubImage(around)
+			sub.Clear()
+			sub.Recycle()
+		} else {
+			img.Clear()
+		}
 	}
 	if img.Bounds() != area {
 		sub := img.RecyclableSubImage(area)
 		defer sub.Recycle()
 		img = sub
+	}
+	if mode == clearExact {
+		img.Clear()
 	}
 	fn(img)
 }
@@ -402,19 +416,26 @@ type LayerOptions struct {
 //
 // Without an image to draw into, Layer calls paint with c.
 func (c *Canvas) Layer(o LayerOptions, paint func(layer *Canvas)) {
-	if c != nil && o.Fade >= 1 {
-		child := c.derive()
-		child.invisible = true
-		c = child
+	if c == nil {
+		paint(nil)
+		return
+	}
+	if o.Fade >= 1 || math.IsNaN(o.Fade) {
+		paint(c.Invisible())
+		return
 	}
 	scaled := o.Scale != 0 && o.Scale != 1
 	// Unscaled, nothing painted outside the clip can show, so the layer
 	// is cleared and composited over the clip alone.
 	var area image.Rectangle
-	if !scaled && c != nil && c.Image != nil {
+	if !scaled && c.Image != nil {
 		area = c.Image.Bounds()
+		if area.Empty() {
+			paint(c.Invisible())
+			return
+		}
 	}
-	if c != nil && c.Image != nil && c.root().Image != nil && !o.Bounds.Empty() {
+	if c.Image != nil && c.root().Image != nil && !o.Bounds.Empty() {
 		around := c.physical(o.Bounds.Grow(damageReach))
 		if scaled {
 			area = around.Intersect(c.root().Image.Bounds())
@@ -422,13 +443,16 @@ func (c *Canvas) Layer(o LayerOptions, paint func(layer *Canvas)) {
 			area = area.Intersect(around)
 		}
 		if area.Empty() { // nothing of it can show
-			child := c.derive()
-			child.invisible = true
-			paint(child)
+			paint(c.Invisible())
 			return
 		}
 	}
-	c.layer(area, paint, func(img *ggfx.Image) {
+	fade := min(max(o.Fade, 0), 1)
+	mode := clearExact
+	if scaled {
+		mode = clearPad1px
+	}
+	c.layer(area, mode, paint, func(img *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{}
 		// A source is drawn from its corner, a destination's coordinates
 		// are the window's.
@@ -440,8 +464,8 @@ func (c *Canvas) Layer(o LayerOptions, paint func(layer *Canvas)) {
 			op.GeoM.Scale(o.Scale, o.Scale)
 			op.GeoM.Translate(cx, cy)
 		}
-		if o.Fade != 0 {
-			op.ColorScale.ScaleAlpha(float32(1 - o.Fade))
+		if fade != 0 {
+			op.ColorScale.ScaleAlpha(float32(1 - fade))
 		}
 		c.Image.DrawImage(img, op)
 	})
@@ -464,7 +488,7 @@ func (c *Canvas) ClipRounded(r Rect, k Corners, paint func(dst *Canvas)) {
 		return
 	}
 	// The shape is c's: paint may be handed a Canvas of another.
-	clip.layer(clip.Image.Bounds(), paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k, 0) })
+	clip.layer(clip.Image.Bounds(), clearExact, paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k, 0) })
 }
 
 // ClipRoundedInset is ClipRounded to what lies inset or more inside the
@@ -489,18 +513,18 @@ func (c *Canvas) ClipRoundedInset(r Rect, k Corners, inset float64, paint func(d
 		paint(clip)
 		return
 	}
-	clip.layer(clip.Image.Bounds(), paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k, inset) })
+	clip.layer(clip.Image.Bounds(), clearExact, paint, func(img *ggfx.Image) { clip.maskRounded(img, r, k, inset) })
 }
 
 // layer paints into the part of a borrowed layer image within area, the
 // whole window when empty, and hands that part to draw. Without an image it
 // paints into c.
-func (c *Canvas) layer(area image.Rectangle, paint func(*Canvas), draw func(*ggfx.Image)) {
+func (c *Canvas) layer(area image.Rectangle, mode clearMode, paint func(*Canvas), draw func(*ggfx.Image)) {
 	if c == nil || c.Image == nil || c.root().Image == nil {
 		paint(c)
 		return
 	}
-	c.scratch(area, func(img *ggfx.Image) {
+	c.scratch(area, mode, func(img *ggfx.Image) {
 		paint(c.into(img))
 		draw(img)
 	})

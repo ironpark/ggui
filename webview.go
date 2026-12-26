@@ -790,8 +790,23 @@ func (c *WebViewController) nativeAttach(at nativeAttachment) (nativeMode, error
 			reactive.Set(c.available, true)
 			return mode, nil
 		}
-		// Reparent failed: close old instance and recreate cleanly on the new target.
-		existingView.Close()
+		// Reparent failed: detach existingView under lock before closing so
+		// concurrent callers cannot observe or double-close it, and abort
+		// before drv.Create if the controller was closed or the lease ended.
+		var toClose webview.View
+		c.mu.Lock()
+		if c.view == existingView {
+			c.view = nil
+			toClose = existingView
+		}
+		stale := c.closed || !lease.live()
+		c.mu.Unlock()
+		if toClose != nil {
+			toClose.Close()
+		}
+		if stale {
+			return nativeNone, errWebViewDeclined
+		}
 	}
 
 	v, err := drv.Create(cfg, target, cb)

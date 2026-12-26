@@ -244,6 +244,14 @@ func (f *Field) Extent(target image.Rectangle) (x0, y0, x1, y1 float64, ok bool)
 	}
 	reach := f.reach()
 	x0, y0, x1, y1 = -f.Half.W-reach, -f.Half.H-reach, f.Half.W+reach, f.Half.H+reach
+	if f.Axis.X == 1 && f.Axis.Y == 0 {
+		tx0 := float64(target.Min.X) - f.Centre.X
+		ty0 := float64(target.Min.Y) - f.Centre.Y
+		tx1 := float64(target.Max.X) - f.Centre.X
+		ty1 := float64(target.Max.Y) - f.Centre.Y
+		x0, y0, x1, y1 = max(x0, tx0), max(y0, ty0), min(x1, tx1), min(y1, ty1)
+		return x0, y0, x1, y1, x1 > x0 && y1 > y0
+	}
 	tx0, ty0, tx1, ty1 := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, c := range [4]image.Point{target.Min, {X: target.Max.X, Y: target.Min.Y}, {X: target.Min.X, Y: target.Max.Y}, target.Max} {
 		x, y := f.local(float64(c.X), float64(c.Y))
@@ -259,6 +267,27 @@ func (f *Field) local(x, y float64) (float64, float64) {
 	return x*f.Axis.X + y*f.Axis.Y, y*f.Axis.X - x*f.Axis.Y
 }
 
+// hollowHole returns the half-size (hx, hy) of the interior rectangle
+// guaranteed to have zero stroke coverage for a stroked Field, or (0, 0, false)
+// when no worthwhile empty interior exists.
+func strokeHole(half layout.Size, corners Corners, stroke, feather float64) (hx, hy float64, ok bool) {
+	if !(stroke > 0) {
+		return 0, 0, false
+	}
+	margin := stroke + feather + 1
+	maxR := max(corners.Radii[0], corners.Radii[1], corners.Radii[2], corners.Radii[3])
+	inset := margin
+	if maxR > margin {
+		inset += (maxR - margin) * (1 - math.Sqrt2/2)
+	}
+	hx, hy = math.Floor(half.W-inset), math.Floor(half.H-inset)
+	return hx, hy, hx > 0 && hy > 0
+}
+
+// minHollowArea is the smallest empty interior area (in px²) worth splitting
+// a stroked border into an 8-quad frame instead of 4 solid quadrants.
+const minHollowArea = 64
+
 // Shade draws f in col onto dst, over no more of dst than f can reach.
 func Shade(dst *ggfx.Image, f Field, col color.Color) {
 	tint := Premul(col)
@@ -270,36 +299,192 @@ func Shade(dst *ggfx.Image, f Field, col color.Color) {
 		return
 	}
 	corners := f.Corners.Fit(f.Half)
-	stroke, feather := float32(max(f.Stroke, 0)/2), float32(max(f.Feather, Feather))
+	strokeHalf := float32(max(f.Stroke, 0) / 2)
+	featherVal := max(f.Feather, Feather)
+	feather := float32(featherVal)
+	exp := float32(corners.Exponent)
+	axisAligned := f.Axis.X == 1 && f.Axis.Y == 0
+
+	// Build a single vertex in f's local frame for quadrant signs (sx, sy).
+	makeVertex := func(px, py, sx, sy float64, radius float32) ggfx.Vertex {
+		var dx, dy float32
+		if axisAligned {
+			dx = float32(f.Centre.X + px)
+			dy = float32(f.Centre.Y + py)
+		} else {
+			dx = float32(f.Centre.X + px*f.Axis.X - py*f.Axis.Y)
+			dy = float32(f.Centre.Y + px*f.Axis.Y + py*f.Axis.X)
+		}
+		return ggfx.Vertex{
+			DstX: dx, DstY: dy,
+			SrcX: exp, SrcY: feather,
+			ColorR: tint[0], ColorG: tint[1], ColorB: tint[2], ColorA: tint[3],
+			Custom0: float32(sx*px - f.Half.W), Custom1: float32(sy*py - f.Half.H),
+			Custom2: radius, Custom3: strokeHalf,
+		}
+	}
+
 	// The shape is cut in four at its centre, or at the edge of what shows
 	// when the centre does not, and each quad measures from its own corner.
 	xm, ym := min(max(0, x0), x1), min(max(0, y0), y1)
+
+	// Large stroked borders skip their mathematically empty interior by
+	// emitting at most 2 quads per visible quadrant around the hole.
+	if hx, hy, hasHole := strokeHole(f.Half, corners, f.Stroke, featherVal); hasHole {
+		ix0, iy0 := max(x0, -hx), max(y0, -hy)
+		ix1, iy1 := min(x1, hx), min(y1, hy)
+		if ix1 > ix0 && iy1 > iy0 && (ix1-ix0)*(iy1-iy0) >= minHollowArea {
+			var vs [32]ggfx.Vertex
+			nq := 0
+			emitQuad := func(qx0, qy0, qx1, qy1, sx, sy float64, radius float32) {
+				if qx1 <= qx0 || qy1 <= qy0 {
+					return
+				}
+				base := nq * 4
+				vs[base] = makeVertex(qx0, qy0, sx, sy, radius)
+				vs[base+1] = makeVertex(qx1, qy0, sx, sy, radius)
+				vs[base+2] = makeVertex(qx0, qy1, sx, sy, radius)
+				vs[base+3] = makeVertex(qx1, qy1, sx, sy, radius)
+				nq++
+			}
+			// Top-left quadrant [x0, xm] x [y0, ym], hole [ix0, xm] x [iy0, ym]
+			if xm > x0 && ym > y0 {
+				r := float32(corners.Radii[0])
+				emitQuad(x0, y0, xm, iy0, -1, -1, r)
+				emitQuad(x0, iy0, ix0, ym, -1, -1, r)
+			}
+			// Top-right quadrant [xm, x1] x [y0, ym], hole [xm, ix1] x [iy0, ym]
+			if x1 > xm && ym > y0 {
+				r := float32(corners.Radii[1])
+				emitQuad(xm, y0, x1, iy0, 1, -1, r)
+				emitQuad(ix1, iy0, x1, ym, 1, -1, r)
+			}
+			// Bottom-right quadrant [xm, x1] x [ym, y1], hole [xm, ix1] x [ym, iy1]
+			if x1 > xm && y1 > ym {
+				r := float32(corners.Radii[2])
+				emitQuad(xm, iy1, x1, y1, 1, 1, r)
+				emitQuad(ix1, ym, x1, iy1, 1, 1, r)
+			}
+			// Bottom-left quadrant [x0, xm] x [ym, y1], hole [ix0, xm] x [ym, iy1]
+			if xm > x0 && y1 > ym {
+				r := float32(corners.Radii[3])
+				emitQuad(x0, iy1, xm, y1, -1, 1, r)
+				emitQuad(x0, ym, ix0, iy1, -1, 1, r)
+			}
+			if nq > 0 {
+				dst.DrawTrianglesShader(vs[:nq*4], quads8Indices[:nq*6], sharedRoundRect(), nil)
+			}
+			return
+		}
+	}
+
+	// Uniform-radius shapes share vertices across x = 0 and y = 0: 9 vertices
+	// for all four quadrants, 6 for two, or 4 for one clipped quadrant.
+	r0 := corners.Radii[0]
+	if r0 == corners.Radii[1] && r0 == corners.Radii[2] && r0 == corners.Radii[3] {
+		radius := float32(r0)
+		var xs [3]float64
+		nx := 2
+		if xm > x0 && x1 > xm {
+			xs, nx = [3]float64{x0, xm, x1}, 3
+		} else {
+			xs = [3]float64{x0, x1}
+		}
+		var ys [3]float64
+		ny := 2
+		if ym > y0 && y1 > ym {
+			ys, ny = [3]float64{y0, ym, y1}, 3
+		} else {
+			ys = [3]float64{y0, y1}
+		}
+		var vs [9]ggfx.Vertex
+		for j := range ny {
+			py := ys[j]
+			cy := float32(math.Abs(py) - f.Half.H)
+			for i := range nx {
+				px := xs[i]
+				var dx, dy float32
+				if axisAligned {
+					dx = float32(f.Centre.X + px)
+					dy = float32(f.Centre.Y + py)
+				} else {
+					dx = float32(f.Centre.X + px*f.Axis.X - py*f.Axis.Y)
+					dy = float32(f.Centre.Y + px*f.Axis.Y + py*f.Axis.X)
+				}
+				vs[j*nx+i] = ggfx.Vertex{
+					DstX: dx, DstY: dy,
+					SrcX: exp, SrcY: feather,
+					ColorR: tint[0], ColorG: tint[1], ColorB: tint[2], ColorA: tint[3],
+					Custom0: float32(math.Abs(px) - f.Half.W), Custom1: cy,
+					Custom2: radius, Custom3: strokeHalf,
+				}
+			}
+		}
+		var indices []uint32
+		switch {
+		case nx == 3 && ny == 3:
+			indices = grid3x3Indices[:]
+		case nx == 3 && ny == 2:
+			indices = grid3x2Indices[:]
+		case nx == 2 && ny == 3:
+			indices = grid2x3Indices[:]
+		default:
+			indices = quadIndices[:]
+		}
+		dst.DrawTrianglesShader(vs[:nx*ny], indices, sharedRoundRect(), nil)
+		return
+	}
+
+	// Non-uniform corner radii: emit only non-empty visible quadrants.
 	var vs [16]ggfx.Vertex
+	nq := 0
 	for i, quad := range [4]struct{ x0, y0, x1, y1, sx, sy float64 }{
 		{x0, y0, xm, ym, -1, -1}, {xm, y0, x1, ym, 1, -1}, {xm, ym, x1, y1, 1, 1}, {x0, ym, xm, y1, -1, 1},
 	} {
-		radius := float32(corners.Radii[i])
-		for j, p := range [4][2]float64{{quad.x0, quad.y0}, {quad.x1, quad.y0}, {quad.x0, quad.y1}, {quad.x1, quad.y1}} {
-			vs[i*4+j] = ggfx.Vertex{
-				DstX:   float32(f.Centre.X + p[0]*f.Axis.X - p[1]*f.Axis.Y),
-				DstY:   float32(f.Centre.Y + p[0]*f.Axis.Y + p[1]*f.Axis.X),
-				SrcX:   float32(corners.Exponent),
-				SrcY:   feather,
-				ColorR: tint[0], ColorG: tint[1], ColorB: tint[2], ColorA: tint[3],
-				Custom0: float32(quad.sx*p[0] - f.Half.W), Custom1: float32(quad.sy*p[1] - f.Half.H),
-				Custom2: radius, Custom3: stroke,
-			}
+		if quad.x1 <= quad.x0 || quad.y1 <= quad.y0 {
+			continue
 		}
+		radius := float32(corners.Radii[i])
+		base := nq * 4
+		vs[base] = makeVertex(quad.x0, quad.y0, quad.sx, quad.sy, radius)
+		vs[base+1] = makeVertex(quad.x1, quad.y0, quad.sx, quad.sy, radius)
+		vs[base+2] = makeVertex(quad.x0, quad.y1, quad.sx, quad.sy, radius)
+		vs[base+3] = makeVertex(quad.x1, quad.y1, quad.sx, quad.sy, radius)
+		nq++
 	}
-	dst.DrawTrianglesShader(vs[:], shapeIndices[:], sharedRoundRect(), nil)
+	if nq > 0 {
+		dst.DrawTrianglesShader(vs[:nq*4], quads8Indices[:nq*6], sharedRoundRect(), nil)
+	}
 }
 
-// quadIndices are the two triangles of a quad whose corners run top left,
-// top right, bottom left, bottom right, as uint32, which a draw takes
-// without converting. shapeIndices are those of the four quads of a shape.
+// Index tables for quads and shared-vertex grids, as uint32 so draws pass them
+// without converting.
 var (
-	quadIndices  = [...]uint32{0, 1, 2, 1, 3, 2}
-	shapeIndices = [...]uint32{0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6, 8, 9, 10, 9, 11, 10, 12, 13, 14, 13, 15, 14}
+	quadIndices    = [...]uint32{0, 1, 2, 1, 3, 2}
+	grid3x3Indices = [...]uint32{
+		0, 1, 3, 1, 4, 3,
+		1, 2, 4, 2, 5, 4,
+		3, 4, 6, 4, 7, 6,
+		4, 5, 7, 5, 8, 7,
+	}
+	grid3x2Indices = [...]uint32{
+		0, 1, 3, 1, 4, 3,
+		1, 2, 4, 2, 5, 4,
+	}
+	grid2x3Indices = [...]uint32{
+		0, 1, 2, 1, 3, 2,
+		2, 3, 4, 3, 5, 4,
+	}
+	quads8Indices = [...]uint32{
+		0, 1, 2, 1, 3, 2,
+		4, 5, 6, 5, 7, 6,
+		8, 9, 10, 9, 11, 10,
+		12, 13, 14, 13, 15, 14,
+		16, 17, 18, 17, 19, 18,
+		20, 21, 22, 21, 23, 22,
+		24, 25, 26, 25, 27, 26,
+		28, 29, 30, 29, 31, 30,
+	}
 )
 
 // Premul is col as the premultiplied floats a shader takes.
@@ -352,6 +537,55 @@ func MaskRoundRect(dst, img *ggfx.Image, centre layout.Point, half layout.Size, 
 	op.Images[0] = img
 	op.GeoM.Translate(float64(b.Min.X), float64(b.Min.Y))
 	dst.DrawRectShader(b.Dx(), b.Dy(), sharedRoundRectMask(), op)
+}
+
+// ellipseMaskSource draws source image 0 through the ellipse with semi-axes
+// half_size around center, both relative to the image's own origin, using the
+// gradient-normalized signed distance k0*(k0 - 1)/k1 for uniform 1px
+// antialiasing around the entire perimeter.
+const ellipseMaskSource = `
+struct Uniforms {
+	center: vec2f,
+	half_size: vec2f,
+	feather: f32,
+}
+@group(1) @binding(0) var<uniform> u: Uniforms;
+fn fragment(v: Vertex) -> vec4f {
+	let p = v.src_pos - src0_origin() - u.center;
+	let q = p / u.half_size;
+	let k0 = length(q);
+	let k1 = length(q / u.half_size);
+	var distance = -min(u.half_size.x, u.half_size.y);
+	if (k1 > 1e-6) {
+		distance = k0 * (k0 - 1.0) / k1;
+	}
+	return src0_at(v.src_pos) * (1.0 - smoothstep(-u.feather, u.feather, distance));
+}
+`
+
+var (
+	sharedEllipseMask   = compile("ellipse mask shader", ellipseMaskSource)
+	ellipseMaskUniforms = newUniformBlocks(sharedEllipseMask)
+)
+
+// MaskEllipse draws img onto dst masked to the ellipse centred at centre with
+// semi-axes half, all in dst's pixels. img is drawn at its own bounds.
+func MaskEllipse(dst, img *ggfx.Image, centre layout.Point, half layout.Size) {
+	b := img.Bounds()
+	if b.Empty() || !(half.W > 0) || !(half.H > 0) {
+		return
+	}
+	u := ellipseMaskUniforms.get()
+	defer ellipseMaskUniforms.put(u)
+	center := [2]float32{float32(centre.X - float64(b.Min.X)), float32(centre.Y - float64(b.Min.Y))}
+	halfSize := [2]float32{float32(half.W), float32(half.H)}
+	u.SetSlice("center", center[:])
+	u.SetSlice("half_size", halfSize[:])
+	u.Set("feather", float32(Feather))
+	op := &ggfx.DrawRectShaderOptions{Uniforms: u}
+	op.Images[0] = img
+	op.GeoM.Translate(float64(b.Min.X), float64(b.Min.Y))
+	dst.DrawRectShader(b.Dx(), b.Dy(), sharedEllipseMask(), op)
 }
 
 // roundRectImageSource draws source image 0 cut to a rounded rectangle in

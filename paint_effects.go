@@ -31,11 +31,11 @@ func (c *Canvas) Blur(r Rect, sigma float64, paint func(dst *Canvas)) {
 	c.drew(r, reach)
 	c.noteRead(r, sigma, true)
 	area := c.physical(r.Grow(reach)).Intersect(c.root().Image.Bounds())
-	if area.Empty() {
+	if area.Empty() || !area.Overlaps(c.Image.Bounds()) {
 		paint(c.into(nil))
 		return
 	}
-	c.layer(area, paint, func(img *ggfx.Image) {
+	c.layer(area, clearExact, paint, func(img *ggfx.Image) {
 		c.blurImage(img, c.px(sigma), false)
 		op := &ggfx.DrawImageOptions{}
 		op.GeoM.Translate(float64(img.Bounds().Min.X), float64(img.Bounds().Min.Y))
@@ -86,7 +86,7 @@ func (c *Canvas) BackdropBlurRounded(r Rect, k Corners, sigma float64) {
 	if target.Empty() || area.Empty() {
 		return
 	}
-	c.scratch(area, func(backdrop *ggfx.Image) {
+	c.scratch(area, clearNone, func(backdrop *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{Blend: ggfx.BlendCopy}
 		op.GeoM.Translate(float64(area.Min.X), float64(area.Min.Y))
 		srcPart := c.Image
@@ -123,7 +123,7 @@ func (c *Canvas) blurImage(src *ggfx.Image, sigma float64, clampEdge bool) {
 	}
 	k := render.BlurFactor(sigma)
 	if k == 1 {
-		c.scratch(area, func(across *ggfx.Image) {
+		c.scratch(area, clearNone, func(across *ggfx.Image) {
 			render.BlurPass(across, src, sigma, true, clampEdge)
 			render.BlurPass(src, across, sigma, false, clampEdge)
 		})
@@ -141,7 +141,7 @@ func (c *Canvas) blurImage(src *ggfx.Image, sigma float64, clampEdge bool) {
 		defer sub.Recycle()
 		across = sub
 	}
-	c.scratch(small, func(shrunk *ggfx.Image) {
+	c.scratch(small, clearNone, func(shrunk *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{Filter: ggfx.FilterLinear, Blend: ggfx.BlendCopy}
 		op.GeoM.Scale(sx, sy)
 		op.GeoM.Translate(float64(area.Min.X), float64(area.Min.Y))
@@ -230,7 +230,13 @@ func (c *Canvas) ShadowRounded(r Rect, k Corners, s ShadowStyle) {
 // faded ends, as it would through the content's own transparency. What
 // paint draws outside r is not shown.
 func (c *Canvas) FadeEdges(r Rect, horizontal bool, lead, trail float64, paint func(dst *Canvas)) {
-	if lead <= 0 && trail <= 0 || c == nil || c.Image == nil || c.Image.Bounds().Empty() {
+	if !(lead > 0) {
+		lead = 0
+	}
+	if !(trail > 0) {
+		trail = 0
+	}
+	if lead == 0 && trail == 0 || c == nil || c.Image == nil || c.Image.Bounds().Empty() {
 		paint(c)
 		return
 	}
@@ -242,16 +248,22 @@ func (c *Canvas) FadeEdges(r Rect, horizontal bool, lead, trail float64, paint f
 		paint(c.into(nil))
 		return
 	}
+	extent := xutil.Pick(horizontal, r.Size.W, r.Size.H)
+	lead = min(lead, extent)
+	trail = min(trail, extent)
 	// Between its ends the layer shows what was drawn as it was.
-	clear := area
+	clearRect := area
 	if horizontal {
-		clear.Min.X = max(clear.Min.X, int(math.Ceil(c.px(r.Origin.X+lead))))
-		clear.Max.X = min(clear.Max.X, int(math.Floor(c.px(r.Origin.X+r.Size.W-trail))))
+		clearRect.Min.X = max(clearRect.Min.X, int(math.Ceil(c.px(r.Origin.X+lead))))
+		clearRect.Max.X = min(clearRect.Max.X, int(math.Floor(c.px(r.Origin.X+r.Size.W-trail))))
 	} else {
-		clear.Min.Y = max(clear.Min.Y, int(math.Ceil(c.px(r.Origin.Y+lead))))
-		clear.Max.Y = min(clear.Max.Y, int(math.Floor(c.px(r.Origin.Y+r.Size.H-trail))))
+		clearRect.Min.Y = max(clearRect.Min.Y, int(math.Ceil(c.px(r.Origin.Y+lead))))
+		clearRect.Max.Y = min(clearRect.Max.Y, int(math.Floor(c.px(r.Origin.Y+r.Size.H-trail))))
 	}
-	c.layer(area, func(dst *Canvas) {
+	if clearRect.Empty() {
+		clearRect = image.Rectangle{}
+	}
+	c.layer(area, clearExact, func(dst *Canvas) {
 		if dst.window || dst.Image == nil {
 			paint(dst)
 			return
@@ -259,54 +271,103 @@ func (c *Canvas) FadeEdges(r Rect, horizontal bool, lead, trail float64, paint f
 		// A layer within a layer reaches the window only where both do, and
 		// fades as both do, which no one clip's fade is.
 		if c.window {
-			dst.clear = clear.Canon()
-			dst.fade = &fadeClip{rect: c.physical(r), horizontal: horizontal,
-				lead:  float32(c.px(min(lead, xutil.Pick(horizontal, r.Size.W, r.Size.H)))),
-				trail: float32(c.px(min(trail, xutil.Pick(horizontal, r.Size.W, r.Size.H))))}
+			dst.clear = clearRect
+			if c.fs().offloadEnabled {
+				dst.fade = &fadeClip{rect: c.physical(r), horizontal: horizontal,
+					lead:  float32(c.px(lead)),
+					trail: float32(c.px(trail))}
+			}
 		} else {
-			dst.clear = clear.Canon().Intersect(c.clear)
+			dst.clear = clearRect.Intersect(c.clear)
 		}
 		paint(dst)
 	}, func(img *ggfx.Image) {
-		ramp := fadeRamp()
-		// A ramp of fadeRampLength pixels, clear to opaque, stretched over
-		// an end and turned to face into r.
-		end := func(from, length float64, flip bool) {
-			if length <= 0 {
-				return
-			}
-			op := &ggfx.DrawImageOptions{Blend: ggfx.BlendDestinationIn, Filter: ggfx.FilterLinear}
-			along, across := c.px(length)/fadeRampLength, c.px(xutil.Pick(horizontal, r.Size.H, r.Size.W))
-			if flip {
-				along = -along
-			}
-			op.GeoM.Scale(along, across)
-			if horizontal {
-				op.GeoM.Translate(c.px(from), c.px(r.Origin.Y))
-			} else {
-				// The ramp runs across x; turned a quarter clockwise, it
-				// runs down y, from r's right edge back over its width.
-				op.GeoM.Rotate(math.Pi / 2)
-				op.GeoM.Translate(c.px(r.Origin.X+r.Size.W), c.px(from))
-			}
-			img.DrawImage(ramp, op)
+		ramp, zero := fadeRampImages()
+		startPx := c.px(xutil.Pick(horizontal, r.Origin.X, r.Origin.Y))
+		stopPx := c.px(xutil.Pick(horizontal, r.Origin.X+r.Size.W, r.Origin.Y+r.Size.H))
+		if lead > 0 {
+			fadeEdgeEnd(img, ramp, zero, area, horizontal, startPx, c.px(lead), false)
 		}
-		start, stop := xutil.Pick(horizontal, r.Origin.X, r.Origin.Y), xutil.Pick(horizontal, r.Origin.X+r.Size.W, r.Origin.Y+r.Size.H)
-		end(start, min(lead, stop-start), false)
-		end(stop, min(trail, stop-start), true)
+		if trail > 0 {
+			fadeEdgeEnd(img, ramp, zero, area, horizontal, stopPx, c.px(trail), true)
+		}
 		op := &ggfx.DrawImageOptions{}
 		op.GeoM.Translate(float64(img.Bounds().Min.X), float64(img.Bounds().Min.Y))
 		c.Image.DrawImage(img, op)
 	})
 }
 
+// fadeEdgeClearStrip returns the subpixel fringe rectangle between area's
+// integer edge and the faded edge fromPx that lies outside the ramp quad, or
+// ok=false when fromPx is already aligned with or outside area's edge.
+func fadeEdgeClearStrip(area image.Rectangle, horizontal bool, fromPx float64, flip bool) (x, y, w, h float64, ok bool) {
+	if horizontal {
+		across := float64(area.Dy())
+		if !flip && float64(area.Min.X) < fromPx {
+			return float64(area.Min.X), float64(area.Min.Y), fromPx - float64(area.Min.X), across, true
+		}
+		if flip && fromPx < float64(area.Max.X) {
+			return fromPx, float64(area.Min.Y), float64(area.Max.X) - fromPx, across, true
+		}
+		return 0, 0, 0, 0, false
+	}
+	across := float64(area.Dx())
+	if !flip && float64(area.Min.Y) < fromPx {
+		return float64(area.Min.X), float64(area.Min.Y), across, fromPx - float64(area.Min.Y), true
+	}
+	if flip && fromPx < float64(area.Max.Y) {
+		return float64(area.Min.X), fromPx, across, float64(area.Max.Y) - fromPx, true
+	}
+	return 0, 0, 0, 0, false
+}
+
+// fadeEdgeEnd masks one end of img with ramp, spanning the full cross-axis of
+// area and clearing any subpixel fringe between area's integer edge and fromPx
+// so fractional boundaries never leave a 1px unfaded strip.
+func fadeEdgeEnd(img, ramp, zero *ggfx.Image, area image.Rectangle, horizontal bool, fromPx, lengthPx float64, flip bool) {
+	if !(lengthPx > 0) {
+		return
+	}
+	along := lengthPx / fadeRampLength
+	if flip {
+		along = -along
+	}
+	var op ggfx.DrawImageOptions
+	op.Blend = ggfx.BlendDestinationIn
+	op.Filter = ggfx.FilterLinear
+	if horizontal {
+		across := float64(area.Dy())
+		op.GeoM.Scale(along, across)
+		op.GeoM.Translate(fromPx, float64(area.Min.Y))
+		img.DrawImage(ramp, &op)
+	} else {
+		across := float64(area.Dx())
+		// Exact 90-degree clockwise rotation: ramp x runs down y from fromPx,
+		// ramp y runs left across x from area.Max.X to area.Min.X.
+		op.GeoM.SetElement(0, 0, 0)
+		op.GeoM.SetElement(0, 1, -across)
+		op.GeoM.SetElement(0, 2, float64(area.Max.X))
+		op.GeoM.SetElement(1, 0, along)
+		op.GeoM.SetElement(1, 1, 0)
+		op.GeoM.SetElement(1, 2, fromPx)
+		img.DrawImage(ramp, &op)
+	}
+	if cx, cy, cw, ch, ok := fadeEdgeClearStrip(area, horizontal, fromPx, flip); ok {
+		var clearOp ggfx.DrawImageOptions
+		clearOp.Blend = ggfx.BlendDestinationIn
+		clearOp.GeoM.Scale(cw, ch)
+		clearOp.GeoM.Translate(cx, cy)
+		img.DrawImage(zero, &clearOp)
+	}
+}
+
 const fadeRampLength = 64
 
-// fadeRamp is the ramp FadeEdges masks with: fadeRampLength texels of white
-// from clear to opaque along a smoothstep, a region of a larger image whose
-// texels around it repeat its edges so linear filtering blends with itself at
-// its ends and sides rather than with clear texels outside it.
-var fadeRamp = sync.OnceValue(func() *ggfx.Image {
+// fadeRampImages returns the smoothstep alpha ramp FadeEdges masks with and a
+// 1x1 transparent sub-image from the same texture for clearing subpixel fringes.
+// The ramp sits inside a larger image whose texels around it repeat its edges so
+// linear filtering blends with itself at its ends and sides.
+var fadeRampImages = sync.OnceValues(func() (ramp, zero *ggfx.Image) {
 	const w, h = fadeRampLength + 2, 3
 	src := image.NewAlpha(image.Rect(0, 0, w, h))
 	for x := range w {
@@ -317,8 +378,14 @@ var fadeRamp = sync.OnceValue(func() *ggfx.Image {
 		}
 	}
 	full := ggfx.NewImageFromImageWithOptions(src, &ggfx.NewImageFromImageOptions{Format: ggfx.PixelFormatAlpha})
-	return full.SubImage(image.Rect(1, 1, 1+fadeRampLength, 2)).(*ggfx.Image)
+	return full.SubImage(image.Rect(1, 1, 1+fadeRampLength, 2)).(*ggfx.Image),
+		full.SubImage(image.Rect(0, 1, 1, 2)).(*ggfx.Image)
 })
+
+func fadeRamp() *ggfx.Image {
+	ramp, _ := fadeRampImages()
+	return ramp
+}
 
 // Transform paints through m: what paint draws is moved by m, and so is the
 // input its hit regions receive. A pointer is matched through the inverse
@@ -368,7 +435,7 @@ func (c *Canvas) transform(bounds Rect, bounded bool, m Affine, paint func(dst *
 		paint(c.into(nil).enter(m, inverse, nil))
 		return
 	}
-	c.layer(area, func(layer *Canvas) { paint(layer.enter(m, inverse, nil)) }, func(img *ggfx.Image) {
+	c.layer(area, clearPad1px, func(layer *Canvas) { paint(layer.enter(m, inverse, nil)) }, func(img *ggfx.Image) {
 		op := &ggfx.DrawImageOptions{Filter: ggfx.FilterLinear}
 		op.GeoM.Translate(float64(img.Bounds().Min.X), float64(img.Bounds().Min.Y))
 		op.GeoM.Concat(affineGeoM(m, c.Scale()))
@@ -458,6 +525,10 @@ type paintSpace struct {
 	// unclipped, so the clip it was painted under is kept here.
 	outer   Rect
 	clipped bool
+	// outerLayout is the parent's real layout clip (excluding paintDamage's
+	// transient damage clip) saved when entering a transformed space.
+	outerLayout    Rect
+	hasOuterLayout bool
 	// inside reports whether a point in this space is within the shape a
 	// ClipPath or ClipOval clips to; nil takes every point.
 	inside func(Point) bool
@@ -518,6 +589,18 @@ func (s *paintSpace) window(r Rect, full bool) Rect {
 	return r
 }
 
+// layoutWindow returns the window Rect that holds r in s, cut only to real
+// layout clips saved on enclosing transformed spaces.
+func (s *paintSpace) layoutWindow(r Rect) Rect {
+	for ; s != nil; s = s.parent {
+		r = s.toParent.Bounds(r)
+		if s.hasOuterLayout {
+			r = r.Intersect(s.outerLayout)
+		}
+	}
+	return r
+}
+
 // canvasSpace is what package widget reaches through bridge.CanvasSpace:
 // c's space, or nil in the window's. A space is entered anew each paint,
 // so two widgets painted in one frame compare theirs.
@@ -547,7 +630,9 @@ func (c *Canvas) enter(m, inverse Affine, inside func(Point) bool) *Canvas {
 	s := &paintSpace{parent: c.space, toParent: m, toLocal: inverse, inside: inside}
 	if !m.IsIdentity() {
 		s.outer, s.clipped = c.clip, c.clipped
+		s.outerLayout, s.hasOuterLayout = c.layoutClip, c.hasLayoutClip
 		child.clip, child.clipped = Rect{}, false
+		child.layoutClip, child.hasLayoutClip = Rect{}, false
 	}
 	child.space = s
 	return child

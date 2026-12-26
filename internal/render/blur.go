@@ -84,13 +84,21 @@ var (
 // the eye cannot tell from the full one.
 const BlurSigma = 4
 
+// maxBlurFactor bounds BlurFactor so huge or infinite sigma never overflows
+// signed int or Shrunk arithmetic.
+const maxBlurFactor = math.MaxInt32
+
 // BlurFactor returns how many times smaller to blur an image by sigma
 // pixels so that each pass stays within BlurSigma.
 func BlurFactor(sigma float64) int {
-	if sigma <= BlurSigma || math.IsNaN(sigma) {
+	if !(sigma > BlurSigma) {
 		return 1
 	}
-	return int(math.Ceil(sigma / BlurSigma))
+	f := math.Ceil(sigma / BlurSigma)
+	if math.IsInf(f, 0) || f >= maxBlurFactor {
+		return maxBlurFactor
+	}
+	return int(f)
 }
 
 // BlurPass draws src blurred by sigma pixels along one axis, horizontal or
@@ -121,6 +129,15 @@ func BlurPass(dst, src *ggfx.Image, sigma float64, horizontal, clampEdge bool) {
 // Shrunk returns the part of an image covering area that holds area made k
 // times smaller, from the same corner.
 func Shrunk(area image.Rectangle, k int) image.Rectangle {
+	if area.Empty() {
+		return image.Rectangle{}
+	}
+	if k <= 1 {
+		return area
+	}
 	size := area.Size()
-	return image.Rectangle{Min: area.Min, Max: area.Min.Add(image.Pt((size.X+k-1)/k, (size.Y+k-1)/k))}
+	return image.Rectangle{
+		Min: area.Min,
+		Max: area.Min.Add(image.Pt(1+(size.X-1)/k, 1+(size.Y-1)/k)),
+	}
 }

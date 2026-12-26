@@ -112,7 +112,7 @@ func (c *Canvas) CornerShape() CornerShape {
 	if c != nil && c.cornerSet {
 		return c.corner
 	}
-	s, _ := currentEnv().Get(CornerShapeKey)
+	s, _ := c.Env().Get(CornerShapeKey)
 	return s
 }
 

@@ -177,3 +177,62 @@ func BenchmarkMergeRegionsInto(b *testing.B) {
 		scratch = MergeRegionsInto(scratch, in, window, 4, 6)
 	}
 }
+
+func TestMergeRegionsLargeSweepAndZeroAllocInto(t *testing.T) {
+	window := rct(pt(0, 0), sz(1920, 1080))
+	const slack, most = 4.0, 6
+
+	// Verify L-shape secondary bounding-box absorption in sweep path (N > 32):
+	// A and B overlap within slack; their Cover(A,B) encloses C which is far
+	// from both A and B individually.
+	in := make([]Rect, 0, 200)
+	in = append(in,
+		rct(pt(10, 10), sz(10, 10)),
+		rct(pt(22, 22), sz(10, 10)),
+		rct(pt(10, 30), sz(2, 2)), // inside Cover(A,B) = (10,10)-(32,32)
+	)
+	rng := rand.New(rand.NewPCG(42, 99))
+	for len(in) < 200 {
+		in = append(in, rct(pt(rng.Float64()*1850, rng.Float64()*1020), sz(8+rng.Float64()*20, 8+rng.Float64()*20)))
+	}
+	out := MergeRegions(in, window, slack, most)
+	if len(out) == 0 || len(out) > most {
+		t.Fatalf("len(out) = %d, want in [1, %d]", len(out), most)
+	}
+	for i, o := range out {
+		if o.Intersect(window) != o {
+			t.Fatalf("region %v leaves window", o)
+		}
+		for _, p := range out[i+1:] {
+			if o.Grow(slack).Overlaps(p) {
+				t.Fatalf("regions %v and %v left within slack", o, p)
+			}
+		}
+	}
+	for _, x := range in {
+		x = x.Intersect(window)
+		if x.Empty() {
+			continue
+		}
+		covered := false
+		for _, o := range out {
+			if o.Intersect(x) == x {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			t.Fatalf("input %v not covered by output %v", x, out)
+		}
+	}
+
+	// MergeRegionsInto for N=128 must allocate 0 times with pre-sized dst.
+	in128 := in[:128]
+	scratch := make([]Rect, 0, 128)
+	allocs := testing.AllocsPerRun(50, func() {
+		scratch = MergeRegionsInto(scratch, in128, window, slack, most)
+	})
+	if allocs != 0 {
+		t.Fatalf("MergeRegionsInto(N=128) allocated %v times, want 0", allocs)
+	}
+}

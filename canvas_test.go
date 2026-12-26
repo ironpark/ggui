@@ -447,4 +447,123 @@ func TestHitRegionDoesNotMergeAcrossFocusScopesAndKeysSinceIncludesMergedKey(t *
 		t.Fatalf("KeysSince(mark) = %v, want [%v]", got, kh)
 	}
 }
+
+// BUG-33: hitRegion.samePlace must not merge regions that clip to the same
+// window rect but differ in full, local, near, origin, or group.
+func TestHitRegionSamePlaceChecksFullLocalNearOriginGroup(t *testing.T) {
+	t.Parallel()
+	clipRect := Rct(Pt(0, 0), Sz(100, 50))
+	g1, g2 := new(int), new(int)
+
+	// Different full rects clipped to the same window rect (e.g. scroll viewport vs scrolled child).
+	var c Canvas
+	cl := c.Clip(clipRect)
+	cl.HitPointer(clipRect, takesPointer{})
+	cl.HitKey(Rct(Pt(0, -20), Sz(100, 200)), &shortcutKeeper{})
+	if len(c.hits) != 2 {
+		t.Fatalf("different full rects merged: hits=%d, want 2", len(c.hits))
+	}
+
+	// Different groups at identical rect must not merge.
+	c = Canvas{}
+	c.Group(g1, func() { c.HitPointer(clipRect, takesPointer{}) })
+	c.Group(g2, func() { c.HitKey(clipRect, &shortcutKeeper{}) })
+	if len(c.hits) != 2 {
+		t.Fatalf("different groups merged: hits=%d, want 2", len(c.hits))
+	}
+	if c.hits[0].group != g1 || c.hits[1].group != g2 {
+		t.Fatalf("groups corrupted: got (%v, %v)", c.hits[0].group, c.hits[1].group)
+	}
+
+	// Identical group, full, local, near, origin still merge cleanly.
+	c = Canvas{}
+	c.Group(g1, func() {
+		c.HitPointer(clipRect, takesPointer{})
+		c.HitKey(clipRect, &shortcutKeeper{})
+	})
+	if len(c.hits) != 1 || c.hits[0].group != g1 {
+		t.Fatalf("matching regions failed to merge: hits=%d group=%v", len(c.hits), c.hits[0].group)
+	}
+
+	// Direct samePlace check on local, near, origin.
+	base := hitRegion{rect: clipRect, full: clipRect, local: clipRect, origin: Pt(1, 2), group: g1}
+	for name, diff := range map[string]hitRegion{
+		"local":  {rect: clipRect, full: clipRect, local: Rct(Pt(5, 5), Sz(10, 10)), origin: Pt(1, 2), group: g1},
+		"near":   {rect: clipRect, full: clipRect, local: clipRect, near: Rct(Pt(0, 0), Sz(5, 5)), origin: Pt(1, 2), group: g1},
+		"origin": {rect: clipRect, full: clipRect, local: clipRect, origin: Pt(9, 9), group: g1},
+	} {
+		if base.samePlace(&diff) {
+			t.Fatalf("samePlace returned true despite different %s", name)
+		}
+	}
+}
+
+// PERF-14: hitRegion.contains short-circuits empty reach and preserves reach
+// hits in both window and transformed spaces.
+func TestHitRegionContainsShortCircuitAndReach(t *testing.T) {
+	t.Parallel()
+	r := hitRegion{rect: Rct(Pt(10, 10), Sz(20, 20))}
+	if !r.contains(Pt(15, 15)) || r.contains(Pt(5, 5)) {
+		t.Fatal("plain hitRegion.contains mismatch")
+	}
+	r.reach = Rct(Pt(0, 0), Sz(40, 40))
+	if !r.contains(Pt(5, 5)) || r.contains(Pt(50, 50)) {
+		t.Fatal("reach hitRegion.contains mismatch")
+	}
+}
+
+// BUG-49: resetTreePass during retryPaint must preserve pre-pass focusRequest
+// and restore any FocusRef.pending consumed during pass 1.
+func TestResetTreePassPreservesFocusRequestAndFocusRef(t *testing.T) {
+	t.Parallel()
+	khPre := &shortcutKeeper{}
+	khRef := &shortcutKeeper{}
+
+	// 1. Pre-pass focusRequest survives resetTreePass.
+	c := &Canvas{}
+	f := c.fs()
+	f.focusRequest = khPre
+	f.beginPass(nil)
+	f.resetTreePass(c, false)
+	if f.focusRequest != khPre {
+		t.Fatalf("pre-pass focusRequest lost on resetTreePass: got %v, want %v", f.focusRequest, khPre)
+	}
+	f.endPass()
+
+	// 2. FocusRef.pending consumed on pass 1 is restored on resetTreePass so pass 2 claims focus.
+	var ref FocusRef
+	child := FromFuncs(
+		func(cs Constraints, _ Env) Size { return cs.Max() },
+		func(dst *Canvas, r Rect) { dst.HitKey(r, khRef) },
+	)
+	wrapped := ref.Attach(child)
+	ref.Focus()
+
+	c = &Canvas{}
+	f = c.fs()
+	f.focusRequest = khPre
+	f.beginPass(nil)
+	// Pass 1 consumes ref.pending and overwrites focusRequest with khRef.
+	c.Paint(wrapped, Rct(Pt(0, 0), Sz(50, 50)))
+	if ref.pending {
+		t.Fatal("expected pass 1 to consume ref.pending")
+	}
+	if f.focusRequest != khRef {
+		t.Fatalf("pass 1 focusRequest = %v, want %v", f.focusRequest, khRef)
+	}
+	// Retry pass resets tree pass: pre-pass focusRequest AND ref.pending must both be restored.
+	f.resetTreePass(c, false)
+	if !ref.pending {
+		t.Fatal("resetTreePass did not restore consumed FocusRef.pending")
+	}
+	if f.focusRequest != khPre {
+		t.Fatalf("resetTreePass focusRequest = %v, want pre-pass %v", f.focusRequest, khPre)
+	}
+	// Pass 2 re-claims focus cleanly.
+	c.Paint(wrapped, Rct(Pt(0, 0), Sz(50, 50)))
+	if ref.pending || f.focusRequest != khRef {
+		t.Fatalf("pass 2 after retry: pending=%v focusRequest=%v, want false & %v", ref.pending, f.focusRequest, khRef)
+	}
+	f.endPass()
+}
 func (paintFunc) GGUIWidget(widgetseal.Token) {}

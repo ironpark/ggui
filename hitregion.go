@@ -61,11 +61,14 @@ func (r *hitRegion) merge(o hitRegion) bool {
 	return true
 }
 
-// samePlace reports whether o was registered for r's Rect, reach, space and
-// focus scope, and for r's identity when both have one.
+// samePlace reports whether o was registered for r's Rect, full, reach,
+// local, near, origin, space, group and focus scope, and for r's identity
+// when both have one.
 func (r *hitRegion) samePlace(o *hitRegion) bool {
-	return r.rect == o.rect && r.reach == o.reach && r.space == o.space &&
-		r.scope == o.scope &&
+	return r.rect == o.rect && r.full == o.full && r.reach == o.reach &&
+		r.local == o.local && r.near == o.near && r.origin == o.origin &&
+		r.space == o.space && r.scope == o.scope &&
+		(r.group == nil && o.group == nil || xutil.Same(r.group, o.group)) &&
 		(o.id == nil || r.id == nil || xutil.Same(o.id, r.id))
 }
 
@@ -88,14 +91,17 @@ func (r *hitRegion) inScope(scope *focusScope) bool {
 // contains reports whether the window point p lands on r: in its Rect, or
 // in the reach a control gave it around that.
 func (r *hitRegion) contains(p Point) bool {
-	if !r.rect.Contains(p) && !r.reach.Contains(p) {
+	if r.space == nil {
+		if r.rect.Contains(p) {
+			return true
+		}
+		return !r.reach.Empty() && r.reach.Contains(p)
+	}
+	if !r.rect.Contains(p) && (r.reach.Empty() || !r.reach.Contains(p)) {
 		return false
 	}
-	if r.space == nil {
-		return true
-	}
 	q, ok := r.space.reach(p)
-	return ok && (r.local.Contains(q) || r.near.Contains(q))
+	return ok && (r.local.Contains(q) || (!r.near.Empty() && r.near.Contains(q)))
 }
 
 // offset returns the window point p from the corner of the Rect r was

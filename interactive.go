@@ -325,9 +325,10 @@ func (w *focusRefWidget) Paint(dst *Canvas, r Rect) {
 		return
 	}
 	w.ref.pending = false
-	root := dst.root()
-	prev := root.focusClaim
-	root.focusClaim = w.ref
-	defer func() { root.focusClaim = prev }()
+	f := dst.fs()
+	f.consumedFocusRefs = append(f.consumedFocusRefs, w.ref)
+	prev := f.focusClaim
+	f.focusClaim = w.ref
+	defer func() { f.focusClaim = prev }()
 	dst.Paint(w.child, r)
 }

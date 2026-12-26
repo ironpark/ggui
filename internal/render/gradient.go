@@ -145,19 +145,50 @@ func (g *Gradient) valid() bool {
 	return g.StopCount > 0
 }
 
+// snappedRectBounds snaps an axis-aligned rectangle to integer device pixels
+// with Floor(v + 0.5), matching Canvas.snapFillRect so tiled square gradients
+// share exact pixel boundaries without 1px seams or overlaps.
+func snappedRectBounds(target image.Rectangle, cx, cy, hw, hh float64) (image.Rectangle, bool) {
+	if target.Empty() || math.IsNaN(cx) || math.IsInf(cx, 0) || math.IsNaN(cy) || math.IsInf(cy, 0) ||
+		math.IsNaN(hw) || math.IsInf(hw, 0) || math.IsNaN(hh) || math.IsInf(hh, 0) ||
+		!(hw > 0) || !(hh > 0) {
+		return image.Rectangle{}, false
+	}
+	x0, x1 := math.Floor(cx-hw+0.5), math.Floor(cx+hw+0.5)
+	y0, y1 := math.Floor(cy-hh+0.5), math.Floor(cy+hh+0.5)
+	if x1 <= x0 {
+		x1 = x0 + 1
+	}
+	if y1 <= y0 {
+		y1 = y0 + 1
+	}
+	left := max(x0, float64(target.Min.X))
+	right := min(x1, float64(target.Max.X))
+	top := max(y0, float64(target.Min.Y))
+	bottom := min(y1, float64(target.Max.Y))
+	if right <= left || bottom <= top {
+		return image.Rectangle{}, false
+	}
+	b := image.Rect(int(left), int(top), int(right), int(bottom)).Intersect(target)
+	return b, !b.Empty()
+}
+
 // FillGradientRoundRect fills the rectangle centred at centre with half size
 // half, its corners rounded as corners says, with g; square corners are a
 // plain rectangle, drawn without antialiasing as FillRect draws one.
 func FillGradientRoundRect(dst *ggfx.Image, g *Gradient, centre layout.Point, half layout.Size, corners Corners) {
-	if !g.valid() || half.W <= 0 || half.H <= 0 {
+	if !g.valid() || !(half.W > 0) || !(half.H > 0) {
 		return
 	}
-	reach := 0.0
+	var bounds image.Rectangle
+	var ok bool
 	cover := coverRect
-	if !corners.Square() {
-		reach, cover = Feather+1, coverRoundRect
+	if corners.Square() {
+		bounds, ok = snappedRectBounds(dst.Bounds(), centre.X, centre.Y, half.W, half.H)
+	} else {
+		cover = coverRoundRect
+		bounds, ok = Bounds(dst.Bounds(), centre.X, centre.Y, half.W, half.H, Feather+1)
 	}
-	bounds, ok := Bounds(dst.Bounds(), centre.X, centre.Y, half.W, half.H, reach)
 	if !ok {
 		return
 	}

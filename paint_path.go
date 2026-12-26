@@ -14,6 +14,12 @@ import (
 	"github.com/ironpark/ggui/internal/shape"
 )
 
+type strokeMaskKey struct {
+	scale float64
+	width float64
+	cap   LineCap
+}
+
 // Path is a reusable vector outline in logical pixels. Mutating a path invalidates
 // its device-scale cache. Like widgets, paths belong to the UI thread.
 type Path struct {
@@ -25,10 +31,20 @@ type Path struct {
 	maskBytes    *atomic.Int64
 	gradientKey  gradientKey
 	gradientRev  uint64
-	path         vector.Path
-	scaled       vector.Path
-	scale        float64
-	scaledRev    uint64
+	// strokeMask caches the rasterized stroke coverage in local (0,0) device
+	// pixels for StrokePathAt / StrokePathStyleAt so moving paths translate on
+	// the GPU without mutating Path or rebuilding vector.subPaths.
+	strokeMask      *ggfx.Image
+	strokeMaskStore *ggfx.Image
+	strokeMaskBytes *atomic.Int64
+	strokeMaskOff   image.Point
+	strokeMaskKey   strokeMaskKey
+	strokeMaskRev   uint64
+	path            vector.Path
+	scaled          vector.Path
+	local           vector.Path
+	scale           float64
+	scaledRev       uint64
 	// revision counts mutations. Each cache records the revision it was built
 	// from, so a new mutator only has to bump this one field to invalidate them
 	// all rather than remember a flag per cache.
@@ -162,15 +178,33 @@ func (p *Path) device(scale float64) *vector.Path {
 	return &p.scaled
 }
 
+func isZeroAlpha(col color.Color) bool {
+	switch cc := col.(type) {
+	case color.RGBA:
+		return cc.A == 0
+	case color.NRGBA:
+		return cc.A == 0
+	default:
+		_, _, _, a := col.RGBA()
+		return a == 0
+	}
+}
+
 // FillPath fills a closed outline, honoring the canvas clip and device scale.
 func (c *Canvas) FillPath(path *Path, col color.Color) {
-	if c == nil || c.Image == nil || path == nil || col == nil {
+	if c == nil || c.Image == nil || path == nil || col == nil || isZeroAlpha(col) {
 		return
 	}
 	if c.needsCover() {
 		c.noteCover(path.Bounds(), col)
 	}
 	c.drewPath(path, 0)
+	if c.Image.Bounds().Empty() || path.outline.Empty() {
+		return
+	}
+	if b := path.Bounds(); b.Empty() || !c.overlaps(b, 0) {
+		return
+	}
 	vector.FillPath(c.Image, path.device(c.Scale()), nil, pathOptions(col))
 }
 
@@ -195,6 +229,18 @@ type StrokeStyle struct {
 	Cap   LineCap
 }
 
+func strokeCapAndReach(s StrokeStyle) (vector.LineCap, float64) {
+	switch s.Cap {
+	case CapRound:
+		return vector.LineCapRound, s.Width / 2
+	case CapSquare:
+		// A square end's corners lie further from the line than its sides.
+		return vector.LineCapSquare, s.Width / math.Sqrt2
+	default:
+		return vector.LineCapButt, s.Width / 2
+	}
+}
+
 // StrokePath strokes an outline with round joins and a logical pixel width,
 // its ends cut square where they are.
 func (c *Canvas) StrokePath(path *Path, width float64, col color.Color) {
@@ -203,19 +249,73 @@ func (c *Canvas) StrokePath(path *Path, width float64, col color.Color) {
 
 // StrokePathStyle is StrokePath with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyle(path *Path, s StrokeStyle, col color.Color) {
-	if c == nil || c.Image == nil || path == nil || col == nil || !(s.Width > 0) {
+	if c == nil || c.Image == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
 		return
 	}
-	lineCap, reach := vector.LineCapButt, s.Width/2
-	switch s.Cap {
-	case CapRound:
-		lineCap = vector.LineCapRound
-	case CapSquare:
-		// A square end's corners lie further from the line than its sides.
-		lineCap, reach = vector.LineCapSquare, s.Width/math.Sqrt2
-	}
+	lineCap, reach := strokeCapAndReach(s)
 	c.drewPath(path, reach)
+	if c.Image.Bounds().Empty() || path.outline.Empty() {
+		return
+	}
+	if !c.overlaps(path.Bounds(), reach) {
+		return
+	}
 	vector.StrokePath(c.Image, path.device(c.Scale()), &vector.StrokeOptions{Width: c.Px(s.Width), LineJoin: vector.LineJoinRound, LineCap: lineCap}, pathOptions(col))
+}
+
+// StrokePathAt strokes path translated by origin in logical pixels with round
+// joins, butt caps, and logical pixel width, without mutating path. Keeping
+// path in local (0, 0) coordinates lets a moving shape (such as a scrolled
+// dashed border) reuse its rasterized stroke across positions.
+func (c *Canvas) StrokePathAt(path *Path, origin Point, width float64, col color.Color) {
+	c.StrokePathStyleAt(path, origin, StrokeStyle{Width: width}, col)
+}
+
+// StrokePathStyleAt is StrokePathAt with the line's ends capped as s says.
+func (c *Canvas) StrokePathStyleAt(path *Path, origin Point, s StrokeStyle, col color.Color) {
+	if c == nil || c.Image == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
+		return
+	}
+	scale := c.Scale()
+	if !isFinite(origin.X) || !isFinite(origin.Y) || !isFinite(s.Width) || !isFinite(scale) || !(scale > 0) {
+		return
+	}
+	lineCap, reach := strokeCapAndReach(s)
+	if path.outline.Empty() {
+		return
+	}
+	b := path.Bounds()
+	shifted := Rct(b.Origin.Add(origin), b.Size)
+	if c.fs().partial {
+		c.drew(shifted, reach)
+	}
+	if c.Image.Bounds().Empty() || !c.overlaps(shifted, reach) {
+		return
+	}
+	if mask, off, ok := path.strokeCoverage(scale, s, lineCap, reach); ok {
+		tx := c.px(origin.X) + float64(off.X)
+		ty := c.px(origin.Y) + float64(off.Y)
+		var op ggfx.DrawImageOptions
+		op.GeoM.Translate(tx, ty)
+		op.ColorScale.ScaleWithColor(col)
+		if tx != math.Trunc(tx) || ty != math.Trunc(ty) {
+			op.Filter = ggfx.FilterLinear
+		}
+		c.Image.DrawImage(mask, &op)
+		return
+	}
+	// Fallback for oversized paths that exceed the cached mask limit: translate
+	// into the reused path.local buffer without mutating path.
+	dev := path.device(scale)
+	path.local.Reset()
+	addOp := &vector.AddPathOptions{}
+	addOp.GeoM.Translate(c.px(origin.X), c.px(origin.Y))
+	path.local.AddPath(dev, addOp)
+	vector.StrokePath(c.Image, &path.local, &vector.StrokeOptions{
+		Width:    c.Px(s.Width),
+		LineJoin: vector.LineJoinRound,
+		LineCap:  lineCap,
+	}, pathOptions(col))
 }
 
 // FillPathGradient fills a path with a vertical premultiplied color gradient
@@ -227,7 +327,8 @@ func (c *Canvas) FillPathGradient(path *Path, bounds Rect, top, bottom color.Col
 	if top == nil || bottom == nil {
 		return
 	}
-	c.FillGradientPath(path, bounds, LinearGradient(math.Pi/2, Stops(top, bottom)...))
+	stops := [2]GradientStop{{Offset: 0, Color: top}, {Offset: 1, Color: bottom}}
+	c.FillGradientPath(path, bounds, Gradient{kind: gradientLinear, stops: stops[:], angle: math.Pi / 2})
 }
 
 // coverage returns the path's coverage mask within bounds on c and where
@@ -249,15 +350,97 @@ func (p *Path) coverage(c *Canvas, bounds Rect) (*ggfx.Image, image.Point, bool)
 		cut := whole.Max.X > coverage.Max.X || whole.Max.Y > coverage.Max.Y
 		p.gradientMask = p.maskFor(w, h, cut)
 		p.gradientMask.Clear()
-		var local vector.Path
+		p.local.Reset()
 		op := &vector.AddPathOptions{}
 		op.GeoM.Translate(-float64(coverage.Min.X), -float64(coverage.Min.Y))
-		local.AddPath(device, op)
-		vector.FillPath(p.gradientMask, &local, nil, pathOptions(color.White))
+		p.local.AddPath(device, op)
+		vector.FillPath(p.gradientMask, &p.local, nil, pathOptions(color.White))
 		p.gradientKey = key
 		p.gradientRev = p.revision
 	}
 	return p.gradientMask, coverage.Min, true
+}
+
+// strokeCoverage returns the path's cached local-space stroke coverage mask and
+// its device-pixel offset, rebuilding only when geometry, scale, width or cap
+// changes. Returns false if the stroked path is empty or exceeds the mask limit.
+func (p *Path) strokeCoverage(scale float64, s StrokeStyle, lineCap vector.LineCap, reach float64) (*ggfx.Image, image.Point, bool) {
+	key := strokeMaskKey{scale: scale, width: s.Width, cap: s.Cap}
+	if p.strokeMaskRev == p.revision && p.strokeMaskKey == key {
+		return p.strokeMask, p.strokeMaskOff, p.strokeMask != nil
+	}
+	dev := p.device(scale)
+	whole := dev.Bounds()
+	pad := int(math.Ceil(reach*scale)) + 2
+	padded := whole.Inset(-pad)
+	w, h := padded.Dx(), padded.Dy()
+	const maxStrokeMaskSide = 2048
+	const maxStrokeMaskArea = 1 << 20
+	if w <= 0 || h <= 0 || w > maxStrokeMaskSide || h > maxStrokeMaskSide || w*h > maxStrokeMaskArea {
+		p.freeStrokeMask()
+		p.strokeMaskKey = key
+		p.strokeMaskRev = p.revision
+		return nil, image.Point{}, false
+	}
+	mask := p.strokeMaskFor(w, h)
+	// Clear the mask plus a 1px border inside strokeMaskStore so linear
+	// filtering at fractional translations never samples stale texels.
+	sb := p.strokeMaskStore.Bounds()
+	clearRect := image.Rect(0, 0, min(w+1, sb.Dx()), min(h+1, sb.Dy()))
+	if clearRect == sb {
+		p.strokeMaskStore.Clear()
+	} else {
+		sub := p.strokeMaskStore.RecyclableSubImage(clearRect)
+		sub.Clear()
+		sub.Recycle()
+	}
+	p.local.Reset()
+	addOp := &vector.AddPathOptions{}
+	addOp.GeoM.Translate(-float64(padded.Min.X), -float64(padded.Min.Y))
+	p.local.AddPath(dev, addOp)
+	vector.StrokePath(mask, &p.local, &vector.StrokeOptions{
+		Width:    float32(s.Width * scale),
+		LineJoin: vector.LineJoinRound,
+		LineCap:  lineCap,
+	}, pathOptions(color.White))
+	p.strokeMask = mask
+	p.strokeMaskOff = padded.Min
+	p.strokeMaskKey = key
+	p.strokeMaskRev = p.revision
+	return mask, padded.Min, true
+}
+
+func (p *Path) strokeMaskFor(w, h int) *ggfx.Image {
+	if s := p.strokeMaskStore; s != nil {
+		if b := s.Bounds(); w > b.Dx() || h > b.Dy() || 4*w*h < b.Dx()*b.Dy() {
+			p.freeStrokeMask()
+		}
+	}
+	if p.strokeMaskStore == nil {
+		p.strokeMaskStore = render.NewBlankOf(maskSide(w), maskSide(h), maskFormat)
+		if p.strokeMaskBytes == nil {
+			p.strokeMaskBytes = new(atomic.Int64)
+			runtime.AddCleanup(p, func(n *atomic.Int64) {
+				framestats.AddTexture(framestats.PathMasks, -n.Swap(0))
+			}, p.strokeMaskBytes)
+		}
+		b := p.strokeMaskStore.Bounds()
+		p.strokeMaskBytes.Store(framestats.ImageBytesOf(b.Dx(), b.Dy(), maskFormat))
+		framestats.KeptOf(framestats.PathMasks, b, maskFormat)
+	}
+	if g := p.strokeMask; g != nil && g.Bounds() == image.Rect(0, 0, w, h) {
+		return g
+	}
+	return maskCorner(p.strokeMaskStore, w, h)
+}
+
+func (p *Path) freeStrokeMask() {
+	if p.strokeMaskStore == nil {
+		return
+	}
+	p.strokeMaskStore.Deallocate()
+	p.strokeMaskStore, p.strokeMask = nil, nil
+	framestats.AddTexture(framestats.PathMasks, -p.strokeMaskBytes.Swap(0))
 }
 
 // maskFormat is the pixel format of a path's gradient mask.
@@ -340,13 +523,35 @@ func (c *Canvas) ClipPath(path *Path, paint func(dst *Canvas)) {
 		return
 	}
 	polys := path.outline.Polygons()
-	c.clipShape(path.Bounds(), func(p Point) bool { return shape.PolygonsContain(polys, p) }, func(mask *Canvas) {
-		mask.FillPath(path, color.White)
-	}, paint)
+	clip := c.Clip(path.Bounds())
+	if clip == nil {
+		paint(nil)
+		return
+	}
+	shaped := clip.enter(Affine{}, Affine{}, func(p Point) bool { return shape.PolygonsContain(polys, p) })
+	if shaped.Image == nil || shaped.Image.Bounds().Empty() {
+		paint(shaped)
+		return
+	}
+	// Draw the internal clip mask directly onto the scratch image so it never
+	// triggers noteCover, noteStrictDraw, or partial-damage drew tracking.
+	shaped.layer(shaped.Image.Bounds(), clearExact, paint, func(img *ggfx.Image) {
+		shaped.scratch(img.Bounds(), clearExact, func(m *ggfx.Image) {
+			vector.FillPath(m, path.device(shaped.Scale()), nil, pathOptions(color.White))
+			op := &ggfx.DrawImageOptions{Blend: ggfx.BlendSourceIn}
+			op.GeoM.Translate(float64(img.Bounds().Min.X), float64(img.Bounds().Min.Y))
+			m.DrawImage(img, op)
+			op = &ggfx.DrawImageOptions{}
+			op.GeoM.Translate(float64(m.Bounds().Min.X), float64(m.Bounds().Min.Y))
+			shaped.Image.DrawImage(m, op)
+		})
+	})
 }
 
 // ClipOval is ClipPath to the ellipse inscribed in r: a round avatar of
-// widgets, or a circular reveal.
+// widgets, or a circular reveal. It composites content through a single
+// distance-field mask pass (MaskRoundRect for circles, MaskEllipse for ovals)
+// with one offscreen layer and no internal cover/strict-draw side effects.
 func (c *Canvas) ClipOval(r Rect, paint func(dst *Canvas)) {
 	if r.Empty() {
 		return
@@ -357,13 +562,26 @@ func (c *Canvas) ClipOval(r Rect, paint func(dst *Canvas)) {
 		dx, dy := (p.X-centre.X)/rx, (p.Y-centre.Y)/ry
 		return dx*dx+dy*dy <= 1
 	}
-	c.clipShape(r, inside, func(mask *Canvas) {
+	clip := c.Clip(r)
+	if clip == nil {
+		paint(nil)
+		return
+	}
+	shaped := clip.enter(Affine{}, Affine{}, inside)
+	if shaped.Image == nil || shaped.Image.Bounds().Empty() {
+		paint(shaped)
+		return
+	}
+	shaped.layer(shaped.Image.Bounds(), clearExact, paint, func(img *ggfx.Image) {
+		scale := shaped.Scale()
+		pxCentre := Pt(shaped.px(centre.X), shaped.px(centre.Y))
+		pxHalf := Sz(rx*scale, ry*scale)
 		if rx == ry {
-			mask.FillCircle(centre, rx, color.White)
+			render.MaskRoundRect(shaped.Image, img, pxCentre, pxHalf, render.Uniform(rx*scale), 0)
 			return
 		}
-		mask.FillPath(ovalPath(r), color.White)
-	}, paint)
+		render.MaskEllipse(shaped.Image, img, pxCentre, pxHalf)
+	})
 }
 
 // Mask paints content and shows it only where mask painted, and by as much
@@ -391,27 +609,11 @@ func (c *Canvas) Mask(r Rect, mask, content func(dst *Canvas)) {
 	clip.masked(mask, content)
 }
 
-// clipShape clips paint to bounds as a Rect and, within it, to the shape
-// inside tests and drawMask fills in white on a Canvas like c's.
-func (c *Canvas) clipShape(bounds Rect, inside func(Point) bool, drawMask func(*Canvas), paint func(*Canvas)) {
-	clip := c.Clip(bounds)
-	if clip == nil {
-		paint(nil)
-		return
-	}
-	shaped := clip.enter(Affine{}, Affine{}, inside)
-	if shaped.Image == nil || shaped.Image.Bounds().Empty() {
-		paint(shaped)
-		return
-	}
-	shaped.masked(drawMask, paint)
-}
-
 // masked paints content into a layer over all that c shows and draws it
 // onto c where mask, painted into a second one, is opaque.
 func (c *Canvas) masked(mask, content func(*Canvas)) {
-	c.layer(c.Image.Bounds(), content, func(img *ggfx.Image) {
-		c.scratch(img.Bounds(), func(m *ggfx.Image) {
+	c.layer(c.Image.Bounds(), clearExact, content, func(img *ggfx.Image) {
+		c.scratch(img.Bounds(), clearExact, func(m *ggfx.Image) {
 			mask(c.into(m))
 			// The mask keeps the layer where it is opaque.
 			op := &ggfx.DrawImageOptions{Blend: ggfx.BlendSourceIn}

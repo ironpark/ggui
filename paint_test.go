@@ -614,3 +614,269 @@ func TestFillRoundRectEmptyAndDrawTextNilColorAndDrawImageLetterbox(t *testing.T
 	c.DrawImage(src, Rct(Pt(0, 0), Sz(40, 40)), ImageOptions{Fit: FitContain, Radius: 6})
 	c.DrawImage(src, Rct(Pt(0, 0), Sz(40, 40)), ImageOptions{Fit: FitNone, Radius: 6})
 }
+
+// BUG-30: Canvas.Layer returns early via c.Invisible() when Fade >= 1, Fade is
+// NaN, or bounded area is empty, and clamps negative Fade (overshoot easings).
+func TestLayerFadeOneNaNClampAndEmptyBounds(t *testing.T) {
+	t.Parallel()
+	img := ggfx.NewImage(100, 100)
+	defer img.Deallocate()
+	c := &Canvas{Image: img}
+
+	for _, fade := range []float64{1, 1.5, math.Inf(1), math.NaN()} {
+		var gotImg *ggfx.Image = img
+		var gotInvisible bool
+		c.Layer(LayerOptions{Fade: fade}, func(layer *Canvas) {
+			gotImg = layer.Image
+			gotInvisible = layer.invisible
+		})
+		if gotImg != nil || !gotInvisible || layerCount(c) != 0 {
+			t.Fatalf("Fade=%v: img=%v invisible=%v layers=%d; want nil, true, 0", fade, gotImg != nil, gotInvisible, layerCount(c))
+		}
+	}
+
+	// Offscreen Bounds (area.Empty()) must paint via c.Invisible() (nil Image,
+	// invisible=true) so wide children cannot draw unfaded onto c.Image.
+	var emptyImg *ggfx.Image = img
+	var emptyInvisible bool
+	c.Layer(LayerOptions{Fade: 0.5, Bounds: Rct(Pt(500, 500), Sz(20, 20))}, func(layer *Canvas) {
+		emptyImg = layer.Image
+		emptyInvisible = layer.invisible
+	})
+	if emptyImg != nil || !emptyInvisible || layerCount(c) != 0 {
+		t.Fatalf("offscreen Bounds: img=%v invisible=%v layers=%d; want nil, true, 0", emptyImg != nil, emptyInvisible, layerCount(c))
+	}
+
+	// Overshoot negative Fade clamps cleanly to 0 without invalid ScaleAlpha.
+	c.Layer(LayerOptions{Fade: -0.25}, func(layer *Canvas) {
+		layer.FillRect(Rct(Pt(10, 10), Sz(20, 20)), color.White)
+	})
+	if layerCount(c) != 1 || c.fs().layers.Depth() != 0 {
+		t.Fatalf("overshoot negative Fade: layers=%d depth=%d", layerCount(c), c.fs().layers.Depth())
+	}
+	c.freeLayers()
+}
+
+// BUG-36: StrokeRounded falls back to FillRounded when 2*w >= W or 2*w >= H,
+// and FillCircle/StrokeCircle/StrokeRounded reject NaN dimensions cleanly.
+func TestStrokeRoundedHalfWidthAndNaNGuards(t *testing.T) {
+	t.Parallel()
+	img := ggfx.NewImage(100, 100)
+	defer img.Deallocate()
+	c := &Canvas{Image: img}
+	f := c.fs()
+	f.logical = Sz(100, 100)
+	f.strict.reset(true)
+
+	// Half-width stroke (2*w == H) must delegate to FillRounded (not StrokeRounded).
+	r := Rct(Pt(10, 10), Sz(40, 20))
+	c.StrokeRounded(r, AllCorners(4), 10, color.White)
+	if len(f.strict.draws) != 1 || f.strict.draws[0].kind != strictDrawFillRounded {
+		t.Fatalf("2*w == H: draws = %+v, want 1 strictDrawFillRounded", f.strict.draws)
+	}
+
+	// Narrower stroke stays strictDrawStrokeRounded.
+	f.strict.reset(true)
+	c.StrokeRounded(r, AllCorners(4), 4, color.White)
+	if len(f.strict.draws) != 1 || f.strict.draws[0].kind != strictDrawStrokeRounded {
+		t.Fatalf("2*w < H: draws = %+v, want 1 strictDrawStrokeRounded", f.strict.draws)
+	}
+
+	// NaN/zero/negative guards on FillCircle, StrokeCircle, StrokeRounded.
+	f.strict.reset(true)
+	c.FillCircle(Pt(50, 50), math.NaN(), color.White)
+	c.FillCircle(Pt(50, 50), 0, color.White)
+	c.StrokeCircle(Pt(50, 50), math.NaN(), 2, color.White)
+	c.StrokeCircle(Pt(50, 50), 20, math.NaN(), color.White)
+	c.StrokeRounded(r, AllCorners(4), math.NaN(), color.White)
+	c.StrokeRounded(Rct(Pt(10, 10), Sz(math.NaN(), 20)), AllCorners(4), 2, color.White)
+	c.StrokeRounded(Rct(Pt(10, 10), Sz(20, math.NaN())), AllCorners(4), 2, color.White)
+	if len(f.strict.draws) != 0 {
+		t.Fatalf("NaN/degenerate draws recorded: %+v", f.strict.draws)
+	}
+}
+
+// BUG-35 + PERF-25: Internal clip masks in ClipOval and ClipPath must not
+// invoke noteCover/noteStrictDraw/drew, and ClipOval uses a single SDF layer.
+func TestClipOvalAndClipPathMaskNoCoverOrStrictDraw(t *testing.T) {
+	t.Parallel()
+	img := ggfx.NewImage(100, 100)
+	defer img.Deallocate()
+
+	check := func(name string, run func(c *Canvas), wantLayers int) {
+		t.Helper()
+		c := &Canvas{Image: img}
+		f := c.fs()
+		f.logical = Sz(100, 100)
+		f.strict.reset(true)
+		f.partial = true
+		c.ReportCaret(Rct(Pt(40, 40), Sz(2, 16)))
+		run(c)
+		if f.caretOccluded {
+			t.Fatalf("%s: internal clip mask falsely occluded caret", name)
+		}
+		if len(f.strict.draws) != 0 {
+			t.Fatalf("%s: internal clip mask emitted strict draws: %+v", name, f.strict.draws)
+		}
+		if got := layerCount(c); got != wantLayers {
+			t.Fatalf("%s: layerCount = %d, want %d", name, got, wantLayers)
+		}
+		if f.layers.Depth() != 0 {
+			t.Fatalf("%s: leaked layer depth %d", name, f.layers.Depth())
+		}
+		c.freeLayers()
+	}
+
+	// Circle ClipOval (1 layer via MaskRoundRect).
+	check("ClipOval circle", func(c *Canvas) {
+		c.ClipOval(Rct(Pt(10, 10), Sz(80, 80)), func(dst *Canvas) {})
+	}, 1)
+
+	// Non-circular ellipse ClipOval (1 layer via MaskEllipse).
+	check("ClipOval ellipse", func(c *Canvas) {
+		c.ClipOval(Rct(Pt(10, 20), Sz(80, 50)), func(dst *Canvas) {})
+	}, 1)
+
+	// ClipPath (2 layers, internal mask does not invoke FillPath/noteCover).
+	tri := triangle(80)
+	check("ClipPath", func(c *Canvas) {
+		c.ClipPath(tri, func(dst *Canvas) {})
+	}, 2)
+}
+
+// PERF-7: StrokePathAt strokes a local (0,0) path translated by origin without
+// mutating Path, reuses its cached stroke mask across moves, and culls empty
+// clips / zero-alpha colors cleanly.
+func TestStrokePathAtReuseAndCulling(t *testing.T) {
+	img := ggfx.NewImage(300, 300)
+	defer img.Deallocate()
+	c := &Canvas{Image: img, scale: 2}
+
+	var p Path
+	p.MoveTo(0, 0)
+	p.LineTo(60, 0)
+	p.MoveTo(70, 0)
+	p.LineTo(120, 0)
+	revBefore := p.revision
+	boundsBefore := p.Bounds()
+
+	base := framestats.ReadTextures().PathMasks
+	red := color.NRGBA{R: 255, A: 255}
+	c.StrokePathAt(&p, Pt(10, 10), 3, red)
+	firstMask := p.strokeMask
+	if firstMask == nil {
+		t.Fatal("expected StrokePathAt to build cached strokeMask")
+	}
+	if p.revision != revBefore || p.Bounds() != boundsBefore {
+		t.Fatal("StrokePathAt mutated Path")
+	}
+
+	// Translating to integer and fractional origins must reuse the exact mask.
+	c.StrokePathAt(&p, Pt(25, 40), 3, red)
+	c.StrokePathAt(&p, Pt(25.3, 40.7), 3, red)
+	if p.strokeMask != firstMask {
+		t.Fatal("StrokePathAt rebuilt strokeMask across origin translations")
+	}
+
+	// Zero-alpha color and empty clip cull cleanly without building a mask.
+	var p2 Path
+	p2.MoveTo(0, 0)
+	p2.LineTo(40, 40)
+	c.StrokePathAt(&p2, Pt(10, 10), 2, color.NRGBA{R: 255, A: 0})
+	c.Clip(Rect{}).StrokePathAt(&p2, Pt(10, 10), 2, red)
+	c.StrokePathAt(&p2, Pt(5000, 5000), 2, red)
+	c.FillPath(&p2, color.NRGBA{R: 255, A: 0})
+	c.StrokePath(&p2, 2, color.NRGBA{R: 255, A: 0})
+	if p2.strokeMask != nil {
+		t.Fatal("culled StrokePathAt unexpectedly built strokeMask")
+	}
+
+	// Oversized path falls back cleanly without creating a giant mask.
+	var huge Path
+	huge.MoveTo(0, 0)
+	huge.LineTo(2500, 2500)
+	c.StrokePathAt(&huge, Pt(0, 0), 2, red)
+	if huge.strokeMask != nil {
+		t.Fatal("oversized path should fall back instead of caching a huge mask")
+	}
+
+	p.freeStrokeMask()
+	if got := framestats.ReadTextures().PathMasks - base; got != 0 {
+		t.Fatalf("after freeStrokeMask, PathMasks delta = %d, want 0", got)
+	}
+}
+
+// PERF-8: Canvas.Env reads directly from c.fs().world and CornerShape uses c.Env().
+func TestCanvasEnvAndCornerShapeFromWorld(t *testing.T) {
+	t.Parallel()
+	var gotRoot, gotProvided, gotOverride CornerShape
+	rootW := FromFuncs(func(cs Constraints, _ Env) Size { return cs.Max() }, func(dst *Canvas, _ Rect) {
+		gotRoot = dst.CornerShape()
+		gotOverride = dst.WithCornerShape(CornerRound).CornerShape()
+	})
+	provW := Provide(CornerShapeKey, CornerSquircle, FromFuncs(
+		func(cs Constraints, _ Env) Size { return cs.Max() },
+		func(dst *Canvas, _ Rect) { gotProvided = dst.CornerShape() },
+	))
+	p := NewProbe(FromFuncs(func(cs Constraints, env Env) Size {
+		MeasureWidget(rootW, cs, env)
+		MeasureWidget(provW, cs, env)
+		return cs.Max()
+	}, func(dst *Canvas, r Rect) {
+		dst.Paint(rootW, r)
+		dst.Paint(provW, r)
+	}), Sz(100, 100))
+	defer p.Close()
+
+	p.SetEnv(Env{}.With(CornerShapeKey, Superellipse(3)))
+	p.Frame()
+	if gotRoot != Superellipse(3) {
+		t.Fatalf("root CornerShape = %v, want Superellipse(3)", gotRoot)
+	}
+	if gotProvided != CornerSquircle {
+		t.Fatalf("provided CornerShape = %v, want CornerSquircle", gotProvided)
+	}
+	if gotOverride != CornerRound {
+		t.Fatalf("override CornerShape = %v, want CornerRound", gotOverride)
+	}
+}
+
+func BenchmarkStrokePathAtScroll(b *testing.B) {
+	img := ggfx.NewImage(200, 200)
+	defer img.Deallocate()
+	c := &Canvas{Image: img, scale: 1}
+	var p Path
+	for i := range 24 {
+		x := float64((i % 12) * 12)
+		y := float64((i / 12) * 60)
+		p.MoveTo(x, y)
+		p.LineTo(x+8, y)
+	}
+	red := color.NRGBA{R: 255, A: 255}
+	c.StrokePathAt(&p, Pt(10, 10), 3, red)
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		c.StrokePathAt(&p, Pt(10, float64(10+i%60)), 3, red)
+	}
+}
+
+func BenchmarkCanvasCornerShape(b *testing.B) {
+	p := NewProbe(FromFuncs(
+		func(cs Constraints, _ Env) Size { return cs.Max() },
+		func(*Canvas, Rect) {},
+	), Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	c := &p.canvas
+	c.fs().world = p.world()
+	defer func() { c.fs().world = nil }()
+
+	b.ReportAllocs()
+	var sink CornerShape
+	for b.Loop() {
+		sink = c.CornerShape()
+	}
+	if sink < 0 {
+		b.Fatal("unreachable")
+	}
+}

@@ -2474,3 +2474,220 @@ func TestWebViewSurfaceLosingUnderlayPunchesNoHole(t *testing.T) {
 		t.Fatalf("opaque=%v pass-through=%v, want opaque and none", p.WebViewOpaque(), p.WebViewPassThrough())
 	}
 }
+
+type failingReparentView struct {
+	*webview.MockView
+	onReparent func() error
+	onClose    func()
+	closes     int
+}
+
+func (v *failingReparentView) Reparent(target webview.HostTarget, cb webview.Callbacks) error {
+	if v.onReparent != nil {
+		return v.onReparent()
+	}
+	return v.MockView.Reparent(target, cb)
+}
+
+func (v *failingReparentView) Close() {
+	v.closes++
+	if v.onClose != nil {
+		v.onClose()
+	}
+	v.MockView.Close()
+}
+
+type failingReparentDriver struct {
+	*webview.MockDriver
+	views      []*failingReparentView
+	onReparent func(v *failingReparentView) error
+	onClose    func(v *failingReparentView)
+	onCreate   func()
+}
+
+func (d *failingReparentDriver) Create(cfg webview.Config, target webview.HostTarget, cb webview.Callbacks) (webview.View, error) {
+	if d.onCreate != nil {
+		d.onCreate()
+	}
+	mv, err := d.MockDriver.Create(cfg, target, cb)
+	if err != nil {
+		return nil, err
+	}
+	fv := &failingReparentView{MockView: mv.(*webview.MockView)}
+	fv.onReparent = func() error {
+		if d.onReparent != nil {
+			return d.onReparent(fv)
+		}
+		return nil
+	}
+	fv.onClose = func() {
+		if d.onClose != nil {
+			d.onClose(fv)
+		}
+	}
+	d.views = append(d.views, fv)
+	return fv, nil
+}
+
+// BUG-34: On Reparent failure, nativeAttach must detach c.view under c.mu
+// before Close/Create, avoid double-close when Close/Suspend races during
+// Reparent, and abort before drv.Create when closed or stale.
+func TestWebViewReparentFailureDetachesAndAbortsWhenClosed(t *testing.T) {
+	// Subcase 1: live reparent failure clears c.view before Close() & Create().
+	t.Run("detaches before close and recreate", func(t *testing.T) {
+		var ctrl *WebViewController
+		var viewDuringClose, viewDuringCreate webview.View
+		creates := 0
+		drv := &failingReparentDriver{
+			MockDriver: webview.NewMockDriver(webview.RenderUnderlay),
+			onReparent: func(*failingReparentView) error { return errors.New("reparent failed") },
+			onClose: func(*failingReparentView) {
+				if ctrl != nil {
+					viewDuringClose = ctrl.liveView()
+				}
+			},
+			onCreate: func() {
+				creates++
+				if creates == 2 && ctrl != nil {
+					viewDuringCreate = ctrl.liveView()
+				}
+			},
+		}
+		ctrl = NewWebViewController(WebViewConfig{StoreID: "reparent-fail-live"})
+		defer ctrl.Close()
+
+		showA := State(true)
+		showB := State(false)
+		pA := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+				if reactive.Get(showA) {
+					c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}, r)
+				}
+			})
+		}, Sz(300, 200))
+		defer pA.Close()
+		pA.SetWebViewDriver(drv)
+		pB := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+				if reactive.Get(showB) {
+					c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}, r)
+				}
+			})
+		}, Sz(300, 200))
+		defer pB.Close()
+		pB.SetWebViewDriver(drv)
+
+		pA.Step(0)
+		RunAction(SetTo(showA, false))
+		RunAction(SetTo(showB, true))
+		pA.Step(16 * time.Millisecond)
+		pB.Step(16 * time.Millisecond)
+
+		if viewDuringClose != nil {
+			t.Fatal("c.view was still exposed while closing failed-reparent view")
+		}
+		if viewDuringCreate != nil {
+			t.Fatal("c.view was still exposed during drv.Create after failed reparent")
+		}
+		if len(drv.views) != 2 || drv.views[0].closes != 1 {
+			t.Fatalf("views=%d first.closes=%d, want 2 views and 1 close", len(drv.views), drv.views[0].closes)
+		}
+	})
+
+	// Subcase 2: Close() during failing Reparent must neither double-close nor call drv.Create().
+	t.Run("close during failing reparent prevents double-close and create", func(t *testing.T) {
+		var ctrl *WebViewController
+		creates := 0
+		drv := &failingReparentDriver{
+			MockDriver: webview.NewMockDriver(webview.RenderUnderlay),
+			onReparent: func(*failingReparentView) error {
+				ctrl.Close()
+				return errors.New("reparent failed after close")
+			},
+			onCreate: func() { creates++ },
+		}
+		ctrl = NewWebViewController(WebViewConfig{StoreID: "reparent-fail-close"})
+		defer ctrl.Close()
+
+		showA := State(true)
+		showB := State(false)
+		pA := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+				if reactive.Get(showA) {
+					c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}, r)
+				}
+			})
+		}, Sz(300, 200))
+		defer pA.Close()
+		pA.SetWebViewDriver(drv)
+		pB := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+				if reactive.Get(showB) {
+					c.Paint(&fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}, r)
+				}
+			})
+		}, Sz(300, 200))
+		defer pB.Close()
+		pB.SetWebViewDriver(drv)
+
+		pA.Step(0)
+		RunAction(SetTo(showA, false))
+		RunAction(SetTo(showB, true))
+		pA.Step(16 * time.Millisecond)
+		pB.Step(16 * time.Millisecond)
+
+		if creates != 1 {
+			t.Fatalf("drv.Create called %d times, want 1 (must abort before recreate when closed)", creates)
+		}
+		if drv.views[0].closes != 1 {
+			t.Fatalf("existingView closed %d times, want 1 (double-close regression)", drv.views[0].closes)
+		}
+	})
+
+	// Subcase 3: Suspend() during failing Reparent invalidates lease and aborts
+	// nativeAttach immediately without double-close or drv.Create.
+	t.Run("suspend during failing reparent prevents double-close and create", func(t *testing.T) {
+		var ctrl *WebViewController
+		creates := 0
+		drv := &failingReparentDriver{
+			MockDriver: webview.NewMockDriver(webview.RenderUnderlay),
+			onReparent: func(*failingReparentView) error {
+				ctrl.Suspend()
+				return errors.New("reparent failed after suspend")
+			},
+			onCreate: func() { creates++ },
+		}
+		ctrl = NewWebViewController(WebViewConfig{StoreID: "reparent-fail-suspend"})
+		defer ctrl.Close()
+
+		pA := NewWindowProbe(func() Widget {
+			return &fixedBoxWidget{rect: Rct(Pt(0, 0), Sz(200, 150)), child: WebView(ctrl)}
+		}, Sz(300, 200))
+		defer pA.Close()
+		pA.SetWebViewDriver(drv)
+		pA.Step(0)
+		if creates != 1 {
+			t.Fatalf("initial creates = %d, want 1", creates)
+		}
+
+		// Acquire a fresh lease on pA's window and invoke nativeAttach directly
+		// so Suspend() inside Reparent invalidates the lease mid-call.
+		ctrl.host.mu.Lock()
+		ctrl.host.gen++
+		lease := nativeLease{h: ctrl.host, w: pA.Window(), gen: ctrl.host.gen}
+		ctrl.host.mu.Unlock()
+		mode, err := ctrl.nativeAttach(nativeAttachment{lease: lease, underlay: true})
+		if mode != nativeNone || !errors.Is(err, errWebViewDeclined) {
+			t.Fatalf("nativeAttach = (%v, %v), want (nativeNone, errWebViewDeclined)", mode, err)
+		}
+		if creates != 1 {
+			t.Fatalf("drv.Create called %d times, want 1 (must abort before recreate when lease stale)", creates)
+		}
+		if drv.views[0].closes != 1 {
+			t.Fatalf("existingView closed %d times, want 1 (double-close regression)", drv.views[0].closes)
+		}
+		if ctrl.liveView() != nil {
+			t.Fatal("c.view was not cleared after failed reparent + suspend")
+		}
+	})
+}

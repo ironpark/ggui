@@ -201,7 +201,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 		vis = c.Visible(r)
 		if c.space != nil {
 			vis = c.space.window(vis, false)
-			layoutVis = vis
+			layoutVis = c.layoutVisibleWindow(r)
 		} else if lc, ok := c.enclosingLayoutClip(); ok {
 			layoutVis = win.Intersect(lc)
 		}
@@ -364,6 +364,10 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.activeLoops = 0
 	clear(f.nativeSlots)
 	f.nativeSlots = f.nativeSlots[:0]
+	f.focusRequestFromPaint = false
+	f.savedFocusRequest = nil
+	clear(f.consumedFocusRefs)
+	f.consumedFocusRefs = f.consumedFocusRefs[:0]
 }
 
 // resetTreePass clears transient per-tree-paint buffers before an occlusion
@@ -384,8 +388,17 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.shortcuts = f.shortcuts[:0]
 	clear(f.escapes)
 	f.escapes = f.escapes[:0]
-	f.focusRequest = nil
+	if f.focusRequestFromPaint {
+		f.focusRequest = f.savedFocusRequest
+	}
+	f.focusRequestFromPaint = false
+	f.savedFocusRequest = nil
 	f.focusClaim = nil
+	for _, ref := range f.consumedFocusRefs {
+		ref.pending = true
+	}
+	clear(f.consumedFocusRefs)
+	f.consumedFocusRefs = f.consumedFocusRefs[:0]
 	f.revealRequests = f.revealRequests[:0]
 	clear(f.retained.keeps)
 	clear(f.overlays)
@@ -413,6 +426,10 @@ func (f *frameState) endPass() {
 	f.resetCanvases()
 	f.clock = nil
 	f.world = nil
+	f.focusRequestFromPaint = false
+	f.savedFocusRequest = nil
+	clear(f.consumedFocusRefs)
+	f.consumedFocusRefs = f.consumedFocusRefs[:0]
 }
 
 func canvasWorld(c *Canvas) *world {
@@ -657,7 +674,7 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 	// host, such as a toaster that paints through overlays, is never hidden.
 	// The region a frame painted in part paints is no such clip: a widget
 	// outside it shows, and what it paints past its Rect may be moving there.
-	if view, clipped := c.enclosingLayoutClip(); clipped && !r.Empty() && r.Intersect(view).Empty() {
+	if c.hiddenByLayoutClip(r) {
 		fs.hiddenDepth++
 		if fs.hiddenDepth == 1 {
 			clock.hide()
@@ -1010,8 +1027,11 @@ func idOf(h any) any {
 // painting onto c, without subscribing any reactive computation.
 func (c *Canvas) Env() Env {
 	if c != nil {
-		if w := c.fs().world; w != nil && w.envSet {
-			return w.envAt
+		if w := c.fs().world; w != nil {
+			if w.envSet {
+				return w.envAt
+			}
+			return reactive.Peek(w.environment())
 		}
 	}
 	return reactive.Untrack(currentEnv)
@@ -1195,13 +1215,54 @@ func (c *Canvas) clipDamage(r Rect) *Canvas {
 }
 
 // enclosingLayoutClip returns the intersection of real layout clips enclosing c
-// (ignoring paintDamage's transient damage clip canvas), in window logical
-// coordinates, and false when no layout clip encloses c.
+// (ignoring paintDamage's transient damage clip canvas), in c's current
+// coordinate space, and false when no layout clip encloses c in this space.
 func (c *Canvas) enclosingLayoutClip() (Rect, bool) {
 	if c == nil || !c.hasLayoutClip {
 		return Rect{}, false
 	}
 	return c.layoutClip, true
+}
+
+// hiddenByLayoutClip reports whether r (in c's local coordinate space) is
+// wholly excluded by any enclosing real layout clip across c and any outer
+// transformed spaces. A zero-size Rect (e.g. an overlay host) is never hidden.
+func (c *Canvas) hiddenByLayoutClip(r Rect) bool {
+	if r.Empty() {
+		return false
+	}
+	if c.space == nil {
+		return c.hasLayoutClip && r.Intersect(c.layoutClip).Empty()
+	}
+	cur := r
+	if c.hasLayoutClip {
+		cur = cur.Intersect(c.layoutClip)
+		if cur.Empty() {
+			return true
+		}
+	}
+	for s := c.space; s != nil; s = s.parent {
+		cur = s.toParent.Bounds(cur)
+		if s.hasOuterLayout {
+			cur = cur.Intersect(s.outerLayout)
+			if cur.Empty() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// layoutVisibleWindow returns r transformed to window coordinates and cut to
+// all enclosing real layout clips (ignoring paintDamage's transient clip).
+func (c *Canvas) layoutVisibleWindow(r Rect) Rect {
+	if c.hasLayoutClip {
+		r = r.Intersect(c.layoutClip)
+	}
+	if c.space != nil {
+		return c.space.layoutWindow(r)
+	}
+	return r
 }
 
 // add records a hit region, trimmed to the clip, on the root Canvas. A
@@ -1282,6 +1343,10 @@ func (f *frameState) claimKeyFocus(h *hitRegion) {
 		f.focusPainted = true
 	}
 	if f.focusClaim != nil {
+		if !f.focusRequestFromPaint {
+			f.savedFocusRequest = f.focusRequest
+			f.focusRequestFromPaint = true
+		}
 		f.focusRequest, f.focusClaim = h.key, nil
 	}
 }
@@ -1517,7 +1582,12 @@ func (c *Canvas) HitCursor(r Rect, shape CursorShape) {
 // are ignored; normal focus trapping still applies.
 func (c *Canvas) RequestFocus(h KeyHandler) {
 	if c != nil && !c.inert {
-		c.fs().focusRequest = h
+		f := c.fs()
+		if !f.focusRequestFromPaint {
+			f.savedFocusRequest = f.focusRequest
+			f.focusRequestFromPaint = true
+		}
+		f.focusRequest = h
 	}
 }
 

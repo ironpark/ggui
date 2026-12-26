@@ -137,3 +137,97 @@ func TestOutlineBernsteinLUTMatchesFormula(t *testing.T) {
 		t.Fatalf("cubic endpoint = %v, want %v", cPoly[CurveSteps], end)
 	}
 }
+
+func TestOutlineBoundsZeroAllocAndMatchesPolygons(t *testing.T) {
+	cases := []struct {
+		name  string
+		build func(*Outline)
+	}{
+		{"empty", func(*Outline) {}},
+		{"single move", func(o *Outline) { o.MoveTo(layout.Pt(10, 20)) }},
+		{"line without move", func(o *Outline) { o.LineTo(layout.Pt(15, 25)) }},
+		{"close then line", func(o *Outline) {
+			o.MoveTo(layout.Pt(5, 5))
+			o.LineTo(layout.Pt(10, 5))
+			o.Close()
+			o.LineTo(layout.Pt(20, 30))
+		}},
+		{"quad and cubic", func(o *Outline) {
+			o.MoveTo(layout.Pt(10, 0))
+			o.LineTo(layout.Pt(190, 0))
+			o.QuadTo(layout.Pt(220, -15), layout.Pt(200, 10))
+			o.LineTo(layout.Pt(200, 90))
+			o.CubicTo(layout.Pt(210, 120), layout.Pt(-10, 130), layout.Pt(0, 90))
+			o.Close()
+		}},
+		{"convex hull inner curve", func(o *Outline) {
+			o.MoveTo(layout.Pt(0, 0))
+			o.LineTo(layout.Pt(100, 0))
+			o.LineTo(layout.Pt(100, 100))
+			o.LineTo(layout.Pt(0, 100))
+			o.Close()
+			o.MoveTo(layout.Pt(20, 20))
+			o.QuadTo(layout.Pt(50, 80), layout.Pt(80, 20))
+			o.CubicTo(layout.Pt(70, 40), layout.Pt(30, 60), layout.Pt(20, 20))
+			o.Close()
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var a, b Outline
+			tc.build(&a)
+			tc.build(&b)
+			got := a.Bounds()
+			if a.flat != nil {
+				t.Fatalf("Bounds() unexpectedly allocated flat polygons")
+			}
+			// Flattening b produces reference bounds via Polygons().
+			b.Polygons()
+			if got != b.bounds {
+				t.Fatalf("Bounds() = %+v, Polygons() bounds = %+v", got, b.bounds)
+			}
+			// Calling Polygons() on a after Bounds() must still build polygons.
+			polysA := a.Polygons()
+			polysB := b.Polygons()
+			if len(polysA) != len(polysB) {
+				t.Fatalf("Polygons() len = %d, want %d", len(polysA), len(polysB))
+			}
+		})
+	}
+
+	// Verify Bounds() performs zero allocations even when recomputing from ops.
+	o := benchOutline()
+	allocs := testing.AllocsPerRun(100, func() {
+		o.boundsStale = true
+		_ = o.Bounds()
+	})
+	if allocs != 0 {
+		t.Fatalf("Outline.Bounds() allocated %v times, want 0", allocs)
+	}
+
+	// Contains() on a point outside bounds must also avoid flattening.
+	var fresh Outline
+	fresh.MoveTo(layout.Pt(10, 10))
+	fresh.LineTo(layout.Pt(50, 10))
+	fresh.LineTo(layout.Pt(50, 50))
+	fresh.Close()
+	if fresh.Contains(layout.Pt(200, 200)) {
+		t.Fatal("outside point reported inside")
+	}
+	if fresh.flat != nil {
+		t.Fatal("Contains() on outside point unexpectedly flattened polygons")
+	}
+}
+
+func BenchmarkOutlineBounds(b *testing.B) {
+	o := benchOutline()
+	b.ReportAllocs()
+	var sink Rect
+	for b.Loop() {
+		o.boundsStale = true
+		sink = o.Bounds()
+	}
+	if sink.Empty() {
+		b.Fatal("empty bounds")
+	}
+}

@@ -15,13 +15,16 @@ type paintedInput struct {
 	// withins are the handlers of the hits registered with HitWithin, and
 	// prevWithins last frame's, which input routes to until this paint
 	// ends.
-	withins, prevWithins []withinEntry
-	focusRequest         KeyHandler
-	focusClaim           *FocusRef // a Focus waiting for the next key region painted
-	revealRequests       []Rect
-	inputObservers       []inputObserver
-	shortcuts            []paintedShortcut
-	escapes              []paintedEscape
+	withins, prevWithins  []withinEntry
+	focusRequest          KeyHandler
+	savedFocusRequest     KeyHandler // pre-paint focusRequest saved before paint overwrites it
+	focusRequestFromPaint bool
+	focusClaim            *FocusRef   // a Focus waiting for the next key region painted
+	consumedFocusRefs     []*FocusRef // FocusRefs whose pending flag was consumed in this pass
+	revealRequests        []Rect
+	inputObservers        []inputObserver
+	shortcuts             []paintedShortcut
+	escapes               []paintedEscape
 }
 
 // regionSwap records the spare buffers rotated out by swapBuffers so a frame

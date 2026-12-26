@@ -43,8 +43,11 @@ func MergeRegionsInto(dst, rs []Rect, window Rect, slack float64, most int) []Re
 	// Many regions are first halved a round at a time, each merged with
 	// the one it adds least to, which costs a pass over the pairs where
 	// the exact search below costs one for every merge.
-	for len(out) > max(2*most, mostExact) {
-		out = pairUp(out, slack)
+	if len(out) > max(2*most, mostExact) {
+		var scratch pairScratch
+		for len(out) > max(2*most, mostExact) {
+			out = pairUp(out, slack, &scratch)
+		}
 	}
 	for len(out) > most {
 		i, j := cheapestPair(out)
@@ -60,10 +63,43 @@ func MergeRegionsInto(dst, rs []Rect, window Rect, slack float64, most int) []Re
 
 // mostExact is how many regions MergeRegions merges a pair at a time,
 // finding the cheapest of all pairs for each.
-const mostExact = 16
+const (
+	mostExact       = 16
+	sweepThreshold  = 32
+	pairStackBuffer = 128
+)
 
 type regionBox struct {
 	x0, y0, x1, y1, area float64
+}
+
+type regionPair struct {
+	i, j  int
+	added float64
+}
+
+type pairScratch struct {
+	boxBuf   [pairStackBuffer]regionBox
+	pairBuf  [pairStackBuffer]regionPair
+	usedBuf  [pairStackBuffer]uint8
+	prefBuf  [pairStackBuffer]float64
+	boxes    []regionBox
+	best     []regionPair
+	used     []uint8
+	prefMaxX []float64
+}
+
+func (s *pairScratch) prepare(n int) ([]regionBox, []regionPair, []uint8, []float64) {
+	if n <= pairStackBuffer {
+		return s.boxBuf[:n], s.pairBuf[:n], s.usedBuf[:n], s.prefBuf[:n]
+	}
+	if cap(s.boxes) < n {
+		s.boxes = make([]regionBox, n)
+		s.best = make([]regionPair, n)
+		s.used = make([]uint8, n)
+		s.prefMaxX = make([]float64, n)
+	}
+	return s.boxes[:n], s.best[:n], s.used[:n], s.prefMaxX[:n]
 }
 
 func makeBox(r Rect) regionBox {
@@ -100,78 +136,255 @@ func addedBox(a, b regionBox) float64 {
 	return cover - a.area - b.area + inter
 }
 
+// addedBoxDisjoint is addedBox for two non-empty, non-overlapping boxes.
+func addedBoxDisjoint(a, b regionBox) float64 {
+	cw := max(a.x1, b.x1) - min(a.x0, b.x0)
+	ch := max(a.y1, b.y1) - min(a.y0, b.y0)
+	return cw*ch - a.area - b.area
+}
+
 // pairUp merges each region of rs with the region it adds least to, the
 // cheapest pairs first and each region once, then lets what grew take in
 // what it reaches; about half the regions are left.
-func pairUp(rs []Rect, slack float64) []Rect {
-	type pair struct {
-		i, j  int
-		added float64
-	}
+func pairUp(rs []Rect, slack float64, scratch *pairScratch) []Rect {
 	n := len(rs)
-	boxes := make([]regionBox, n)
-	best := make([]pair, n)
-	for i, r := range rs {
-		boxes[i] = makeBox(r)
-		best[i] = pair{i: i, j: -1}
-	}
-	for i := 0; i < n; i++ {
-		bi := boxes[i]
-		for j := i + 1; j < n; j++ {
-			a := addedBox(bi, boxes[j])
-			if best[i].j < 0 || a < best[i].added {
-				best[i].j, best[i].added = j, a
+	boxes, best, used, prefMaxX := scratch.prepare(n)
+	if slack >= 0 && n > sweepThreshold {
+		// Sort by X (if not already sorted by absorbSweep) so each region's
+		// nearest partner can be found with horizontal lower-bound pruning.
+		if !sortedByX(rs) {
+			slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.X, b.Origin.X) })
+		}
+		maxX := rs[0].Origin.X + rs[0].Size.W
+		for i, r := range rs {
+			b := makeBox(r)
+			boxes[i] = b
+			if b.x1 > maxX {
+				maxX = b.x1
 			}
-			if best[j].j < 0 || a < best[j].added {
-				best[j].j, best[j].added = i, a
+			prefMaxX[i] = maxX
+			best[i] = regionPair{i: i, j: -1}
+		}
+		for i := 0; i < n; i++ {
+			bi := boxes[i]
+			bh := bi.y1 - bi.y0
+			bestJ, bestA := -1, 0.0
+			for j := i + 1; j < n; j++ {
+				bj := boxes[j]
+				if bestJ >= 0 && bj.x0 > bi.x1 && (bj.x0-bi.x1)*bh >= bestA {
+					break
+				}
+				if a := addedBoxDisjoint(bi, bj); bestJ < 0 || a < bestA {
+					bestJ, bestA = j, a
+				}
+			}
+			for j := i - 1; j >= 0; j-- {
+				if bestJ >= 0 && bi.x0 > prefMaxX[j] && (bi.x0-prefMaxX[j])*bh >= bestA {
+					break
+				}
+				if a := addedBoxDisjoint(bi, boxes[j]); bestJ < 0 || a < bestA {
+					bestJ, bestA = j, a
+				}
+			}
+			best[i] = regionPair{i: i, j: bestJ, added: bestA}
+		}
+	} else {
+		for i, r := range rs {
+			boxes[i] = makeBox(r)
+			best[i] = regionPair{i: i, j: -1}
+		}
+		if slack >= 0 {
+			for i := 0; i < n; i++ {
+				bi := boxes[i]
+				for j := i + 1; j < n; j++ {
+					a := addedBoxDisjoint(bi, boxes[j])
+					if best[i].j < 0 || a < best[i].added {
+						best[i].j, best[i].added = j, a
+					}
+					if best[j].j < 0 || a < best[j].added {
+						best[j].j, best[j].added = i, a
+					}
+				}
+			}
+		} else {
+			for i := 0; i < n; i++ {
+				bi := boxes[i]
+				for j := i + 1; j < n; j++ {
+					a := addedBox(bi, boxes[j])
+					if best[i].j < 0 || a < best[i].added {
+						best[i].j, best[i].added = j, a
+					}
+					if best[j].j < 0 || a < best[j].added {
+						best[j].j, best[j].added = i, a
+					}
+				}
 			}
 		}
 	}
-	slices.SortFunc(best, func(a, b pair) int { return cmp.Compare(a.added, b.added) })
-	used := make([]bool, n)
-	merged := make([]Rect, 0, n/2+1)
+	slices.SortFunc(best, func(a, b regionPair) int { return cmp.Compare(a.added, b.added) })
+	clear(used)
+	// used[k]: 0 = unmerged, 1 = absorbed into partner, 2 = merged survivor.
 	for _, p := range best {
-		if p.j < 0 || used[p.i] || used[p.j] {
+		if p.j < 0 || used[p.i] != 0 || used[p.j] != 0 {
 			continue
 		}
-		used[p.i], used[p.j] = true, true
-		merged = append(merged, rs[p.i].Cover(rs[p.j]))
+		used[p.i], used[p.j] = 2, 1
+		rs[p.i] = rs[p.i].Cover(rs[p.j])
 	}
-	// Place unmerged rects first (already pairwise separated by > slack), then
-	// newly merged rects, so absorbFrom only checks newly merged rects.
-	out := make([]Rect, 0, len(merged)+(n-2*len(merged)))
-	for i, r := range rs {
-		if !used[i] {
-			out = append(out, r)
+	// Partition in place: unmerged rects first (already pairwise separated
+	// by > slack), then newly merged rects, so absorbFrom only checks newly
+	// merged rects.
+	unmerged := 0
+	for i := 0; i < n; i++ {
+		if used[i] == 0 {
+			rs[unmerged], rs[i] = rs[i], rs[unmerged]
+			used[unmerged], used[i] = used[i], used[unmerged]
+			unmerged++
 		}
 	}
-	unmerged := len(out)
-	out = append(out, merged...)
-	return absorbFrom(out, unmerged, slack)
+	total := unmerged
+	for i := unmerged; i < n; i++ {
+		if used[i] == 2 {
+			rs[total] = rs[i]
+			total++
+		}
+	}
+	rs = rs[:total]
+	return absorbFrom(rs, unmerged, slack)
 }
 
 // absorbFrom merges rs[start:] into the already pairwise-separated prefix
 // rs[:start] so that no two returned regions are within slack of one another.
 func absorbFrom(rs []Rect, start int, slack float64) []Rect {
+	if slack >= 0 && len(rs) > sweepThreshold {
+		return absorbSweep(rs, slack)
+	}
 	k := start
 	for i := start; i < len(rs); i++ {
-		cur := rs[i]
-		reach := cur.Grow(slack)
+		cx0 := rs[i].Origin.X
+		cy0 := rs[i].Origin.Y
+		cx1 := cx0 + rs[i].Size.W
+		cy1 := cy0 + rs[i].Size.H
+		rx0, ry0, rx1, ry1 := cx0-slack, cy0-slack, cx1+slack, cy1+slack
+		if rx0 >= rx1 || ry0 >= ry1 {
+			rs[k] = rs[i]
+			k++
+			continue
+		}
 		for j := 0; j < k; {
-			if !reach.Overlaps(rs[j]) {
+			ox0 := rs[j].Origin.X
+			oy0 := rs[j].Origin.Y
+			ox1 := ox0 + rs[j].Size.W
+			oy1 := oy0 + rs[j].Size.H
+			if !(rx0 < ox1 && ox0 < rx1 && ry0 < oy1 && oy0 < ry1) {
 				j++
 				continue
 			}
-			cur = cur.Cover(rs[j])
+			grew := ox0 < cx0 || oy0 < cy0 || ox1 > cx1 || oy1 > cy1
+			if ox0 < cx0 {
+				cx0 = ox0
+			}
+			if oy0 < cy0 {
+				cy0 = oy0
+			}
+			if ox1 > cx1 {
+				cx1 = ox1
+			}
+			if oy1 > cy1 {
+				cy1 = oy1
+			}
 			k--
 			rs[j] = rs[k]
-			reach = cur.Grow(slack)
-			j = 0
+			if grew {
+				rx0, ry0, rx1, ry1 = cx0-slack, cy0-slack, cx1+slack, cy1+slack
+				j = 0
+			}
 		}
-		rs[k] = cur
+		rs[k] = Rect{Origin: Point{X: cx0, Y: cy0}, Size: Size{W: cx1 - cx0, H: cy1 - cy0}}
 		k++
 	}
 	return rs[:k]
+}
+
+func sortedByX(rs []Rect) bool {
+	for i := 1; i < len(rs); i++ {
+		if rs[i].Origin.X < rs[i-1].Origin.X {
+			return false
+		}
+	}
+	return true
+}
+
+// absorbSweep merges every pair of rects in rs within slack using an in-place
+// sort-and-sweep along X, repeating while any bounding box grows. Requires
+// slack >= 0 and non-empty rects.
+func absorbSweep(rs []Rect, slack float64) []Rect {
+	slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.X, b.Origin.X) })
+	for {
+		anyMerged := false
+		n := len(rs)
+		for i := 0; i < n; i++ {
+			if rs[i].Size.W <= 0 {
+				continue
+			}
+			ax0 := rs[i].Origin.X
+			ay0 := rs[i].Origin.Y
+			ax1 := ax0 + rs[i].Size.W
+			ay1 := ay0 + rs[i].Size.H
+			rx1 := ax1 + slack
+			ry0 := ay0 - slack
+			ry1 := ay1 + slack
+			for j := i + 1; j < n; j++ {
+				ox0 := rs[j].Origin.X
+				if ox0 >= rx1 {
+					break
+				}
+				ow := rs[j].Size.W
+				if ow <= 0 {
+					continue
+				}
+				oy0 := rs[j].Origin.Y
+				oy1 := oy0 + rs[j].Size.H
+				if !(ry0 < oy1 && oy0 < ry1) {
+					continue
+				}
+				ox1 := ox0 + ow
+				if ox1 > ax1 {
+					ax1 = ox1
+					rx1 = ax1 + slack
+				}
+				if oy0 < ay0 {
+					ay0 = oy0
+					ry0 = ay0 - slack
+				}
+				if oy1 > ay1 {
+					ay1 = oy1
+					ry1 = ay1 + slack
+				}
+				rs[j].Size.W = 0
+				anyMerged = true
+			}
+			rs[i].Origin.Y = ay0
+			rs[i].Size.W = ax1 - ax0
+			rs[i].Size.H = ay1 - ay0
+		}
+		if !anyMerged {
+			return rs
+		}
+		// Compact surviving rects; order by Origin.X is preserved because
+		// ax0 never decreases.
+		k := 0
+		for i := 0; i < n; i++ {
+			if rs[i].Size.W > 0 {
+				rs[k] = rs[i]
+				k++
+			}
+		}
+		rs = rs[:k]
+		if len(rs) <= sweepThreshold {
+			return absorbFrom(rs, 0, slack)
+		}
+	}
 }
 
 // absorb merges into (*out)[i] every region within slack of it, looking
@@ -179,13 +392,40 @@ func absorbFrom(rs []Rect, start int, slack float64) []Rect {
 func absorb(out *[]Rect, i int, slack float64) bool {
 	rs := *out
 	took := false
-	reach := rs[i].Grow(slack)
+	cx0 := rs[i].Origin.X
+	cy0 := rs[i].Origin.Y
+	cx1 := cx0 + rs[i].Size.W
+	cy1 := cy0 + rs[i].Size.H
+	rx0, ry0, rx1, ry1 := cx0-slack, cy0-slack, cx1+slack, cy1+slack
+	if rx0 >= rx1 || ry0 >= ry1 {
+		return false
+	}
 	for j := 0; j < len(rs); {
-		if j == i || !reach.Overlaps(rs[j]) {
+		if j == i {
 			j++
 			continue
 		}
-		rs[i] = rs[i].Cover(rs[j])
+		ox0 := rs[j].Origin.X
+		oy0 := rs[j].Origin.Y
+		ox1 := ox0 + rs[j].Size.W
+		oy1 := oy0 + rs[j].Size.H
+		if !(rx0 < ox1 && ox0 < rx1 && ry0 < oy1 && oy0 < ry1) {
+			j++
+			continue
+		}
+		grew := ox0 < cx0 || oy0 < cy0 || ox1 > cx1 || oy1 > cy1
+		if ox0 < cx0 {
+			cx0 = ox0
+		}
+		if oy0 < cy0 {
+			cy0 = oy0
+		}
+		if ox1 > cx1 {
+			cx1 = ox1
+		}
+		if oy1 > cy1 {
+			cy1 = oy1
+		}
 		last := len(rs) - 1
 		rs[j] = rs[last]
 		rs = rs[:last]
@@ -193,7 +433,13 @@ func absorb(out *[]Rect, i int, slack float64) bool {
 			i = j
 		}
 		took = true
-		reach, j = rs[i].Grow(slack), 0
+		if grew {
+			rx0, ry0, rx1, ry1 = cx0-slack, cy0-slack, cx1+slack, cy1+slack
+			j = 0
+		}
+	}
+	if took {
+		rs[i] = Rect{Origin: Point{X: cx0, Y: cy0}, Size: Size{W: cx1 - cx0, H: cy1 - cy0}}
 	}
 	*out = rs
 	return took
