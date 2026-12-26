@@ -3,6 +3,7 @@ package text
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ironpark/ggfx/vector"
 )
@@ -29,6 +30,9 @@ type FallbackFace struct {
 	known map[rune]bool
 	faces []Face
 	multi *MultiFace
+
+	// found is len(faces), counted once multi draws with them.
+	found atomic.Int64
 }
 
 // NewFallbackFace returns a FallbackFace that resolves runes with resolve
@@ -69,6 +73,7 @@ func (f *FallbackFace) resolveLocked(r rune) bool {
 	}
 	f.faces = append(f.faces, face)
 	f.multi, _ = NewMultiFace(append(f.faces[:len(f.faces):len(f.faces)], f.last)...)
+	f.found.Store(int64(len(f.faces)))
 	return true
 }
 

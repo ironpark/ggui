@@ -17,6 +17,7 @@ package text
 import (
 	"errors"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/ironpark/ggfx/vector"
@@ -37,6 +38,8 @@ var (
 //
 // There is another known issue: a change to a face's glyph availability after a MultiFace's creation
 // (e.g. by [LimitedFace.AddUnicodeRange] or by an assignment to [GoTextFace.Source]) is not reflected.
+// The same goes for all that sets how wide a face draws: its size, direction, language, letter spacing,
+// variations and features. A MultiFace remembers how far a text advances.
 // Configure all the faces before creating a MultiFace.
 type MultiFace struct {
 	faces []Face
@@ -52,7 +55,7 @@ type MultiFace struct {
 	// The access time of an entry is updated on every hit, so an entry used
 	// every tick never ages out of the cache and stays stale.
 	// See the MultiFace doc for the workaround.
-	splitTextCache *cache[string, []textChunk]
+	splitTextCache *cache[string, *splitResult]
 }
 
 // NewMultiFace creates a new MultiFace from the given faces.
@@ -71,7 +74,7 @@ func NewMultiFace(faces ...Face) (*MultiFace, error) {
 	}
 
 	m := &MultiFace{
-		splitTextCache: newCache[string, []textChunk](512),
+		splitTextCache: newCache[string, *splitResult](512),
 	}
 	m.splitTextCache.own = strings.Clone
 	m.faces = make([]Face, len(faces))
@@ -117,8 +120,18 @@ func (m *MultiFace) advanceAt(text string, indexInBytes int) float64 {
 		return 0
 	}
 	firstLine := text[:firstLineLen]
+	split := m.split(firstLine)
+	// Read before measuring: a face found meanwhile leaves what is stored
+	// out of date, never what is out of date taken for current.
+	found := m.foundFaces()
+	whole := indexInBytes == firstLineLen
+	if whole {
+		if known := split.advance.Load(); known != nil && known.found == found {
+			return known.advance
+		}
+	}
 	var a float64
-	for _, c := range m.splitText(firstLine) {
+	for _, c := range split.chunks {
 		if c.faceIndex == -1 {
 			continue
 		}
@@ -133,7 +146,26 @@ func (m *MultiFace) advanceAt(text string, indexInBytes int) float64 {
 		}
 		break
 	}
+	if whole {
+		split.advance.Store(&textAdvance{advance: a, found: found})
+	}
 	return a
+}
+
+// foundFaces is how many faces the FallbackFaces of m have found so far.
+// One found for a later text can draw a rune of an earlier one that none
+// had a glyph for, so an advance holds only while the number does.
+func (m *MultiFace) foundFaces() int64 {
+	var n int64
+	for _, f := range m.faces {
+		switch f := f.(type) {
+		case *FallbackFace:
+			n += f.found.Load()
+		case *MultiFace:
+			n += f.foundFaces()
+		}
+	}
+	return n
 }
 
 // hasGlyph implements Face.
@@ -240,9 +272,27 @@ type textChunk struct {
 	faceIndex      int
 }
 
-func (m *MultiFace) splitText(text string) []textChunk {
-	return m.splitTextCache.getOrCreate(text, func() ([]textChunk, bool) {
-		return m.doSplitText(text), true
+// splitResult is a text cut into the runs of the faces that draw them, and
+// how far the whole of it advances, once measured. Korean set in a Latin
+// font's fallbacks is a run a word, the spaces between being the Latin
+// font's: its width is then one lookup rather than one for each run.
+type splitResult struct {
+	chunks  []textChunk
+	advance atomic.Pointer[textAdvance] // nil until measured
+}
+
+// textAdvance is a text's advance, measured when the MultiFace's
+// foundFaces was found.
+type textAdvance struct {
+	advance float64
+	found   int64
+}
+
+func (m *MultiFace) splitText(text string) []textChunk { return m.split(text).chunks }
+
+func (m *MultiFace) split(text string) *splitResult {
+	return m.splitTextCache.getOrCreate(text, func() (*splitResult, bool) {
+		return &splitResult{chunks: m.doSplitText(text)}, true
 	})
 }
 

@@ -19,6 +19,10 @@ import (
 const (
 	benchLatin = "The quick brown fox jumps over the lazy dog, again and again."
 	benchMixed = "Reply from שלום עולם at 10:42 — مرحبا بالعالم, see you soon."
+	// Korean is set in a fallback of the built-in font, the spaces in the
+	// font itself: every word is a run of its own.
+	benchKorean      = "빠른 갈색 여우가 게으른 개를 뛰어넘어 다시 한 번 달려갑니다, 그리고 또 달립니다."
+	benchKoreanLatin = "이번 GPU 업데이트는 version 2.0에서 렌더링 성능을 30% 개선합니다, see you soon."
 )
 
 func benchStyle(size float64) Style {
@@ -89,9 +93,31 @@ func benchLayout(b *testing.B, line string, rtl bool) {
 
 // BenchmarkParagraphLayout wraps a paragraph of three runs to a width, as
 // RichText does each time it is laid out at a new width.
-func BenchmarkParagraphLayout(b *testing.B)      { benchLayout(b, benchLatin, false) }
-func BenchmarkParagraphLayoutMixed(b *testing.B) { benchLayout(b, benchMixed, false) }
-func BenchmarkParagraphLayoutRTL(b *testing.B)   { benchLayout(b, benchMixed, true) }
+func BenchmarkParagraphLayout(b *testing.B)            { benchLayout(b, benchLatin, false) }
+func BenchmarkParagraphLayoutMixed(b *testing.B)       { benchLayout(b, benchMixed, false) }
+func BenchmarkParagraphLayoutRTL(b *testing.B)         { benchLayout(b, benchMixed, true) }
+func BenchmarkParagraphLayoutKorean(b *testing.B)      { benchLayout(b, benchKorean, false) }
+func BenchmarkParagraphLayoutKoreanLatin(b *testing.B) { benchLayout(b, benchKoreanLatin, false) }
+
+// benchResize lays the paragraph out at a new width a frame, as dragging a
+// window's edge does.
+func benchResize(b *testing.B, line string) {
+	p := benchParagraph(line, 20, false)
+	p.Layout(320, true, 0, false)
+	b.ReportAllocs()
+	b.ResetTimer()
+	i := 0
+	for b.Loop() {
+		text.AdvanceTick()
+		p.Layout(300+float64(i%2000)*0.37, true, 0, false)
+		i++
+	}
+}
+
+func BenchmarkParagraphResize(b *testing.B)            { benchResize(b, benchLatin) }
+func BenchmarkParagraphResizeMixed(b *testing.B)       { benchResize(b, benchMixed) }
+func BenchmarkParagraphResizeKorean(b *testing.B)      { benchResize(b, benchKorean) }
+func BenchmarkParagraphResizeKoreanLatin(b *testing.B) { benchResize(b, benchKoreanLatin) }
 
 // BenchmarkParagraphLayoutCut wraps the same paragraph to four lines, the
 // last cut with an ellipsis.
