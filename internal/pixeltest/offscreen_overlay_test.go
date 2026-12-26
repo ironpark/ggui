@@ -187,3 +187,35 @@ func TestThePointerOverAWidgetOutOfViewOpensNothing(t *testing.T) {
 		})
 	}
 }
+
+// A widget painted past the Rect of the one around it finishes moving: the
+// frames that paint it alone leave that Rect out, which is not out of view.
+func TestWhatMovesPastTheRectAroundItFinishes(t *testing.T) {
+	var on *ggui.StateValue[bool]
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		on = ggui.State(false)
+		moving := ui.Switch(on, "Switch")
+		var size ggui.Size
+		return theme.Provide(ggui.State(theme.Default()), topLeft(ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+			size = ggui.MeasureWidget(moving, ggui.Loose(ggui.Sz(200, 100)), env)
+			return c.Constrain(ggui.Sz(20, 20))
+		}, func(dst *ggui.Canvas, r ggui.Rect) {
+			dst.Paint(moving, ggui.Rct(r.Origin.Add(ggui.Pt(50, 0)), size))
+		})))
+	}, ggui.Sz(300, 100))
+	defer p.Close()
+	runToRest(p, time.Second)
+	reactive.Set(on, true)
+	frames, rested := runToRest(p, 2*time.Second)
+	if !rested || frames < 4 {
+		t.Errorf("%d frames, at rest %v, want an easing over several", frames, rested)
+	}
+	shown := pixels(p.Screen())
+	for range 30 {
+		p.Window().Repaint()
+		p.Step(refresh)
+	}
+	if diff := screenDiff(shown, p.Screen()); diff != "" {
+		t.Errorf("at rest after %d frames, it is not where it was going: %s", frames, diff)
+	}
+}

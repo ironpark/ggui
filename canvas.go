@@ -655,7 +655,9 @@ func (c *Canvas) Paint(w Widget, r Rect) {
 	// A widget wholly outside the clip still paints, for its semantics, but
 	// an animation inside it must not keep the app painting. A zero-size
 	// host, such as a toaster that paints through overlays, is never hidden.
-	if c.clipped && !r.Empty() && r.Intersect(c.clip).Empty() {
+	// The region a frame painted in part paints is no such clip: a widget
+	// outside it shows, and what it paints past its Rect may be moving there.
+	if view, clipped := c.enclosingLayoutClip(); clipped && !r.Empty() && r.Intersect(view).Empty() {
 		fs.hiddenDepth++
 		if fs.hiddenDepth == 1 {
 			clock.hide()
