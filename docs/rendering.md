@@ -234,6 +234,9 @@ the constraints and everything inherited through the `Env` are the same as
 last time, layout input versions match, and nothing inside asked for a layout.
 A write affecting only a paint dependency can skip layout. If a size
 changes, unaffected panels can still reuse their measurements.
+A snapshot taken while laying out or painting, untracked as it is, counts as
+an input all the same: it subscribes nothing, but what was measured or drawn
+from it is redone when its source changes.
 
 `ggui.Cached(child)` is the same cache without a rebuild boundary, for a static
 subtree that sits under something that does rebuild.

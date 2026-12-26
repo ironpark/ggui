@@ -42,8 +42,12 @@ func GetAny(src AnyReader) any {
 	return src.getAnyIn(peekCurrent())
 }
 
+// Peek reads src without subscribing the running computation. A layout or
+// paint being recorded still learns of the read, as it does of one made in
+// Untrack: what was measured or drawn from the value is stale once src
+// changes, whether or not anything subscribed to it.
 func Peek[T any](src Source[T]) T {
-	if !Debug {
+	if !Debug && measuringCount.Load() == 0 {
 		return src.getIn(nil)
 	}
 	return Untrack(func() T { return Get(src) })

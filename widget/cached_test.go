@@ -118,6 +118,43 @@ func (r *readsWidth) Layout(cs ggui.Constraints, _ ggui.Env) ggui.Size {
 
 func (r *readsWidth) Paint(*ggui.Canvas, ggui.Rect) {}
 
+// A size a widget peeks at while laid out under a cache is measured again
+// when the signal changes, as one it reads is, and is not when another does.
+func TestACacheFollowsAPeekInLayout(t *testing.T) {
+	t.Parallel()
+	for name, read := range map[string]func(ggui.Readable[float64]) float64{
+		"peek": func(r ggui.Readable[float64]) float64 { return reactive.Peek(r) },
+		"untracked read": func(r ggui.Readable[float64]) float64 {
+			return reactive.Untrack(func() float64 { return reactive.Get(r) })
+		},
+	} {
+		width, other := ggui.State(10.0), ggui.State(0)
+		half := ggui.Map(width, func(w float64) float64 { return w / 2 })
+		layouts := 0
+		var painted, beside ggui.Rect
+		leaf := ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+			layouts++
+			return c.Constrain(ggui.Sz(read(width), read(half)))
+		}, func(_ *ggui.Canvas, r ggui.Rect) { painted = r })
+		mark := ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(5, 5)) },
+			func(_ *ggui.Canvas, r ggui.Rect) { beside = r })
+		p := ggui.NewProbe(Row(ggui.Cached(Row(ggui.Cached(leaf))), mark), ggui.Sz(100, 100))
+		p.Frame()
+		p.Frame()
+		reactive.Set(other, 1)
+		p.Frame()
+		if layouts != 1 {
+			t.Errorf("%s: laid out %d times with its signal unchanged, want 1", name, layouts)
+		}
+		reactive.Set(width, 50)
+		p.Frame()
+		if painted.Size != ggui.Sz(50, 25) || beside.Origin.X != 50 {
+			t.Errorf("%s: painted %v with its neighbour at %v, want 50x25 and 50", name, painted.Size, beside.Origin.X)
+		}
+		p.Close()
+	}
+}
+
 // A signal read deep inside If, Key, Each, View and Cached, each a cache of
 // its own, measures the root afresh when it changes, and nothing at all
 // when it does not.

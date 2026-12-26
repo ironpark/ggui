@@ -173,18 +173,50 @@ func TestGoroutineIDZeroAllocs(t *testing.T) {
 	}
 }
 
+// A peek is a read a recorder hears of, in layout and in paint, but not one
+// the running computation subscribes to.
 func TestPeekMeasurement(t *testing.T) {
 	t.Parallel()
+	for name, measure := range map[string]func(func(LayoutSource, uint64), func()){"paint": Measure, "layout": MeasureLayout} {
+		s, reads, runs := State(1), 0, 0
+		rt := NewRuntime()
+		dispose := rt.Root(func() {
+			Observe(func() {
+				runs++
+				measure(func(src LayoutSource, _ uint64) {
+					if src != LayoutSource(s) {
+						t.Errorf("%s: recorded %v, want the peeked state", name, src)
+					}
+					reads++
+				}, func() {
+					if Peek(s) != runs {
+						t.Errorf("%s: wrong snapshot", name)
+					}
+				})
+			})
+		})
+		if reads != 1 {
+			t.Errorf("%s: Peek recorded %d reads, want 1", name, reads)
+		}
+		Set(s, 2)
+		rt.Flush()
+		if runs != 1 {
+			t.Errorf("%s: Peek subscribed the computation around it", name)
+		}
+		dispose()
+	}
+}
+
+func TestPeekAllocatesNothing(t *testing.T) {
 	s := State(1)
-	reads := 0
-	Measure(func(LayoutSource, uint64) { reads++ }, func() {
-		if Peek(s) != 1 {
-			t.Fatal("wrong snapshot")
+	if n := testing.AllocsPerRun(100, func() { Peek(s) }); n != 0 {
+		t.Errorf("Peek allocates %v times", n)
+	}
+	Measure(func(LayoutSource, uint64) {}, func() {
+		if n := testing.AllocsPerRun(100, func() { Peek(s) }); n != 0 {
+			t.Errorf("Peek under a recorder allocates %v times", n)
 		}
 	})
-	if (reads != 0) != Debug {
-		t.Fatalf("Peek recorded %d reads with Debug=%v", reads, Debug)
-	}
 }
 
 func TestLayoutRecorderIsolation(t *testing.T) {

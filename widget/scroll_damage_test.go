@@ -584,3 +584,49 @@ func TestAnAnimatedScrollUnderATransformPaintsWhole(t *testing.T) {
 		t.Fatalf("the scroll reached %v, want 300", sc.Offset())
 	}
 }
+
+// A step of a scroll with a bound offset lays its content out once and its
+// surroundings not at all, whether the wheel or the program makes it: the
+// layout reads the offset, so a write is laid out in the frame it asks for.
+func TestABoundScrollLaysOutOnceAStep(t *testing.T) {
+	const steps = 10
+	for name, step := range map[string]func(*ggui.WindowProbe, *ggui.StateValue[float64], int){
+		"wheel": func(p *ggui.WindowProbe, _ *ggui.StateValue[float64], _ int) {
+			p.Scroll(ggui.Pt(50, 50), ggui.Pt(0, -1))
+		},
+		"trackpad": func(p *ggui.WindowProbe, _ *ggui.StateValue[float64], _ int) {
+			p.Trackpad(ggui.Pt(50, 50), ggui.Pt(0, -7))
+		},
+		"write": func(_ *ggui.WindowProbe, offset *ggui.StateValue[float64], i int) {
+			reactive.Set(offset, float64(i+1)*13)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			content, beside, frames := 0, 0, 0
+			counted := func(n *int, sz ggui.Size) ggui.Widget {
+				return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size {
+					*n++
+					return c.Constrain(sz)
+				}, func(*ggui.Canvas, ggui.Rect) {})
+			}
+			offset := ggui.State(0.0)
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				scroll := Scroll(Column(counted(&content, ggui.Sz(80, 4000)))).BindOffset(offset)
+				return Row(ggui.Cached(Box(scroll).Size(100, 100)), ggui.Cached(counted(&beside, ggui.Sz(50, 50))))
+			}, ggui.Sz(200, 100))
+			defer p.Close()
+			p.Run(frameTime, 10)
+			content, beside = 0, 0
+			for i := range steps {
+				step(p, offset, i)
+				frames += len(p.Run(frameTime, 10))
+			}
+			if frames != steps || content != steps || beside != 0 {
+				t.Errorf("%d steps took %d frames, laying the content out %d times and what is beside it %d; want %d, %d and 0", steps, frames, content, beside, steps, steps)
+			}
+			if reactive.Peek(offset) == 0 {
+				t.Error("the scroll did not move")
+			}
+		})
+	}
+}
