@@ -317,7 +317,12 @@ presented, a dialog or a toast, a frame is painted in part too, the overlay
 again over each region. An overlay of either kind that blurs what is under it
 has a frame that reaches it painted whole, and one that reads the clock in its
 own function, rather than in the `Paint` of a widget it holds, keeps every frame
-whole while it moves. A
+whole while it moves. In the window itself, a `Blur` or a `BackdropBlur` shows
+a change as far away as it spreads it, three times its sigma: a frame that
+reaches what one reads paints all of that, and the whole window where that is
+most of it, or where the blur moved or widened past what it read last. A small
+motion on or near a large blurred panel therefore costs the panel: keep the two
+apart by more than the blur's reach. A
 layout asked for outside a boundary, a key, a click or a resize still paint
 the whole window. A pointer or key handler that changes how widgets look
 with no signal written, beyond the region its event reached, a click that

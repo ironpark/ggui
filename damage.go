@@ -691,7 +691,7 @@ func (w *Window) partialRegions(kept bool, asked []Rect, window Rect) ([]Rect, s
 		w.damageRegionsBuf = motionRegionsInto(w.damageRegionsBuf, regions, window)
 		now = w.damageRegionsBuf
 	}
-	damage, why := repaintFor(kept, w.withOverlays(now, window), window)
+	damage, why := repaintFor(kept, w.withReads(w.withOverlays(now, window), window), window)
 	if why == tooMuchChanged {
 		w.noteAskers()
 		w.noteMovers(window, asked)
@@ -759,13 +759,14 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 			f.retained.abortPartial()
 		}
 	}()
+	w.forgetReads(damage)
 	var changed bool
 	w.recordPaint(f, func() { changed = w.paintDamage(f, damage, background) })
 	switch {
 	case changed:
 		framestats.Refuse("overlay")
 		return false
-	case f.spilled:
+	case f.spilled || slices.ContainsFunc(damage, func(r Rect) bool { return w.cutsRead(target, c.physical(r)) }):
 		framestats.Refuse("spilled")
 		return false
 	case len(f.nativeSlots) > 0:

@@ -29,6 +29,7 @@ func (c *Canvas) Blur(r Rect, sigma float64, paint func(dst *Canvas)) {
 	reach := 3 * sigma
 	// What paint draws is smeared as far as reach past it.
 	c.drew(r, reach)
+	c.noteRead(r, sigma, true)
 	area := c.physical(r.Grow(reach)).Intersect(c.root().Image.Bounds())
 	if area.Empty() {
 		paint(c.into(nil))
@@ -75,6 +76,7 @@ func (c *Canvas) BackdropBlurRounded(r Rect, k Corners, sigma float64) {
 		c.fs().backdrop = true
 	}
 	c.drew(r, 0)
+	c.noteRead(r, sigma, false)
 	if !c.readable() {
 		return
 	}

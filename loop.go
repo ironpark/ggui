@@ -1003,6 +1003,7 @@ func (l *frameLoop) paintTree(c *Canvas) {
 	defer reactive.EnterLayout()()
 	prev := l.world().beginPaintPass(&l.rootCache)
 	defer l.world().endPaintPass(prev)
+	c.fs().reads = c.fs().reads[:0]
 	if !l.strictRunning && !c.fs().partial {
 		clear(l.paintDeps)
 		l.paintDeps = l.paintDeps[:0]

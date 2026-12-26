@@ -290,6 +290,8 @@ type frameBuffers struct {
 	activeTransforms      []Rect          // anchors of transforms whose reach overlaps activeTransformDamage
 	activeTransformDamage Rect
 	activeTransformsValid bool
+
+	reads []image.Rectangle // what each blur on the screen reads; see damage_reads.go
 }
 
 func (f *frameState) addLoopWatch(lw loopWatch) {
