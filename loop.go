@@ -875,6 +875,9 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 	if l == nil || src == nil || l.strictRunning {
 		return
 	}
+	if bounds.Empty() {
+		bounds = Rect{}
+	}
 	l.paintDepUpdatesValid = false
 	if _, ok := src.(reactive.AnyReader); !ok {
 		l.hasCustomPaintDep = true

@@ -930,8 +930,10 @@ func (cm *customMount) runPaint(c *Canvas) {
 func (cm *customMount) paint(dst *Canvas, r Rect) {
 	cm.left = false
 	winRect := r
+	paintWinRect := r
 	if dst != nil {
 		winRect = dst.toWindow(r)
+		paintWinRect = dst.paintDepBounds(r)
 	}
 	if dst == nil || !dst.fs().partial {
 		cm.lastWinRect = winRect
@@ -958,7 +960,7 @@ func (cm *customMount) paint(dst *Canvas, r Rect) {
 	}
 
 	cm.paintRect = r
-	cm.paintWinRect = winRect
+	cm.paintWinRect = paintWinRect
 	if dst != nil && ch != nil && ch.h.Describe != nil {
 		if cm.runPaintFn == nil {
 			cm.runPaintFn = cm.runPaint

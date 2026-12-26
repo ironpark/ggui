@@ -83,7 +83,9 @@ func newSearchCase(rnd *rand.Rand) *searchCase {
 // ones that have one, justified, overflowing, scrolled, drawing past their
 // Rects by a little or by far.
 func TestALongColumnSearchedPaintsWhatAskingEachDoes(t *testing.T) {
-	const cases = 400
+	// Clipped-out Scroll children skip frames instead of emitting empty partial
+	// frames, so draw enough cases to hit >=80 genuine on-screen searched frames.
+	const cases = 1200
 	run := func(seed uint64, search bool) (painted []int, searched bool, how ggui.FramePaint) {
 		s := newSearchCase(rand.New(rand.NewPCG(seed, 1)))
 		p := ggui.NewWindowProbe(func() ggui.Widget { return s.port }, ggui.Sz(400, 500))
@@ -108,7 +110,7 @@ func TestALongColumnSearchedPaintsWhatAskingEachDoes(t *testing.T) {
 		}
 		if by {
 			searched++
-			if len(got) < mostScannedChildren {
+			if len(got) > 0 && len(got) < mostScannedChildren {
 				fewer++
 			}
 		} else {

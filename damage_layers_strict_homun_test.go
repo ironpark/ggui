@@ -1805,4 +1805,12 @@ func TestDamageLayersStrictRegressions(t *testing.T) {
 		homun.Replay(t, "v1:fe01effe:15:9549c8594f99d64f:000000000109000106000001050000",
 			propDamageLayersStrict, homun.WithPropID("damage_layers_strict_stateful"))
 	})
+	t.Run("off_window_paint_dep_after_partial_paint", func(t *testing.T) {
+		homun.Replay(t, "v1:fe01effe:18:6962864bafe4c11a:000000000100000000000001000600000000",
+			propDamageLayersStrict, homun.WithPropID("damage_layers_strict_stateful"))
+	})
+	t.Run("clipped_in_window_paint_dep_repeated", func(t *testing.T) {
+		homun.Replay(t, "v1:fe01effe:18:6962864bafe4c11a:000200000100060000000001000600000000",
+			propDamageLayersStrict, homun.WithPropID("damage_layers_strict_stateful"))
+	})
 }

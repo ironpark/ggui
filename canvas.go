@@ -243,15 +243,53 @@ func (c *Canvas) RecordStrictText(r Rect, col color.Color, text string) {
 	c.noteStrictDraw(strictDrawText, r, col, text)
 }
 
+// paintDepBounds maps local paint-channel bounds to the visible window rect
+// that changing a Paint-channel dependency can affect: cut to enclosing real
+// layout clips (ignoring paintDamage's transient damage clip) and the logical
+// viewport, normalized to Rect{} when nothing is visible.
+func (c *Canvas) paintDepBounds(bounds Rect) Rect {
+	if c == nil {
+		if bounds.Empty() {
+			return Rect{}
+		}
+		return bounds
+	}
+	bounds = c.layoutVisibleWindow(bounds)
+	if sz := c.fs().logical; sz.W > 0 && sz.H > 0 {
+		bounds = bounds.Intersect(Rect{Size: sz})
+	}
+	if bounds.Empty() {
+		return Rect{}
+	}
+	return bounds
+}
+
 // RecordPaintRead records that painting within bounds (in c's local coordinate
-// space) read src on the Paint channel, converting bounds to window logical
-// coordinates before registering the partial-repaint dependency.
+// space) read src on the Paint channel, converting bounds to visible window
+// logical coordinates (clipped to enclosing layout clips and the viewport)
+// before registering the partial-repaint dependency.
 func (c *Canvas) RecordPaintRead(bounds Rect, src reactive.LayoutSource) {
 	if src == nil {
 		return
 	}
 	if c != nil {
-		bounds = c.toWindow(bounds)
+		bounds = c.paintDepBounds(bounds)
+		if !bounds.Empty() {
+			if f := c.fs(); !f.partial {
+				for i := len(f.scopes) - 1; i >= 0; i-- {
+					s := &f.scopes[i]
+					if !s.skippable || s.rect.Empty() {
+						continue
+					}
+					if holds(s.rect, bounds) {
+						break
+					}
+					if !holds(s.rect.Grow(damageReach), bounds) {
+						f.recordTransformSpan(s.rect, bounds)
+					}
+				}
+			}
+		}
 	}
 	RecordPaintRead(bounds, src)
 }

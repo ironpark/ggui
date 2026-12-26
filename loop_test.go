@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"errors"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -1246,4 +1247,261 @@ func TestForgetPaintDepsRetainsOffWindowPureDepsAndMaintainsIndex(t *testing.T) 
 	if l.checkPaintDeps() {
 		t.Fatal("checkPaintDeps remained dirty after commitPaintDepVersions")
 	}
+}
+
+type clippedPaintCustomNode struct {
+	sig *StateValue[color.Color]
+}
+
+func (n *clippedPaintCustomNode) Layout(lc *Layout, c Constraints) Size {
+	return c.Constrain(Sz(60, 30))
+}
+
+func (n *clippedPaintCustomNode) Paint(pc *Paint) {
+	col := pc.Get(n.sig)
+	pc.Canvas().FillRect(pc.Rect(), col)
+}
+
+func TestClippedPaintDepRemainsPaintOnlyAcrossRepeatedMutations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("InternalPortHiddenChildInTallWindow", func(t *testing.T) {
+		t.Parallel()
+
+		boxCol := State[color.Color](color.NRGBA{R: 220, G: 60, B: 60, A: 255})
+		customCol := State[color.Color](color.NRGBA{R: 40, G: 160, B: 90, A: 255})
+
+		hiddenBox := FromFuncs(
+			func(c Constraints, _ Env) Size { return c.Constrain(Sz(60, 30)) },
+			func(dst *Canvas, r Rect) {
+				var col color.Color
+				reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
+					dst.RecordPaintRead(r, dep)
+				}, func() {
+					col = reactive.Get(boxCol)
+				})
+				dst.FillRect(r, col)
+			},
+		)
+		hiddenCustom := Custom(func(*Mount) *clippedPaintCustomNode {
+			return &clippedPaintCustomNode{sig: customCol}
+		})
+
+		// Port clips to Y=[20..120], while the scrolled-out children sit at
+		// Y=[260..325]: completely outside the port clip, yet inside the
+		// 240x360 window and further than damageReach (48px) below the port.
+		portWidget := FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(hiddenBox, Tight(Sz(60, 30)), env)
+				MeasureWidget(hiddenCustom, Tight(Sz(60, 30)), env)
+				return c.Constrain(Sz(200, 100))
+			},
+			func(dst *Canvas, r Rect) {
+				clip := dst.InternalPort(r, widgetseal.Token{})
+				clip.Paint(hiddenBox, Rct(Pt(r.Origin.X+10, r.Origin.Y+240), Sz(60, 30)))
+				clip.Paint(hiddenCustom, Rct(Pt(r.Origin.X+10, r.Origin.Y+275), Sz(60, 30)))
+			},
+		)
+		root := FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(portWidget, Tight(Sz(200, 100)), env)
+				return c.Max()
+			},
+			func(dst *Canvas, _ Rect) {
+				dst.Paint(portWidget, Rct(Pt(10, 20), Sz(200, 100)))
+			},
+		)
+
+		p := NewProbe(root, Sz(240, 360)).Strict()
+		defer p.Close()
+
+		p.Frame()
+		if got := p.LayoutCount(); got != 1 {
+			t.Fatalf("initial LayoutCount = %d, want 1", got)
+		}
+
+		// Repeated mutations of both clipped-out Paint-channel deps (including
+		// identical color.Color writes that still bump StateGen) must neither
+		// evict the dep nor fall back to Layout.
+		for i := range 3 {
+			p.Set(boxCol, color.Color(color.NRGBA{R: uint8(10 + i*20), G: 80, B: 200, A: 255}))
+			p.Frame()
+			if got := p.LayoutCount(); got != 1 {
+				t.Fatalf("boxCol step %d triggered unexpected layout: LayoutCount = %d, want 1", i+1, got)
+			}
+			if dmg := p.LastPaintDamage(); len(dmg) != 0 {
+				t.Fatalf("boxCol step %d produced unexpected damage %v for clipped-out widget", i+1, dmg)
+			}
+		}
+		for i := range 3 {
+			p.Set(customCol, color.Color(color.NRGBA{R: 50, G: uint8(120 + i*20), B: 210, A: 255}))
+			p.Frame()
+			if got := p.LayoutCount(); got != 1 {
+				t.Fatalf("customCol step %d triggered unexpected layout: LayoutCount = %d, want 1", i+1, got)
+			}
+			if dmg := p.LastPaintDamage(); len(dmg) != 0 {
+				t.Fatalf("customCol step %d produced unexpected damage %v for clipped-out CustomNode", i+1, dmg)
+			}
+		}
+	})
+
+	t.Run("WindowProbeClippedHiddenChildSkipsFrame", func(t *testing.T) {
+		t.Parallel()
+
+		col := State[color.Color](color.NRGBA{R: 220, G: 60, B: 60, A: 255})
+		hidden := FromFuncs(
+			func(c Constraints, _ Env) Size { return c.Constrain(Sz(60, 30)) },
+			func(dst *Canvas, r Rect) {
+				var c color.Color
+				reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
+					dst.RecordPaintRead(r, dep)
+				}, func() {
+					c = reactive.Get(col)
+				})
+				dst.FillRect(r, c)
+			},
+		)
+		port := FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(hidden, Tight(Sz(60, 30)), env)
+				return c.Constrain(Sz(200, 100))
+			},
+			func(dst *Canvas, r Rect) {
+				clip := dst.InternalPort(r, widgetseal.Token{})
+				clip.Paint(hidden, Rct(Pt(r.Origin.X+10, r.Origin.Y+240), Sz(60, 30)))
+			},
+		)
+		wp := NewWindowProbe(func() Widget {
+			return FromFuncs(
+				func(c Constraints, env Env) Size {
+					MeasureWidget(port, Tight(Sz(200, 100)), env)
+					return c.Max()
+				},
+				func(dst *Canvas, _ Rect) {
+					dst.Paint(port, Rct(Pt(10, 20), Sz(200, 100)))
+				},
+			)
+		}, Sz(240, 360))
+		defer wp.Close()
+
+		wp.Step(0)
+		baseLayouts := wp.w.layoutCount
+		for i := range 3 {
+			wp.Window().Post(func() {
+				reactive.Set[color.Color](col, color.NRGBA{R: 20, G: uint8(40 + i*30), B: 200, A: 255})
+			})
+			fr := wp.Step(16 * time.Millisecond)
+			if wp.w.layoutCount != baseLayouts {
+				t.Fatalf("WindowProbe step %d triggered unexpected layout (%d -> %d)", i+1, baseLayouts, wp.w.layoutCount)
+			}
+			if fr.Painted != FrameSkipped {
+				t.Fatalf("WindowProbe step %d painted %v, want FrameSkipped", i+1, fr.Painted)
+			}
+		}
+	})
+
+	t.Run("PartiallyClippedDamageClampedToViewport", func(t *testing.T) {
+		t.Parallel()
+
+		col := State[color.Color](color.NRGBA{R: 200, G: 50, B: 50, A: 255})
+		child := FromFuncs(
+			func(c Constraints, _ Env) Size { return c.Constrain(Sz(80, 60)) },
+			func(dst *Canvas, r Rect) {
+				var c color.Color
+				reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
+					dst.RecordPaintRead(r, dep)
+				}, func() {
+					c = reactive.Get(col)
+				})
+				dst.FillRect(r, c)
+			},
+		)
+		port := FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(child, Tight(Sz(80, 60)), env)
+				return c.Constrain(Sz(200, 100))
+			},
+			func(dst *Canvas, r Rect) {
+				clip := dst.InternalPort(r, widgetseal.Token{})
+				// Child spans Y=[100..160], clipped by port Y=[20..120] -> visible Y=[100..120].
+				clip.Paint(child, Rct(Pt(r.Origin.X+10, r.Origin.Y+80), Sz(80, 60)))
+			},
+		)
+		root := FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(port, Tight(Sz(200, 100)), env)
+				return c.Max()
+			},
+			func(dst *Canvas, _ Rect) {
+				dst.Paint(port, Rct(Pt(10, 20), Sz(200, 100)))
+			},
+		)
+
+		p := NewProbe(root, Sz(240, 360)).Strict()
+		defer p.Close()
+		p.Frame()
+
+		wantDamage := Rct(Pt(20, 100), Sz(80, 20))
+		for i := range 3 {
+			p.Set(col, color.Color(color.NRGBA{R: 30, G: uint8(80 + i*40), B: 220, A: 255}))
+			p.Frame()
+			if got := p.LayoutCount(); got != 1 {
+				t.Fatalf("step %d ran unexpected layout: LayoutCount = %d, want 1", i+1, got)
+			}
+			dmg := p.LastPaintDamage()
+			if len(dmg) != 1 || dmg[0] != wantDamage {
+				t.Fatalf("step %d damage = %v, want [%v]", i+1, dmg, wantDamage)
+			}
+		}
+	})
+
+	t.Run("FarShadowBoundsReachableInHeadlessPartialPaint", func(t *testing.T) {
+		t.Parallel()
+
+		col := State[color.Color](color.NRGBA{R: 180, G: 40, B: 90, A: 255})
+		farPainter := FromFuncs(
+			func(c Constraints, _ Env) Size { return c.Constrain(Sz(40, 20)) },
+			func(dst *Canvas, r Rect) {
+				// Simulate a wide shadow/halo reaching 100px below r (> damageReach=48px)
+				// into an enclosing clip while r itself sits outside that clip.
+				shadow := Rct(Pt(r.Origin.X, r.Origin.Y+100), Sz(40, 20))
+				reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
+					dst.RecordPaintRead(r.Union(shadow), dep)
+				}, func() {
+					_ = reactive.Get(col)
+				})
+			},
+		)
+		port := FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(farPainter, Tight(Sz(40, 20)), env)
+				return c.Constrain(Sz(200, 100))
+			},
+			func(dst *Canvas, r Rect) {
+				clip := dst.InternalPort(r, widgetseal.Token{})
+				clip.Paint(farPainter, Rct(Pt(r.Origin.X+10, r.Origin.Y-90), Sz(40, 20)))
+			},
+		)
+		root := FromFuncs(
+			func(c Constraints, env Env) Size {
+				MeasureWidget(port, Tight(Sz(200, 100)), env)
+				return c.Max()
+			},
+			func(dst *Canvas, _ Rect) {
+				dst.Paint(port, Rct(Pt(10, 100), Sz(200, 100)))
+			},
+		)
+
+		p := NewProbe(root, Sz(240, 360)).Strict()
+		defer p.Close()
+		p.Frame()
+
+		for i := range 3 {
+			p.Set(col, color.Color(color.NRGBA{R: uint8(40 + i*50), G: 90, B: 180, A: 255}))
+			p.Frame()
+			if got := p.LayoutCount(); got != 1 {
+				t.Fatalf("step %d ran unexpected layout: LayoutCount = %d, want 1", i+1, got)
+			}
+		}
+	})
 }
