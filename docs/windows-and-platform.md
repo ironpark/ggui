@@ -48,9 +48,10 @@ own shortcuts, close handlers, dialogs and inspector.
 
 State is shared by being ordinary signals. A write in one window repaints every
 window that reads it, including a window that is covered or minimized, whose
-effects run straight away and whose paint waits for it to show. A window that
-reads none of what was written is left as it is, so a plain variable two windows
-share shows in the other only after its `Window.Repaint`.
+effects run straight away and whose paint waits for it to show. What a handler
+of a click, a key, a menu item or a shortcut changed shows in every window, kept
+in a signal or not. An animation, a timer or posted work repaints only the
+windows that read the signals it writes, so keep what it changes in one.
 
 `Window.Close` closes one window without asking its `OnCloseRequest` handlers.
 `Run` returns when the last window closes. `app.Close` closes them all from the

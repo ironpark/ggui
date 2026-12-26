@@ -313,6 +313,9 @@ func (w *Window) Authenticate(ctx context.Context, reason string, done func(erro
 	if w == nil {
 		return
 	}
+	if fn, a := done, w.app; fn != nil && a != nil {
+		done = func(err error) { a.handling(func() { fn(err) })() }
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

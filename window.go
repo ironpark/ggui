@@ -60,6 +60,7 @@ type Window struct {
 	closeAsked    bool // a close the OnCloseRequest handlers have yet to answer
 	dragAt        Point
 	seenGen       uint64            // layoutGen as endFrame or catchUp last left it
+	handled       bool              // the last frame's input may have changed what no signal tells of; see App.follow
 	menuShortcuts []*ShortcutHandle // the app menus' chords, where the menu bar does not run them
 
 	inspect      bool

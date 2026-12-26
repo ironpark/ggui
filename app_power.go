@@ -369,7 +369,7 @@ func deliverPowerEvent(a *App, st *appPowerEvents, gen uint64, ev PowerEvent) {
 	hs := slices.Clone(st.handlers)
 	powerEventMu.Unlock()
 
-	a.postApp(func() {
+	a.postHandler(func() {
 		for _, h := range hs {
 			if h.active.Load() {
 				h.fn(ev)

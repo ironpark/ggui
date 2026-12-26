@@ -38,8 +38,7 @@ A tween restarts from wherever it is when retargeted; a spring keeps its
 momentum, overshoots a little and settles (`.Stiffness`, `.Damping`). Easings:
 `EaseLinear`, `EaseIn`, `EaseOut`, `EaseInOut`. The runtime steps running
 animations once per frame, before effects are flushed; the frame repaints what
-reads the value, so a field changed beside it with no signal needs
-`Window.Repaint`. For a look that moves
+reads the value. For a look that moves
 inside one widget, `Motion` is the same tween driven from `Paint` with the
 current time and no signal; `ui.Switch` slides its knob with one.
 `Target()` is where a `Motion` is heading, and `At(now)` its position and

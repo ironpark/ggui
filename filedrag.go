@@ -211,7 +211,7 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 				return
 			}
 			if app != nil {
-				app.postApp(func() { onEnd(dropped) })
+				app.postHandler(func() { onEnd(dropped) })
 			} else {
 				w.Post(func() { onEnd(dropped) })
 			}

@@ -159,10 +159,10 @@ func onAppOpenURLStarted(a *App) {
 	s.mu.Unlock()
 
 	if drainURLs {
-		a.postApp(func() { s.urls.drain(a, s) })
+		a.postHandler(func() { s.urls.drain(a, s) })
 	}
 	if drainFiles {
-		a.postApp(func() { s.files.drain(a, s) })
+		a.postHandler(func() { s.files.drain(a, s) })
 	}
 }
 
@@ -273,7 +273,7 @@ func (q *openStream[T]) subscribe(a *App, s *appOpenURLState, fn func(T)) func()
 		a.classifyAndEmitOpen(s, coldArgs, coldDir, openurl.DefaultStat)
 	}
 	if drain {
-		a.postApp(func() { q.drain(a, s) })
+		a.postHandler(func() { q.drain(a, s) })
 	}
 
 	var once sync.Once
@@ -333,7 +333,7 @@ func (q *openStream[T]) emit(a *App, s *appOpenURLState, value T) {
 	s.mu.Unlock()
 
 	if drain {
-		a.postApp(func() { q.drain(a, s) })
+		a.postHandler(func() { q.drain(a, s) })
 	}
 }
 

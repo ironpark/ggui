@@ -101,7 +101,7 @@ func (w *Window) stopWakeTimer() {
 // The cursor the frame leaves is w.cursor.
 func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage func([]image.Rectangle), setOffload offloadSink) (next bool, wake time.Time, err error) {
 	// Handlers dispatched below reach this window through CurrentHost.
-	w.drew, w.drewNow = FrameSkipped, false
+	w.drew, w.drewNow, w.handled = FrameSkipped, false, false
 	// The frame's factor before anything it runs reads it: OnFrame and
 	// posted work in beginFrame, then input and the effects it runs.
 	reactive.MarkUIThread(w.runtime())
@@ -173,8 +173,9 @@ func (w *Window) routeFrameInput(f *frameInput) {
 	if idleChanged {
 		w.dirty.Or(uint32(dirtyOther))
 	}
-	before := w.world().delivered
+	before, state, layout := w.world().delivered, reactive.StateGen(), layoutGen()
 	w.dispatchInput(*f)
+	w.handled = f.discrete() || w.world().delivered != before || reactive.StateGen() != state || layoutGen() != layout
 	if w.closed {
 		return
 	}
@@ -192,6 +193,12 @@ func (w *Window) routeFrameInput(f *frameInput) {
 	if moved && cf.pointerRead {
 		w.pointerMoved(cf, was, hadPointer, f.pos)
 	}
+}
+
+// discrete reports whether f holds a press, a release, a key, text or a drop,
+// which come one at a time, rather than a pointer or a wheel only moving.
+func (f *frameInput) discrete() bool {
+	return len(f.down) > 0 || len(f.up) > 0 || len(f.keys) > 0 || f.text != "" || f.composed() || len(f.drop) > 0
 }
 
 // dispatchInput lets an existing app drag finish before the overlay can

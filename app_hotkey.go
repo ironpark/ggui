@@ -197,7 +197,7 @@ func (a *App) GlobalShortcut(chord string, fn func()) (*GlobalShortcutHandle, er
 		if h.removed.Load() {
 			return
 		}
-		a.postApp(func() {
+		a.postHandler(func() {
 			if h.removed.Load() {
 				return
 			}

@@ -209,7 +209,7 @@ func (a *App) registerAction(s *menuSet, m MenuItem) int {
 // hands the action to the UI thread.
 func (a *App) menuSelected(id int) {
 	if w := a.activeWindow(); w != nil {
-		w.post(func() { a.runAction(id) })
+		w.post(a.handling(func() { a.runAction(id) }))
 	}
 }
 

@@ -383,6 +383,24 @@ func (a *App) postApp(fn func()) {
 	a.tryPostApp(fn)
 }
 
+// postHandler queues fn, a handler of the app's for something that happened
+// outside its windows, such as a global shortcut, on the app's own post queue.
+func (a *App) postHandler(fn func()) { a.postApp(a.handling(fn)) }
+
+// handling is fn, a handler run as posted work, with every window painted
+// whole after it. Such a handler runs once for what a person or the system
+// did, so what it changed is shown whether it is in a signal or not; work an
+// app posts itself, which may come many times a second, is painted by the
+// signals it writes.
+func (a *App) handling(fn func()) func() {
+	return func() {
+		fn()
+		for _, w := range a.Windows() {
+			w.markDirty(dirtyInput)
+		}
+	}
+}
+
 func (a *App) hasAppPosted() bool {
 	a.appPostMu.Lock()
 	defer a.appPostMu.Unlock()
@@ -819,11 +837,13 @@ func (a *App) windowFor(nw *ggwd.Window) *Window {
 // since state is shared and one of them may read it. Each that does settles
 // now, so its effects run even while the platform sends it no frames, as it
 // does for a window that is covered or minimized, and paints at its next
-// frame. One that read none of it is left as it is.
+// frame. One that read none of it is left as it is, unless w's frame handled
+// a click or a key, or a move that wrote something: a handler may change a
+// plain variable, which no read tells of, and every window shows that.
 func (a *App) follow(w *Window) error {
 	gen := layoutGen()
 	for _, o := range a.Windows() {
-		if o == w || o.seenGen == gen || o.unaffected() {
+		if o == w || !w.handled && (o.seenGen == gen || o.unaffected()) {
 			continue
 		}
 		if err := o.catchUp(); err != nil {
@@ -962,7 +982,7 @@ func (a *App) OnReopen(fn func()) Cleanup {
 func (a *App) postAll(list *listenerList[func()]) {
 	for _, e := range list.snapshot() {
 		e := e
-		a.postApp(func() {
+		a.postHandler(func() {
 			if !e.removed.Load() {
 				e.fn()
 			}
@@ -1115,7 +1135,7 @@ func (a *App) deliverSingleInstanceLaunch(l platform.Launch, fn func(platform.La
 	if !hasToken && fn == nil {
 		return
 	}
-	a.postApp(func() {
+	a.postHandler(func() {
 		a.handleSingleInstanceLaunch(l, hasToken, fn)
 	})
 }

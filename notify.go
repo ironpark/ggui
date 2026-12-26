@@ -280,7 +280,7 @@ func (a *App) RequestNotificationPermission(fn func(granted bool)) {
 	}
 	a.startNotifications()
 	notify.RequestPermission(func(granted bool) {
-		a.postApp(func() { fn(granted) })
+		a.postHandler(func() { fn(granted) })
 	})
 }
 
@@ -352,7 +352,7 @@ func (a *App) deliverPending() {
 	if len(clicks) == 0 {
 		return
 	}
-	w.post(func() {
+	w.post(a.handling(func() {
 		for _, c := range clicks {
 			if c.fg {
 				a.ShowFromTray()
@@ -361,7 +361,7 @@ func (a *App) deliverPending() {
 				fn(c.r)
 			}
 		}
-	})
+	}))
 }
 
 // Notify shows n, as App.Notify does: the window's app's notifications are

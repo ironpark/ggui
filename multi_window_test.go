@@ -491,3 +491,79 @@ func TestAWriteMadeInAPaintReachesAnotherWindowsEffect(t *testing.T) {
 		t.Errorf("the other window shows %v, want 3", seen)
 	}
 }
+
+// handedTo hands every pointer event to a func.
+type handedTo func(PointerEvent)
+
+func (f handedTo) HandlePointer(ev PointerEvent) bool { f(ev); return true }
+
+// What a handler changes shows in every window with no Repaint, kept in a
+// signal or not, as it does in the window it ran in. An animation that a
+// window reads nothing of still leaves that window alone.
+func TestWhatAHandlerChangesShowsInEveryWindow(t *testing.T) {
+	plain, unrelated := 0, State(0)
+	add := func() { plain++ }
+	for name, tc := range map[string]struct {
+		on  func(PointerEvent)
+		act func(a *App, p *WindowProbe)
+	}{
+		"a click": {
+			func(ev PointerEvent) {
+				if ev.Kind == PointerDown {
+					add()
+				}
+			},
+			func(_ *App, p *WindowProbe) { p.Press(Pt(20, 20)) },
+		},
+		"a drag that writes a signal": {
+			func(ev PointerEvent) {
+				if ev.Kind == PointerDrag {
+					add()
+					reactive.Set(unrelated, plain)
+				}
+			},
+			func(a *App, p *WindowProbe) {
+				p.Press(Pt(20, 20))
+				stepIn(t, a, p, 16*time.Millisecond)
+				p.Move(Pt(24, 24))
+			},
+		},
+		"a menu item":       {nil, func(a *App, p *WindowProbe) { p.w.post(a.handling(add)) }},
+		"a global shortcut": {nil, func(a *App, _ *WindowProbe) { a.postHandler(add) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain = 0
+			var here, there int
+			draws := func(seen *int) Widget {
+				return FromFuncs(sized(40, 40).Layout, func(*Canvas, Rect) { *seen = plain })
+			}
+			a, ps := probesOf(t, Sz(600, 400), func() Widget {
+				mark := draws(&here)
+				return FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(c.Max()) }, func(dst *Canvas, _ Rect) {
+					if tc.on != nil {
+						dst.HitPointer(Rct(Pt(0, 0), Sz(40, 40)), handedTo(tc.on))
+					}
+					dst.Paint(mark, Rct(Pt(500, 300), Sz(40, 40)))
+				})
+			}, func() Widget { return Cached(draws(&there)) })
+			ps[0].Move(Pt(20, 20))
+			stepIn(t, a, ps[0], 16*time.Millisecond)
+			stepIn(t, a, ps[1], 0)
+			for i := range 3 {
+				tc.act(a, ps[0])
+				if err := a.drain(); err != nil {
+					t.Fatal(err)
+				}
+				stepIn(t, a, ps[0], 16*time.Millisecond)
+				stepIn(t, a, ps[1], 0)
+				if plain != i+1 || here != plain || there != plain {
+					t.Fatalf("changed to %d, its window shows %d and the other %d", plain, here, there)
+				}
+				ps[0].Release(Pt(20, 20))
+				ps[0].Move(Pt(20, 20))
+				stepIn(t, a, ps[0], 16*time.Millisecond)
+				stepIn(t, a, ps[1], 0)
+			}
+		})
+	}
+}
