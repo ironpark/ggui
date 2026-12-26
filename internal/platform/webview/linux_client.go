@@ -52,6 +52,32 @@ func (d *linuxDriver) Available() bool {
 	return d.failures < 3
 }
 
+// ErrWPENotFound is why the Linux driver is unavailable on a machine where
+// the WPE WebKit library was not found.
+var ErrWPENotFound = errors.New("webview: WPE WebKit (libWPEWebKit-2.0.so.1) was not found on this system")
+
+// errLinuxHelperFailed is why the Linux driver is unavailable once its helper
+// process has failed to become ready too many times in a row.
+var errLinuxHelperFailed = errors.New("webview: the web view helper process keeps failing to start")
+
+// UnavailableReason implements UnavailableReasoner: why Available reports
+// false, where there is something to tell the user. The helper process itself
+// and a remote window have no engine by design, and give no reason.
+func (d *linuxDriver) UnavailableReason() error {
+	if os.Getenv(helperMarker) == "1" || native.CurrentPlatform() == native.PlatformRemote {
+		return nil
+	}
+	if !d.probe() {
+		return ErrWPENotFound
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failures >= 3 {
+		return errLinuxHelperFailed
+	}
+	return nil
+}
+
 func (d *linuxDriver) RenderMode() RenderMode {
 	if !d.Available() {
 		return RenderNone
