@@ -147,3 +147,51 @@ func TestAClipThatOpensWithTimeShowsAsPaintedWhole(t *testing.T) {
 		})
 	}
 }
+
+// A widget opens a clip over a child 40 tall whose own child hangs far below
+// it. What changes its look down there once the clip is open is painted in
+// part, and through the child, though none of it showed in the last frame
+// painted whole: with the clip shut, or open within the child's Rect.
+func TestWhatAClipOpenedOverChangesAsPaintedWhole(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		shut float64 // how tall the clip is until it opens
+	}{{"from shut", 0}, {"from within the child", 25}} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := sameAsWholeAlong(t, ggui.Sz(480, 400), func() (ggui.Builder, func(*ggui.WindowProbe, int) bool) {
+				open, look := ggui.State(false), ggui.State(0.)
+				leaf := ggui.Leaf(func(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+					lc.Present()
+					return c.Constrain(ggui.Sz(60, 30))
+				}, func(pc *ggui.Paint) { pc.Canvas().FillRect(pc.Rect(), lerpColor(red, blue, pc.Get(look))) })
+				// over is a widget of size that paints child at its corner, as big as at.
+				over := func(child ggui.Widget, size, at ggui.Size, clip func(*ggui.Canvas, ggui.Point) *ggui.Canvas) ggui.Widget {
+					return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+						ggui.MeasureWidget(child, ggui.Loose(ggui.Sz(140, math.Inf(1))), env)
+						return c.Constrain(size)
+					}, func(dst *ggui.Canvas, r ggui.Rect) { clip(dst, r.Origin).Paint(child, ggui.Rct(r.Origin, at)) })
+				}
+				return func() ggui.Widget {
+						long := widget.Column(widget.EmptyBox().Size(100, 160).Fill(green), leaf)
+						small := over(long, ggui.Sz(100, 40), ggui.Sz(100, 190), func(dst *ggui.Canvas, _ ggui.Point) *ggui.Canvas { return dst })
+						var m ggui.Motion
+						return topLeft(over(small, ggui.Sz(140, 300), ggui.Sz(100, 40), func(dst *ggui.Canvas, at ggui.Point) *ggui.Canvas {
+							v := m.Toggle(reactive.Get(open), ggui.FrameTime(), 120*time.Millisecond)
+							return dst.Clip(ggui.Rct(at, ggui.Sz(140, tc.shut+(300-tc.shut)*v)))
+						}))
+					}, func(_ *ggui.WindowProbe, i int) bool {
+						switch i {
+						case 0:
+							reactive.Set(open, true)
+						case 20:
+							reactive.Set(look, 1.)
+						}
+						return i < 20
+					}
+			})
+			if countPainted(frames, ggui.FramePartial) == 0 {
+				t.Fatalf("frames %v, want some painted in part", frames)
+			}
+		})
+	}
+}

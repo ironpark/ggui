@@ -62,11 +62,10 @@ type paintScope struct {
 	// misses the region painted (see skips). What is painted inside one is
 	// painted whenever the widget that opened it is.
 	skippable bool
-	// hidden is set for a widget whose Rect lies wholly outside what clips
-	// it, and held for one clipped to within its parent's Rect: whatever it
-	// draws, nothing of it shows past that Rect, which the parent's bounds
-	// hold already. A Scroll's content is held by the Scroll.
-	hidden, held bool
+	// port is the clip the widget shows its child through, when ported is
+	// set, and held is set for that child; see InternalPort.
+	port         Rect
+	ported, held bool
 	pointer      pointerUse   // what of the pointer it read in its own Paint
 	cur          regionCursor // the region cursor as the scope opened, restored as it closes
 }
@@ -155,20 +154,12 @@ func (f *frameState) openScopeAt(c *Canvas, r, rect Rect, marks uint64) {
 	s.start, s.kids = marks, 0
 	s.skippable, s.cur = c.space == nil, f.cur
 	s.pointer = pointerUse{}
-	s.hidden, s.held = false, false
-	// Not the clip of a region painted in part: past that, a widget drew
-	// where it no longer shows what it should (see spill).
-	if clip, ok := c.enclosingLayoutClip(); ok && c.space == nil {
-		s.hidden = !rect.Empty() && !rect.Overlaps(clip)
-		if n > 0 {
-			// An empty clip lies nowhere in particular: it holds what is
-			// in it only as long as the parent, too, is clipped away.
-			p := &f.scopes[n-1]
-			s.held = holds(p.rect, clip)
-			if clip.Empty() {
-				s.held = p.hidden
-			}
-		}
+	s.ported, s.held = false, false
+	if n > 0 {
+		// The child's own children are painted under this clip too, but
+		// into a widget with no port.
+		p := &f.scopes[n-1]
+		s.held = p.ported && c.hasLayoutClip && c.layoutClip == p.port
 	}
 	f.cur.outer = outer
 	f.cur.at = outer
@@ -227,10 +218,31 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	if n := len(f.scopes); n > 0 {
 		p := &f.scopes[n-1]
 		p.kids += total
+		// What a port lets show lies within p's Rect, which its bounds
+		// hold already.
 		if !s.held {
 			p.bounds = p.bounds.Cover(s.bounds)
 		}
 	}
+}
+
+// InternalPort is Clip for the widget painting now to show its child
+// through a window that only its layout moves, as a Scroll does its
+// viewport: what the child draws past r is then no part of what the widget
+// draws, now or in a frame painted in part later. A clip a widget eases open
+// as it paints is no such window, for what it hides is painted in part once
+// it shows. It is for this module's widgets.
+func (c *Canvas) InternalPort(r Rect, _ widgetseal.Token) *Canvas {
+	child := c.Clip(r)
+	if child == nil {
+		return nil
+	}
+	f := c.fs()
+	if n := len(f.scopes); n > 0 && holds(f.scopes[n-1].rect, c.toWindow(r)) {
+		s := &f.scopes[n-1]
+		s.port, s.ported = child.layoutClip, true
+	}
+	return child
 }
 
 // openOverlay begins the scope of an overlay about to be painted, which

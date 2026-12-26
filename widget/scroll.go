@@ -578,7 +578,7 @@ func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		} else {
 			port.Size.W = max(port.Size.W-s.lane, 0)
 		}
-		clip := dst.Clip(port)
+		clip := dst.InternalPort(port, widgetseal.Token{})
 		if s.fade <= 0 {
 			s.paintContent(clip, r)
 			return
