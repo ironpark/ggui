@@ -308,7 +308,8 @@ func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.focusOpens != nil {
 		focused = t.focusOpens(dst, r)
 	}
-	cue := tooltipCue{hovered: dst.PointerIn(r), focused: focused, now: ggui.FrameTime(), delay: t.delay}
+	// A part a Scroll keeps out of view is not under the pointer.
+	cue := tooltipCue{hovered: dst.PointerIn(dst.Visible(r)), focused: focused, now: ggui.FrameTime(), delay: t.delay}
 	if !t.delaySet {
 		cue.delay = th.TooltipDelay
 	}

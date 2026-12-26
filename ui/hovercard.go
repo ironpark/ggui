@@ -160,9 +160,9 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	now := ggui.FrameTime()
 	// Include the small gap, so moving from the anchor into its preview
 	// doesn't dismiss the panel halfway across.
-	bridge := r
+	bridge := dst.Visible(r)
 	if state.panel.Size.H > 0 {
-		bridge = r.Union(state.panel)
+		bridge = bridge.Union(state.panel)
 	}
 	hovered := dst.PointerIn(bridge)
 	if hovered && state.since.IsZero() {

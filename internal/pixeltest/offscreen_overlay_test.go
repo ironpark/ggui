@@ -158,3 +158,32 @@ func TestWhatLoopsOutOfViewAsksForNoFrames(t *testing.T) {
 		})
 	}
 }
+
+// The pointer where a scroll keeps a widget out of view is not on it: what
+// opens beside the widget stays closed.
+func TestThePointerOverAWidgetOutOfViewOpensNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		anchor ggui.Widget
+	}{
+		{"a tooltip", ui.Tooltip(ui.Button("Anchor", ggui.Action(nil)), "A tip past its anchor")},
+		{"a hover card", ui.HoverCard(ui.Button("Anchor", ggui.Action(nil)), widget.Text("A card past its anchor"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _, _ := anchorScene(func(*ggui.StateValue[bool]) ggui.Widget {
+				return widget.Column(widget.EmptyBox().Size(100, 80), tc.anchor)
+			})
+			defer p.Close()
+			was := pixels(p.Screen())
+			// The scroll is 60 high at 140, and the anchor 80 down in it.
+			p.Move(ggui.Pt(20, 235))
+			for range 90 { // past the delay of either, whatever asks for frames
+				p.Window().Repaint()
+				p.Step(refresh)
+			}
+			if diff := screenDiff(was, p.Screen()); diff != "" {
+				t.Errorf("something opened: %s", diff)
+			}
+		})
+	}
+}
