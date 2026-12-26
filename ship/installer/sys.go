@@ -2,6 +2,7 @@ package installer
 
 import (
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -79,4 +80,69 @@ func expandWindowsEnv(s string, getenv func(string) string) string {
 
 func defaultSelfExe() (string, error) {
 	return os.Executable()
+}
+
+// windowsTempDeleteScript is a static PowerShell script (zero string
+// interpolation) that waits for GGUI_INSTALLER_PID to exit (up to 30s) and
+// retries Remove-Item -LiteralPath on GGUI_INSTALLER_SELF.
+const windowsTempDeleteScript = `$ErrorActionPreference = 'SilentlyContinue'; $pidVal = 0; if ([int]::TryParse($env:GGUI_INSTALLER_PID, [ref]$pidVal) -and $pidVal -gt 0) { try { $p = [System.Diagnostics.Process]::GetProcessById($pidVal); $p.WaitForExit(30000) | Out-Null } catch {} }; $target = $env:GGUI_INSTALLER_SELF; if (-not [string]::IsNullOrEmpty($target)) { for ($i = 0; $i -lt 20; $i++) { if (-not (Test-Path -LiteralPath $target)) { break }; Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath $target)) { break }; Start-Sleep -Milliseconds 250 } }`
+
+type windowsTempDeleteSpec struct {
+	Exe  string
+	Args []string
+	Env  []string
+}
+
+func resolveWindowsPowerShellExe(systemRoot string) string {
+	root := strings.TrimSpace(systemRoot)
+	if root == "" || strings.ContainsAny(root, "\x00\r\n") {
+		root = `C:\Windows`
+	}
+	root = strings.TrimRight(root, `\/`)
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return root + `\System32\WindowsPowerShell\v1.0\powershell.exe`
+}
+
+// buildWindowsTempDeleteHelper builds a static PowerShell helper invocation
+// that passes pid and selfExe exclusively through environment variables so no
+// shell/cmd.exe metacharacter or %VAR% interpolation can occur.
+func buildWindowsTempDeleteHelper(pid int, selfExe, systemRoot string) (*windowsTempDeleteSpec, bool) {
+	if selfExe == "" || strings.ContainsAny(selfExe, "\x00\r\n") {
+		return nil, false
+	}
+	return &windowsTempDeleteSpec{
+		Exe: resolveWindowsPowerShellExe(systemRoot),
+		Args: []string{
+			"-NoProfile",
+			"-NonInteractive",
+			"-WindowStyle", "Hidden",
+			"-Command", windowsTempDeleteScript,
+		},
+		Env: []string{
+			"GGUI_INSTALLER_PID=" + strconv.Itoa(pid),
+			"GGUI_INSTALLER_SELF=" + selfExe,
+		},
+	}, true
+}
+
+func mergeEnv(base, overrides []string) []string {
+	overrideKeys := make(map[string]struct{}, len(overrides))
+	for _, kv := range overrides {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			overrideKeys[strings.ToUpper(k)] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, kv := range base {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			if _, drop := overrideKeys[strings.ToUpper(k)]; drop {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	out = append(out, overrides...)
+	return out
 }

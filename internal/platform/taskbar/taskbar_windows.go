@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/ironpark/ggui/internal/platform/win32"
+	"github.com/ironpark/ggwd"
 	"golang.org/x/sys/windows"
 )
 
@@ -87,7 +88,31 @@ var (
 	winSubclassed    = map[uintptr]bool{}
 	winPumpCOMInited bool
 	winTaskbarList   uintptr // owned exclusively by the win32 service pump STA thread
+
+	// Test hooks for verifying main-thread subclass marshaling on Windows.
+	winRunOnMainThreadFn      = ggwd.RunOnMainThread
+	winSetWindowSubclassFn    = callSetWindowSubclass
+	winRemoveWindowSubclassFn = callRemoveWindowSubclass
+	winEnsureBroadcastSubFn   = ensureTaskbarBroadcastSub
+	winInitSubclassFn         = initTaskbarSubclass
+	winRunOnServicePumpFn     = win32.RunOnServicePump
 )
+
+func callSetWindowSubclass(hwnd, cb, id, ref uintptr) bool {
+	if procSetWindowSubclass.Find() != nil {
+		return false
+	}
+	r, _, _ := procSetWindowSubclass.Call(hwnd, cb, id, ref)
+	return r != 0
+}
+
+func callRemoveWindowSubclass(hwnd, cb, id uintptr) bool {
+	if procRemoveWindowSubclass.Find() != nil {
+		return false
+	}
+	r, _, _ := procRemoveWindowSubclass.Call(hwnd, cb, id)
+	return r != 0
+}
 
 func initTaskbarSubclass() {
 	winSubclassInitOnce.Do(func() {
@@ -410,31 +435,42 @@ func windowOpened(hwnd uintptr, state ProgressState, value float64) {
 	if hwnd == 0 {
 		return
 	}
-	ensureTaskbarBroadcastSub()
-	initTaskbarSubclass()
+	winEnsureBroadcastSubFn()
+	winInitSubclassFn()
 
 	p := winProgress{state: state, value: value}
 	winTaskbarMu.Lock()
 	winWindows[hwnd] = p
 	label := winBadge
 	alreadySub := winSubclassed[hwnd]
-	if !alreadySub {
-		winSubclassed[hwnd] = true
-	}
 	winTaskbarMu.Unlock()
 
-	// Install per-window subclass on the UI thread (window's owning thread) so
-	// TaskbarButtonCreated triggers reapplication for this HWND.
-	if !alreadySub && procSetWindowSubclass.Find() == nil {
-		r, _, _ := procSetWindowSubclass.Call(hwnd, taskbarSubclassCB, taskbarSubclassID, 0)
-		if r == 0 {
+	// Marshal SetWindowSubclass onto the HWND-owning Win32 main thread so it
+	// never races with WndProc / MasterSubclassProc on another thread.
+	if !alreadySub && taskbarSubclassCB != 0 {
+		winRunOnMainThreadFn(func() {
 			winTaskbarMu.Lock()
-			delete(winSubclassed, hwnd)
+			_, stillOpen := winWindows[hwnd]
+			already := winSubclassed[hwnd]
 			winTaskbarMu.Unlock()
-		}
+			if !stillOpen || already {
+				return
+			}
+			if !winSetWindowSubclassFn(hwnd, taskbarSubclassCB, taskbarSubclassID, 0) {
+				return
+			}
+			winTaskbarMu.Lock()
+			if _, stillOpen := winWindows[hwnd]; stillOpen {
+				winSubclassed[hwnd] = true
+				winTaskbarMu.Unlock()
+				return
+			}
+			winTaskbarMu.Unlock()
+			winRemoveWindowSubclassFn(hwnd, taskbarSubclassCB, taskbarSubclassID)
+		})
 	}
 
-	win32.RunOnServicePump(func(uintptr) {
+	winRunOnServicePumpFn(func(uintptr) {
 		winTaskbarMu.Lock()
 		cur, open := winWindows[hwnd]
 		curLabel := winBadge
@@ -465,7 +501,9 @@ func windowClosed(hwnd uintptr) {
 	delete(winSubclassed, hwnd)
 	winTaskbarMu.Unlock()
 
-	if wasSub && taskbarSubclassCB != 0 && procRemoveWindowSubclass.Find() == nil {
-		procRemoveWindowSubclass.Call(hwnd, taskbarSubclassCB, taskbarSubclassID)
+	if wasSub && taskbarSubclassCB != 0 {
+		winRunOnMainThreadFn(func() {
+			winRemoveWindowSubclassFn(hwnd, taskbarSubclassCB, taskbarSubclassID)
+		})
 	}
 }

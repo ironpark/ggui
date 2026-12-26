@@ -75,52 +75,46 @@ type serviceSub struct {
 	fn  MessageHandler
 }
 
+type serviceTask struct {
+	fn   func(uintptr)
+	done chan struct{}
+	ok   bool
+}
+
 type serviceWindowState struct {
 	mu      sync.Mutex
 	started bool
 	hwnd    uintptr
 	nextID  uint64
 	subs    []serviceSub
-	queue   []func(uintptr)
-	ready   chan uintptr
+	queue   []*serviceTask
+	ready   chan struct{}
 }
 
-var svc serviceWindowState
+var (
+	svc               serviceWindowState
+	serviceWndProcCB  uintptr
+	serviceWndProcOne sync.Once
 
-// EnsureServiceWindow starts the shared hidden top-level service window pump
-// thread if not already running, and returns its HWND (or 0 on failure).
-func EnsureServiceWindow() uintptr {
-	svc.mu.Lock()
-	if svc.started {
-		h := svc.hwnd
-		ready := svc.ready
-		svc.mu.Unlock()
-		if h != 0 {
-			return h
-		}
-		if ready != nil {
-			return <-ready
-		}
-		return 0
-	}
-	svc.started = true
-	svc.ready = make(chan uintptr, 1)
-	ready := svc.ready
-	svc.mu.Unlock()
+	// Test hooks for deterministic unit tests on Windows without real HWNDs.
+	serviceCreateWindowFn = createServiceWindow
+	serviceRunLoopFn      = runServiceMessageLoop
+	servicePostMessageFn  = postServiceMessage
+)
 
-	go runServicePump(ready)
-	h := <-ready
-	return h
+func postServiceMessage(hwnd uintptr, msg uint32, wparam, lparam uintptr) bool {
+	r, _, _ := procPostMessageW.Call(hwnd, uintptr(msg), wparam, lparam)
+	return r != 0
 }
 
-func runServicePump(ready chan uintptr) {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
+func createServiceWindow() uintptr {
+	serviceWndProcOne.Do(func() {
+		serviceWndProcCB = windows.NewCallback(serviceWndProc)
+	})
 	inst, _, _ := procGetModuleHandleW.Call(0)
 	clsName, _ := windows.UTF16PtrFromString("GguiServiceWindow")
 	wc := serviceWndClassEx{
-		wndProc:   windows.NewCallback(serviceWndProc),
+		wndProc:   serviceWndProcCB,
 		instance:  windows.Handle(inst),
 		className: clsName,
 	}
@@ -134,15 +128,11 @@ func runServicePump(ready chan uintptr) {
 		wsPopup,
 		0, 0, 0, 0, 0, 0, inst, 0,
 	)
+	runtime.KeepAlive(clsName)
+	return h
+}
 
-	svc.mu.Lock()
-	svc.hwnd = h
-	svc.mu.Unlock()
-	ready <- h
-	if h == 0 {
-		return
-	}
-
+func runServiceMessageLoop() {
 	var m serviceMsg
 	for {
 		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
@@ -152,22 +142,90 @@ func runServicePump(ready chan uintptr) {
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
+}
+
+// EnsureServiceWindow starts the shared hidden top-level service window pump
+// thread if not already running, and returns its HWND (or 0 on failure).
+func EnsureServiceWindow() uintptr {
+	svc.mu.Lock()
+	if svc.started {
+		h := svc.hwnd
+		ready := svc.ready
+		svc.mu.Unlock()
+		if h != 0 {
+			return h
+		}
+		if ready != nil {
+			<-ready
+			svc.mu.Lock()
+			h = svc.hwnd
+			svc.mu.Unlock()
+			return h
+		}
+		return 0
+	}
+	svc.started = true
+	ready := make(chan struct{})
+	svc.ready = ready
+	svc.mu.Unlock()
+
+	go runServicePump(ready)
+	<-ready
+	svc.mu.Lock()
+	h := svc.hwnd
+	svc.mu.Unlock()
+	return h
+}
+
+func runServicePump(ready chan struct{}) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	h := serviceCreateWindowFn()
+
+	svc.mu.Lock()
+	svc.hwnd = h
+	if h == 0 {
+		svc.started = false
+		if svc.ready == ready {
+			svc.ready = nil
+		}
+	}
+	close(ready)
+	svc.mu.Unlock()
+	if h == 0 {
+		return
+	}
+
+	serviceRunLoopFn()
 
 	svc.mu.Lock()
 	svc.hwnd = 0
 	svc.started = false
+	if svc.ready == ready {
+		svc.ready = nil
+	}
+	pending := svc.queue
+	svc.queue = nil
 	svc.mu.Unlock()
+	for _, t := range pending {
+		close(t.done)
+	}
 }
 
 func serviceWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 	switch msg {
 	case wmRunOnPump:
 		svc.mu.Lock()
-		fns := svc.queue
+		tasks := svc.queue
 		svc.queue = nil
 		svc.mu.Unlock()
-		for _, fn := range fns {
-			fn(hwnd)
+		for _, t := range tasks {
+			func() {
+				defer close(t.done)
+				t.fn(hwnd)
+				t.ok = true
+			}()
 		}
 		return 0
 	case wmQuitService:
@@ -238,7 +296,8 @@ func SubscribeBroadcast(name string, fn MessageHandler) func() {
 }
 
 // RunOnServicePump runs fn synchronously on the service window's pump thread,
-// passing its HWND. Returns false if the service window could not be created.
+// passing its HWND. Returns false if the service window could not be created
+// or if posting the work message to the service window failed.
 func RunOnServicePump(fn func(hwnd uintptr)) bool {
 	if fn == nil {
 		return false
@@ -247,14 +306,36 @@ func RunOnServicePump(fn func(hwnd uintptr)) bool {
 	if h == 0 {
 		return false
 	}
-	done := make(chan struct{})
+	task := &serviceTask{
+		fn:   fn,
+		done: make(chan struct{}),
+	}
 	svc.mu.Lock()
-	svc.queue = append(svc.queue, func(hwnd uintptr) {
-		defer close(done)
-		fn(hwnd)
-	})
+	if svc.hwnd != h {
+		svc.mu.Unlock()
+		return false
+	}
+	svc.queue = append(svc.queue, task)
 	svc.mu.Unlock()
-	procPostMessageW.Call(h, wmRunOnPump, 0, 0)
-	<-done
-	return true
+
+	if !servicePostMessageFn(h, wmRunOnPump, 0, 0) {
+		svc.mu.Lock()
+		removed := false
+		for i, q := range svc.queue {
+			if q == task {
+				svc.queue = append(svc.queue[:i], svc.queue[i+1:]...)
+				removed = true
+				break
+			}
+		}
+		svc.mu.Unlock()
+		if removed {
+			return false
+		}
+		// Another message already dequeued task (or the pump exited); wait for it.
+		<-task.done
+		return task.ok
+	}
+	<-task.done
+	return task.ok
 }

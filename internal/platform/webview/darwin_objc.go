@@ -234,6 +234,7 @@ var (
 	selWindowSetReleasedWhenClosed       = objc.RegisterName("setReleasedWhenClosed:")
 	selWindowMakeKeyAndOrderFront        = objc.RegisterName("makeKeyAndOrderFront:")
 	selWindowCenter                      = objc.RegisterName("center")
+	selWindowClose                       = objc.RegisterName("close")
 
 	// WebExtension delegate / window / tab protocol selectors.
 	selExtDelOpenWindows          = objc.RegisterName("webExtensionController:openWindowsForExtensionContext:")

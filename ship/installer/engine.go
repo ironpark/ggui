@@ -145,7 +145,7 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 	}
 
 	previewPause := func() error {
-		if ic == nil || !ic.isPreview || ic.post == nil {
+		if ic == nil || !ic.isPreview || !ic.hasPost() {
 			return nil
 		}
 		select {

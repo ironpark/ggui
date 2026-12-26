@@ -399,3 +399,72 @@ func TestBindDataPanicsOnNilAndTypedNil(t *testing.T) {
 		Pie(nil, chartTestConfig).BindData(typedNil)
 	})
 }
+
+func TestRadialStackedHitTestsByBandAndGuardsZeroRadius(t *testing.T) {
+	t.Parallel()
+
+	data := []Datum{
+		{Label: "Inner", Values: map[string]float64{"a": 90, "b": 10}},
+		{Label: "Middle", Values: map[string]float64{"a": 5, "b": 5}},
+		{Label: "Outer", Values: map[string]float64{"a": 5, "b": 95}},
+	}
+	cfg := Config{{Key: "a", Label: "A"}, {Key: "b", Label: "B"}}
+
+	for _, stacked := range []bool{false, true} {
+		rad := Radial(data, cfg).RadialStacked(stacked).InnerRadius(0.25).Animation(0)
+		rad.core.plot = ggui.Rct(ggui.Point{}, ggui.Sz(400, 400))
+		frame := rad.core.polarFrame()
+		band := (frame.radius - frame.inner) / float64(len(data))
+
+		// Inside the hole must return -1.
+		if got := rad.core.hitIndex(frame.center); got != -1 {
+			t.Errorf("stacked=%v center hitIndex = %d, want -1", stacked, got)
+		}
+
+		// Every angle within band i must hit category i (NOT pie-slice angle).
+		for i := range len(data) {
+			r := frame.inner + (float64(i)+0.5)*band
+			for _, deg := range []float64{0, 45, 135, 225, 315} {
+				pt := polarPoint(frame.center, r, deg)
+				if got := rad.core.hitIndex(pt); got != i {
+					t.Errorf("stacked=%v band=%d angle=%.0f hitIndex = %d, want %d", stacked, i, deg, got, i)
+				}
+			}
+		}
+
+		// Zero outer radius (frame.radius == 0, e.g. collapsed plot or zero outer)
+		// must return -1 without 0/0 NaN.
+		zeroOuter := Radial(data, cfg).RadialStacked(stacked).Animation(0)
+		zeroOuter.core.plot = ggui.Rct(ggui.Point{}, ggui.Sz(200, 200))
+		zeroOuter.core.outer = 0
+		if got := zeroOuter.core.hitIndex(ggui.Pt(100, 100)); got != -1 {
+			t.Errorf("stacked=%v frame.radius==0 hitIndex = %d, want -1", stacked, got)
+		}
+		collapsed := Radial(data, cfg).RadialStacked(stacked).Animation(0)
+		collapsed.core.plot = ggui.Rct(ggui.Point{}, ggui.Sz(200, 0))
+		if got := collapsed.core.polarHitIndex(ggui.Pt(100, 0)); got != -1 {
+			t.Errorf("stacked=%v collapsed plot polarHitIndex = %d, want -1", stacked, got)
+		}
+
+		// Zero radial span (frame.radius - frame.inner == 0) must return -1.
+		zeroSpan := Radial(data, cfg).RadialStacked(stacked).Animation(0)
+		zeroSpan.core.plot = ggui.Rct(ggui.Point{}, ggui.Sz(200, 200))
+		zeroSpan.core.inner = 1
+		f := zeroSpan.core.polarFrame()
+		if got := zeroSpan.core.hitIndex(polarPoint(f.center, f.radius, 90)); got != -1 {
+			t.Errorf("stacked=%v zero span hitIndex = %d, want -1", stacked, got)
+		}
+	}
+
+	// Pie and Radar with frame.radius == 0 must also return -1.
+	for _, w := range []*RadialChartWidget{
+		Pie(data, cfg[:1]).Animation(0),
+		Radar(data, cfg[:1]).Animation(0),
+	} {
+		w.core.plot = ggui.Rct(ggui.Point{}, ggui.Sz(200, 200))
+		w.core.outer = 0
+		if got := w.core.hitIndex(ggui.Pt(100, 100)); got != -1 {
+			t.Errorf("kind=%v frame.radius==0 hitIndex = %d, want -1", w.core.kind, got)
+		}
+	}
+}

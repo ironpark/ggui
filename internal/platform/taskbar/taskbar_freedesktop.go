@@ -23,8 +23,13 @@ var (
 	fdState           ProgressState
 	fdValue           float64
 	fdHasState        bool
-	fdWatchingClose   bool
 	fdReconnectStopCh chan struct{}
+
+	// Test hooks for deterministic D-Bus reconnect testing.
+	fdDialSession      = func() (*dbus.Conn, error) { return dbus.DialSession(nil) }
+	fdReconnectBackoff = fdReconnectInitialBackoff
+	fdReconnectMaxWait = fdReconnectMaxBackoff
+	fdReconnectRetries = fdReconnectMaxAttempts
 )
 
 func cancelFreedesktopReconnectLocked() {
@@ -79,15 +84,9 @@ func installFreedesktopConn(fresh *dbus.Conn) *dbus.Conn {
 	}
 	fdConn = fresh
 	cancelFreedesktopReconnectLocked()
-	watch := !fdWatchingClose
-	if watch {
-		fdWatchingClose = true
-	}
 	fdMu.Unlock()
 
-	if watch {
-		go watchFreedesktopConn(fresh)
-	}
+	go watchFreedesktopConn(fresh)
 	return fresh
 }
 
@@ -99,7 +98,7 @@ func getFreedesktopConn() *dbus.Conn {
 		return c
 	}
 
-	fresh, err := dbus.DialSession(nil)
+	fresh, err := fdDialSession()
 	if err != nil {
 		return nil
 	}
@@ -110,20 +109,24 @@ func watchFreedesktopConn(c *dbus.Conn) {
 	<-c.Done()
 
 	fdMu.Lock()
-	if fdConn == c {
-		fdConn = nil
-	}
-	if !fdHasState || (fdBadge == "" && fdState == ProgressNone) || fdConn != nil {
-		fdWatchingClose = false
+	if fdConn != c {
 		fdMu.Unlock()
 		return
 	}
+	fdConn = nil
+	if !fdHasState || (fdBadge == "" && fdState == ProgressNone) {
+		fdMu.Unlock()
+		return
+	}
+	cancelFreedesktopReconnectLocked()
 	stopCh := make(chan struct{})
 	fdReconnectStopCh = stopCh
+	backoff := fdReconnectBackoff
+	maxWait := fdReconnectMaxWait
+	retries := fdReconnectRetries
 	fdMu.Unlock()
 
-	backoff := fdReconnectInitialBackoff
-	for attempt := 0; attempt < fdReconnectMaxAttempts; attempt++ {
+	for attempt := 0; attempt < retries; attempt++ {
 		timer := time.NewTimer(backoff)
 		select {
 		case <-stopCh:
@@ -132,28 +135,33 @@ func watchFreedesktopConn(c *dbus.Conn) {
 			if fdReconnectStopCh == stopCh {
 				fdReconnectStopCh = nil
 			}
-			fdWatchingClose = false
 			fdMu.Unlock()
 			return
 		case <-timer.C:
 		}
 
 		fdMu.Lock()
-		if fdConn != nil || !fdHasState || (fdBadge == "" && fdState == ProgressNone) {
+		if fdConn != nil || !fdHasState || (fdBadge == "" && fdState == ProgressNone) || fdReconnectStopCh != stopCh {
 			if fdReconnectStopCh == stopCh {
 				fdReconnectStopCh = nil
 			}
-			fdWatchingClose = false
 			fdMu.Unlock()
 			return
 		}
 		fdMu.Unlock()
 
-		fresh, err := dbus.DialSession(nil)
+		fresh, err := fdDialSession()
 		if err == nil {
 			fdMu.Lock()
 			if fdConn != nil && fdConn.Err() == nil {
-				fdWatchingClose = false
+				if fdReconnectStopCh == stopCh {
+					fdReconnectStopCh = nil
+				}
+				fdMu.Unlock()
+				_ = fresh.Close()
+				return
+			}
+			if !fdHasState || (fdBadge == "" && fdState == ProgressNone) || fdReconnectStopCh != stopCh {
 				if fdReconnectStopCh == stopCh {
 					fdReconnectStopCh = nil
 				}
@@ -162,20 +170,18 @@ func watchFreedesktopConn(c *dbus.Conn) {
 				return
 			}
 			fdConn = fresh
-			if fdReconnectStopCh == stopCh {
-				fdReconnectStopCh = nil
-			}
+			fdReconnectStopCh = nil
 			appID, badge, state, value := fdAppID, fdBadge, fdState, fdValue
 			fdMu.Unlock()
 
-			_ = emitLauncherEntryUpdate(fresh, appID, badge, state, value)
 			go watchFreedesktopConn(fresh)
+			_ = emitLauncherEntryUpdate(fresh, appID, badge, state, value)
 			return
 		}
 
 		backoff *= 2
-		if backoff > fdReconnectMaxBackoff {
-			backoff = fdReconnectMaxBackoff
+		if backoff > maxWait {
+			backoff = maxWait
 		}
 	}
 
@@ -183,7 +189,6 @@ func watchFreedesktopConn(c *dbus.Conn) {
 	if fdReconnectStopCh == stopCh {
 		fdReconnectStopCh = nil
 	}
-	fdWatchingClose = false
 	fdMu.Unlock()
 }
 
@@ -196,11 +201,10 @@ func sendFreedesktopUpdate(appID, badge string, state ProgressState, value float
 		return
 	}
 	// Connection may have dropped mid-write; close and reconnect once to re-emit.
+	// Keep fdConn intact until installFreedesktopConn replaces it (or
+	// watchFreedesktopConn clears it and enters the reconnect loop if redial fails).
 	_ = c.Close()
 	fdMu.Lock()
-	if fdConn == c {
-		fdConn = nil
-	}
 	appID, badge, state, value = fdAppID, fdBadge, fdState, fdValue
 	fdMu.Unlock()
 

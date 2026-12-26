@@ -570,16 +570,19 @@ func (windowsBackend) RelaunchForUninstall(installDir string, silent bool) (bool
 }
 
 func (windowsBackend) ScheduleTempDelete(selfExe string) {
-	if selfExe == "" {
+	spec, ok := buildWindowsTempDeleteHelper(os.Getpid(), selfExe, os.Getenv("SystemRoot"))
+	if !ok {
 		return
 	}
-	cmd := exec.Command("cmd.exe")
+	cmd := exec.Command(spec.Exe, spec.Args...)
+	cmd.Env = mergeEnv(os.Environ(), spec.Env)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP,
-		CmdLine:       fmt.Sprintf(`cmd.exe /C "ping -n 3 127.0.0.1 >nul & del /f /q "%s""`, selfExe),
 	}
-	_ = cmd.Start()
+	if err := cmd.Start(); err == nil && cmd.Process != nil {
+		_ = cmd.Process.Release()
+	}
 }
 
 func (windowsBackend) RemoveShortcut(lnkPath string) error {

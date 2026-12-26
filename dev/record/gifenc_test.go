@@ -284,3 +284,37 @@ func TestPaletteKeepsFlatColors(t *testing.T) {
 		}
 	}
 }
+
+func TestSpareIndexLossyDoesNotTransitivelyFlood(t *testing.T) {
+	// Chain 0 <-> 1 <-> 2 <-> 3 where only adjacent indices are near each other.
+	// With only pixel index 0 in the draw rect, only 0 and its 1-hop neighbor 1
+	// may be written by the encoder; indices 2 and 3 remain spare.
+	nr := &nearness{}
+	nr.near[0] = []byte{1}
+	nr.near[1] = []byte{0, 2}
+	nr.near[2] = []byte{1, 3}
+	nr.near[3] = []byte{2}
+
+	r := image.Rect(0, 0, 1, 1)
+	e := &frameEncoder{
+		slots: 4,
+		npal:  4,
+		idx:   []byte{0},
+		lossy: nr,
+	}
+	if got := e.spareIndex(r, r); got != 3 {
+		t.Fatalf("spareIndex = %d, want 3 (transitive nearness flood must not consume 2 and 3)", got)
+	}
+
+	// Direct 1-hop neighbor (index 1) must still be excluded: with only slots 0 and 1,
+	// no spare index remains.
+	e2 := &frameEncoder{
+		slots: 2,
+		npal:  2,
+		idx:   []byte{0},
+		lossy: nr,
+	}
+	if got := e2.spareIndex(r, r); got != -1 {
+		t.Fatalf("spareIndex (2 slots, 0 near 1) = %d, want -1", got)
+	}
+}

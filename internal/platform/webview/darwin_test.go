@@ -1820,3 +1820,122 @@ func TestDarwinWKWebExtensionPopupTabsGetCurrentUndefined(t *testing.T) {
 		return sz.W == 520 && sz.H == 410
 	})
 }
+
+func TestDarwinWKWebExtensionCancelAndOptionsWindowCleanup(t *testing.T) {
+	ed, ok := DefaultDriver().(ExtensionDriver)
+	if !ok || !ed.ExtensionsAvailable() {
+		t.Skip("WKWebExtension requires macOS 15.4+")
+	}
+
+	extDir := t.TempDir()
+	manifest := `{
+		"manifest_version": 3,
+		"name": "Options Cleanup Test",
+		"description": "Verifies options window reuse and close cleanup",
+		"version": "1.0.0",
+		"options_ui": {
+			"page": "options.html",
+			"open_in_tab": false
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(extDir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "options.html"), []byte(`<!doctype html><html><body>Options OK</body></html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const profileID = "test-ext-opt-cleanup"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		_, _ = ed.SyncExtensions(cleanCtx, profileID, nil)
+	})
+
+	// 1. Pre-cancelled context in loadOneDarwinExtension returns context.Canceled cleanly.
+	if _, err := ed.SyncExtensions(ctx, profileID, nil); err != nil {
+		t.Fatalf("init profile: %v", err)
+	}
+	darwinExtMu.RLock()
+	prof := extProfiles[profileID]
+	darwinExtMu.RUnlock()
+	if prof == nil {
+		t.Fatal("extension profile not created")
+	}
+	canceledCtx, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if err := loadOneDarwinExtension(canceledCtx, loadDarwinRuntime(), prof, ExtensionSpec{ID: "mako.opt.cancel", Path: extDir}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("loadOneDarwinExtension(canceled) = %v, want context.Canceled", err)
+	}
+
+	// 2. Load the extension and open its options window twice -> must reuse one window.
+	if _, err := ed.SyncExtensions(ctx, profileID, []ExtensionSpec{{ID: "mako.opt.test", Path: extDir}}); err != nil {
+		t.Fatalf("SyncExtensions failed: %v", err)
+	}
+	win := newTestNSWindow(t, 400, 300)
+	rec := &recorder{}
+	dv := newTestView(t, win, Config{Ephemeral: true, ExtensionProfile: profileID}, rec.callbacks())
+
+	if err := dv.OpenExtensionOptions(ctx, "mako.opt.test"); err != nil {
+		t.Fatalf("first OpenExtensionOptions failed: %v", err)
+	}
+	prof.mu.Lock()
+	firstEntry := prof.optWindows["mako.opt.test"]
+	firstCount := len(prof.optWindows)
+	var firstWin objc.ID
+	if firstEntry != nil {
+		firstWin = firstEntry.win
+	}
+	prof.mu.Unlock()
+	if firstCount != 1 || firstWin == 0 {
+		t.Fatalf("after first open: optWindows=%d win=%#x, want 1 non-zero", firstCount, firstWin)
+	}
+
+	if err := dv.OpenExtensionOptions(ctx, "mako.opt.test"); err != nil {
+		t.Fatalf("second OpenExtensionOptions failed: %v", err)
+	}
+	prof.mu.Lock()
+	secondEntry := prof.optWindows["mako.opt.test"]
+	secondCount := len(prof.optWindows)
+	var secondWin objc.ID
+	if secondEntry != nil {
+		secondWin = secondEntry.win
+	}
+	prof.mu.Unlock()
+	if secondCount != 1 || secondWin != firstWin {
+		t.Fatalf("second open did not reuse options window: count=%d win=%#x want=%#x", secondCount, secondWin, firstWin)
+	}
+
+	// 3. Closing the options NSWindow triggers NSWindowWillCloseNotification and cleans up optWindows.
+	runOnMain(func() {
+		firstWin.Send(selWindowClose)
+	})
+	prof.mu.Lock()
+	afterCloseCount := len(prof.optWindows)
+	prof.mu.Unlock()
+	if afterCloseCount != 0 {
+		t.Fatalf("after closing options window: len(optWindows) = %d, want 0", afterCloseCount)
+	}
+
+	// 4. Reopening creates a fresh window, and unloading the extension closes & removes it.
+	if err := dv.OpenExtensionOptions(ctx, "mako.opt.test"); err != nil {
+		t.Fatalf("third OpenExtensionOptions failed: %v", err)
+	}
+	prof.mu.Lock()
+	reopenCount := len(prof.optWindows)
+	prof.mu.Unlock()
+	if reopenCount != 1 {
+		t.Fatalf("after reopen: len(optWindows) = %d, want 1", reopenCount)
+	}
+	if _, err := ed.SyncExtensions(ctx, profileID, nil); err != nil {
+		t.Fatalf("unload SyncExtensions failed: %v", err)
+	}
+	prof.mu.Lock()
+	afterUnloadCount := len(prof.optWindows)
+	prof.mu.Unlock()
+	if afterUnloadCount != 0 {
+		t.Fatalf("after unload: len(optWindows) = %d, want 0", afterUnloadCount)
+	}
+}

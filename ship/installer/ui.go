@@ -158,9 +158,25 @@ func printHelp(meta Metadata) {
 // builds the root ggui.Widget for the installer window. Useful for headless
 // UI testing with ggui.Probe.
 func (c *Context) BuildWidget(post func(func()), dialogs platform.Dialogs, closeWin func()) ggui.Widget {
-	c.post = post
+	c.uiGID.Store(reactive.GoroutineID())
+	c.closeMu.Lock()
+	if post != nil {
+		rawPost := post
+		c.post = func(fn func()) {
+			rawPost(func() {
+				c.uiGID.Store(reactive.GoroutineID())
+				fn()
+			})
+		}
+	} else {
+		c.post = nil
+	}
 	c.dialogs = dialogs
 	c.closeWin = closeWin
+	c.closeMu.Unlock()
+	if reactive.CurrentOwner() != nil {
+		reactive.OnCleanup(c.markClosed)
+	}
 
 	if c.app != nil && c.app.BuildUI != nil {
 		return c.app.BuildUI(c)
@@ -351,5 +367,6 @@ func runGUI(c *Context) error {
 	}, func() ggui.Widget {
 		return theme.Provide(activeTheme, c.BuildWidget(app.Post, app.Dialogs(), app.Close))
 	})
+	defer c.markClosed()
 	return app.Run()
 }

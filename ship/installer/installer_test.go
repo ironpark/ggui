@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -803,4 +804,208 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for condition")
+}
+
+func TestValueAndOptionGettersOnUIThreadDuringActiveWorker(t *testing.T) {
+	fb := newFakeBackend(t)
+	raw := testPayloadBytes(t, "")
+
+	customState := ggui.State("initial-ui-val")
+	inHook := make(chan struct{})
+	releaseHook := make(chan struct{})
+	var workerVal string
+	var workerBool bool
+	var workerStr string
+
+	app := &App{
+		Payload: raw,
+		Steps: []Step{
+			ProgressStep(),
+			FinishStep(),
+		},
+		BeforeInstall: func(ctx *Context) error {
+			close(inHook)
+			<-releaseHook
+			workerVal = Value(ctx, customState)
+			workerBool = ctx.GetBool("opt_flag")
+			workerStr = ctx.GetString("opt_name")
+			return nil
+		},
+	}
+
+	ctx, err := NewContext(app, nil, fb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	optFlag := ctx.Bool("opt_flag", true)
+	optName := ctx.String("opt_name", "snap-before")
+
+	var probe *ggui.Probe
+	probe = ggui.ProbeBuilder(func() ggui.Widget {
+		return ctx.BuildWidget(probe.Post, probe.Dialogs(), func() {})
+	}, ggui.Sz(540, 390))
+	defer probe.Close()
+
+	// First frame builds the widget (recording UI goroutine), then start install.
+	probe.Frame()
+	ctx.StartInstall()
+	select {
+	case <-inHook:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not reach BeforeInstall")
+	}
+
+	// Mutate live UI state while the worker is active, then read Value / GetBool /
+	// GetString directly ON the UI goroutine. Previously Value deadlocked here
+	// because ctx.inWorker was true process-wide.
+	reactive.Set(customState, "live-ui-val")
+	reactive.Set(optFlag, false)
+	reactive.Set(optName, "live-after")
+
+	if got := Value(ctx, customState); got != "live-ui-val" {
+		t.Fatalf("UI-thread Value during active worker = %q, want %q", got, "live-ui-val")
+	}
+	if got := ctx.GetBool("opt_flag"); got != false {
+		t.Fatalf("UI-thread GetBool during active worker = %v, want false", got)
+	}
+	if got := ctx.GetString("opt_name"); got != "live-after" {
+		t.Fatalf("UI-thread GetString during active worker = %q, want %q", got, "live-after")
+	}
+
+	// Release worker and pump frames so worker's marshaled Value(ctx, customState) succeeds.
+	close(releaseHook)
+	waitUntil(t, 3*time.Second, func() bool {
+		probe.Frame()
+		cur, _ := ctx.CurrentStep()
+		return cur.Kind == StepFinish
+	})
+
+	if workerVal != "live-ui-val" {
+		t.Errorf("worker Value = %q, want %q", workerVal, "live-ui-val")
+	}
+	// Worker's GetBool / GetString read the pre-install snapshot safely off-thread.
+	if workerBool != true || workerStr != "snap-before" {
+		t.Errorf("worker snapshot = (%v, %q), want (true, %q)", workerBool, workerStr, "snap-before")
+	}
+}
+
+func TestValueUnblocksOnClose(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		closeFn func(ctx *Context, probe *ggui.Probe)
+	}{
+		{
+			name: "ctx.Close",
+			closeFn: func(ctx *Context, _ *ggui.Probe) {
+				ctx.Close()
+			},
+		},
+		{
+			name: "probe.Close",
+			closeFn: func(_ *Context, probe *ggui.Probe) {
+				probe.Close()
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fb := newFakeBackend(t)
+			raw := testPayloadBytes(t, "")
+			customState := ggui.State("secret")
+
+			posted := make(chan struct{})
+			valueDone := make(chan string, 1)
+
+			app := &App{
+				Payload: raw,
+				Steps: []Step{
+					ProgressStep(),
+					FinishStep(),
+				},
+				BeforeInstall: func(ctx *Context) error {
+					valueDone <- Value(ctx, customState)
+					return errors.New("stop")
+				},
+			}
+
+			ctx, err := NewContext(app, nil, fb)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var oncePosted sync.Once
+			var probe *ggui.Probe
+			probe = ggui.ProbeBuilder(func() ggui.Widget {
+				return ctx.BuildWidget(func(fn func()) {
+					// Queue to probe without pumping frames so worker blocks on Value.
+					probe.Post(fn)
+					oncePosted.Do(func() { close(posted) })
+				}, probe.Dialogs(), func() {})
+			}, ggui.Sz(540, 390))
+			defer probe.Close()
+
+			probe.Frame()
+			ctx.StartInstall()
+			select {
+			case <-posted:
+			case <-time.After(2 * time.Second):
+				t.Fatal("worker never posted Value read")
+			}
+
+			tc.closeFn(ctx, probe)
+
+			select {
+			case got := <-valueDone:
+				if got != "" {
+					t.Fatalf("Value after close = %q, want empty zero value", got)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("Value hung after %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestBuildWindowsTempDeleteHelperNoInjection(t *testing.T) {
+	evilPath := `C:\Users\me\Temp\ggui" & calc.exe & "%TEMP%\$(whoami)[a]*?.exe`
+	spec, ok := buildWindowsTempDeleteHelper(4321, evilPath, `D:\WinNT\`)
+	if !ok || spec == nil {
+		t.Fatal("buildWindowsTempDeleteHelper returned !ok for valid path")
+	}
+	wantExe := `D:\WinNT\System32\WindowsPowerShell\v1.0\powershell.exe`
+	if spec.Exe != wantExe {
+		t.Fatalf("Exe = %q, want %q", spec.Exe, wantExe)
+	}
+	if got := resolveWindowsPowerShellExe(""); got != `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` {
+		t.Fatalf("default powershell exe = %q", got)
+	}
+	if !slices.Contains(spec.Args, "-NoProfile") || !slices.Contains(spec.Args, "-NonInteractive") {
+		t.Fatalf("missing expected PowerShell flags: %v", spec.Args)
+	}
+	joinedArgs := strings.Join(spec.Args, " ")
+	if strings.Contains(joinedArgs, evilPath) || strings.Contains(joinedArgs, "calc.exe") {
+		t.Fatalf("dynamic path interpolated into PowerShell Args: %q", joinedArgs)
+	}
+	if !strings.Contains(joinedArgs, "Remove-Item -LiteralPath") || !strings.Contains(joinedArgs, "$env:GGUI_INSTALLER_SELF") {
+		t.Fatalf("PowerShell script missing env-var Remove-Item -LiteralPath: %q", joinedArgs)
+	}
+	if !slices.Contains(spec.Env, "GGUI_INSTALLER_PID=4321") || !slices.Contains(spec.Env, "GGUI_INSTALLER_SELF="+evilPath) {
+		t.Fatalf("unexpected Env: %v", spec.Env)
+	}
+
+	for _, bad := range []string{"", "C:\\a\x00b.exe", "C:\\a\rb.exe", "C:\\a\nb.exe"} {
+		if _, ok := buildWindowsTempDeleteHelper(1, bad, ""); ok {
+			t.Errorf("buildWindowsTempDeleteHelper(%q) unexpectedly succeeded", bad)
+		}
+	}
+
+	merged := mergeEnv(
+		[]string{"PATH=C:\\Windows", "ggui_installer_self=old", "KEEP=1"},
+		[]string{"GGUI_INSTALLER_SELF=" + evilPath},
+	)
+	if slices.Contains(merged, "ggui_installer_self=old") {
+		t.Fatalf("mergeEnv failed to replace case-insensitive key: %v", merged)
+	}
+	if !slices.Contains(merged, "GGUI_INSTALLER_SELF="+evilPath) || !slices.Contains(merged, "KEEP=1") {
+		t.Fatalf("mergeEnv unexpected result: %v", merged)
+	}
 }

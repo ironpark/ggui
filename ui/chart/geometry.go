@@ -544,6 +544,9 @@ func (c *chartCore) hitIndex(p ggui.Point) int {
 func (c *chartCore) polarHitIndex(p ggui.Point) int {
 	n := len(c.data)
 	frame := c.polarFrame()
+	if frame.radius <= 0 {
+		return -1
+	}
 	dx, dy := p.X-frame.center.X, frame.center.Y-p.Y
 	distance := math.Hypot(dx, dy)
 	if distance > frame.radius+10 {
@@ -568,8 +571,12 @@ func (c *chartCore) polarHitIndex(p ggui.Point) int {
 	if offset > math.Abs(sweep) {
 		return -1
 	}
-	if c.kind == KindRadial && c.stack == StackUnstacked {
-		return min(n-1, max(0, int((distance-frame.inner)/(frame.radius*(1-c.inner))*float64(n))))
+	if c.kind == KindRadial {
+		span := frame.radius - frame.inner
+		if span <= 0 {
+			return -1
+		}
+		return min(n-1, max(0, int((distance-frame.inner)/span*float64(n))))
 	}
 	return c.sliceAt(offset / math.Abs(sweep))
 }

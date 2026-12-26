@@ -45,9 +45,12 @@ type Context struct {
 	steps       []Step
 	iconTex     *ggfx.Image
 
+	closeMu  sync.Mutex
 	post     func(func())
 	dialogs  platform.Dialogs
 	closeWin func()
+	closedCh chan struct{}
+	closed   bool
 
 	optMu      sync.Mutex
 	boolOpts   map[string]*ggui.StateValue[bool]
@@ -55,10 +58,11 @@ type Context struct {
 	boolSnap   map[string]bool
 	stringSnap map[string]string
 
-	txMu     sync.Mutex
-	activeTx *installTx
-	inWorker atomic.Bool
-	running  atomic.Bool
+	txMu      sync.Mutex
+	activeTx  *installTx
+	uiGID     atomic.Int64
+	workerGID atomic.Int64
+	running   atomic.Bool
 }
 
 // NewContext constructs a Context for app, CLI args, and backend b (or the
@@ -305,17 +309,69 @@ func (c *Context) Post(fn func()) {
 	if fn == nil {
 		return
 	}
-	if c.post != nil {
-		c.post(fn)
+	c.closeMu.Lock()
+	post := c.post
+	c.closeMu.Unlock()
+	if post != nil {
+		post(fn)
 		return
 	}
 	fn()
 }
 
+func (c *Context) hasPost() bool {
+	c.closeMu.Lock()
+	has := c.post != nil
+	c.closeMu.Unlock()
+	return has
+}
+
+func (c *Context) doneCh() <-chan struct{} {
+	c.closeMu.Lock()
+	if c.closedCh == nil {
+		c.closedCh = make(chan struct{})
+		if c.closed {
+			close(c.closedCh)
+		}
+	}
+	ch := c.closedCh
+	c.closeMu.Unlock()
+	return ch
+}
+
+func (c *Context) markClosed() {
+	c.closeMu.Lock()
+	if !c.closed {
+		c.closed = true
+		if c.closedCh != nil {
+			close(c.closedCh)
+		}
+	}
+	c.closeMu.Unlock()
+}
+
+func (c *Context) isOffUIThread() bool {
+	if c == nil {
+		return false
+	}
+	gid := reactive.GoroutineID()
+	if ui := c.uiGID.Load(); ui != 0 {
+		return gid != ui
+	}
+	if w := c.workerGID.Load(); w != 0 {
+		return gid == w
+	}
+	return false
+}
+
 // Close closes the installer window.
 func (c *Context) Close() {
-	if c.closeWin != nil {
-		c.closeWin()
+	c.markClosed()
+	c.closeMu.Lock()
+	closeWin := c.closeWin
+	c.closeMu.Unlock()
+	if closeWin != nil {
+		closeWin()
 	}
 }
 
@@ -365,15 +421,16 @@ func (c *Context) StartInstall() {
 	reactive.Set(c.Status, "Preparing installation…")
 	reactive.Set(c.ErrText, "")
 	reactive.Set(c.Failed, false)
+	c.uiGID.CompareAndSwap(0, reactive.GoroutineID())
 	c.snapshotOptions()
 	if pi := c.findStepKind(StepProgress); pi >= 0 && reactive.Peek(c.StepIndex) != pi {
 		reactive.Set(c.StepIndex, pi)
 	}
 
 	go func() {
-		c.inWorker.Store(true)
+		c.workerGID.Store(reactive.GoroutineID())
 		defer func() {
-			c.inWorker.Store(false)
+			c.workerGID.Store(0)
 			c.running.Store(false)
 		}()
 		err := install(context.Background(), c.payload, iopts, c.backend, c, func(p Progress) {
@@ -408,15 +465,16 @@ func (c *Context) StartUninstall() {
 	reactive.Set(c.Status, "Removing files…")
 	reactive.Set(c.ErrText, "")
 	reactive.Set(c.Failed, false)
+	c.uiGID.CompareAndSwap(0, reactive.GoroutineID())
 	c.snapshotOptions()
 	if pi := c.findStepKind(StepProgress); pi >= 0 && reactive.Peek(c.StepIndex) != pi {
 		reactive.Set(c.StepIndex, pi)
 	}
 
 	go func() {
-		c.inWorker.Store(true)
+		c.workerGID.Store(reactive.GoroutineID())
 		defer func() {
-			c.inWorker.Store(false)
+			c.workerGID.Store(0)
 			c.running.Store(false)
 		}()
 		err := uninstall(context.Background(), c.payload.Meta, dir, c.backend, c, func(p Progress) {
@@ -880,7 +938,7 @@ func (c *Context) Bool(key string, defaultVal bool) *ggui.StateValue[bool] {
 // GetBool returns the current value of a named bool option created via Bool.
 // Safe to call from both UI code and worker-goroutine lifecycle hooks.
 func (c *Context) GetBool(key string) bool {
-	if !c.inWorker.Load() {
+	if !c.isOffUIThread() {
 		c.optMu.Lock()
 		s := c.boolOpts[key]
 		c.optMu.Unlock()
@@ -917,7 +975,7 @@ func (c *Context) String(key string, defaultVal string) *ggui.StateValue[string]
 // GetString returns the current value of a named string option created via
 // String. Safe to call from both UI code and worker-goroutine lifecycle hooks.
 func (c *Context) GetString(key string) string {
-	if !c.inWorker.Load() {
+	if !c.isOffUIThread() {
 		c.optMu.Lock()
 		s := c.stringOpts[key]
 		c.optMu.Unlock()
@@ -952,16 +1010,43 @@ func (c *Context) snapshotOptions() {
 }
 
 // Value reads r safely from any goroutine, including BeforeInstall and
-// AfterInstall hooks running off the UI thread. When called from the worker
-// goroutine while a GUI event loop is active, the read is marshaled onto the
-// UI goroutine via ctx.Post.
+// AfterInstall hooks running off the UI thread. Callers already on the UI
+// goroutine read r directly without posting (even while an install/uninstall
+// worker is running). Off-thread callers marshal the read onto the UI goroutine
+// via ctx.Post and unblock cleanly if the installer window closes.
 func Value[T any](ctx *Context, r ggui.Readable[T]) T {
-	if ctx == nil || !ctx.inWorker.Load() || ctx.post == nil {
+	var zero T
+	if r == nil {
+		return zero
+	}
+	if ctx == nil || !ctx.isOffUIThread() {
 		return reactive.Peek(r)
 	}
+	ctx.closeMu.Lock()
+	post := ctx.post
+	ctx.closeMu.Unlock()
+	if post == nil {
+		return reactive.Peek(r)
+	}
+	done := ctx.doneCh()
+	select {
+	case <-done:
+		return zero
+	default:
+	}
 	ch := make(chan T, 1)
-	ctx.post(func() {
+	post(func() {
 		ch <- reactive.Peek(r)
 	})
-	return <-ch
+	select {
+	case v := <-ch:
+		return v
+	case <-done:
+		select {
+		case v := <-ch:
+			return v
+		default:
+			return zero
+		}
+	}
 }

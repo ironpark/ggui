@@ -1140,7 +1140,6 @@ func (c *winControllerHandle) onNewWindowRequested(v *wv2ViewState, args uintptr
 	v.mu.Lock()
 	cb := v.cb
 	target := v.target
-	dcomp := v.dcomp
 	envEntry := v.envEntry
 	closed := v.state == wv2StateClosed || v.state == wv2StateFailed
 	v.mu.Unlock()
@@ -1182,9 +1181,15 @@ func (c *winControllerHandle) onNewWindowRequested(v *wv2ViewState, args uintptr
 			return
 		}
 		// Transfer the env ref to the child view (finishPopupMain assumes ownership
-		// and releases it in teardownMain on any failure).
+		// and releases it in teardownMain on any failure). Resolve the live
+		// DCompHost here rather than before async controller creation so a
+		// disposed host from before the callback is never installed.
 		envRefTransferred = true
-		v.mgr.finishPopupMain(envEntry, childCtrl, childCfg, target, dcomp, func(child *wv2ViewState, initErr error) {
+		liveDComp := LookupDCompHost(target.WindowHandle)
+		if liveDComp != nil && liveDComp.DCompDevice() == 0 {
+			liveDComp = nil
+		}
+		v.mgr.finishPopupMain(envEntry, childCtrl, childCfg, target, liveDComp, func(child *wv2ViewState, initErr error) {
 			defer completeDeferral()
 			if initErr != nil || child == nil {
 				return

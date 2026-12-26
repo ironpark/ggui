@@ -356,8 +356,9 @@ func (e *frameEncoder) spareIndex(rect, draw image.Rectangle) int {
 		}
 	}
 	if e.lossy != nil {
+		orig := used
 		for p := range 256 {
-			if used[p] {
+			if orig[p] {
 				for _, q := range e.lossy.near[p] {
 					used[q] = true
 				}

@@ -611,6 +611,23 @@ func (m *wv2Manager) finishPopupMain(
 	v.state = wv2StateCtrlPending
 	m.registerView(v)
 
+	// Re-verify the passed DCompHost against the live registry after registering
+	// v for removal hooks so a disposed host removed concurrently before
+	// registerView is never installed on the popup view.
+	if dcomp != nil && target.WindowHandle != 0 {
+		if cur := LookupDCompHost(target.WindowHandle); cur != dcomp {
+			v.mu.Lock()
+			if v.dcomp == dcomp {
+				if cur != nil && cur.DCompDevice() != 0 {
+					v.dcomp = cur
+				} else {
+					v.dcomp = nil
+				}
+			}
+			v.mu.Unlock()
+		}
+	}
+
 	v.finishInitMain(compCtrl, func(err error) {
 		if err != nil {
 			onReady(nil, err)

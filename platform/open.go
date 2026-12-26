@@ -45,7 +45,7 @@ func OpenURL(url string) error {
 // (freedesktop.org FileManager1) to select it, and opens the folder holding
 // it when none answers. It returns once the desktop has the request.
 func Reveal(path string) error {
-	if path == "" || strings.HasPrefix(path, "-") {
+	if path == "" || strings.HasPrefix(path, "-") || strings.ContainsRune(path, '\x00') {
 		return fmt.Errorf("platform: cannot reveal %q", path)
 	}
 	abs, err := filepath.Abs(path)
@@ -57,7 +57,7 @@ func Reveal(path string) error {
 	case "darwin":
 		cmd = exec.Command("open", "-R", abs)
 	case "windows":
-		cmd = explorerSelect(abs)
+		return revealWindows(abs)
 	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly":
 		return revealFreedesktop(abs)
 	default:
@@ -67,6 +67,15 @@ func Reveal(path string) error {
 		return err
 	}
 	go cmd.Wait()
+	return nil
+}
+
+// validateWindowsRevealPath rejects paths that are empty or contain quotes or
+// control characters disallowed in Windows paths / shell commands.
+func validateWindowsRevealPath(path string) error {
+	if path == "" || strings.ContainsAny(path, "\"\r\n\x00") {
+		return fmt.Errorf("platform: cannot reveal %q", path)
+	}
 	return nil
 }
 

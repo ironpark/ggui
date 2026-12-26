@@ -1065,3 +1065,104 @@ func TestWV2EvalJSMainThreadFailFastAndOrderedCallbacksAndPopupCloseBinder(t *te
 		t.Fatal("BindPopupClose did not invoke fn immediately for already-closed popup")
 	}
 }
+
+func TestWV2PopupDoesNotInstallDisposedDCompHost(t *testing.T) {
+	const hwnd uintptr = 0x1099
+	oldHost := newMockDCompHost(0x9091)
+	newHost := newMockDCompHost(0x9092)
+	RegisterDCompHost(hwnd, oldHost)
+	t.Cleanup(func() { UnregisterDCompHost(hwnd) })
+
+	be := newFakeWV2Backend()
+	be.autoEnv = true
+	be.autoCtrl = true
+	mgr := newWV2Manager(be)
+	t.Cleanup(mgr.closeManager)
+
+	parent, err := mgr.Create(Config{StoreID: "popup-dcomp"}, HostTarget{WindowHandle: hwnd, Scale: 1, Generation: 1}, Callbacks{}, func(Config) (string, error) {
+		return "/udf/popup-dcomp", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	be.drainMain()
+
+	// Dispose oldHost and replace it with newHost while a popup controller is in flight.
+	UnregisterDCompHost(hwnd)
+	RegisterDCompHost(hwnd, newHost)
+	oldHost.mu.Lock()
+	oldVisualsBefore := len(oldHost.visuals)
+	oldCommitsBefore := oldHost.commits
+	oldHost.mu.Unlock()
+
+	parent.mu.Lock()
+	envEntry := parent.envEntry
+	target := parent.target
+	parent.mu.Unlock()
+	envEntry.addViewRef()
+
+	childCtrl := &fakeWV2Ctrl{}
+	var child *wv2ViewState
+	be.RunMain(func() {
+		// Even if a stale oldHost snapshot were passed in, finishPopupMain must
+		// replace it with the live registered host (newHost) and never touch oldHost.
+		mgr.finishPopupMain(envEntry, childCtrl, Config{}, target, oldHost, func(c *wv2ViewState, initErr error) {
+			if initErr != nil {
+				t.Errorf("finishPopupMain failed: %v", initErr)
+			}
+			child = c
+		})
+	})
+	if child == nil {
+		t.Fatal("expected popup child view")
+	}
+	defer func() {
+		child.Close()
+		be.drainMain()
+	}()
+
+	oldHost.mu.Lock()
+	oldVisualsAfter := len(oldHost.visuals)
+	oldCommitsAfter := oldHost.commits
+	oldHost.mu.Unlock()
+	if oldVisualsAfter != oldVisualsBefore || oldCommitsAfter != oldCommitsBefore {
+		t.Fatalf("popup touched disposed oldHost: visuals %d->%d commits %d->%d",
+			oldVisualsBefore, oldVisualsAfter, oldCommitsBefore, oldCommitsAfter)
+	}
+
+	child.mu.Lock()
+	gotHost := child.dcomp
+	gotVisual := child.visual
+	child.mu.Unlock()
+	if gotHost != newHost || gotVisual == 0 {
+		t.Fatalf("popup installed dcomp=%v visual=%#x, want newHost with non-zero visual", gotHost, gotVisual)
+	}
+
+	// Also verify when no live host is registered at all, popup installs dcomp=nil without touching oldHost.
+	UnregisterDCompHost(hwnd)
+	envEntry.addViewRef()
+	childCtrl2 := &fakeWV2Ctrl{}
+	var child2 *wv2ViewState
+	be.RunMain(func() {
+		mgr.finishPopupMain(envEntry, childCtrl2, Config{}, target, oldHost, func(c *wv2ViewState, initErr error) {
+			if initErr != nil {
+				t.Errorf("finishPopupMain (no host) failed: %v", initErr)
+			}
+			child2 = c
+		})
+	})
+	if child2 == nil {
+		t.Fatal("expected second popup child view")
+	}
+	defer func() {
+		child2.Close()
+		be.drainMain()
+	}()
+	child2.mu.Lock()
+	gotHost2 := child2.dcomp
+	child2.mu.Unlock()
+	if gotHost2 != nil {
+		t.Fatalf("popup with unregistered host installed dcomp=%v, want nil", gotHost2)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -355,6 +356,11 @@ type darwinExtTab struct {
 	profile *darwinExtProfile
 }
 
+type darwinExtOptWindow struct {
+	win           objc.ID // retained NSWindow
+	cancelObserve func()
+}
+
 type darwinExtProfile struct {
 	id         string
 	controller objc.ID // retained WKWebExtensionController
@@ -369,7 +375,7 @@ type darwinExtProfile struct {
 	hooks      ExtensionHooks
 	anchorView *darwinView
 	anchorRect image.Rectangle
-	optWindows []objc.ID // retained options NSWindows
+	optWindows map[string]*darwinExtOptWindow // extID -> retained options NSWindow
 }
 
 func ensureDarwinExtClasses() error {
@@ -671,6 +677,7 @@ func getOrCreateExtProfileOnMain(r *darwinRuntime, profileID string) (*darwinExt
 		delegate:   del,
 		windowObj:  winObj,
 		entries:    map[string]*darwinExtEntry{},
+		optWindows: map[string]*darwinExtOptWindow{},
 	}
 
 	darwinExtMu.Lock()
@@ -764,6 +771,18 @@ func (p *darwinExtProfile) openOptionsWindowOnMain(r *darwinRuntime, extCtx objc
 	if p == nil || r == nil || extCtx == 0 || r.clsNSWindow == 0 {
 		return
 	}
+	extID := cocoa.GoString(extCtx.Send(selExtUniqueIdentifier))
+	if extID == "" {
+		extID = fmt.Sprintf("ctx:%#x", extCtx)
+	}
+	p.mu.Lock()
+	existing := p.optWindows[extID]
+	p.mu.Unlock()
+	if existing != nil && existing.win != 0 {
+		existing.win.Send(selWindowMakeKeyAndOrderFront, uintptr(0))
+		return
+	}
+
 	optURL := extCtx.Send(selExtOptionsPageURL)
 	wkCfg := extCtx.Send(selExtWebViewConfiguration)
 	if optURL == 0 || wkCfg == 0 {
@@ -801,12 +820,70 @@ func (p *darwinExtProfile) openOptionsWindowOnMain(r *darwinRuntime, extCtx objc
 	wv.Send(cocoa.SelRelease) // retained by win's contentView
 	req := r.clsNSURLRequest.Send(selRequestWithURL, optURL)
 	wv.Send(selLoadRequest, req)
-	win.Send(selWindowCenter)
-	win.Send(selWindowMakeKeyAndOrderFront, uintptr(0))
+
+	entry := &darwinExtOptWindow{win: win}
+	entry.cancelObserve = cocoa.ObserveNotification(
+		cocoa.CenterDefault,
+		"NSWindowWillCloseNotification",
+		win,
+		func(_ objc.ID) {
+			p.releaseOptionsWindowOnMain(extID, entry)
+		},
+	)
 
 	p.mu.Lock()
-	p.optWindows = append(p.optWindows, win)
+	if p.optWindows == nil {
+		p.optWindows = map[string]*darwinExtOptWindow{}
+	}
+	p.optWindows[extID] = entry
 	p.mu.Unlock()
+
+	win.Send(selWindowCenter)
+	win.Send(selWindowMakeKeyAndOrderFront, uintptr(0))
+}
+
+func (p *darwinExtProfile) releaseOptionsWindowOnMain(extID string, entry *darwinExtOptWindow) {
+	if p == nil || entry == nil {
+		return
+	}
+	p.mu.Lock()
+	if cur, ok := p.optWindows[extID]; ok && cur == entry {
+		delete(p.optWindows, extID)
+	}
+	win := entry.win
+	entry.win = 0
+	cancel := entry.cancelObserve
+	entry.cancelObserve = nil
+	p.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if win != 0 {
+		// Autorelease rather than synchronous release so NSWindow stays alive
+		// while [NSWindow close] unwinds on the stack.
+		win.Send(cocoa.SelAutorelease)
+	}
+}
+
+func (p *darwinExtProfile) closeOptionsWindowOnMain(extID string) {
+	if p == nil || extID == "" {
+		return
+	}
+	p.mu.Lock()
+	entry := p.optWindows[extID]
+	var win objc.ID
+	if entry != nil {
+		win = entry.win
+	}
+	p.mu.Unlock()
+	if entry == nil {
+		return
+	}
+	if win != 0 {
+		win.Send(selWindowClose)
+	}
+	p.releaseOptionsWindowOnMain(extID, entry)
 }
 
 // ExtensionsAvailable implements ExtensionDriver on darwinDriver.
@@ -890,6 +967,7 @@ func (d *darwinDriver) SyncExtensions(ctx context.Context, profileID string, spe
 		p.mu.Unlock()
 
 		for _, ent := range unload {
+			p.closeOptionsWindowOnMain(ent.id)
 			var errID objc.ID
 			p.controller.Send(selExtCtrlUnloadContextError, ent.ctx, unsafe.Pointer(&errID))
 			ent.ctx.Send(cocoa.SelRelease)
@@ -924,6 +1002,16 @@ func (d *darwinDriver) SyncExtensions(ctx context.Context, profileID string, spe
 	return infos, nil
 }
 
+func releaseDarwinExtObj(id objc.ID) {
+	if id == 0 {
+		return
+	}
+	postMain(
+		func() { id.Send(cocoa.SelRelease) },
+		func() { id.Send(cocoa.SelRelease) },
+	)
+}
+
 func loadOneDarwinExtension(ctx context.Context, r *darwinRuntime, profile *darwinExtProfile, spec ExtensionSpec) error {
 	st, statErr := os.Stat(spec.Path)
 	if statErr != nil {
@@ -935,23 +1023,41 @@ func loadOneDarwinExtension(ctx context.Context, r *darwinRuntime, profile *darw
 		ext objc.ID // retained
 		err error
 	}
+	var (
+		handoffMu sync.Mutex
+		abandoned bool
+		delivered bool
+	)
 	ch := make(chan loadResult, 1)
 	if err := callOnMainCtx(ctx, func() {
 		fileURL := r.clsNSURL.Send(selFileURLWithPathIsDir, cocoa.String(spec.Path), isDir)
 		if fileURL == 0 {
-			ch <- loadResult{err: fmt.Errorf("invalid extension path %q", spec.Path)}
+			handoffMu.Lock()
+			if !abandoned && !delivered {
+				delivered = true
+				ch <- loadResult{err: fmt.Errorf("invalid extension path %q", spec.Path)}
+			}
+			handoffMu.Unlock()
 			return
 		}
 		blk := objc.NewBlock(func(_ objc.Block, ext objc.ID, errID objc.ID) {
+			handoffMu.Lock()
+			if abandoned || delivered {
+				handoffMu.Unlock()
+				// Caller cancelled before completion; do not retain ext.
+				return
+			}
+			delivered = true
+			var lr loadResult
 			if errID != 0 {
-				ch <- loadResult{err: errors.New(cocoa.GoString(errID.Send(selLocalizedDescription)))}
-				return
+				lr.err = errors.New(cocoa.GoString(errID.Send(selLocalizedDescription)))
+			} else if ext == 0 {
+				lr.err = errors.New("WKWebExtension returned nil")
+			} else {
+				lr.ext = ext.Send(cocoa.SelRetain)
 			}
-			if ext == 0 {
-				ch <- loadResult{err: errors.New("WKWebExtension returned nil")}
-				return
-			}
-			ch <- loadResult{ext: ext.Send(cocoa.SelRetain)}
+			ch <- lr
+			handoffMu.Unlock()
 		})
 		r.clsWKWebExtension.Send(selExtWithResourceBaseURL, fileURL, blk)
 		blk.Release()
@@ -962,6 +1068,15 @@ func loadOneDarwinExtension(ctx context.Context, r *darwinRuntime, profile *darw
 	var res loadResult
 	select {
 	case <-ctx.Done():
+		handoffMu.Lock()
+		abandoned = true
+		wasDelivered := delivered
+		handoffMu.Unlock()
+		if wasDelivered {
+			if lr := <-ch; lr.ext != 0 {
+				releaseDarwinExtObj(lr.ext)
+			}
+		}
 		return ctx.Err()
 	case res = <-ch:
 	}
@@ -969,9 +1084,16 @@ func loadOneDarwinExtension(ctx context.Context, r *darwinRuntime, profile *darw
 		return res.err
 	}
 
-	var installErr error
+	var (
+		released   atomic.Bool
+		installErr error
+	)
 	if err := callOnMainCtx(ctx, func() {
-		defer res.ext.Send(cocoa.SelRelease)
+		defer func() {
+			if released.CompareAndSwap(false, true) {
+				res.ext.Send(cocoa.SelRelease)
+			}
+		}()
 		extCtx := r.clsWKWebExtensionContext.Send(selExtContextForExtension, res.ext)
 		if extCtx == 0 {
 			installErr = errors.New("WKWebExtensionContext allocation failed")
@@ -997,18 +1119,23 @@ func loadOneDarwinExtension(ctx context.Context, r *darwinRuntime, profile *darw
 		}
 		extCtx.Send(cocoa.SelRetain)
 		profile.mu.Lock()
-		if old, exists := profile.entries[spec.ID]; exists {
-			var uErr objc.ID
-			profile.controller.Send(selExtCtrlUnloadContextError, old.ctx, unsafe.Pointer(&uErr))
-			old.ctx.Send(cocoa.SelRelease)
-		}
+		old := profile.entries[spec.ID]
 		profile.entries[spec.ID] = &darwinExtEntry{
 			id:   spec.ID,
 			path: spec.Path,
 			ctx:  extCtx,
 		}
 		profile.mu.Unlock()
+		if old != nil {
+			profile.closeOptionsWindowOnMain(spec.ID)
+			var uErr objc.ID
+			profile.controller.Send(selExtCtrlUnloadContextError, old.ctx, unsafe.Pointer(&uErr))
+			old.ctx.Send(cocoa.SelRelease)
+		}
 	}); err != nil {
+		if released.CompareAndSwap(false, true) {
+			releaseDarwinExtObj(res.ext)
+		}
 		return err
 	}
 	return installErr
