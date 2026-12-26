@@ -82,9 +82,6 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	var (
 		mu              sync.Mutex
 		envSensitive    atomic.Bool
-		cleanGen        atomic.Uint64
-		cleanGID        atomic.Int64
-		cleanConnected  atomic.Bool
 		primaryEnvSet   bool
 		primaryEnv      Env
 		activeEnv       derivedEnvSource
@@ -133,10 +130,6 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		if pinned {
 			return withRead(pEnv, true, fn)
 		}
-		cleanGen.Store(0)
-		gid := reactive.GoroutineID()
-		gen := reactive.LayoutGen()
-		tracked := reactive.HasListener()
 		readEnv, gotEnv = false, Env{}
 		envFn := untrackedReadEnv
 		if hasActive {
@@ -144,7 +137,6 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 		}
 		v := withReadOpts(Env{}, false, envFn, &readEnv, &gotEnv, fn)
 		if readEnv {
-			cleanGen.Store(0)
 			mu.Lock()
 			if !primaryEnvSet {
 				primaryEnv = gotEnv
@@ -155,15 +147,8 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 				justDetected = true
 			}
 			mu.Unlock()
-		} else {
-			cleanConnected.Store(tracked)
-			cleanGID.Store(gid)
-			cleanGen.Store(gen + 1)
 		}
 		return v
-	})
-	reactive.SetOnDisconnect(primary, func() {
-		cleanConnected.Store(false)
 	})
 
 	getNonSensitive := func(parentFrame *readFrame) T {
@@ -213,27 +198,8 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 			return reactive.GetPrimary(primary)
 		}
 		if !envSensitive.Load() {
-			if cg := cleanGen.Load(); cg != 0 {
-				var gid int64
-				var sc *reactive.Scope
-				if rf, ok := ctx.(*readFrame); ok && rf != nil {
-					gid = rf.gid
-					sc = rf.sc
-				} else {
-					gid = reactive.GoroutineID()
-				}
-				if cleanGID.Load() == gid && cg == reactive.LayoutGen()+1 {
-					if cleanConnected.Load() {
-						return reactive.GetPrimary(primary)
-					}
-					if sc != nil && sc.GID() == gid {
-						if sc.Listener() == nil {
-							return reactive.GetPrimary(primary)
-						}
-					} else if !reactive.HasListener() {
-						return reactive.GetPrimary(primary)
-					}
-				}
+			if primary.IsClean() {
+				return reactive.GetPrimary(primary)
 			}
 			var parentFrame *readFrame
 			if rf, ok := ctx.(*readFrame); ok {
@@ -499,16 +465,7 @@ func Distinct[T any](r Readable[T], equal func(a, b T) bool) *DerivedValue[T] {
 	if equal == nil {
 		panic("ggui: Distinct requires a non-nil equal")
 	}
-	held := false
-	return Derived(func(rd Read) T { return rd.Get(r) }).WithEqual(func(a, b T) bool {
-		if !held {
-			// The first value replaces the zero one a Derived starts from,
-			// which equal may take for it.
-			held = true
-			return false
-		}
-		return equal(a, b)
-	})
+	return Derived(func(rd Read) T { return rd.Get(r) }).WithEqual(equal)
 }
 
 // Root runs fn under a fresh owner and returns a function to dispose it.
