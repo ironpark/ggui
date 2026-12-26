@@ -43,3 +43,51 @@ func TestADialogOpenedFromTheKeyboardShowsWhereTheFocusWent(t *testing.T) {
 		})
 	}
 }
+
+// keys takes keys, and has a size so that two are told apart.
+type keys struct{ _ int }
+
+func (*keys) HandleKey(ggui.KeyEvent) {}
+
+// Two widgets that take the focus from each other at every paint have the
+// window run one frame more, and rest.
+func TestWidgetsThatTakeTheFocusFromEachOtherLetTheWindowRest(t *testing.T) {
+	a, b := &keys{}, &keys{}
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(c.Max()) }, func(dst *ggui.Canvas, _ ggui.Rect) {
+			dst.HitKey(ggui.Rct(ggui.Pt(0, 0), ggui.Sz(20, 20)), a)
+			dst.HitKey(ggui.Rct(ggui.Pt(0, 50), ggui.Sz(20, 20)), b)
+			if dst.HasFocus(a) {
+				dst.RequestFocus(b)
+			} else {
+				dst.RequestFocus(a)
+			}
+		})
+	}, ggui.Sz(100, 100))
+	defer p.Close()
+	for range 3 { // as it opens, and painted again for something else
+		p.Window().Repaint()
+		if frames := p.Run(refresh, 50); len(frames) > 3 || frames[len(frames)-1].Next {
+			t.Fatalf("%d frames %v, want the window at rest after a few", len(frames), counts(frames))
+		}
+	}
+}
+
+// A widget that takes the focus as it paints shows that it has it in the
+// frame after, which nothing else asks for.
+func TestTheFocusAPaintAskedForShows(t *testing.T) {
+	k, focused := &keys{}, false
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.FromFuncs(func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(c.Max()) }, func(dst *ggui.Canvas, r ggui.Rect) {
+			dst.HitKey(r, k)
+			if focused = dst.HasFocus(k); !focused {
+				dst.RequestFocus(k)
+			}
+		})
+	}, ggui.Sz(100, 100))
+	defer p.Close()
+	frames := p.Run(refresh, 50)
+	if !focused || frames[len(frames)-1].Next {
+		t.Errorf("focus shown %v after %d frames, want it shown and the window at rest", focused, len(frames))
+	}
+}

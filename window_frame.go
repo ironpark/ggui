@@ -264,14 +264,19 @@ func (w *Window) wantsFrame(drag bool) bool {
 	// until the next input. The frame is painted whole unless every such
 	// request was held within a scroll's viewport, which is then noted as
 	// contained; see Invalidate.
+	//
+	// A focus the frame moved shows in one more, but one that moves it again
+	// asks for none: two widgets that each take it as they paint would have
+	// the window never rest.
+	w.refocusFrame = w.refocused && !w.refocusFrame
+	w.refocused = false
 	wants := frameWants{
 		relayout: w.root != nil && layoutGen() != w.laidGen,
 		anim:     wd.anims.active(),
 		callback: !w.frame.empty(),
 		input: drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0 ||
-			w.refocused,
+			w.refocusFrame,
 	}
-	w.refocused = false
 	w.markWanted(wants)
 	switch {
 	case wants.relayout:

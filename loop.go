@@ -218,6 +218,7 @@ type frameLoop struct {
 	animated           bool   // an animation wrote a signal as the frame stepped it
 	animsDone          uint64 // the animator's done as of the last frame drawn
 	refocused          bool   // the last whole paint, done, moved the focus: what it painted may show that
+	refocusFrame       bool   // the frame running was asked for because of that
 	strictRunning      bool
 	envCache           layoutEnvCache
 
