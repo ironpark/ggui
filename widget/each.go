@@ -179,6 +179,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 				f.emptyDispose()
 			}
 			clear(f.entries)
+			f.stale = true // put up again, it has rows to build whatever its keys
 			f.lruHead, f.lruTail = nil, nil
 			f.leaving = nil
 			f.leaveKeys = nil
@@ -197,6 +198,18 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 // Duplicate keys are deterministically isolated (first occurrence wins) and
 // reported via ggui.ReportDiagnostic without panicking.
 func (f *EachWidget[T, K]) setItems(list []T) {
+	if f.sameKeys(list) {
+		// No row comes, goes or moves: only those built, which the LRU
+		// list holds, are told of their items. Rows on their way out are
+		// not in it.
+		for e := f.lruTail; e != nil; e = e.lruPrev {
+			reactive.Set(e.item, list[reactive.Peek(e.position)])
+		}
+		f.items = list
+		f.itemsGen++
+		ggui.Relayout(f.env)
+		return
+	}
 	if f.seen == nil {
 		f.seen = make(map[K]bool, len(list))
 	} else {
@@ -226,6 +239,21 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 	// A whole layout, not one the Scroll around holds: Invalidate
 	// would have that Scroll check its size by it.
 	ggui.Relayout(f.env)
+}
+
+// sameKeys reports whether list has the keys the items have now, in their
+// order, as when one of them is edited. The keys held repeat none, so
+// neither do list's, and a key that is not equal to itself is never the same.
+func (f *EachWidget[T, K]) sameKeys(list []T) bool {
+	if len(list) == 0 || len(list) != len(f.keys) {
+		return false
+	}
+	for i, value := range list {
+		if f.key(i, value) != f.keys[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // keysOf returns the deduplicated items and keys of list, adding each unique
