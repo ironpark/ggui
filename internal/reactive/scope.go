@@ -355,19 +355,6 @@ func genCacheBumpLayout(gid int64, gen uint64) {
 	genCacheMu.Unlock()
 }
 
-// setListener suspends or resumes computation tracking while preserving
-// any active DerivedValue dependency recorder.
-func (s *Scope) setListener(next *Computation) {
-	was := s.listener != nil || s.depsTarget != nil
-	s.listener = next
-	now := s.listener != nil || s.depsTarget != nil
-	if !was && now {
-		listenerCount.Add(1)
-	} else if was && !now {
-		listenerCount.Add(-1)
-	}
-}
-
 // setDepsTarget installs or restores a DerivedValue dependency target.
 func (s *Scope) setDepsTarget(next *[]depVer) {
 	was := s.listener != nil || s.depsTarget != nil

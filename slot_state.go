@@ -124,18 +124,6 @@ func InLayoutSlotIn(env Env) bool { return len(env.world().layoutSlots) != 0 }
 
 var slotSeed = maphash.MakeSeed()
 
-// Mix the enclosing placement as well as the immediate parent and index.
-// A shared parent can visit its own slot zero in several different subtrees.
-func slotHash(slots []activeSlot, parent any, index int) uint32 {
-	h := maphash.Comparable(slotSeed, parent)
-	if n := len(slots); n > 0 {
-		h ^= uint64(slots[n-1].hash) << 32
-	}
-	h += uint64(index) * 0x9e3779b97f4a7c15
-	h = (h ^ h>>32) * 0xd6e8feb86659fd93
-	return max(1, uint32(h^h>>32))
-}
-
 // LayoutSlotHashIn returns a compact placement stamp, or zero outside a slot.
 func LayoutSlotHashIn(env Env) uint32 {
 	slots := env.world().layoutSlots

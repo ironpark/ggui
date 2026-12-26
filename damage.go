@@ -1168,11 +1168,6 @@ func (d dirtyReason) name() string {
 // marked a frame dirty for why.
 func noteDirtier(why dirtyReason, pc uintptr) { framestats.Dirtied(why.name(), pc) }
 
-// runPostedWork runs fn, work posted to the window or the app, and counts
-// it among what marked frames dirty when it wrote a signal: by where it
-// wrote first, past the reactive package and ggui's state types, so that
-// work a helper posts for many callers, as a fetch's reply does, is told
-// apart by the caller that wrote; by fn itself when that cannot be found.
 // postedWriteWatcher reuses the write-watch closure across posted callbacks
 // on a frameLoop or App so running posted work allocates zero closures.
 type postedWriteWatcher struct {
@@ -1186,15 +1181,11 @@ func (w *postedWriteWatcher) onWrite() {
 	}
 }
 
-func runPostedWork(fn func()) {
-	runPostedWorkOn(nil, fn)
-}
-
-func runPostedWorkOn(sc *reactive.Scope, fn func()) {
-	var w postedWriteWatcher
-	runPostedWorkWith(sc, &w, fn)
-}
-
+// runPostedWorkWith runs fn, work posted to the window or the app, and counts
+// it among what marked frames dirty when it wrote a signal: by where it
+// wrote first, past the reactive package and ggui's state types, so that
+// work a helper posts for many callers, as a fetch's reply does, is told
+// apart by the caller that wrote; by fn itself when that cannot be found.
 func runPostedWorkWith(sc *reactive.Scope, w *postedWriteWatcher, fn func()) {
 	if w.fn == nil {
 		w.fn = w.onWrite

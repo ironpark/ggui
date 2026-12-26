@@ -1062,16 +1062,6 @@ func (m *envMemo) putLocked(k derivedKey, e Env) {
 	m.cur[k] = e
 }
 
-// memo returns the Env derived from e with key and val before, if one
-// was. A val a map cannot hash is never memoized: hashable reports it.
-func (e Env) memo(key, val any) (out Env, ok, hashable bool) {
-	if !isHashable(val) {
-		return Env{}, false, false
-	}
-	out, ok = e.world().envMemo.get(derivedKey{e.rev, key, val})
-	return out, ok, true
-}
-
 var autoKeyType atomic.Pointer[reflect.Type]
 
 func isFastHashableKind(k reflect.Kind) bool {
@@ -1276,12 +1266,6 @@ func hashableStruct(v reflect.Value) bool {
 		}
 	}
 	return true
-}
-
-// remember keeps out as the Env derived from e with key and val, for the
-// same derivation to yield the same revision.
-func (e Env) remember(key, val any, out Env) {
-	e.world().envMemo.put(derivedKey{e.rev, key, val}, out)
 }
 
 // Get returns the nearest value stored under k, if any ancestor set one.

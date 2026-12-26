@@ -278,8 +278,7 @@ func TestShowContextMenuReleasesPressAndCancelsDrag(t *testing.T) {
 		r := Rct(Pt(0, 0), Sz(100, 100))
 
 		ranAction := 0
-		var trig *contextMenuTrigger
-		trig = &contextMenuTrigger{
+		trig := &contextMenuTrigger{
 			open: func(at Point) {
 				ok := w.showContextMenuWith(1, at, []MenuItem{
 					MenuAction("Copy", "", func() { ranAction++ }),

@@ -412,11 +412,6 @@ func (w *Window) clearOffloads(setOffload offloadSink) {
 	w.flushOffloadLayers(setOffload)
 }
 
-func (w *Window) flushOffloads(setOffload offloadSink) {
-	w.compactActiveOffloadLayers()
-	w.flushOffloadLayers(setOffload)
-}
-
 func (w *Window) flushOffloadLayers(setOffload offloadSink) {
 	if setOffload.set == nil {
 		w.hadOffloads = false

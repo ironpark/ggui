@@ -514,16 +514,6 @@ func (h *nativeHost) leasedTo(w *Window) bool {
 	return !h.released && h.owner == w
 }
 
-// leased reports whether some window holds h, and how it shows there.
-func (h *nativeHost) leased() (nativeMode, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.released || h.owner == nil {
-		return nativeNone, false
-	}
-	return h.mode, true
-}
-
 // genIs reports whether gen is h's lease generation still, whoever holds it.
 func (h *nativeHost) genIs(gen uint64) bool {
 	h.mu.Lock()

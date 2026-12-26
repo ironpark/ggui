@@ -168,10 +168,6 @@ func sanitizeScale(s float64) float64 {
 
 func (p *Paragraph) scale() float64 { return sanitizeScale(p.Scale) }
 
-// face returns run i's face at the paragraph's measurement scale, or the
-// base style's for -1.
-func (p *Paragraph) face(i int) text.Face { return p.StyleOf(i).Face(p.scale()) }
-
 // firstRunAfter returns the smallest index i in p.Runs with p.Runs[i].End > pos,
 // or len(p.Runs) when none.
 func (p *Paragraph) firstRunAfter(pos int) int {
@@ -480,14 +476,10 @@ func (p *Paragraph) reach(ln *Line) (above, below float64) {
 	return above, below
 }
 
-// cut returns where Text[a:b] ends so that it and "…" fit in maxW, at a
+// cutWith returns where Text[a:b] ends so that it and "…" fit in maxW, at a
 // grapheme boundary with the spaces before it dropped, and the run whose
 // style draws the "…". When maxW <= 0 (unconstrained width), the line's text
 // is kept intact (with trailing spaces trimmed before "…").
-func (p *Paragraph) cut(a, b int, maxW float64) (int, int) {
-	return p.cutWith(a, b, maxW, p.scale(), nil, nil)
-}
-
 func (p *Paragraph) cutWith(a, b int, maxW, sc float64, faces []text.Face, baseFace *text.Face) (int, int) {
 	ell := p.RunAt(max(b-1, a))
 	if !(maxW > 0) {
@@ -505,12 +497,8 @@ func (p *Paragraph) cutWith(a, b int, maxW, sc float64, faces []text.Face, baseF
 	return keep, ell
 }
 
-// buildLine fills in ln's styles, pieces and metrics. A cut line ends in
+// buildLineWith fills in ln's styles, pieces and metrics. A cut line ends in
 // "…" drawn in run ell's style, or the base style for -1.
-func (p *Paragraph) buildLine(ln *Line, cut bool, ell int) {
-	p.buildLineWith(ln, cut, ell, p.scale(), nil, nil)
-}
-
 func (p *Paragraph) buildLineWith(ln *Line, cut bool, ell int, sc float64, faces []text.Face, baseFace *text.Face) {
 	ln.S = p.Text[ln.Start:ln.End]
 	if ln.Start < ln.End {
