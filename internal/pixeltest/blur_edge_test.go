@@ -10,7 +10,9 @@ import (
 
 // A wide blur is worked on a smaller copy scaled back up, which reads no
 // further than that copy: beside it on the texture lies what another blur
-// left, which a window painted again would show otherwise than at first.
+// left, which a window painted again would show otherwise than at first. The
+// copy may lie elsewhere on the texture then, for which a driver may round a
+// level otherwise, as Mesa does.
 func TestAWideBlurShowsTheSamePaintedAgain(t *testing.T) {
 	for _, sigma := range []float64{4.5, 6, 7.9} {
 		p := ggui.NewWindowProbe(func() ggui.Widget {
@@ -20,7 +22,7 @@ func TestAWideBlurShowsTheSamePaintedAgain(t *testing.T) {
 		first := pixels(p.Screen())
 		p.Window().Repaint()
 		p.Step(refresh)
-		if diff := screenDiff(first, p.Screen()); diff != "" {
+		if diff := pixelDiff(first, pixels(p.Screen()), p.Screen().Bounds().Dx(), 1, 0); diff != "" {
 			t.Errorf("sigma %v: painted again, %s differ", sigma, diff)
 		}
 		p.Close()
