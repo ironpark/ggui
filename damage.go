@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/shape"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // A frame that only time asks for, because a widget read the clock, eased
@@ -352,6 +353,24 @@ func (c *Canvas) drew(r Rect, extra float64) {
 // around it, misses the region being painted.
 func (f *frameState) skips(c *Canvas, r Rect) bool {
 	return f.partial && c.space == nil && !r.Empty() && !r.Grow(damageReach).Overlaps(f.damage)
+}
+
+// InternalPartialReach returns the part of the window that a frame painted
+// in part paints widgets in: one with a size whose Rect misses it is
+// skipped (see skips). It is false where a Rect alone does not tell: in a
+// whole frame, a traced one, or one with a widget that draws far from its
+// Rect. It is for a flow of many children, to search them for those it has
+// to paint.
+func (c *Canvas) InternalPartialReach(widgetseal.Token) (Rect, bool) {
+	if c == nil {
+		return Rect{}, false
+	}
+	f := c.fs()
+	if !f.partial || c.space != nil || len(f.transforms) != 0 || inspectorEnabled.Load() && f.tracing {
+		return Rect{}, false
+	}
+	// A pixel more than skips grows a Rect by, for the sums that round.
+	return f.damage.Grow(damageReach + 1), true
 }
 
 // motionRegions are a frame's motion regions as the next frame paints

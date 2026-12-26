@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/ironpark/ggui"
@@ -135,6 +136,10 @@ type flow struct {
 	rects  []ggui.Rect // borrowed from engine, or EachWidget.virtualRects on its virtual paths
 	engine layout.Scratch
 	items  []layout.Item
+	// ordered is set when rects lie one after another down the flow, for
+	// paint to search, and empties are those of no size; see noteOrder.
+	ordered bool
+	empties []int
 	// sharedItems is the scratch for the items of a placement after the
 	// first, which keeps its own in its slot.
 	sharedItems []layout.Item
@@ -348,8 +353,36 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		ggui.StoreSlotStateIn(env, &f.items, slices.Clone(items))
 	} else {
 		f.rects = result.Children
+		f.noteOrder()
 	}
 	return result.Size
+}
+
+// mostScannedChildren is how many children a flow asks one by one whether a
+// frame painted in part reaches them, before it searches for those it does.
+const mostScannedChildren = 32
+
+// noteOrder notes whether each of a long column's rects starts and ends no
+// higher than the one before it, as all but an absent child that has a size
+// do, and which of them are empty, for paintReach.
+func (f *flow) noteOrder() {
+	f.ordered, f.empties = false, f.empties[:0]
+	if f.horizontal || f.slotOwner != nil || len(f.rects) < mostScannedChildren {
+		return
+	}
+	top, bottom := math.Inf(-1), math.Inf(-1)
+	for i := range f.rects {
+		r := &f.rects[i]
+		end := r.Origin.Y + r.Size.H
+		if !(r.Origin.Y >= top && end >= bottom) { // nor a NaN
+			return
+		}
+		top, bottom = r.Origin.Y, end
+		if r.Empty() {
+			f.empties = append(f.empties, i)
+		}
+	}
+	f.ordered = true
 }
 
 func (f *flow) measureChild(i int, c ggui.Constraints) layout.Measurement {
@@ -476,7 +509,44 @@ func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widge
 }
 
 func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) {
+	if f.ordered && !f.slotMulti && len(f.rects) == len(f.children) {
+		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
+			f.paintReach(dst, r, reach)
+			return
+		}
+	}
 	paintRects(dst, f, r, f.children, slotRects(dst, f, f.slotMulti, f.rects))
+}
+
+// reached returns the children, from lo to before hi, that may reach the
+// part of the window reach, with the flow painted at r. Its rects are ordered.
+func (f *flow) reached(r, reach ggui.Rect) (lo, hi int) {
+	top := reach.Origin.Y
+	bottom := top + reach.Size.H
+	lo = sort.Search(len(f.rects), func(i int) bool { return r.Origin.Y+f.rects[i].Origin.Y+f.rects[i].Size.H >= top })
+	hi = lo + sort.Search(len(f.rects)-lo, func(i int) bool { return r.Origin.Y+f.rects[lo+i].Origin.Y > bottom })
+	return lo, hi
+}
+
+// paintReach is paint for a frame painted in part, which skips the children
+// that miss reach: it goes through those that may not, and Paint judges
+// each. One of no size is never skipped, wherever it is.
+func (f *flow) paintReach(dst *ggui.Canvas, r, reach ggui.Rect) {
+	paint := func(i int) {
+		dst.PaintSlot(f, i, f.children[i], ggui.Rct(r.Origin.Add(f.rects[i].Origin), f.rects[i].Size))
+	}
+	lo, hi := f.reached(r, reach)
+	above, _ := slices.BinarySearch(f.empties, lo)
+	below, _ := slices.BinarySearch(f.empties, hi)
+	for _, i := range f.empties[:above] {
+		paint(i)
+	}
+	for i := lo; i < hi; i++ {
+		paint(i)
+	}
+	for _, i := range f.empties[below:] {
+		paint(i)
+	}
 }
 
 func (f *flow) inspectFields() []inspect.Field {
