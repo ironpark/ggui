@@ -148,7 +148,7 @@ func Draw(dst *ggfx.Image, text string, face Face, options *DrawOptions) {
 		theDrawGlyphsPool.Put(glyphs)
 	}()
 	*glyphs = appendLazyGlyphs((*glyphs)[:0], text, face, 0, 0, &layoutOp, newGlyphCull(face, geoM, dstBounds))
-	drawLazyGlyphs(dst, *glyphs, &drawOp)
+	drawLazyGlyphs(dst, *glyphs, &drawOp, nil)
 }
 
 // DrawLazyGlyphs draws glyphs, as AppendLazyGlyphs laid them out with no
@@ -160,11 +160,64 @@ func DrawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, options *DrawOptions) {
 	if options != nil {
 		drawOp = options.DrawImageOptions
 	}
-	drawLazyGlyphs(dst, glyphs, &drawOp)
+	drawLazyGlyphs(dst, glyphs, &drawOp, nil)
 }
 
-// drawLazyGlyphs draws the glyphs that reach dst, with drawOp.
-func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImageOptions) {
+// GlyphColor is the color scale of the glyphs of a stretch of a text: from
+// where the GlyphColor before it ends, or the text's start, to End.
+type GlyphColor struct {
+	End   int
+	Scale ggfx.ColorScale
+}
+
+// DrawColoredGlyphs is DrawLazyGlyphs with each glyph in the color of the
+// text it was shaped from, given by colors in the order of the text, in
+// place of the options' ColorScale. The glyphs are drawn as one, so a glyph
+// that reaches over its neighbor has its own color there too.
+//
+// It draws nothing and returns false when a glyph has no one color: a
+// ligature of text in two, or text past the last of colors.
+func DrawColoredGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, options *DrawOptions, colors []GlyphColor) bool {
+	find := glyphColors{colors: colors}
+	for i := range glyphs {
+		if find.of(&glyphs[i]) == nil {
+			return false
+		}
+	}
+	var drawOp ggfx.DrawImageOptions
+	if options != nil {
+		drawOp = options.DrawImageOptions
+	}
+	drawLazyGlyphs(dst, glyphs, &drawOp, colors)
+	return true
+}
+
+// glyphColors finds the colors of glyphs asked about in about the order of
+// their text, as shaping leaves them, each from where the last was found.
+type glyphColors struct {
+	colors []GlyphColor
+	i      int // the color found last
+	start  int // where its text starts
+}
+
+// of returns the color of the whole of g's text, or nil when it has none.
+func (c *glyphColors) of(g *LazyGlyph) *ggfx.ColorScale {
+	if g.StartIndexInBytes < c.start {
+		c.i, c.start = 0, 0
+	}
+	for c.i < len(c.colors) && c.colors[c.i].End <= g.StartIndexInBytes {
+		c.start = c.colors[c.i].End
+		c.i++
+	}
+	if c.i == len(c.colors) || g.EndIndexInBytes > c.colors[c.i].End {
+		return nil
+	}
+	return &c.colors[c.i].Scale
+}
+
+// drawLazyGlyphs draws the glyphs that reach dst, with drawOp, and in
+// colors, which has one for each glyph, unless it is empty.
+func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImageOptions, colors []GlyphColor) {
 	drawOp := *drawOpIn
 	geoM := drawOp.GeoM
 	dstBounds := dst.Bounds()
@@ -175,15 +228,13 @@ func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImag
 		theDrawGlyphEntriesPool.Put(entries)
 	}()
 
-	// A color glyph must not be tinted by the text color, so only the
-	// alpha of the color scale is applied to it (see DrawOptions).
-	var colored ggfx.ColorScale
-	colored.ScaleAlpha(drawOp.ColorScale.A())
+	find := glyphColors{colors: colors}
 
 	// Realize images, then draw, in two passes: interleaving DrawImage
 	// with glyph realization flushes the pending atlas write-pixels batch
 	// on each glyph and fragments draw calls (#3455).
-	for _, g := range glyphs {
+	for i := range glyphs {
+		g := &glyphs[i]
 		if g.ImageBounds.Empty() {
 			continue
 		}
@@ -197,8 +248,15 @@ func drawLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.DrawImag
 			continue
 		}
 		e := ggfx.ImageDraw{Image: img, X: float64(g.ImageBounds.Min.X), Y: float64(g.ImageBounds.Min.Y), ColorScale: drawOp.ColorScale}
+		if len(colors) > 0 {
+			e.ColorScale = *find.of(g)
+		}
 		if g.Colored() {
-			e.ColorScale = colored
+			// A color glyph must not be tinted by the text color, so only
+			// the alpha of the color scale is applied to it (see DrawOptions).
+			alpha := e.ColorScale.A()
+			e.ColorScale.Reset()
+			e.ColorScale.ScaleAlpha(alpha)
 		}
 		*entries = append(*entries, e)
 	}

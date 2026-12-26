@@ -21,3 +21,5 @@ omitted. Minimal ChromaCheck color-glyph fixtures in `testdata/` (see
   `lazy.go`, and `fallback.go`.
 - Compacts shaped strings into glyph records, caches per-size glyph images
   with explicit frame tick aging (`AdvanceTick`), and supports letter spacing.
+- Draws glyphs laid out before, in one color (`DrawLazyGlyphs`) or each in
+  that of its text (`DrawColoredGlyphs`).

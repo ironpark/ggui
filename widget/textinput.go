@@ -132,9 +132,11 @@ type TextInputWidget struct {
 	env      ggui.Env
 	resolved ggui.TextStyle
 	// colors colours stretches of the text shown; see Colors. pieces is
-	// the scratch colorPieces cuts a line into.
+	// the scratch colorPieces cuts a line into, and pieceColors the same as
+	// the text engine takes them.
 	colors      func(text string) []TextColor
 	pieces      []TextColor
+	pieceColors []text.GlyphColor
 	muted       color.Color
 	selection   color.Color
 	rect        ggui.Rect       // where it was last painted, in logical pixels

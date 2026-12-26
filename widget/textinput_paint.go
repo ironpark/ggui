@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/textlayout"
@@ -473,8 +474,9 @@ func (t *TextInputWidget) spanX(line shownLine, lo, hi int, runOn float64, fn fu
 }
 
 // drawText draws line i of v: in the style's colour, and the pieces colors
-// colours each in its own, the line drawn again within where each piece
-// stands, so it is shaped once, in either direction. op is reused.
+// colours each in its own. The line is shaped once, in either direction, and
+// drawn once, glyph by glyph in its piece's colour, or, where it keeps no
+// glyphs, again within where each piece stands. op is reused.
 func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *text.DrawOptions) {
 	s, sp, bl := v.shown, v.wrapped.Spans[i], t.bidiAt(v.wrapped, i)
 	origin := ggui.Pt(v.x0, v.top(i))
@@ -485,70 +487,26 @@ func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *
 	}
 	t.pieces = colorPieces(t.pieces[:0], sp, colors)
 	if len(t.pieces) == 1 {
-		col := t.resolved.Color
-		if t.pieces[0].Color != nil {
-			col = ggui.ResolveColor(t.pieces[0].Color, t.env)
+		t.drawWrappedLine(v.clip, v.wrapped, i, line, bl, origin, op, t.pieceColor(t.pieces[0]))
+		return
+	}
+	if bl == nil {
+		var glyphs []text.LazyGlyph
+		if scale := t.measureScale(); !t.password && t.multiline && sanitizeScale(v.clip.Scale()) == scale {
+			if plain := fontsys.PlainFace(t.face(scale), line); plain != nil {
+				glyphs = t.layout.Glyphs(v.wrapped, i, plain)
+				if t.drawGlyphs(v.clip, glyphs, sp, origin, op) {
+					return
+				}
+			}
 		}
-		t.drawWrappedLine(v.clip, v.wrapped, i, line, bl, origin, op, col)
+		t.drawPieces(v, i, line, glyphs, origin, op)
 		return
 	}
 	h := t.height()
-	if bl == nil {
-		scale := t.measureScale()
-		var prefix func(int) float64
-		var w float64
-		if !t.password && t.multiline {
-			rawPrefix := t.layout.Prefix(v.wrapped, i)
-			start := sp.Start
-			prefix = func(b int) float64 { return rawPrefix(b-start) / scale }
-			w = rawPrefix(sp.End-start) / scale
-		} else {
-			prefix = t.prefixWidthsOf(s, sp)
-			w = prefix(sp.End)
-		}
-		// Shape the line into cached lazy glyphs once so every colored piece
-		// draws directly from glyphs without re-shaping the line per token.
-		var glyphs []text.LazyGlyph
-		useGlyphs := false
-		if !t.password && t.multiline && sanitizeScale(v.clip.Scale()) == scale {
-			if plain := fontsys.PlainFace(t.face(scale), line); plain != nil {
-				glyphs = t.layout.Glyphs(v.wrapped, i, plain)
-				useGlyphs = true
-			}
-		}
-		for _, p := range t.pieces {
-			col := t.resolved.Color
-			if p.Color != nil {
-				col = ggui.ResolveColor(p.Color, t.env)
-			}
-			a, b := prefix(p.Start), prefix(p.End)
-			// A glyph may stand out past the line's ends, as an italic's
-			// does: the clip there runs on.
-			if a <= 0 {
-				a -= h
-			}
-			if b >= w {
-				b += h
-			}
-			clipped := v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h)))
-			if useGlyphs {
-				op.GeoM.Reset()
-				op.ColorScale.Reset()
-				op.GeoM.Translate(px(clipped, origin.X), px(clipped, origin.Y))
-				op.ColorScale.ScaleWithColor(col)
-				text.DrawLazyGlyphs(clipped.Image, glyphs, op)
-			} else {
-				t.drawLine(clipped, line, nil, origin, op, col)
-			}
-		}
-		return
-	}
 	w := t.wrappedLineWidth(v.wrapped, i, bl)
 	for _, p := range t.pieces {
-		col := t.resolved.Color
-		if p.Color != nil {
-			col = ggui.ResolveColor(p.Color, t.env)
-		}
+		col := t.pieceColor(p)
 		t.spanX(shownLine{text: s, span: sp, bidi: bl}, p.Start, p.End, 0, func(a, b float64) {
 			// A glyph may stand out past the line's ends, as an italic's
 			// does: the clip there runs on.
@@ -561,6 +519,68 @@ func (t *TextInputWidget) drawText(v *inputView, i int, colors []TextColor, op *
 			t.drawLine(v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h))), line, bl, origin, op, col)
 		})
 	}
+}
+
+// drawGlyphs draws glyphs, the line sp's, each in the colour of the piece of
+// t.pieces its text is in. It draws nothing and returns false when a glyph
+// is of two pieces, as a ligature may be.
+func (t *TextInputWidget) drawGlyphs(dst *ggui.Canvas, glyphs []text.LazyGlyph, sp textlayout.Span, origin ggui.Point, op *text.DrawOptions) bool {
+	t.pieceColors = t.pieceColors[:0]
+	for _, p := range t.pieces {
+		var c ggfx.ColorScale
+		c.ScaleWithColor(t.pieceColor(p))
+		t.pieceColors = append(t.pieceColors, text.GlyphColor{End: p.End - sp.Start, Scale: c})
+	}
+	op.GeoM.Reset()
+	op.ColorScale.Reset()
+	op.GeoM.Translate(px(dst, origin.X), px(dst, origin.Y))
+	return text.DrawColoredGlyphs(dst.Image, glyphs, op, t.pieceColors)
+}
+
+// drawPieces draws line i of v, which has no right-to-left text, once for
+// each of t.pieces, within where the piece stands: from glyphs, or shaped
+// as it is drawn when those are nil.
+func (t *TextInputWidget) drawPieces(v *inputView, i int, line string, glyphs []text.LazyGlyph, origin ggui.Point, op *text.DrawOptions) {
+	sp, h := v.wrapped.Spans[i], t.height()
+	var prefix func(int) float64
+	if !t.password && t.multiline {
+		scale := t.measureScale()
+		rawPrefix := t.layout.Prefix(v.wrapped, i)
+		prefix = func(b int) float64 { return rawPrefix(b-sp.Start) / scale }
+	} else {
+		prefix = t.prefixWidthsOf(v.shown, sp)
+	}
+	w := prefix(sp.End)
+	for _, p := range t.pieces {
+		col := t.pieceColor(p)
+		a, b := prefix(p.Start), prefix(p.End)
+		// A glyph may stand out past the line's ends, as an italic's
+		// does: the clip there runs on.
+		if a <= 0 {
+			a -= h
+		}
+		if b >= w {
+			b += h
+		}
+		clipped := v.clip.ClipReusing(&t.pieceClip, ggui.Rct(ggui.Pt(origin.X+a, origin.Y), ggui.Sz(b-a, h)))
+		if glyphs == nil {
+			t.drawLine(clipped, line, nil, origin, op, col)
+			continue
+		}
+		op.GeoM.Reset()
+		op.ColorScale.Reset()
+		op.GeoM.Translate(px(clipped, origin.X), px(clipped, origin.Y))
+		op.ColorScale.ScaleWithColor(col)
+		text.DrawLazyGlyphs(clipped.Image, glyphs, op)
+	}
+}
+
+// pieceColor is the colour p is drawn in: its own, or the style's.
+func (t *TextInputWidget) pieceColor(p TextColor) color.Color {
+	if p.Color == nil {
+		return t.resolved.Color
+	}
+	return ggui.ResolveColor(p.Color, t.env)
 }
 
 // drawWrappedLine draws line i of r, reusing cached lazy glyphs on r's hard
