@@ -115,6 +115,14 @@ func (p *Paragraph) SegmentBytes(text []byte, defaultDirection Direction) Runs {
 	return p.segment(defaultDirection)
 }
 
+// TrimScratch releases oversized internal scratch buffers retained after
+// segmenting unusually long text.
+func (p *Paragraph) TrimScratch(maxCap int) {
+	if cap(p.text) > maxCap || cap(p.initialTypes) > maxCap || cap(p.resultTypes) > maxCap || cap(p.levelRunIdx) > maxCap {
+		*p = Paragraph{}
+	}
+}
+
 func (p *Paragraph) segment(defaultDirection Direction) Runs {
 	allClasses := p.prepareInput()
 

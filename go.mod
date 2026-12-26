@@ -6,11 +6,11 @@ toolchain go1.27.4
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/ironpark/ggfx v0.17.0
+	github.com/ironpark/ggfx v0.17.1
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/homun v0.16.1
 	github.com/ironpark/keychain v0.1.1
-	github.com/ironpark/svgx v0.5.0
+	github.com/ironpark/svgx v0.5.1
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0

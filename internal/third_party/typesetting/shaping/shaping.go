@@ -29,6 +29,14 @@ func (h *HarfbuzzShaper) SetFontCacheSize(size int) {
 	h.fonts.maxSizeOffset = size - defaultFontCacheSize
 }
 
+// TrimScratch releases oversized HarfBuzz shaping buffers while keeping cached
+// fonts and shape plans intact.
+func (h *HarfbuzzShaper) TrimScratch(maxCap int) {
+	if h.buf != nil {
+		h.buf.TrimScratch(maxCap)
+	}
+}
+
 var _ Shaper = (*HarfbuzzShaper)(nil)
 
 // Shaper describes the signature of a font shaping operation.

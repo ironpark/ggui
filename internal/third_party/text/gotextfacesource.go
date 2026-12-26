@@ -965,10 +965,29 @@ func (g *GoTextFaceSource) outputCacheValue(text string, face *GoTextFace) *goTe
 		g.shapeMu.Lock()
 		defer g.shapeMu.Unlock()
 		runs := compactRuns(g.buildOutputs(text, face), float64ToFixed26_6(face.LetterSpacing))
+		const maxRetainedShapeCap = 4096
 		clear(g.outputsBuf)
-		if cap(g.glyphsBuf) > 4096 {
+		if cap(g.outputsBuf) > maxRetainedShapeCap {
+			g.outputsBuf = nil
+		}
+		if cap(g.glyphsBuf) > maxRetainedShapeCap {
 			g.glyphsBuf = nil
 		}
+		if cap(g.runes) > maxRetainedShapeCap {
+			g.runes = nil
+		}
+		if cap(g.bidiLevelsBuf) > maxRetainedShapeCap {
+			g.bidiLevelsBuf = nil
+		}
+		if cap(g.visualOrderBuf) > maxRetainedShapeCap {
+			g.visualOrderBuf = nil
+		}
+		if cap(g.inputsBuf) > maxRetainedShapeCap {
+			g.inputsBuf = nil
+		}
+		g.shaper.TrimScratch(maxRetainedShapeCap)
+		g.seg.TrimScratch(maxRetainedShapeCap)
+		g.bidiPara.TrimScratch(maxRetainedShapeCap)
 		return &goTextOutputCacheValue{
 			runs: runs,
 		}, true

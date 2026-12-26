@@ -122,6 +122,23 @@ func NewBuffer() *Buffer {
 	}
 }
 
+// TrimScratch drops oversized Info, Pos, and outInfo backing arrays while
+// preserving the buffer's configuration and shape plan cache.
+func (b *Buffer) TrimScratch(maxCap int) {
+	if b == nil {
+		return
+	}
+	if cap(b.Info) > maxCap {
+		b.Info = nil
+	}
+	if cap(b.Pos) > maxCap {
+		b.Pos = nil
+	}
+	if cap(b.outInfo) > maxCap {
+		b.outInfo = nil
+	}
+}
+
 // AddRune appends a character with the Unicode value of `codepoint` to `b`, and
 // gives it the initial cluster value of `cluster`. Clusters can be any thing
 // the client wants, they are usually used to refer to the index of the

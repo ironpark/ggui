@@ -135,6 +135,21 @@ type Segmenter struct {
 	bidiParagraph bidi.Paragraph
 }
 
+// TrimScratch releases oversized internal scratch buffers retained after
+// segmenting unusually long text.
+func (s *Segmenter) TrimScratch(maxCap int) {
+	if cap(s.input) > maxCap {
+		s.input = nil
+	}
+	if cap(s.output) > maxCap {
+		s.output = nil
+	}
+	if cap(s.delimStack) > maxCap {
+		s.delimStack = nil
+	}
+	s.bidiParagraph.TrimScratch(maxCap)
+}
+
 type delimEntry struct {
 	index  int             // in the [pairedDelims] list
 	script language.Script // resolved from the context

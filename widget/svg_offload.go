@@ -145,6 +145,7 @@ type svgOffloadBuilt struct {
 type svgOffloadHold struct {
 	assets      []*svgOffloadAsset // metadata pins (refs)
 	pixelAssets []*svgOffloadAsset // CPU pixel pins (pixelRefs); cleared after resident GPU upload
+	resident    bool               // built for a resident-sprite surface; drop unpinned CPU pixels on release
 	released    bool
 }
 
@@ -573,7 +574,7 @@ func (c *svgOffloadCache) pinBindings(
 	return found, true
 }
 
-func (c *svgOffloadCache) releaseAssets(assets, pixelAssets []*svgOffloadAsset) {
+func (c *svgOffloadCache) releaseAssets(assets, pixelAssets []*svgOffloadAsset, dropUnpinned bool) {
 	if len(assets) == 0 && len(pixelAssets) == 0 {
 		return
 	}
@@ -588,7 +589,7 @@ func (c *svgOffloadCache) releaseAssets(assets, pixelAssets []*svgOffloadAsset) 
 		c.unpinLocked(e)
 	}
 	for _, e := range pixelAssets {
-		if e != nil && e.pixelRefs == 0 && e.refs > 0 {
+		if e != nil && e.pixelRefs == 0 && (e.refs > 0 || dropUnpinned) {
 			c.dropPixelsLocked(e)
 		}
 	}
@@ -640,7 +641,7 @@ func (c *svgOffloadCache) releaseHold(h *svgOffloadHold) {
 		c.unpinLocked(e)
 	}
 	for _, e := range pixelAssets {
-		if e != nil && e.pixelRefs == 0 && e.refs > 0 {
+		if e != nil && e.pixelRefs == 0 && (e.refs > 0 || h.resident) {
 			c.dropPixelsLocked(e)
 		}
 	}
@@ -715,11 +716,11 @@ type svgOffload struct {
 	retry  time.Time
 }
 
-func (o *svgOffload) attachHold(assets, pixelAssets []*svgOffloadAsset) {
+func (o *svgOffload) attachHold(assets, pixelAssets []*svgOffloadAsset, resident bool) {
 	if len(assets) == 0 && len(pixelAssets) == 0 {
 		return
 	}
-	h := &svgOffloadHold{assets: assets, pixelAssets: pixelAssets}
+	h := &svgOffloadHold{assets: assets, pixelAssets: pixelAssets, resident: resident}
 	o.hold = h
 	o.cleanup = runtime.AddCleanup(o, func(hold *svgOffloadHold) {
 		svgOffloadAssets.releaseHold(hold)
@@ -823,8 +824,9 @@ func (o *svgOffload) ensureAssets(dst *ggui.Canvas, ov svgx.Overrides) bool {
 	if o.hold != nil {
 		return !o.needsPixels(dst)
 	}
+	resident := dst != nil && dst.SupportsResidentOffloadSprites()
 	var isResident []bool
-	if dst != nil && dst.SupportsResidentOffloadSprites() {
+	if resident {
 		var stackRes [8]bool
 		if len(o.bindings) <= len(stackRes) {
 			isResident = stackRes[:len(o.bindings)]
@@ -854,7 +856,7 @@ func (o *svgOffload) ensureAssets(dst *ggui.Canvas, ov svgx.Overrides) bool {
 		l.Content.Sprite = f.sprite
 		l.Content.Frames = f.frames
 	}
-	o.attachHold(assets, pixelAssets)
+	o.attachHold(assets, pixelAssets, resident)
 	runtime.KeepAlive(o.key.doc)
 	return true
 }
@@ -1129,15 +1131,16 @@ func (w *SVGWidget) buildOffload(id uint64, key svgOffloadKey, t time.Duration, 
 func (w *SVGWidget) buildOffloadOn(dst *ggui.Canvas, id uint64, key svgOffloadKey, t time.Duration, frame svgFrame, now time.Time, flip bool) *svgOffload {
 	w.slot.offloadBuilds++
 	off := &svgOffload{key: key, t0: t, begin: now}
+	resident := dst != nil && dst.SupportsResidentOffloadSprites()
 	var pinned []*svgOffloadAsset
 	var pinnedPixels []*svgOffloadAsset
 	fail := func(retry time.Time) *svgOffload {
-		svgOffloadAssets.releaseAssets(pinned, pinnedPixels)
+		svgOffloadAssets.releaseAssets(pinned, pinnedPixels, resident)
 		off.failed, off.retry = true, retry
 		return off
 	}
 	var needPixels func(spriteID, spriteVersion uint64) bool
-	if dst != nil && dst.SupportsResidentOffloadSprites() {
+	if resident {
 		needPixels = func(spriteID, spriteVersion uint64) bool {
 			return !dst.HasOffloadSprite(spriteID, spriteVersion)
 		}
@@ -1184,6 +1187,8 @@ func (w *SVGWidget) buildOffloadOn(dst *ggui.Canvas, id uint64, key svgOffloadKe
 			parent = plans[l.Parent].inner
 		}
 		window, repeat := time.Duration(0), 1.0
+		sampleT := t
+		var flipPhase time.Duration
 		if l.Frames || l.Group.Valid() {
 			tl := m.Timeline(i)
 			switch {
@@ -1196,6 +1201,14 @@ func (w *SVGWidget) buildOffloadOn(dst *ggui.Canvas, id uint64, key svgOffloadKe
 				return fail(time.Time{})
 			case tl.Infinite:
 				window, repeat = tl.Loop, math.Inf(1)
+				if !l.Group.Valid() && window > 0 {
+					// Infinite periodic flipbooks repeat identically from
+					// tl.LoopStart; sample at the canonical loop start so
+					// widgets starting at any document time share one cached
+					// flipbook, and phase-shift the step track to match t.
+					sampleT = tl.LoopStart
+					flipPhase = (t - tl.LoopStart) % window
+				}
 			case tl.End > t:
 				window = tl.End - t
 				off.end = later(off.end, now.Add(window))
@@ -1213,7 +1226,7 @@ func (w *SVGWidget) buildOffloadOn(dst *ggui.Canvas, id uint64, key svgOffloadKe
 				overridesHash: ovHash,
 				hasOverrides:  hasOv,
 				layer:         int32(i),
-				t0:            t,
+				t0:            sampleT,
 				window:        window,
 			}
 			if !l.Frames && window == 0 {
@@ -1222,7 +1235,9 @@ func (w *SVGWidget) buildOffloadOn(dst *ggui.Canvas, id uint64, key svgOffloadKe
 				assetKey.flipRate = uint32(w.flipRate())
 				assetKey.infinite = math.IsInf(repeat, 1)
 			}
-			cl, asset, pinnedPixel, ok := w.contentLayer(m, i, l, parent, k, vb, opts, window, repeat, now, &budget, assetKey, needPixels)
+			layerOpts := opts
+			layerOpts.Time = sampleT
+			cl, asset, pinnedPixel, ok := w.contentLayer(m, i, l, parent, k, vb, layerOpts, window, repeat, now, flipPhase, &budget, assetKey, needPixels)
 			if !ok {
 				return fail(time.Time{})
 			}
@@ -1254,7 +1269,7 @@ func (w *SVGWidget) buildOffloadOn(dst *ggui.Canvas, id uint64, key svgOffloadKe
 		out = append(out, group...)
 	}
 	off.spec.Layers = out
-	off.attachHold(pinned, pinnedPixels)
+	off.attachHold(pinned, pinnedPixels, resident)
 	runtime.KeepAlive(w.doc)
 	return off
 }
@@ -1281,6 +1296,7 @@ func (w *SVGWidget) contentLayer(
 	window time.Duration,
 	repeat float64,
 	begin time.Time,
+	phase time.Duration,
 	budget *int,
 	assetKey svgOffloadAssetKey,
 	needPixels func(spriteID, spriteVersion uint64) bool,
@@ -1311,7 +1327,7 @@ func (w *SVGWidget) contentLayer(
 			SpriteVersion: asset.spriteVersion,
 			Frames:        frames,
 		}
-		out.Tracks = []ggui.MotionTrack{frameTrack(asset.shows, asset.steps, window, repeat, begin)}
+		out.Tracks = []ggui.MotionTrack{frameTrack(asset.shows, asset.steps, window, repeat, begin, phase)}
 	}
 	return out, asset, pinnedPixel, true
 }
@@ -1745,8 +1761,46 @@ func hashFloat64(h *maphash.Hash, v float64) {
 
 // frameTrack shows book frame shows[j] from the jth of n steps of window to
 // the next, the last held at the end: a key where the frame changes.
-func frameTrack(shows []int, n int, window time.Duration, repeat float64, begin time.Time) ggui.MotionTrack {
+func frameTrack(shows []int, n int, window time.Duration, repeat float64, begin time.Time, phase time.Duration) ggui.MotionTrack {
 	tr := ggui.MotionTrack{Property: ggui.MotionFrame, Duration: window, Repeat: repeat, Begin: begin, Hold: true}
+	if phase > 0 && window > 0 && math.IsInf(repeat, 1) && len(shows) > 0 && n > 0 {
+		p := float64(phase) / float64(window)
+		k0 := min(int(math.Floor(p*float64(n))), len(shows)-1)
+		lastVal := shows[k0]
+		tr.Values = append(tr.Values, float32(lastVal))
+		tr.Times = append(tr.Times, 0)
+		for m := 1; m <= n; m++ {
+			tm := float64(k0+m)/float64(n) - p
+			if tm <= 0 {
+				continue
+			}
+			ftm := float32(tm)
+			if ftm >= 1 {
+				break
+			}
+			val := shows[(k0+m)%len(shows)]
+			if val == lastVal {
+				continue
+			}
+			if ftm <= tr.Times[len(tr.Times)-1] {
+				tr.Values[len(tr.Values)-1] = float32(val)
+				lastVal = val
+				continue
+			}
+			tr.Values = append(tr.Values, float32(val))
+			tr.Times = append(tr.Times, ftm)
+			lastVal = val
+		}
+		if tr.Times[len(tr.Times)-1] < 1 {
+			tr.Values = append(tr.Values, float32(lastVal))
+			tr.Times = append(tr.Times, 1)
+		}
+		tr.Eases = make([]ggui.MotionEase, len(tr.Values)-1)
+		for i := range tr.Eases {
+			tr.Eases[i] = ggui.MotionEase{Kind: ggui.MotionStep}
+		}
+		return tr
+	}
 	for j, at := range shows {
 		if j == 0 || at != shows[j-1] {
 			tr.Values = append(tr.Values, float32(at))

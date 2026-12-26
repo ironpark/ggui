@@ -347,10 +347,21 @@ func TestWhatOnlyFramesDrawPlaysAsAFlipBook(t *testing.T) {
 					book = l
 				}
 			}
-			if n := len(book.Content.Frames); n != tc.frames {
+			if tc.name == "looping" {
+				// Canonical LoopStart sampling also deduplicates mirrored
+				// frames on symmetric keyTimes, so unique frames stay well
+				// below the un-deduplicated plateau bound.
+				if n := len(book.Content.Frames); n == 0 || n > tc.frames {
+					t.Fatalf("the ribbon's book has %d frames, want in (0, %d]", n, tc.frames)
+				}
+			} else if n := len(book.Content.Frames); n != tc.frames {
 				t.Fatalf("the ribbon's book has %d frames, want %d", n, tc.frames)
 			}
 			began := book.Tracks[0].Begin.Sub(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+			gridStart := began
+			if tc.name == "looping" {
+				gridStart = tc.from
+			}
 			doc, _ := ParseSVG([]byte(src))
 			root := (*layers)[0]
 			k := float64(root.Frame.Dx()) / 120
@@ -360,7 +371,10 @@ func TestWhatOnlyFramesDrawPlaysAsAFlipBook(t *testing.T) {
 				}
 				// Sampled and held: the book shows what was at its frame's
 				// start, the last after it ends.
-				held := began + (at - began).Truncate(time.Second/svgFlipRate)
+				held := gridStart + (at - gridStart).Truncate(time.Second/svgFlipRate)
+				if held < began {
+					continue
+				}
 				want := image.NewRGBA(image.Rect(0, 0, root.Frame.Dx(), root.Frame.Dy()))
 				if err := doc.Draw(want, svgx.NewMatrix(k, 0, 0, k, 10*k, 10*k), &svgx.DrawOptions{Time: held}); err != nil {
 					t.Fatal(err)
@@ -1233,7 +1247,7 @@ func TestSVGOffloadOverridesContentFingerprinting(t *testing.T) {
 	if a1 == a2 || a1.spriteID == a2.spriteID {
 		t.Fatal("hash collision returned wrong cached asset instead of distinguishing via overrides.Equal")
 	}
-	c.releaseAssets([]*svgOffloadAsset{a1, a2}, []*svgOffloadAsset{a1, a2})
+	c.releaseAssets([]*svgOffloadAsset{a1, a2}, []*svgOffloadAsset{a1, a2}, false)
 	runtime.KeepAlive(doc)
 }
 
@@ -2545,6 +2559,154 @@ func TestSVGOffloadResidentEvictionRaceAndMixedWindows(t *testing.T) {
 			t.Fatalf("after non-resident window closed, doc still retains %d bytes while only resident window is active, want 0", got)
 		}
 	})
+
+	t.Run("resident_release_before_upload_drops_cpu_pixels", func(t *testing.T) {
+		drainSVGOffloadCacheForTest()
+		// Simulate a resident-surface offload whose hold is released before
+		// SetMotionLayers/OnUploaded runs (e.g. slot resize or early abort).
+		key := svgOffloadAssetKey{
+			doc:   weak.Make(doc),
+			w:     120,
+			h:     120,
+			layer: 0,
+		}
+		budget := svgMaxBookBytes
+		a, _, _, pinnedPix, ok := svgOffloadAssets.getOrBuild(doc, key, nil, &budget, nil, func(rem *int) (svgOffloadBuilt, bool) {
+			img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+			*rem -= len(img.Pix)
+			return svgOffloadBuilt{kind: ggui.MotionSprite, frame: img.Rect, sprite: img, bytes: int64(len(img.Pix))}, true
+		})
+		if !ok || !pinnedPix {
+			t.Fatalf("getOrBuild failed: ok=%v pinnedPix=%v", ok, pinnedPix)
+		}
+		if got := docPixelBytes(doc); got == 0 {
+			t.Fatal("expected cached CPU pixels before release")
+		}
+		// Resident releaseAssets (e.g. fail() mid-build) must drop unpinned pixels immediately.
+		svgOffloadAssets.releaseAssets([]*svgOffloadAsset{a}, []*svgOffloadAsset{a}, true)
+		if got := docPixelBytes(doc); got != 0 {
+			t.Fatalf("resident releaseAssets left %d CPU pixel bytes behind, want 0", got)
+		}
+
+		// Same for resident svgOffloadHold released prior to OnUploaded.
+		budget = svgMaxBookBytes
+		a2, _, _, pinnedPix2, ok2 := svgOffloadAssets.getOrBuild(doc, key, nil, &budget, nil, func(rem *int) (svgOffloadBuilt, bool) {
+			img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+			*rem -= len(img.Pix)
+			return svgOffloadBuilt{kind: ggui.MotionSprite, frame: img.Rect, sprite: img, bytes: int64(len(img.Pix))}, true
+		})
+		if !ok2 || !pinnedPix2 {
+			t.Fatalf("second getOrBuild failed: ok=%v pinnedPix=%v", ok2, pinnedPix2)
+		}
+		hold := &svgOffloadHold{
+			assets:      []*svgOffloadAsset{a2},
+			pixelAssets: []*svgOffloadAsset{a2},
+			resident:    true,
+		}
+		svgOffloadAssets.releaseHold(hold)
+		if got := docPixelBytes(doc); got != 0 {
+			t.Fatalf("resident releaseHold left %d CPU pixel bytes behind, want 0", got)
+		}
+		runtime.KeepAlive(doc)
+	})
+}
+
+// Infinite periodic flipbooks started at arbitrary staggered timestamps share
+// one canonical cached flipbook (zero duplicate rasters or GPU sprites) while
+// playing at each widget's exact document phase.
+func TestSVGOffloadStaggeredInfiniteFlipbookSharesCache(t *testing.T) {
+	svgOffloadAssets.drain()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := start
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	buildAt := func(key string, docTime time.Duration) ([]ggui.MotionLayer, *SVGWidget, *ggui.WindowProbe) {
+		ctrl := &SVGController{}
+		ctrl.Seek(docTime)
+		ctrl.Play()
+		var svgW *SVGWidget
+		var layers []ggui.MotionLayer
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			svgW = SVG(doc).Key(key).Size(120, 120).Controller(ctrl)
+			return Align(svgW).At(0, 0)
+		}, ggui.Sz(160, 160))
+		p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+			layers = append(layers[:0], l...)
+			return true
+		})
+		p.Step(0)
+		return layers, svgW, p
+	}
+
+	l0, w0, p0 := buildAt("t0", 0)
+	defer func() {
+		p0.Close()
+		if w0 != nil && w0.slot != nil && w0.slot.offload != nil {
+			w0.slot.offload.release()
+		}
+	}()
+	rastersAfterFirst := svgOffloadAssets.stats().rasters
+
+	now = now.Add(417 * time.Millisecond)
+	l1, w1, p1 := buildAt("t417", 417*time.Millisecond)
+	defer func() {
+		p1.Close()
+		if w1 != nil && w1.slot != nil && w1.slot.offload != nil {
+			w1.slot.offload.release()
+		}
+	}()
+
+	now = now.Add(2414 * time.Millisecond)
+	l2, w2, p2 := buildAt("t2831", 2831*time.Millisecond)
+	defer func() {
+		p2.Close()
+		if w2 != nil && w2.slot != nil && w2.slot.offload != nil {
+			w2.slot.offload.release()
+		}
+	}()
+
+	if got := svgOffloadAssets.stats().rasters; got != rastersAfterFirst {
+		t.Fatalf("staggered infinite flipbooks re-rasterized: rasters %d -> %d, want 0 new rasters", rastersAfterFirst, got)
+	}
+
+	flipSpriteID := func(layers []ggui.MotionLayer) uint64 {
+		for _, l := range layers {
+			if l.Content.Kind == ggui.MotionFrames {
+				return l.Content.SpriteID
+			}
+		}
+		return 0
+	}
+	id0, id1, id2 := flipSpriteID(l0), flipSpriteID(l1), flipSpriteID(l2)
+	if id0 == 0 || id0 != id1 || id0 != id2 {
+		t.Fatalf("staggered flipbooks did not share SpriteID: got (%d, %d, %d)", id0, id1, id2)
+	}
+
+	// Verify phase-shifted flipbook l1 (built at t=417ms) matches doc.Draw at
+	// frame-aligned document times before and after the 2s loop wrap boundary.
+	root := l1[0]
+	k := float64(root.Frame.Dx()) / 120
+	step := time.Second / svgFlipRate
+	for _, frameIdx := range []int{13, 20, 58, 67} { // 433ms, 667ms, 1933ms, 2233ms (wraps past 2s)
+		held := time.Duration(frameIdx) * step
+		dt := held - 417*time.Millisecond
+		want := image.NewRGBA(image.Rect(0, 0, root.Frame.Dx(), root.Frame.Dy()))
+		if err := doc.Draw(want, svgx.NewMatrix(k, 0, 0, k, 10*k, 10*k), &svgx.DrawOptions{Time: held}); err != nil {
+			t.Fatal(err)
+		}
+		got := compose(l1, dt+time.Millisecond)
+		if f := offPixels(got, want, 40); f > 0.005 {
+			t.Errorf("at frame %d (held=%v, dt=%v): %.2f%% pixels differ from SVG", frameIdx, held, dt, 100*f)
+		}
+	}
 }
 
 func BenchmarkSVGOffloadResidentMultiFlipbook(b *testing.B) {
