@@ -328,7 +328,7 @@ func (t Theme) Menu() *Theme {
 // content out under it.
 func MenuEnv(env ggui.Env) ggui.Env {
 	if t := ofPtr(env); t.menu != nil {
-		return t.menu.Apply(env)
+		return t.menu.applyResolved(env)
 	}
 	return env
 }

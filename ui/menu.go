@@ -439,8 +439,9 @@ func (m *MenuWidget) keyActivate(ev ggui.KeyEvent) {
 // chrome dresses the panel. A menubar and a context menu paint the panel
 // through their own popup, so the width lives here rather than in Layout.
 func (m *MenuWidget) chrome(t *theme.Theme) *widget.BoxWidget {
+	t = themeOrDefault(t)
 	m.theme = t
-	t = t.Menu()
+	t = t.InternalMenu(widgetseal.Borrow())
 	panelBox(m.panel, t)
 	switch {
 	case m.widthSet:

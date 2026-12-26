@@ -145,3 +145,45 @@ func TestMenuRowsAndMenubarTriggersKeepTheArrowCursor(t *testing.T) {
 		t.Fatalf("cursor = %v over a menu row, want default", p.Cursor())
 	}
 }
+
+func TestMenuInvertedThemeLayoutAndPaintKeepsThemeImmutable(t *testing.T) {
+	t.Parallel()
+	cfg := theme.Config{Preset: theme.Preset{Accent: theme.AccentBlue}, MenuColor: theme.MenuColorInverted}
+	inv := cfg.Light()
+	beforeLight := inv.Clone()
+	beforeDark := cfg.Dark()
+
+	ran := ""
+	menu := ui.Menu("File",
+		ui.MenuLabel("Actions"),
+		ui.MenuItem("Open", func(ggui.UI) { ran = "open" }),
+		ui.MenuSeparator(),
+		ui.Submenu("Share",
+			ui.MenuItem("Email", func(ggui.UI) { ran = "email" }),
+		),
+	)
+	p := ggui.NewProbe(
+		theme.ProvideStatic(inv, ggui.Provide(ggui.ReducedMotionKey, true, widget.Row(menu))),
+		ggui.Sz(600, 400),
+	)
+	defer p.Close()
+
+	openMenu(p, "File")
+	p.Key("down", "down", "right")
+	if _, ok := p.FindRole(ggui.RoleMenuItem, "Email"); !ok {
+		t.Fatalf("submenu did not open under inverted menu theme:\n%s", p.Semantics())
+	}
+	// Extra frames exercise repeated Layout/Paint of both the menu and submenu.
+	p.Frame()
+	p.Frame()
+	p.Key("enter")
+	if ran != "email" || menu.Popup().IsOpen() {
+		t.Fatalf("submenu activation under inverted theme: ran=%q open=%v", ran, menu.Popup().IsOpen())
+	}
+	if !inv.Equal(beforeLight) {
+		t.Fatal("menu layout/paint mutated the provided inverted light theme")
+	}
+	if !inv.Menu().Equal(beforeDark) {
+		t.Fatal("menu layout/paint mutated the inverted dark menu theme")
+	}
+}

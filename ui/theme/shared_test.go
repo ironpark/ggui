@@ -86,6 +86,25 @@ func BenchmarkApply(b *testing.B) {
 	}
 }
 
+func BenchmarkMenuEnvDefault(b *testing.B) {
+	env := theme.Default().Apply(ggui.Env{})
+	theme.MenuEnv(env)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = theme.MenuEnv(env)
+	}
+}
+
+func BenchmarkMenuEnvInverted(b *testing.B) {
+	inv := (theme.Config{MenuColor: theme.MenuColorInverted}).Light()
+	env := inv.Apply(ggui.Env{})
+	theme.MenuEnv(env)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = theme.MenuEnv(env)
+	}
+}
+
 // More distinct themes than any small cache, applied in turn under one
 // parent, each keep their pointer and Env.
 func TestManyThemesKeepTheirEnvs(t *testing.T) {

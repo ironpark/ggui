@@ -576,3 +576,53 @@ func TestEqualDetectsClonedAndMutatedFields(t *testing.T) {
 		t.Fatalf("re-applying mutated *Theme did not update Env: got %v, want Black", theme.Of(env2).Primary)
 	}
 }
+
+func TestMenuEnvInvertedImmutabilityAndLayoutCache(t *testing.T) {
+	t.Parallel()
+	cfg := theme.Config{Preset: theme.Preset{Accent: theme.AccentBlue}, MenuColor: theme.MenuColorInverted}
+	light := cfg.Light()
+	dark := cfg.Dark()
+	env := light.Apply(ggui.Env{})
+
+	menuEnv1 := theme.MenuEnv(env)
+	menuEnv2 := theme.MenuEnv(env)
+	if !theme.Of(menuEnv1).Equal(dark) || theme.Of(menuEnv1) != theme.Of(menuEnv2) {
+		t.Fatal("repeated MenuEnv calls did not yield the same dark menu theme")
+	}
+	// Nested MenuEnv (e.g. a submenu inside an inverted menu) stays on the dark theme.
+	nested := theme.MenuEnv(menuEnv1)
+	if theme.Of(nested) != theme.Of(menuEnv1) {
+		t.Fatal("nested MenuEnv altered the already-inverted menu theme")
+	}
+
+	// Mutating local copies, From copies, Menu() clones, or the original *Theme
+	// must never corrupt env or MenuEnv(env).
+	localMenu := theme.Of(menuEnv1)
+	localMenu.Bg = color.Black
+	fromMenu := theme.From(menuEnv1)
+	fromMenu.Popover = color.White
+	clonedMenu := theme.Of(env).Menu()
+	clonedMenu.Bg = color.NRGBA{0xff, 0, 0, 0xff}
+	light.Bg = color.Black
+
+	if got := theme.Of(theme.MenuEnv(env)); !got.Equal(dark) || got.Bg != dark.Bg || got.Popover != dark.Popover {
+		t.Fatalf("external mutations leaked into MenuEnv: got bg=%v popover=%v, want dark", got.Bg, got.Popover)
+	}
+
+	// Cached content laid out under WithEnv(theme.MenuEnv, ...) must keep its
+	// layout cache across unchanged frames.
+	layouts := 0
+	var seen theme.Theme
+	child := ggui.Cached(ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		layouts++
+		seen = theme.Of(env)
+		return c.Constrain(ggui.Sz(20, 20))
+	}, func(*ggui.Canvas, ggui.Rect) {}))
+	p := ggui.NewProbe(theme.ProvideStatic(cfg.Light(), ggui.WithEnv(theme.MenuEnv, child)), ggui.Sz(40, 40))
+	defer p.Close()
+	p.Frame()
+	p.Frame()
+	if layouts != 1 || !seen.Equal(dark) {
+		t.Fatalf("cached MenuEnv child laid out %d times with dark=%v, want 1 and true", layouts, seen.Equal(dark))
+	}
+}

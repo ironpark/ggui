@@ -50,6 +50,9 @@ func InternalDefault(token widgetseal.Token) *Theme {
 func (t *Theme) InternalMenu(token widgetseal.Token) *Theme {
 	token.CheckBorrow()
 
+	if t == nil {
+		return defaultTheme()
+	}
 	if t.menu != nil {
 		return t.menu
 	}
@@ -73,8 +76,11 @@ var defaultTheme = sync.OnceValue(func() *Theme { return Default() })
 
 // sameTheme reports whether a and b hold equal themes by value.
 func sameTheme(a, b *Theme) bool {
+	if a == b {
+		return true
+	}
 	if a == nil || b == nil {
-		return a == b
+		return false
 	}
 	return a.Equal(b)
 }

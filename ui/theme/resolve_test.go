@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 var brand = color.NRGBA{0x25, 0x63, 0xeb, 0xff}
@@ -203,6 +204,30 @@ func TestALiteralThemeDraws(t *testing.T) {
 	for i, f := range followers {
 		if f.field == nil || f.from == nil {
 			t.Fatalf("follower %d is empty", i)
+		}
+	}
+}
+
+func TestInternalMenuBorrowsWithoutAllocating(t *testing.T) {
+	plain := Default()
+	inv := (Config{MenuColor: MenuColorInverted}).Light()
+	token := widgetseal.Borrow()
+
+	if got := (*Theme)(nil).InternalMenu(token); got != defaultTheme() {
+		t.Fatal("nil InternalMenu did not return defaultTheme")
+	}
+	if got := plain.InternalMenu(token); got != plain {
+		t.Fatal("plain InternalMenu did not borrow receiver")
+	}
+	if got := inv.InternalMenu(token); got != inv.menu || got == nil {
+		t.Fatal("inverted InternalMenu did not borrow internal menu theme")
+	}
+	for name, th := range map[string]*Theme{"nil": nil, "plain": plain, "inverted": inv} {
+		allocs := testing.AllocsPerRun(100, func() {
+			_ = th.InternalMenu(token)
+		})
+		if allocs != 0 {
+			t.Fatalf("InternalMenu(%s) allocated %v allocs/op, want 0", name, allocs)
 		}
 	}
 }
