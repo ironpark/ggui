@@ -53,16 +53,20 @@ const (
 // lives here when no SVGController is attached; surface ALWAYS lives here so
 // multiple widgets sharing one SVGController render safely at different sizes.
 type svgSlotState struct {
-	doc           *svgx.Document
-	ph            *svgPlayhead
-	surface       *svgSurface
-	overrides     svgx.Overrides
-	nodesRev      uint64
-	firedEpoch    uint64
-	offloadID     uint64      // stable compositor group and coverage-watch ID for this slot
-	offload       *svgOffload // the layers the compositor plays it by, cached across refusals
-	offloadBuilds int         // number of buildOffload calls on this slot (for tests)
-	lastRev       uint64      // nodesRev at the last paint
+	doc                 *svgx.Document
+	ph                  *svgPlayhead
+	surface             *svgSurface
+	overrides           svgx.Overrides
+	nodesRev            uint64
+	overridesHash       uint64 // cached content hash of overrides for overridesHashRev
+	overridesHashRev    uint64
+	overridesHashValid  bool
+	overridesHashHasAny bool
+	firedEpoch          uint64
+	offloadID           uint64      // stable compositor group and coverage-watch ID for this slot
+	offload             *svgOffload // the layers the compositor plays it by, cached across refusals
+	offloadBuilds       int         // number of buildOffload calls on this slot (for tests)
+	lastRev             uint64      // nodesRev at the last paint
 }
 
 var svgSlot = ggui.NewSlot[*svgSlotState]("svg state")

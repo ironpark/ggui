@@ -2,11 +2,19 @@ package widget
 
 import (
 	"bytes"
+	"encoding/binary"
 	"hash/maphash"
 	"image"
+	"image/color"
+	"maps"
 	"math"
+	"reflect"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/svgx"
@@ -29,19 +37,533 @@ const svgSampleRate = 60
 // more sparsely rather than without end.
 const svgMaxSamples = 1200
 
+const (
+	// svgOffloadCacheBudget caps the total pixel bytes of rasterized sprites
+	// and flipbooks retained by svgOffloadAssets across all widgets. Unpinned
+	// entries are evicted LRU-first whenever total bytes exceed this budget;
+	// pinned entries remain addressable for cross-widget sharing while active
+	// and are trimmed as soon as their last active holder detaches or is GC'd.
+	svgOffloadCacheBudget = 64 << 20
+
+	// svgOffloadCacheMaxEntries caps total tracked entries (including empty
+	// 0-byte content layers) so metadata cannot grow without bound.
+	svgOffloadCacheMaxEntries = 4096
+
+	// svgOffloadSpriteIDBase reserves a disjoint high-bit SpriteID namespace
+	// for shared SVG offload sprites/flipbooks so they never collide with
+	// ggui.NextNativeLoopID() or ui/icons sprite IDs.
+	svgOffloadSpriteIDBase uint64 = 1 << 62
+)
+
+var (
+	nextSVGOffloadSpriteID atomic.Uint64
+	svgOverridesHashSeed   = maphash.MakeSeed()
+	svgOffloadAssets       svgOffloadCache
+)
+
+// svgOffloadAssetKey identifies a rasterized content layer (sprite, flipbook,
+// or empty run) across widgets and windows.
+type svgOffloadAssetKey struct {
+	doc           weak.Pointer[svgx.Document]
+	w, h          int32
+	color         uint32
+	overridesHash uint64
+	hasOverrides  bool
+	layer         int32
+	t0            time.Duration
+	window        time.Duration
+	flipRate      uint32 // 0 when window == 0
+	infinite      bool   // false when window == 0
+}
+
+// svgOffloadAsset is an immutable cached rasterization of one SVG motion
+// content layer, shared across all SVGWidgets and windows with matching keys.
+//
+// ggfx v0.16.0 contract for CPU pixels:
+//   - ValidMotionLayers rejects nil Sprite / nil Frames on every SetMotionLayers
+//     call, and nativeSprite/spriteHasPixels turn empty Pix into MotionNone.
+//   - ggfx caches sprites per-surface (not globally across windows), and drops
+//     MotionFrames IOSurfaces whenever omitted from a SetMotionLayers call.
+//
+// Consequently, CPU pixels must remain intact while an asset is actively
+// presented or cached for reuse/second-window/surface-rebuild. Safe CPU heap
+// reduction is achieved by:
+//  1. Sharing one rasterized asset + SpriteID across all matching SVGWidgets
+//     (deduplicating Go heap, CPU rasterization, and ggfx IOSurface VRAM),
+//  2. Detaching strong pixel refs & unpinning immediately on leaveOffload
+//     (offscreen, covered, paused, resized, or finished),
+//  3. Bounding retained unpinned bytes via LRU eviction (svgOffloadCacheBudget),
+//  4. Sweeping dead svgx.Documents via weak.Pointer + runtime.AddCleanup.
+type svgOffloadAsset struct {
+	key           svgOffloadAssetKey
+	overrides     svgx.Overrides // immutable clone for collision-free Equal check; nil when !hasOverrides
+	spriteID      uint64
+	spriteVersion uint64
+	kind          ggui.MotionContentKind // MotionNone (empty), MotionSprite, or MotionFrames
+	frame         image.Rectangle
+	sprite        *image.RGBA
+	frames        []*image.RGBA
+	shows         []int
+	steps         int
+	bytes         int64
+
+	// Guarded by svgOffloadCache.mu:
+	refs       int
+	inCache    bool
+	prev, next *svgOffloadAsset
+}
+
+type svgOffloadBuilt struct {
+	kind   ggui.MotionContentKind
+	frame  image.Rectangle
+	sprite *image.RGBA
+	frames []*image.RGBA
+	shows  []int
+	steps  int
+	bytes  int64
+}
+
+// svgOffloadHold tracks the assets pinned by one active svgOffload. It is
+// separated from svgOffload so runtime.AddCleanup can release pins if an
+// unmounted slot is garbage-collected without keeping svgOffload alive.
+type svgOffloadHold struct {
+	assets   []*svgOffloadAsset
+	released bool
+}
+
+// svgOffloadBinding links one content layer index in svgOffload.spec.Layers
+// back to its cache key so inactive offloads can detach strong pixel references
+// and reattach them on resume without re-rasterizing when still cached.
+type svgOffloadBinding struct {
+	layerIdx int
+	key      svgOffloadAssetKey
+}
+
+type svgOffloadCacheStats struct {
+	bytes   int64
+	count   int
+	pinned  int
+	hits    uint64
+	misses  uint64
+	rasters uint64
+	evicts  uint64
+}
+
+type svgOffloadCache struct {
+	mu          sync.Mutex
+	head, tail  *svgOffloadAsset // most and least recently used
+	bytes       int64
+	count       int
+	budget      int64 // svgOffloadCacheBudget when <= 0; tests may lower it
+	maxEntries  int   // svgOffloadCacheMaxEntries when <= 0; tests may lower it
+	buckets     map[svgOffloadAssetKey][]*svgOffloadAsset
+	byDoc       map[weak.Pointer[svgx.Document]][]*svgOffloadAsset
+	docCleanups map[weak.Pointer[svgx.Document]]struct{}
+
+	hits    uint64
+	misses  uint64
+	rasters uint64
+	evicts  uint64
+}
+
+func (c *svgOffloadCache) unlinkLocked(e *svgOffloadAsset) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		c.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		c.tail = e.prev
+	}
+	e.prev, e.next = nil, nil
+}
+
+func (c *svgOffloadCache) pushFrontLocked(e *svgOffloadAsset) {
+	e.next = c.head
+	if c.head != nil {
+		c.head.prev = e
+	} else {
+		c.tail = e
+	}
+	c.head = e
+}
+
+func (c *svgOffloadCache) touchLocked(e *svgOffloadAsset) {
+	if e.inCache && c.head != e {
+		c.unlinkLocked(e)
+		c.pushFrontLocked(e)
+	}
+}
+
+func (c *svgOffloadCache) lookupLocked(key svgOffloadAssetKey, ov svgx.Overrides) *svgOffloadAsset {
+	for _, e := range c.buckets[key] {
+		if !key.hasOverrides || e.overrides.Equal(ov) {
+			return e
+		}
+	}
+	return nil
+}
+
+func (c *svgOffloadCache) evictLocked(e *svgOffloadAsset) {
+	if !e.inCache || e.refs != 0 {
+		return
+	}
+	e.inCache = false
+	c.unlinkLocked(e)
+	c.bytes -= e.bytes
+	c.count--
+	c.evicts++
+	if bucket := c.buckets[e.key]; len(bucket) > 0 {
+		if i := slices.Index(bucket, e); i >= 0 {
+			bucket = slices.Delete(bucket, i, i+1)
+		}
+		if len(bucket) == 0 {
+			delete(c.buckets, e.key)
+		} else {
+			c.buckets[e.key] = bucket
+		}
+	}
+	if list := c.byDoc[e.key.doc]; len(list) > 0 {
+		if i := slices.Index(list, e); i >= 0 {
+			list = slices.Delete(list, i, i+1)
+		}
+		if len(list) == 0 {
+			delete(c.byDoc, e.key.doc)
+		} else {
+			c.byDoc[e.key.doc] = list
+		}
+	}
+	e.sprite = nil
+	e.frames = nil
+	e.shows = nil
+	e.overrides = nil
+}
+
+func (c *svgOffloadCache) trimLocked(keep *svgOffloadAsset) {
+	budget := c.budget
+	if budget <= 0 {
+		budget = svgOffloadCacheBudget
+	}
+	maxEntries := c.maxEntries
+	if maxEntries <= 0 {
+		maxEntries = svgOffloadCacheMaxEntries
+	}
+	if c.bytes <= budget && c.count <= maxEntries {
+		return
+	}
+	// Pass 1: evict unpinned entries whose svgx.Document has been collected.
+	for e := c.tail; e != nil && (c.bytes > budget || c.count > maxEntries); {
+		prev := e.prev
+		if e != keep && e.refs == 0 && e.key.doc.Value() == nil {
+			c.evictLocked(e)
+		}
+		e = prev
+	}
+	// Pass 2: evict least-recently-used unpinned entries until within caps.
+	for e := c.tail; e != nil && (c.bytes > budget || c.count > maxEntries); {
+		prev := e.prev
+		if e != keep && e.refs == 0 {
+			c.evictLocked(e)
+		}
+		e = prev
+	}
+}
+
+func (c *svgOffloadCache) sweepDoc(wp weak.Pointer[svgx.Document]) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.docCleanups, wp)
+	for i := 0; ; {
+		list := c.byDoc[wp]
+		if i >= len(list) {
+			break
+		}
+		if list[i].refs == 0 {
+			c.evictLocked(list[i])
+		} else {
+			i++
+		}
+	}
+}
+
+func (c *svgOffloadCache) getOrBuild(
+	doc *svgx.Document,
+	key svgOffloadAssetKey,
+	ov svgx.Overrides,
+	budget *int,
+	build func(remBudget *int) (svgOffloadBuilt, bool),
+) (*svgOffloadAsset, bool) {
+	c.mu.Lock()
+	if e := c.lookupLocked(key, ov); e != nil {
+		if int64(*budget) < e.bytes {
+			c.mu.Unlock()
+			runtime.KeepAlive(doc)
+			return nil, false
+		}
+		*budget -= int(e.bytes)
+		c.touchLocked(e)
+		c.hits++
+		if e.kind != ggui.MotionNone {
+			e.refs++
+		}
+		c.mu.Unlock()
+		runtime.KeepAlive(doc)
+		return e, true
+	}
+	c.misses++
+	c.mu.Unlock()
+
+	rem := *budget
+	built, ok := build(&rem)
+	if !ok {
+		runtime.KeepAlive(doc)
+		return nil, false
+	}
+	*budget = rem
+
+	c.mu.Lock()
+	c.rasters++
+	if existing := c.lookupLocked(key, ov); existing != nil {
+		c.touchLocked(existing)
+		if existing.kind != ggui.MotionNone {
+			existing.refs++
+		}
+		c.mu.Unlock()
+		runtime.KeepAlive(doc)
+		return existing, true
+	}
+	if c.buckets == nil {
+		c.buckets = make(map[svgOffloadAssetKey][]*svgOffloadAsset)
+		c.byDoc = make(map[weak.Pointer[svgx.Document]][]*svgOffloadAsset)
+		c.docCleanups = make(map[weak.Pointer[svgx.Document]]struct{})
+	}
+	if _, has := c.docCleanups[key.doc]; !has {
+		c.docCleanups[key.doc] = struct{}{}
+		runtime.AddCleanup(doc, func(dead weak.Pointer[svgx.Document]) {
+			c.sweepDoc(dead)
+		}, key.doc)
+	}
+	var spriteID, spriteVersion uint64
+	refs := 0
+	if built.kind != ggui.MotionNone {
+		spriteID = svgOffloadSpriteIDBase + nextSVGOffloadSpriteID.Add(1)
+		spriteVersion = 1
+		refs = 1
+	}
+	var ovClone svgx.Overrides
+	if key.hasOverrides {
+		ovClone = cloneOverrides(ov)
+	}
+	e := &svgOffloadAsset{
+		key:           key,
+		overrides:     ovClone,
+		spriteID:      spriteID,
+		spriteVersion: spriteVersion,
+		kind:          built.kind,
+		frame:         built.frame,
+		sprite:        built.sprite,
+		frames:        built.frames,
+		shows:         built.shows,
+		steps:         built.steps,
+		bytes:         built.bytes,
+		refs:          refs,
+		inCache:       true,
+	}
+	c.buckets[key] = append(c.buckets[key], e)
+	c.byDoc[key.doc] = append(c.byDoc[key.doc], e)
+	c.pushFrontLocked(e)
+	c.bytes += e.bytes
+	c.count++
+	c.trimLocked(e)
+	c.mu.Unlock()
+	runtime.KeepAlive(doc)
+	return e, true
+}
+
+func (c *svgOffloadCache) pinBindings(bindings []svgOffloadBinding, ov svgx.Overrides) ([]*svgOffloadAsset, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	found := make([]*svgOffloadAsset, len(bindings))
+	for i, b := range bindings {
+		e := c.lookupLocked(b.key, ov)
+		if e == nil || e.kind == ggui.MotionNone {
+			return nil, false
+		}
+		found[i] = e
+	}
+	for _, e := range found {
+		c.touchLocked(e)
+		e.refs++
+		c.hits++
+	}
+	return found, true
+}
+
+func (c *svgOffloadCache) releaseAssets(assets []*svgOffloadAsset) {
+	if len(assets) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range assets {
+		c.unpinLocked(e)
+	}
+	c.trimLocked(nil)
+}
+
+func (c *svgOffloadCache) releaseHold(h *svgOffloadHold) {
+	if h == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h.released {
+		return
+	}
+	h.released = true
+	for _, e := range h.assets {
+		c.unpinLocked(e)
+	}
+	h.assets = nil
+	c.trimLocked(nil)
+}
+
+func (c *svgOffloadCache) unpinLocked(e *svgOffloadAsset) {
+	if e == nil {
+		return
+	}
+	if e.refs > 0 {
+		e.refs--
+	}
+	if e.refs == 0 && e.inCache && e.key.doc.Value() == nil {
+		c.evictLocked(e)
+	}
+}
+
+func (c *svgOffloadCache) stats() svgOffloadCacheStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pinned := 0
+	for e := c.head; e != nil; e = e.next {
+		if e.refs > 0 {
+			pinned++
+		}
+	}
+	return svgOffloadCacheStats{
+		bytes:   c.bytes,
+		count:   c.count,
+		pinned:  pinned,
+		hits:    c.hits,
+		misses:  c.misses,
+		rasters: c.rasters,
+		evicts:  c.evicts,
+	}
+}
+
+// drain evicts all unpinned entries and resets diagnostic counters; used by
+// tests and benchmarks to isolate measurements.
+func (c *svgOffloadCache) drain() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for e := c.tail; e != nil; {
+		prev := e.prev
+		if e.refs == 0 {
+			c.evictLocked(e)
+		}
+		e = prev
+	}
+	c.hits, c.misses, c.rasters, c.evicts = 0, 0, 0, 0
+}
+
 // svgOffload is an SVG handed to the compositor, or found not to be.
 type svgOffload struct {
-	key     svgOffloadKey
-	spec    ggui.OffloadSpec
-	begin   time.Time     // when the layers' loops start, at document time t0
-	t0      time.Duration // the document time the layers were built at
-	end     time.Time     // when the last finite motion ends; zero if none does
-	seekSeq uint64        // playhead seekSeq this offload was anchored/built for
-	active  bool          // whether the compositor currently has these layers
+	key      svgOffloadKey
+	spec     ggui.OffloadSpec
+	bindings []svgOffloadBinding
+	hold     *svgOffloadHold
+	cleanup  runtime.Cleanup
+	begin    time.Time     // when the layers' loops start, at document time t0
+	t0       time.Duration // the document time the layers were built at
+	end      time.Time     // when the last finite motion ends; zero if none does
+	seekSeq  uint64        // playhead seekSeq this offload was anchored/built for
+	active   bool          // whether the compositor currently has these layers
 	// failed is set when the SVG at key cannot be offloaded; until retry,
 	// when a loop not yet reached may start, it is not tried again.
 	failed bool
 	retry  time.Time
+}
+
+func (o *svgOffload) attachHold(assets []*svgOffloadAsset) {
+	if len(assets) == 0 {
+		return
+	}
+	h := &svgOffloadHold{assets: assets}
+	o.hold = h
+	o.cleanup = runtime.AddCleanup(o, func(hold *svgOffloadHold) {
+		svgOffloadAssets.releaseHold(hold)
+	}, h)
+}
+
+// detachPixels clears strong pixel references from o.spec.Layers and unpins
+// its cached assets so LRU eviction can reclaim CPU heap while o is inactive
+// (offscreen, covered, paused, or refused). Safe because Canvas.Offload copies
+// o.spec.Layers by value before passing layers to Window/ggfx.
+func (o *svgOffload) detachPixels() {
+	if o == nil {
+		return
+	}
+	for _, b := range o.bindings {
+		l := &o.spec.Layers[b.layerIdx]
+		l.Content.Sprite = nil
+		l.Content.Frames = nil
+	}
+	if o.hold != nil {
+		o.cleanup.Stop()
+		o.cleanup = runtime.Cleanup{}
+		svgOffloadAssets.releaseHold(o.hold)
+		o.hold = nil
+	}
+}
+
+func (o *svgOffload) release() {
+	if o == nil {
+		return
+	}
+	o.detachPixels()
+	o.bindings = nil
+}
+
+// ensureAssets verifies that every content layer in o.spec.Layers has pinned,
+// non-nil pixel buffers, reattaching from svgOffloadAssets if o was previously
+// detached while inactive. Returns false if any binding was evicted.
+func (o *svgOffload) ensureAssets(ov svgx.Overrides) bool {
+	if o == nil || o.failed {
+		return false
+	}
+	if len(o.bindings) == 0 || o.hold != nil {
+		return true
+	}
+	assets, ok := svgOffloadAssets.pinBindings(o.bindings, ov)
+	if !ok {
+		return false
+	}
+	for i, b := range o.bindings {
+		a := assets[i]
+		l := &o.spec.Layers[b.layerIdx]
+		if a.kind != l.Content.Kind || a.frame != l.Frame {
+			svgOffloadAssets.releaseAssets(assets)
+			return false
+		}
+		l.Content.SpriteID = a.spriteID
+		l.Content.SpriteVersion = a.spriteVersion
+		l.Content.Sprite = a.sprite
+		l.Content.Frames = a.frames
+	}
+	o.attachHold(assets)
+	runtime.KeepAlive(o.key.doc)
+	return true
 }
 
 // canReanchor reports whether o's built loops can be resumed at document time
@@ -122,6 +644,7 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 	}
 	if off != nil && off.key != key {
 		w.leaveOffload(ph, now)
+		off.release()
 		w.slot.offload = nil
 		off = nil
 	}
@@ -138,6 +661,9 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 	}
 	if !dst.CanOffload(r, w.slot.offloadID) {
 		w.leaveOffload(ph, now)
+		if off != nil {
+			off.detachPixels()
+		}
 		return false
 	}
 	if off == nil || off.failed {
@@ -154,6 +680,9 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		}
 		curT := ph.evalTime(tl)
 		if !tl.Infinite && tl.Span > 0 && curT >= tl.Span {
+			if off != nil {
+				off.release()
+			}
 			w.slot.offload = nil
 			ph.pos = tl.Span
 			ph.playing = false
@@ -174,25 +703,37 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		}
 		ph.anchor = time.Time{}
 		if !ph.playing {
+			off.detachPixels()
 			return false
 		}
 		curT := ph.evalTime(tl)
 		if !tl.Infinite && tl.Span > 0 && curT >= tl.Span {
+			off.release()
 			w.slot.offload = nil
 			ph.pos = tl.Span
 			ph.playing = false
 			ph.markDone()
 			return false
 		}
-		if off.canReanchor(curT) {
+		if off.canReanchor(curT) && off.ensureAssets(w.slot.overrides) {
 			off.reanchor(curT, now)
 			off.seekSeq = ph.seekSeq
 		} else {
-			off = w.buildOffload(w.slot.offloadID, key, curT, frame, now, key.flip)
+			prevT0 := off.t0
+			reanchorRebuild := off.canReanchor(curT)
+			off.release()
+			buildT := curT
+			if reanchorRebuild {
+				buildT = prevT0
+			}
+			off = w.buildOffload(w.slot.offloadID, key, buildT, frame, now, key.flip)
 			off.seekSeq = ph.seekSeq
 			w.slot.offload = off
 			if off.failed {
 				return false
+			}
+			if reanchorRebuild {
+				off.reanchor(curT, now)
 			}
 		}
 	}
@@ -200,6 +741,7 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 		// Played through: finish before submitting to the compositor so the
 		// resting frame paints once directly and OnDone fires on this frame.
 		off.active = false
+		off.release()
 		w.slot.offload = nil
 		ph.pos = tl.Span
 		ph.playing = false
@@ -209,6 +751,7 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 	}
 	if !dst.Offload(r, off.spec) {
 		w.leaveOffload(ph, now)
+		off.detachPixels()
 		return false
 	}
 	off.active = true
@@ -222,18 +765,22 @@ func (w *SVGWidget) playOffloaded(dst *ggui.Canvas, r ggui.Rect, ph *svgPlayhead
 }
 
 // leaveOffload hands the playhead back to frames from where the
-// compositor had it, if it had it, while keeping the built offload cached
-// for reuse if eligibility returns for the same key.
+// compositor had it, if it had it, while keeping the built offload metadata
+// for reuse and detaching strong pixel references so LRU eviction can reclaim
+// CPU memory while inactive.
 func (w *SVGWidget) leaveOffload(ph *svgPlayhead, now time.Time) {
 	off := w.slot.offload
-	if off == nil || off.failed || !off.active {
+	if off == nil || off.failed {
 		return
 	}
-	off.active = false
-	if ph.playing && ph.anchor.IsZero() && off.seekSeq == ph.seekSeq {
-		ph.pos = off.t0 + now.Sub(off.begin)
-		ph.anchor = now
+	if off.active {
+		off.active = false
+		if ph.playing && ph.anchor.IsZero() && off.seekSeq == ph.seekSeq {
+			ph.pos = off.t0 + now.Sub(off.begin)
+			ph.anchor = now
+		}
 	}
+	off.detachPixels()
 }
 
 func (w *SVGWidget) offloadKey(dst *ggui.Canvas, r ggui.Rect, frame svgFrame) (svgOffloadKey, bool) {
@@ -270,7 +817,9 @@ type svgLayerPlan struct {
 func (w *SVGWidget) buildOffload(id uint64, key svgOffloadKey, t time.Duration, frame svgFrame, now time.Time, flip bool) *svgOffload {
 	w.slot.offloadBuilds++
 	off := &svgOffload{key: key, t0: t, begin: now}
+	var pinned []*svgOffloadAsset
 	fail := func(retry time.Time) *svgOffload {
+		svgOffloadAssets.releaseAssets(pinned)
 		off.failed, off.retry = true, retry
 		return off
 	}
@@ -285,6 +834,21 @@ func (w *SVGWidget) buildOffload(id uint64, key svgOffloadKey, t time.Duration, 
 	if err != nil {
 		return fail(time.Time{})
 	}
+	ovHash, hasOv := w.overridesFingerprint()
+	colKey := uint32(0)
+	if w.doc.UsesCurrentColor() || hasOv {
+		colKey = key.color
+	}
+	docWP := weak.Make(w.doc)
+	docTL := w.timeline()
+	staticT0 := t
+	if docTL.Infinite && docTL.Loop > 0 && t >= docTL.LoopStart && docTL.End <= docTL.LoopStart {
+		// All finite animations have settled and the document is in its steady
+		// periodic loop, so m.Layers() and every static (window == 0) content
+		// layer are time-invariant for all t >= docTL.LoopStart.
+		staticT0 = docTL.LoopStart
+	}
+
 	layers := m.Layers()
 	plans := make([]svgLayerPlan, len(layers))
 	root := ggui.NextNativeLoopID()
@@ -322,12 +886,37 @@ func (w *SVGWidget) buildOffload(id uint64, key svgOffloadKey, t time.Duration, 
 			if window > 0 && !flip {
 				return fail(time.Time{}) // a flip book the compositor cannot show
 			}
-			cl, ok := w.contentLayer(m, i, l, parent, k, vb, opts, window, repeat, now, &budget)
+			assetKey := svgOffloadAssetKey{
+				doc:           docWP,
+				w:             int32(key.w),
+				h:             int32(key.h),
+				color:         colKey,
+				overridesHash: ovHash,
+				hasOverrides:  hasOv,
+				layer:         int32(i),
+				t0:            t,
+				window:        window,
+			}
+			if !l.Frames && window == 0 {
+				assetKey.t0 = staticT0
+			} else if window > 0 {
+				assetKey.flipRate = uint32(w.flipRate())
+				assetKey.infinite = math.IsInf(repeat, 1)
+			}
+			cl, asset, ok := w.contentLayer(m, i, l, parent, k, vb, opts, window, repeat, now, &budget, assetKey)
 			if !ok {
 				return fail(time.Time{})
 			}
 			if cl.ID != 0 {
+				layerIdx := len(out)
 				out = append(out, cl)
+				if asset != nil && asset.kind != ggui.MotionNone {
+					pinned = append(pinned, asset)
+					off.bindings = append(off.bindings, svgOffloadBinding{
+						layerIdx: layerIdx,
+						key:      assetKey,
+					})
+				}
 			}
 			continue
 		}
@@ -343,6 +932,8 @@ func (w *SVGWidget) buildOffload(id uint64, key svgOffloadKey, t time.Duration, 
 		out = append(out, group...)
 	}
 	off.spec.Layers = out
+	off.attachHold(pinned)
+	runtime.KeepAlive(w.doc)
 	return off
 }
 
@@ -353,12 +944,68 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// contentLayer draws content layer i, in the pixels of the group it is in
-// or of the picture: once into a sprite, or, changing over window, at
-// each of its frames into a flip book played over it repeat times. A
-// layer that draws nothing is a zero one, and false is a layer the
+// contentLayer returns content layer i from the shared svgOffloadAssets cache,
+// rasterizing it into a sprite or flip book on a miss. A layer that draws
+// nothing returns a zero layer (ID == 0), and false indicates a layer the
 // compositor cannot have.
-func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, parent uint64, k float64, vb svgx.Rect, opts svgx.DrawOptions, window time.Duration, repeat float64, begin time.Time, budget *int) (ggui.MotionLayer, bool) {
+func (w *SVGWidget) contentLayer(
+	m *svgx.Motion,
+	i int,
+	l svgx.MotionLayer,
+	parent uint64,
+	k float64,
+	vb svgx.Rect,
+	opts svgx.DrawOptions,
+	window time.Duration,
+	repeat float64,
+	begin time.Time,
+	budget *int,
+	assetKey svgOffloadAssetKey,
+) (ggui.MotionLayer, *svgOffloadAsset, bool) {
+	asset, ok := svgOffloadAssets.getOrBuild(w.doc, assetKey, w.slot.overrides, budget, func(rem *int) (svgOffloadBuilt, bool) {
+		return w.rasterizeContentLayer(m, i, l, k, vb, opts, window, repeat, rem)
+	})
+	if !ok {
+		return ggui.MotionLayer{}, nil, false
+	}
+	if asset.kind == ggui.MotionNone {
+		return ggui.MotionLayer{}, nil, true
+	}
+	id := ggui.NextNativeLoopID()
+	out := ggui.MotionLayer{ID: id, Parent: parent, Frame: asset.frame}
+	switch asset.kind {
+	case ggui.MotionSprite:
+		out.Content = ggui.MotionContent{
+			Kind:          ggui.MotionSprite,
+			SpriteID:      asset.spriteID,
+			SpriteVersion: asset.spriteVersion,
+			Sprite:        asset.sprite,
+		}
+	case ggui.MotionFrames:
+		out.Content = ggui.MotionContent{
+			Kind:          ggui.MotionFrames,
+			SpriteID:      asset.spriteID,
+			SpriteVersion: asset.spriteVersion,
+			Frames:        asset.frames,
+		}
+		out.Tracks = []ggui.MotionTrack{frameTrack(asset.shows, asset.steps, window, repeat, begin)}
+	}
+	return out, asset, true
+}
+
+// rasterizeContentLayer draws content layer i into an immutable sprite or flip
+// book, deduplicating identical frames and enforcing rem budget.
+func (w *SVGWidget) rasterizeContentLayer(
+	m *svgx.Motion,
+	i int,
+	l svgx.MotionLayer,
+	k float64,
+	vb svgx.Rect,
+	opts svgx.DrawOptions,
+	window time.Duration,
+	repeat float64,
+	budget *int,
+) (svgOffloadBuilt, bool) {
 	at := []time.Duration{opts.Time}
 	n := 0 // the frames' steps over window
 	if window > 0 {
@@ -386,7 +1033,7 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 		}
 	}
 	if !drawn {
-		return ggui.MotionLayer{}, true
+		return svgOffloadBuilt{kind: ggui.MotionNone}, true
 	}
 	ox, oy := 0.0, 0.0
 	if l.Parent < 0 {
@@ -397,10 +1044,10 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 		int(math.Ceil((b.X+b.W)*k+ox))+svgSpritePad, int(math.Ceil((b.Y+b.H)*k+oy))+svgSpritePad,
 	)
 	if frame.Dx() <= 0 || frame.Dy() <= 0 || frame.Dx() > svgMaxSide || frame.Dy() > svgMaxSide {
-		return ggui.MotionLayer{}, false
+		return svgOffloadBuilt{}, false
 	}
 	if n > 0 && !ggui.MotionFramesFit(frame.Dx(), frame.Dy(), len(at)) {
-		return ggui.MotionLayer{}, false
+		return svgOffloadBuilt{}, false
 	}
 	mat := svgx.NewMatrix(k, 0, 0, k, ox-float64(frame.Min.X), oy-float64(frame.Min.Y))
 	type pixelBucket struct {
@@ -413,6 +1060,7 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 	seen := make(map[uint64]pixelBucket, len(at))
 	inked := false
 	var pic *image.RGBA
+	var totalBytes int64
 	for j, t := range at {
 		if pic == nil {
 			pic = image.NewRGBA(image.Rect(0, 0, frame.Dx(), frame.Dy()))
@@ -422,7 +1070,7 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 		o := opts
 		o.Time = t
 		if err := m.Draw(pic, i, mat, &o); err != nil {
-			return ggui.MotionLayer{}, false
+			return svgOffloadBuilt{}, false
 		}
 		// Each picture once: a still stretch, or one come round again,
 		// is the frame it was. Hash with maphash.Bytes and verify with
@@ -443,8 +1091,9 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 		}
 		if !seenIt {
 			if *budget -= len(pic.Pix); *budget < 0 {
-				return ggui.MotionLayer{}, false
+				return svgOffloadBuilt{}, false
 			}
+			totalBytes += int64(len(pic.Pix))
 			idx = len(book)
 			book = append(book, pic)
 			if b, ok := seen[h]; ok {
@@ -459,17 +1108,316 @@ func (w *SVGWidget) contentLayer(m *svgx.Motion, i int, l svgx.MotionLayer, pare
 		shows[j] = idx
 	}
 	if !inked {
-		return ggui.MotionLayer{}, true // draws nothing at any of them
+		// Uninked pixels are discarded, so return them to the per-SVG budget.
+		*budget += int(totalBytes)
+		return svgOffloadBuilt{kind: ggui.MotionNone}, true
 	}
-	id := ggui.NextNativeLoopID()
-	out := ggui.MotionLayer{ID: id, Parent: parent, Frame: frame}
 	if len(book) == 1 {
-		out.Content = ggui.MotionContent{Kind: ggui.MotionSprite, SpriteID: id, SpriteVersion: 1, Sprite: book[0]}
-		return out, true
+		return svgOffloadBuilt{
+			kind:   ggui.MotionSprite,
+			frame:  frame,
+			sprite: book[0],
+			bytes:  totalBytes,
+		}, true
 	}
-	out.Content = ggui.MotionContent{Kind: ggui.MotionFrames, SpriteID: id, SpriteVersion: 1, Frames: book}
-	out.Tracks = []ggui.MotionTrack{frameTrack(shows, n, window, repeat, begin)}
-	return out, true
+	return svgOffloadBuilt{
+		kind:   ggui.MotionFrames,
+		frame:  frame,
+		frames: book,
+		shows:  shows,
+		steps:  n,
+		bytes:  totalBytes,
+	}, true
+}
+
+// overridesFingerprint returns a cross-widget content hash of w.slot.overrides
+// (and whether any non-zero override is present), cached per w.slot.nodesRev.
+// Unlike w.slot.nodesRev (a per-widget mutation counter), two separate widgets
+// with identical resolved overrides produce the same fingerprint.
+func (w *SVGWidget) overridesFingerprint() (uint64, bool) {
+	ov := w.slot.overrides
+	if len(ov) == 0 {
+		return 0, false
+	}
+	if w.slot.overridesHashValid && w.slot.overridesHashRev == w.slot.nodesRev {
+		return w.slot.overridesHash, w.slot.overridesHashHasAny
+	}
+	h, hasAny := hashOverrides(ov, w.ctrl, w.env)
+	w.slot.overridesHash = h
+	w.slot.overridesHashRev = w.slot.nodesRev
+	w.slot.overridesHashValid = true
+	w.slot.overridesHashHasAny = hasAny
+	return h, hasAny
+}
+
+func cloneOverrides(ov svgx.Overrides) svgx.Overrides {
+	if len(ov) == 0 {
+		return nil
+	}
+	out := make(svgx.Overrides, len(ov))
+	maps.Copy(out, ov)
+	for id, v := range out {
+		if v.IsZero() {
+			delete(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func hashOverrides(ov svgx.Overrides, ctrl *SVGController, env ggui.Env) (uint64, bool) {
+	if len(ov) == 0 {
+		return 0, false
+	}
+	var stackKeys [8]string
+	keys := stackKeys[:0]
+	for id, nodeOv := range ov {
+		if !nodeOv.IsZero() {
+			keys = append(keys, id)
+		}
+	}
+	if len(keys) == 0 {
+		return 0, false
+	}
+	slices.Sort(keys)
+
+	var h maphash.Hash
+	h.SetSeed(svgOverridesHashSeed)
+	hashUint64(&h, uint64(len(keys)))
+	for _, id := range keys {
+		hashUint64(&h, uint64(len(id)))
+		h.WriteString(id)
+		nodeOv := ov[id]
+		var n *SVGNode
+		if ctrl != nil {
+			n = ctrl.nodes[id]
+		}
+		if n != nil && n.resolveCurrent(env).Equal(nodeOv) {
+			hashSVGNodeOverride(&h, n, env)
+		} else {
+			hashRawNodeOverride(&h, nodeOv)
+		}
+	}
+	return h.Sum64(), true
+}
+
+// resolveCurrent mirrors (*SVGNode).resolve using Current() instead of Get(),
+// avoiding extra reactive reads when hashing already-resolved overrides.
+func (n *SVGNode) resolveCurrent(env ggui.Env) svgx.NodeOverride {
+	var ov svgx.NodeOverride
+	if n.hasOffset {
+		p := n.offset.Current()
+		ov = ov.Translate(p.X, p.Y)
+	}
+	if n.hasRotate {
+		ov = ov.Rotate(n.rotate.Current())
+	}
+	switch n.scaleMode {
+	case svgScaleUniform:
+		s := n.scaleUniform.Current()
+		ov = ov.Scale(s, s)
+	case svgScaleXY:
+		p := n.scaleXY.Current()
+		ov = ov.Scale(p.X, p.Y)
+	}
+	if n.hasRotate || n.scaleMode != svgScaleUnset || n.hasPivot {
+		ov = ov.Pivot(n.pivot)
+	}
+	if n.hasOpacity {
+		ov = ov.Opacity(n.opacity.Current())
+	}
+	if n.hasVisible {
+		ov = ov.Visible(n.visible.Current())
+	}
+	if n.hasFill {
+		ov = ov.Fill(toSVGPaint(n.fill.Current(), env))
+	}
+	if n.hasStroke {
+		ov = ov.Stroke(toSVGPaint(n.stroke.Current(), env))
+	}
+	if n.hasStrokeWidth {
+		ov = ov.StrokeWidth(n.strokeWidth.Current())
+	}
+	if n.hasTrimStart || n.hasTrimEnd {
+		start := 0.0
+		if n.hasTrimStart {
+			start = n.trimStart.Current()
+		}
+		end := 1.0
+		if n.hasTrimEnd {
+			end = n.trimEnd.Current()
+		}
+		ov = ov.Trim(start, end, 0)
+	}
+	return ov
+}
+
+// hashSVGNodeOverride hashes an SVGNode's active resolved properties in
+// canonical form consistent with svgx.NodeOverride.Equal (e.g. Scale(s) ==
+// ScaleXY(s, s), color.RGBA == color.NRGBA via RGBA(), -0 == +0, NaN == NaN).
+func hashSVGNodeOverride(h *maphash.Hash, n *SVGNode, env ggui.Env) {
+	h.WriteByte(1) // SVGNode canonical mode
+	if n.hasOffset {
+		h.WriteByte(1)
+		p := n.offset.Current()
+		hashFloat64(h, p.X)
+		hashFloat64(h, p.Y)
+	}
+	if n.hasRotate {
+		h.WriteByte(2)
+		hashFloat64(h, n.rotate.Current())
+	}
+	switch n.scaleMode {
+	case svgScaleUniform:
+		h.WriteByte(3)
+		s := n.scaleUniform.Current()
+		hashFloat64(h, s)
+		hashFloat64(h, s)
+	case svgScaleXY:
+		h.WriteByte(3)
+		p := n.scaleXY.Current()
+		hashFloat64(h, p.X)
+		hashFloat64(h, p.Y)
+	}
+	if n.hasRotate || n.scaleMode != svgScaleUnset || n.hasPivot {
+		h.WriteByte(4)
+		hashPivot(h, n.pivot)
+	}
+	if n.hasOpacity {
+		h.WriteByte(5)
+		hashFloat64(h, n.opacity.Current())
+	}
+	if n.hasVisible {
+		h.WriteByte(6)
+		hashBool(h, n.visible.Current())
+	}
+	if n.hasFill {
+		h.WriteByte(7)
+		hashResolvedPaint(h, resolveSVGColor(n.fill.Current(), env))
+	}
+	if n.hasStroke {
+		h.WriteByte(8)
+		hashResolvedPaint(h, resolveSVGColor(n.stroke.Current(), env))
+	}
+	if n.hasStrokeWidth {
+		h.WriteByte(9)
+		hashFloat64(h, n.strokeWidth.Current())
+	}
+	if n.hasTrimStart || n.hasTrimEnd {
+		start := 0.0
+		if n.hasTrimStart {
+			start = n.trimStart.Current()
+		}
+		end := 1.0
+		if n.hasTrimEnd {
+			end = n.trimEnd.Current()
+		}
+		if !math.IsNaN(start) && !math.IsNaN(end) {
+			h.WriteByte(10)
+			hashFloat64(h, start)
+			hashFloat64(h, end)
+		}
+	}
+}
+
+func hashRawNodeOverride(h *maphash.Hash, ov svgx.NodeOverride) {
+	h.WriteByte(2) // raw svgx.NodeOverride fallback
+	hashReflectValue(h, reflect.ValueOf(ov), 0)
+}
+
+func hashReflectValue(h *maphash.Hash, v reflect.Value, depth int) {
+	if !v.IsValid() || depth > 8 {
+		h.WriteByte(0)
+		return
+	}
+	switch v.Kind() {
+	case reflect.Bool:
+		hashBool(h, v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		hashUint64(h, uint64(v.Int()))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		hashUint64(h, v.Uint())
+	case reflect.Float32, reflect.Float64:
+		hashFloat64(h, v.Float())
+	case reflect.String:
+		s := v.String()
+		hashUint64(h, uint64(len(s)))
+		h.WriteString(s)
+	case reflect.Slice, reflect.Array:
+		n := v.Len()
+		hashUint64(h, uint64(n))
+		for i := range n {
+			hashReflectValue(h, v.Index(i), depth+1)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			hashReflectValue(h, v.Field(i), depth+1)
+		}
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			h.WriteByte(0)
+			return
+		}
+		h.WriteByte(1)
+		hashReflectValue(h, v.Elem(), depth+1)
+	}
+}
+
+func hashPivot(h *maphash.Hash, p svgx.Pivot) {
+	v := reflect.ValueOf(p)
+	if f := v.FieldByName("box"); f.IsValid() && f.Kind() == reflect.Bool {
+		hashBool(h, f.Bool())
+	}
+	if f := v.FieldByName("x"); f.IsValid() && f.Kind() == reflect.Float64 {
+		hashFloat64(h, f.Float())
+	}
+	if f := v.FieldByName("y"); f.IsValid() && f.Kind() == reflect.Float64 {
+		hashFloat64(h, f.Float())
+	}
+}
+
+func hashResolvedPaint(h *maphash.Hash, c color.Color) {
+	if c == nil {
+		h.WriteByte(0) // svgx.NoPaint
+		return
+	}
+	h.WriteByte(1)
+	r, g, b, a := c.RGBA()
+	var buf [16]byte
+	binary.LittleEndian.PutUint32(buf[0:4], r)
+	binary.LittleEndian.PutUint32(buf[4:8], g)
+	binary.LittleEndian.PutUint32(buf[8:12], b)
+	binary.LittleEndian.PutUint32(buf[12:16], a)
+	h.Write(buf[:])
+}
+
+func hashBool(h *maphash.Hash, v bool) {
+	if v {
+		h.WriteByte(1)
+	} else {
+		h.WriteByte(0)
+	}
+}
+
+func hashUint64(h *maphash.Hash, v uint64) {
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], v)
+	h.Write(buf[:])
+}
+
+func hashFloat64(h *maphash.Hash, v float64) {
+	var bits uint64
+	switch {
+	case math.IsNaN(v):
+		bits = 0x7ff8000000000000
+	case v == 0:
+		bits = 0 // collapse -0.0 and +0.0 to match floatEq
+	default:
+		bits = math.Float64bits(v)
+	}
+	hashUint64(h, bits)
 }
 
 // frameTrack shows book frame shows[j] from the jth of n steps of window to

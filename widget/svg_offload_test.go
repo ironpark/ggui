@@ -6,10 +6,13 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
@@ -818,4 +821,1111 @@ func TestSVGOffloadFiniteCompletionFiresOnDoneImmediately(t *testing.T) {
 	if done != 2 || ctrl.Playing() || len(layers) != 0 {
 		t.Fatalf("second completion: done=%d playing=%v layers=%d, want 2/false/0", done, ctrl.Playing(), len(layers))
 	}
+}
+
+func splitMotionGroups(layers []ggui.MotionLayer) [][]ggui.MotionLayer {
+	var groups [][]ggui.MotionLayer
+	for _, l := range layers {
+		if l.Parent == 0 {
+			groups = append(groups, []ggui.MotionLayer{l})
+		} else if len(groups) > 0 {
+			groups[len(groups)-1] = append(groups[len(groups)-1], l)
+		}
+	}
+	return groups
+}
+
+// Multiple identical offloaded SVGWidgets must share rasterized flipbook frame
+// buffers, static sprite buffers, and SpriteIDs while keeping unique layer IDs.
+func TestSVGOffloadSharesFlipbookAndSpritesAcrossWidgets(t *testing.T) {
+	svgOffloadAssets.drain()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const n = 5
+	widgets := make([]*SVGWidget, n)
+	var layers []ggui.MotionLayer
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		kids := make([]ggui.Widget, n)
+		for i := range kids {
+			widgets[i] = SVG(doc).Key(i).Size(120, 120)
+			kids[i] = widgets[i]
+		}
+		return Align(Row(kids...)).At(0, 0)
+	}, ggui.Sz(120*n, 140))
+	t.Cleanup(func() {
+		p.Close()
+		for _, w := range widgets {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+	})
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		layers = append(layers[:0], l...)
+		return true
+	})
+
+	fr := p.Step(0)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("offloaded flipbook widgets asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	groups := splitMotionGroups(layers)
+	if len(groups) != n {
+		t.Fatalf("got %d motion layer groups, want %d", len(groups), n)
+	}
+
+	// Verify unique Layer.ID across all widgets, while SpriteID & pixel pointers
+	// are shared identically across every widget.
+	seenLayerIDs := make(map[uint64]struct{}, len(layers))
+	for _, l := range layers {
+		if l.ID == 0 {
+			t.Fatal("layer has zero ID")
+		}
+		if _, dup := seenLayerIDs[l.ID]; dup {
+			t.Fatalf("duplicate MotionLayer.ID %d across widgets", l.ID)
+		}
+		seenLayerIDs[l.ID] = struct{}{}
+	}
+
+	first := groups[0]
+	var flipIdx int = -1
+	contentCount := 0
+	for i, l := range first {
+		switch l.Content.Kind {
+		case ggui.MotionSprite:
+			contentCount++
+			if l.Content.SpriteID == 0 || l.Content.SpriteVersion != 1 || l.Content.Sprite == nil {
+				t.Fatalf("widget 0 layer %d invalid sprite content: %+v", i, l.Content)
+			}
+		case ggui.MotionFrames:
+			contentCount++
+			flipIdx = i
+			if l.Content.SpriteID == 0 || l.Content.SpriteVersion != 1 || len(l.Content.Frames) == 0 {
+				t.Fatalf("widget 0 layer %d invalid flipbook content: %+v", i, l.Content)
+			}
+		}
+	}
+	if flipIdx < 0 || contentCount < 2 {
+		t.Fatalf("unexpected content layers in flipDoc: contentCount=%d flipIdx=%d", contentCount, flipIdx)
+	}
+
+	for gIdx := 1; gIdx < len(groups); gIdx++ {
+		g := groups[gIdx]
+		if len(g) != len(first) {
+			t.Fatalf("widget %d has %d layers, want %d", gIdx, len(g), len(first))
+		}
+		for i := range g {
+			a, b := first[i].Content, g[i].Content
+			if a.Kind != b.Kind || a.SpriteID != b.SpriteID || a.SpriteVersion != b.SpriteVersion {
+				t.Fatalf("widget %d layer %d content identity mismatch: got (%v, id=%d, ver=%d), want (%v, id=%d, ver=%d)",
+					gIdx, i, b.Kind, b.SpriteID, b.SpriteVersion, a.Kind, a.SpriteID, a.SpriteVersion)
+			}
+			if a.Kind == ggui.MotionSprite && a.Sprite != b.Sprite {
+				t.Fatalf("widget %d layer %d did not share *image.RGBA Sprite pointer", gIdx, i)
+			}
+			if a.Kind == ggui.MotionFrames {
+				if len(a.Frames) != len(b.Frames) {
+					t.Fatalf("widget %d layer %d frames len = %d, want %d", gIdx, i, len(b.Frames), len(a.Frames))
+				}
+				for j := range a.Frames {
+					if a.Frames[j] != b.Frames[j] {
+						t.Fatalf("widget %d layer %d frame %d did not share *image.RGBA pointer", gIdx, i, j)
+					}
+				}
+			}
+		}
+	}
+
+	st := svgOffloadAssets.stats()
+	if st.rasters == 0 || st.hits < uint64((n-1)*contentCount) {
+		t.Fatalf("unexpected cache stats for %d identical widgets: %+v", n, st)
+	}
+	if _, uniqueSprites := uniqueMotionLayerStats(layers); uniqueSprites != contentCount {
+		t.Fatalf("unique SpriteIDs across %d widgets = %d, want %d", n, uniqueSprites, contentCount)
+	}
+
+	// Verify last widget renders identically to doc.Draw.
+	lastGroup := groups[n-1]
+	root := lastGroup[0]
+	k := float64(root.Frame.Dx()) / 120
+	want := image.NewRGBA(image.Rect(0, 0, root.Frame.Dx(), root.Frame.Dy()))
+	if err := doc.Draw(want, svgx.NewMatrix(k, 0, 0, k, 10*k, 10*k), &svgx.DrawOptions{Time: 0}); err != nil {
+		t.Fatal(err)
+	}
+	// Translate root back to origin for compose helper.
+	shifted := slices.Clone(lastGroup)
+	shifted[0].Frame = image.Rect(0, 0, root.Frame.Dx(), root.Frame.Dy())
+	got := compose(shifted, time.Millisecond)
+	if f := offPixels(got, want, 40); f > 0.005 {
+		t.Errorf("shared widget %d differs by %.2f%% pixels from SVG", n-1, 100*f)
+	}
+}
+
+// Two separate windows showing the same animated SVG share cached assets & SpriteIDs,
+// and closing window 1 leaves window 2's pixel buffers intact for subsequent presentations.
+func TestSVGOffloadMultiWindowSharingAndTeardown(t *testing.T) {
+	svgOffloadAssets.drain()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var w1, w2 *SVGWidget
+	var layers1, layers2 []ggui.MotionLayer
+
+	p1 := ggui.NewWindowProbe(func() ggui.Widget {
+		w1 = SVG(doc).Key("win1").Size(120, 120)
+		return Align(w1).At(0, 0)
+	}, ggui.Sz(200, 200))
+	p1.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		layers1 = append(layers1[:0], l...)
+		return true
+	})
+
+	shift2 := ggui.State(0.0)
+	p2 := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			w2 = SVG(doc).Key("win2").Size(120, 120)
+			return Align(w2).At(reactive.Get(shift2), 0)
+		})
+	}, ggui.Sz(240, 200))
+	t.Cleanup(func() {
+		p2.Close()
+		if w2 != nil && w2.slot != nil && w2.slot.offload != nil {
+			w2.slot.offload.release()
+		}
+	})
+	p2.SetMotionHook(func(l []ggui.MotionLayer) bool {
+		layers2 = append(layers2[:0], l...)
+		return true
+	})
+
+	p1.Step(0)
+	rastersAfterW1 := svgOffloadAssets.stats().rasters
+	p2.Step(0)
+	rastersAfterW2 := svgOffloadAssets.stats().rasters
+	if rastersAfterW2 != rastersAfterW1 {
+		t.Fatalf("window 2 re-rasterized shared SVG: before=%d after=%d", rastersAfterW1, rastersAfterW2)
+	}
+	if len(layers1) == 0 || len(layers1) != len(layers2) {
+		t.Fatalf("layer count mismatch across windows: win1=%d win2=%d", len(layers1), len(layers2))
+	}
+	for i := range layers1 {
+		if layers1[i].Content.Kind != layers2[i].Content.Kind ||
+			layers1[i].Content.SpriteID != layers2[i].Content.SpriteID {
+			t.Fatalf("layer %d SpriteID mismatch across windows: win1=%d win2=%d",
+				i, layers1[i].Content.SpriteID, layers2[i].Content.SpriteID)
+		}
+	}
+
+	// Close window 1 and release its offload: window 2 must still have valid non-nil pixels.
+	if w1.slot != nil && w1.slot.offload != nil {
+		w1.slot.offload.release()
+	}
+	p1.Close()
+	runtime.GC()
+
+	// Force a repaint and re-submission on window 2 (simulating layout move / surface re-send).
+	reactive.Set(shift2, 0.5)
+	p2.Step(16 * time.Millisecond)
+	if len(layers2) == 0 {
+		t.Fatal("window 2 lost motion layers after window 1 closed")
+	}
+	for i, l := range layers2 {
+		switch l.Content.Kind {
+		case ggui.MotionSprite:
+			if l.Content.Sprite == nil || len(l.Content.Sprite.Pix) == 0 {
+				t.Fatalf("window 2 layer %d Sprite pixels missing after window 1 closed", i)
+			}
+		case ggui.MotionFrames:
+			if len(l.Content.Frames) == 0 {
+				t.Fatalf("window 2 layer %d Frames empty after window 1 closed", i)
+			}
+			for j, f := range l.Content.Frames {
+				if f == nil || len(f.Pix) == 0 {
+					t.Fatalf("window 2 layer %d frame %d pixels missing after window 1 closed", i, j)
+				}
+			}
+		}
+	}
+}
+
+// Overrides fingerprinting must hash actual override contents (not per-widget
+// nodesRev): separate widgets with identical overrides share assets & SpriteIDs,
+// while differing overrides (color, transform, pivot) stay isolated.
+func TestSVGOffloadOverridesContentFingerprinting(t *testing.T) {
+	svgOffloadAssets.drain()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := strings.Replace(svgOffloadDoc, `<circle cx="50" cy="50" r="9"`, `<circle id="cap" cx="50" cy="50" r="9"`, 1)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Two widgets with no active overrides share even when one bumped nodesRev via ResetNodes.
+	var ctrlReset SVGController
+	ctrlReset.Node("cap").Fill(color.RGBA{R: 255, G: 0, B: 0, A: 255})
+	var wPlain, wReset *SVGWidget
+	var layers []ggui.MotionLayer
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		wPlain = SVG(doc).Key("plain").Size(120, 120)
+		wReset = SVG(doc).Key("reset").Size(120, 120).Controller(&ctrlReset)
+		return Align(Row(wPlain, wReset)).At(0, 0)
+	}, ggui.Sz(300, 140))
+	t.Cleanup(func() {
+		p.Close()
+		for _, w := range []*SVGWidget{wPlain, wReset} {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+	})
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+	p.Step(0) // wReset has nodesRev=1 (red cap)
+	ctrlReset.ResetNodes()
+	p.Step(16 * time.Millisecond) // nodesRev=2 (unsettled)
+	p.Step(16 * time.Millisecond) // settled with len(overrides)==0, nodesRev=2 vs wPlain nodesRev=0
+
+	if wPlain.slot.nodesRev == wReset.slot.nodesRev {
+		t.Fatalf("expected distinct nodesRev: plain=%d reset=%d", wPlain.slot.nodesRev, wReset.slot.nodesRev)
+	}
+	groups := splitMotionGroups(layers)
+	if len(groups) != 2 {
+		t.Fatalf("got %d groups, want 2", len(groups))
+	}
+	for i := range groups[0] {
+		if groups[0][i].Content.SpriteID != groups[1][i].Content.SpriteID ||
+			groups[0][i].Content.Sprite != groups[1][i].Content.Sprite {
+			t.Fatalf("layer %d not shared between plain (rev=%d) and reset (rev=%d)",
+				i, wPlain.slot.nodesRev, wReset.slot.nodesRev)
+		}
+	}
+
+	// 2. Two separate SVGControllers with identical resolved overrides (despite
+	// different nodesRev, RGBA vs NRGBA, Scale vs ScaleXY) share assets; a third
+	// with a different fill color gets distinct assets.
+	var ctrlA, ctrlB, ctrlC SVGController
+	ctrlA.Node("cap").Fill(color.RGBA{R: 10, G: 20, B: 30, A: 255}) // bump rev
+	ctrlB.Node("cap").Fill(color.NRGBA{R: 255, G: 0, B: 0, A: 255}).ScaleXY(1.5, 1.5)
+	ctrlC.Node("cap").Fill(color.RGBA{R: 0, G: 255, B: 0, A: 255}).Scale(1.5)
+
+	var wA, wB, wC *SVGWidget
+	var layers2 []ggui.MotionLayer
+	p2 := ggui.NewWindowProbe(func() ggui.Widget {
+		wA = SVG(doc).Key("a").Size(120, 120).Controller(&ctrlA)
+		wB = SVG(doc).Key("b").Size(120, 120).Controller(&ctrlB)
+		wC = SVG(doc).Key("c").Size(120, 120).Controller(&ctrlC)
+		return Align(Row(wA, wB, wC)).At(0, 0)
+	}, ggui.Sz(400, 140))
+	t.Cleanup(func() {
+		p2.Close()
+		for _, w := range []*SVGWidget{wA, wB, wC} {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+	})
+	p2.SetMotionHook(func(l []ggui.MotionLayer) bool { layers2 = append(layers2[:0], l...); return true })
+	p2.Step(0) // ctrlA rev=1
+	// Now change ctrlA to match ctrlB semantically, giving ctrlA rev=2 != ctrlB rev=1.
+	ctrlA.Node("cap").Fill(color.RGBA{R: 255, G: 0, B: 0, A: 255}).Scale(1.5)
+	p2.Step(16 * time.Millisecond) // ctrlA unsettled
+	p2.Step(16 * time.Millisecond) // all three settled
+
+	if wA.slot.nodesRev == wB.slot.nodesRev {
+		t.Fatalf("expected distinct nodesRev: A=%d B=%d", wA.slot.nodesRev, wB.slot.nodesRev)
+	}
+	g2 := splitMotionGroups(layers2)
+	if len(g2) != 3 {
+		t.Fatalf("got %d groups, want 3", len(g2))
+	}
+	groupFor := func(w *SVGWidget) []ggui.MotionLayer {
+		rootID := w.slot.offload.spec.Layers[0].ID
+		for _, g := range g2 {
+			if g[0].ID == rootID {
+				return g
+			}
+		}
+		t.Fatalf("missing motion group for widget root ID %d", rootID)
+		return nil
+	}
+	gA, gB, gC := groupFor(wA), groupFor(wB), groupFor(wC)
+	sameCount, diffFromC := 0, 0
+	for i := range gA {
+		a, b, c := gA[i].Content, gB[i].Content, gC[i].Content
+		if a.Kind != ggui.MotionSprite && a.Kind != ggui.MotionFrames {
+			continue
+		}
+		sameCount++
+		if a.SpriteID != b.SpriteID || a.Sprite != b.Sprite {
+			t.Fatalf("layer %d not shared between identical overrides A (rev=%d) and B (rev=%d)",
+				i, wA.slot.nodesRev, wB.slot.nodesRev)
+		}
+		if a.SpriteID != c.SpriteID {
+			diffFromC++
+		}
+	}
+	if sameCount == 0 || diffFromC == 0 {
+		t.Fatalf("expected shared sprites between A/B and distinct sprites for C: same=%d diff=%d", sameCount, diffFromC)
+	}
+
+	// 3. Distinct pivots hash distinctly and do not share.
+	var ctrlP1, ctrlP2 SVGController
+	ctrlP1.Node("cap").Rotate(0.5).Origin(0.2, 0.3)
+	ctrlP2.Node("cap").Rotate(0.5).OriginAt(10, 20)
+	var ov1, ov2 svgx.Overrides
+	var rev1, rev2 uint64
+	ctrlP1.resolveInto(&ov1, &rev1, ggui.Env{})
+	ctrlP2.resolveInto(&ov2, &rev2, ggui.Env{})
+	h1, ok1 := hashOverrides(ov1, &ctrlP1, ggui.Env{})
+	h2, ok2 := hashOverrides(ov2, &ctrlP2, ggui.Env{})
+	if !ok1 || !ok2 || h1 == h2 {
+		t.Fatalf("distinct pivots produced identical hash: ok=(%v,%v) h=(%#x,%#x)", ok1, ok2, h1, h2)
+	}
+
+	// 4. Forced hash-bucket collision is still distinguished by overrides.Equal.
+	var c svgOffloadCache
+	key := svgOffloadAssetKey{
+		doc:           weak.Make(doc),
+		w:             120,
+		h:             120,
+		overridesHash: 0xdeadbeef,
+		hasOverrides:  true,
+		layer:         0,
+	}
+	b1 := svgMaxBookBytes
+	a1, ok := c.getOrBuild(doc, key, ov1, &b1, func(rem *int) (svgOffloadBuilt, bool) {
+		img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+		*rem -= len(img.Pix)
+		return svgOffloadBuilt{kind: ggui.MotionSprite, frame: img.Rect, sprite: img, bytes: int64(len(img.Pix))}, true
+	})
+	if !ok {
+		t.Fatal("getOrBuild ov1 failed")
+	}
+	b2 := svgMaxBookBytes
+	a2, ok := c.getOrBuild(doc, key, ov2, &b2, func(rem *int) (svgOffloadBuilt, bool) {
+		img := image.NewRGBA(image.Rect(0, 0, 4, 4))
+		*rem -= len(img.Pix)
+		return svgOffloadBuilt{kind: ggui.MotionSprite, frame: img.Rect, sprite: img, bytes: int64(len(img.Pix))}, true
+	})
+	if !ok {
+		t.Fatal("getOrBuild ov2 failed")
+	}
+	if a1 == a2 || a1.spriteID == a2.spriteID {
+		t.Fatal("hash collision returned wrong cached asset instead of distinguishing via overrides.Equal")
+	}
+	c.releaseAssets([]*svgOffloadAsset{a1, a2})
+	runtime.KeepAlive(doc)
+}
+
+// Distinct cache key dimensions (MaxFPS/flipRate, currentColor, size) stay properly
+// isolated while unaffected static layers still share.
+func TestSVGOffloadCacheKeyDimensions(t *testing.T) {
+	svgOffloadAssets.drain()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	// 1. Different MaxFPS -> different flipbook SpriteIDs and frame counts,
+	//    while static sprite layers (window == 0) still share.
+	src := flipDoc(`values="220;0" dur="1s" repeatCount="indefinite"`, `values="20;35" dur="1s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w10, w30 *SVGWidget
+	var layers []ggui.MotionLayer
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		w10 = SVG(doc).Key("fps10").Size(120, 120).MaxFPS(10)
+		w30 = SVG(doc).Key("fps30").Size(120, 120).MaxFPS(30)
+		return Align(Row(w10, w30)).At(0, 0)
+	}, ggui.Sz(260, 140))
+	t.Cleanup(func() {
+		p.Close()
+		for _, w := range []*SVGWidget{w10, w30} {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+	})
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+	p.Step(0)
+
+	groups := splitMotionGroups(layers)
+	if len(groups) != 2 {
+		t.Fatalf("got %d groups, want 2", len(groups))
+	}
+	var sharedSprites, diffFlipbooks int
+	for i := range groups[0] {
+		a, b := groups[0][i].Content, groups[1][i].Content
+		switch a.Kind {
+		case ggui.MotionSprite:
+			if a.SpriteID == b.SpriteID && a.Sprite == b.Sprite {
+				sharedSprites++
+			}
+		case ggui.MotionFrames:
+			if a.SpriteID != b.SpriteID && len(a.Frames) != len(b.Frames) {
+				diffFlipbooks++
+			}
+		}
+	}
+	if sharedSprites == 0 || diffFlipbooks != 1 {
+		t.Fatalf("MaxFPS isolation: sharedSprites=%d diffFlipbooks=%d, want >0 and 1", sharedSprites, diffFlipbooks)
+	}
+
+	// 2. currentColor SVG isolates different Colors; non-currentColor SVG shares across Colors.
+	ccSrc := strings.Replace(svgOffloadDoc, `fill="#246"`, `fill="currentColor"`, 1)
+	ccDoc, err := ParseSVG([]byte(ccSrc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonCCDoc, err := ParseSVG([]byte(svgOffloadDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	red := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+	blue := color.RGBA{R: 0, G: 0, B: 255, A: 255}
+	var wCC1, wCC2, wNoCC1, wNoCC2 *SVGWidget
+	var layers2 []ggui.MotionLayer
+	p2 := ggui.NewWindowProbe(func() ggui.Widget {
+		wCC1 = SVG(ccDoc).Key("cc1").Size(100, 100).Color(red)
+		wCC2 = SVG(ccDoc).Key("cc2").Size(100, 100).Color(blue)
+		wNoCC1 = SVG(nonCCDoc).Key("ncc1").Size(100, 100).Color(red)
+		wNoCC2 = SVG(nonCCDoc).Key("ncc2").Size(100, 100).Color(blue)
+		return Align(Row(wCC1, wCC2, wNoCC1, wNoCC2)).At(0, 0)
+	}, ggui.Sz(440, 120))
+	t.Cleanup(func() {
+		p2.Close()
+		for _, w := range []*SVGWidget{wCC1, wCC2, wNoCC1, wNoCC2} {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+	})
+	p2.SetMotionHook(func(l []ggui.MotionLayer) bool { layers2 = append(layers2[:0], l...); return true })
+	p2.Step(0)
+
+	g2 := splitMotionGroups(layers2)
+	if len(g2) != 4 {
+		t.Fatalf("got %d groups, want 4", len(g2))
+	}
+	ccDiff := 0
+	for i := range g2[0] {
+		if g2[0][i].Content.Kind == ggui.MotionSprite && g2[0][i].Content.SpriteID != g2[1][i].Content.SpriteID {
+			ccDiff++
+		}
+	}
+	if ccDiff == 0 {
+		t.Fatal("currentColor animated SVG erroneously shared SpriteID across red and blue")
+	}
+	for i := range g2[2] {
+		if g2[2][i].Content.Kind == ggui.MotionSprite &&
+			(g2[2][i].Content.SpriteID != g2[3][i].Content.SpriteID || g2[2][i].Content.Sprite != g2[3][i].Content.Sprite) {
+			t.Fatalf("non-currentColor animated SVG layer %d failed to share across ambient colors", i)
+		}
+	}
+}
+
+// Leaving offload (e.g. covered or offscreen) detaches strong pixel references
+// and unpins cache entries so LRU eviction reclaims CPU heap under budget;
+// returning to offload seamlessly reattaches if still cached or rebuilds if evicted.
+func TestSVGOffloadDetachLRUEvictionAndRebuild(t *testing.T) {
+	svgOffloadAssets.drain()
+	svgOffloadAssets.mu.Lock()
+	prevBudget := svgOffloadAssets.budget
+	svgOffloadAssets.mu.Unlock()
+	t.Cleanup(func() {
+		svgOffloadAssets.mu.Lock()
+		svgOffloadAssets.budget = prevBudget
+		svgOffloadAssets.mu.Unlock()
+		svgOffloadAssets.drain()
+	})
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	src := flipDoc(`values="220;0" dur="1s" repeatCount="indefinite"`, `values="20;35" dur="1s" repeatCount="indefinite"`)
+	docA, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docB, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	covered := ggui.State(false)
+	showB := ggui.State(false)
+	var svgA, svgB *SVGWidget
+	var layers []ggui.MotionLayer
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			svgA = SVG(docA).Key("a").Size(120, 120)
+			var base ggui.Widget = Align(svgA).At(0, 0)
+			if reactive.Get(showB) {
+				svgB = SVG(docB).Key("b").Size(120, 120)
+				base = Align(Row(svgA, svgB)).At(0, 0)
+			}
+			if reactive.Get(covered) {
+				return Stack(base).Over(EmptyBox().Size(120, 120).Fill(color.NRGBA{R: 10, G: 10, B: 20, A: 120}))
+			}
+			return base
+		})
+	}, ggui.Sz(280, 160))
+	t.Cleanup(func() {
+		p.Close()
+		for _, w := range []*SVGWidget{svgA, svgB} {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+	})
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { layers = append(layers[:0], l...); return true })
+
+	// Flush any pending cleanups from earlier tests before capturing baseline.
+	for range 4 {
+		runtime.GC()
+		runtime.Gosched()
+	}
+	svgOffloadAssets.drain()
+	// 1. Offload docA and inspect bytes relative to baseline.
+	base := svgOffloadAssets.stats()
+	p.Step(0)
+	if len(layers) == 0 {
+		t.Fatal("docA did not offload")
+	}
+	stA := svgOffloadAssets.stats()
+	docABytes := stA.bytes - base.bytes
+	if docABytes <= 0 || stA.pinned <= base.pinned {
+		t.Fatalf("after docA offload: base=%+v stats=%+v, want bytes/pinned growth", base, stA)
+	}
+
+	// Set budget tight enough to hold baseline + ONE doc's flipbook, not two.
+	tightBudget := base.bytes + docABytes + docABytes/4
+	svgOffloadAssets.mu.Lock()
+	svgOffloadAssets.budget = tightBudget
+	svgOffloadAssets.mu.Unlock()
+
+	// 2. Cover docA: leaveOffload must detach strong pixel refs & unpin docA.
+	reactive.Set(covered, true)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	if svgA.slot.offload.hold != nil {
+		t.Fatal("covered svgA still holds pinned offload assets")
+	}
+	for _, b := range svgA.slot.offload.bindings {
+		l := svgA.slot.offload.spec.Layers[b.layerIdx]
+		if l.Content.Sprite != nil || l.Content.Frames != nil {
+			t.Fatal("covered svgA did not detach strong pixel references")
+		}
+	}
+	docAPinned := func() int {
+		svgOffloadAssets.mu.Lock()
+		defer svgOffloadAssets.mu.Unlock()
+		n := 0
+		for _, e := range svgOffloadAssets.byDoc[weak.Make(docA)] {
+			if e.refs > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	if n := docAPinned(); n != 0 {
+		t.Fatalf("after covering docA: docA pinned=%d, want 0", n)
+	}
+
+	// 3. Uncover docA while still cached: must reattach without rebuilding (offloadBuilds stays 1).
+	reactive.Set(covered, false)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	if svgA.slot.offloadBuilds != 1 {
+		t.Fatalf("reattaching still-cached docA rebuilt offload: builds=%d, want 1", svgA.slot.offloadBuilds)
+	}
+	if len(layers) == 0 {
+		t.Fatal("docA did not resume offload")
+	}
+
+	// 4. Cover docA again and show docB (outside the 120x120 cover box): docB exceeds
+	//    tight budget and evicts unpinned docA from svgOffloadAssets.
+	reactive.Set(covered, true)
+	reactive.Set(showB, true)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	stEvict := svgOffloadAssets.stats()
+	if stEvict.evicts == 0 {
+		t.Fatalf("expected LRU eviction of unpinned docA when docB exceeded budget: stats=%+v", stEvict)
+	}
+	if stEvict.bytes > tightBudget {
+		t.Fatalf("cache bytes %d exceeded budget %d after evicting unpinned docA", stEvict.bytes, tightBudget)
+	}
+
+	// 5. Uncover docA (and hide docB): docA detects eviction in ensureAssets and rebuilds cleanly!
+	reactive.Set(covered, false)
+	reactive.Set(showB, false)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	now = now.Add(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	if svgA.slot.offloadBuilds != 2 {
+		t.Fatalf("evicted docA did not rebuild cleanly on resume: builds=%d, want 2", svgA.slot.offloadBuilds)
+	}
+	if len(layers) == 0 {
+		t.Fatal("rebuilt docA published 0 layers")
+	}
+	for i, l := range layers {
+		if l.Content.Kind == ggui.MotionFrames && (len(l.Content.Frames) == 0 || l.Content.Frames[0] == nil) {
+			t.Fatalf("rebuilt docA layer %d missing flipbook pixels", i)
+		}
+	}
+}
+
+//go:noinline
+func runEphemeralSVGOffload(t *testing.T, src string, base svgOffloadCacheStats) (weak.Pointer[svgx.Document], weak.Pointer[svgOffload]) {
+	t.Helper()
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docWP := weak.Make(doc)
+	w := SVG(doc).Size(100, 100)
+	w.slot = &svgSlotState{doc: doc}
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	key := svgOffloadKey{
+		doc: doc, w: 100, h: 100, scale: 1,
+		color: packRGBA8(color.Black), flip: true,
+	}
+	off := w.buildOffload(ggui.NextNativeLoopID(), key, 0, svgFrame{color: color.Black}, now, true)
+	if off.failed {
+		t.Fatal("ephemeral buildOffload failed")
+	}
+	offWP := weak.Make(off)
+	if st := svgOffloadAssets.stats(); st.bytes <= base.bytes || st.pinned <= base.pinned {
+		t.Fatalf("ephemeral doc did not populate cache: base=%+v stats=%+v", base, st)
+	}
+	return docWP, offWP
+}
+
+// Dead documents and unmounted widgets must not leak cached flipbooks or pins.
+func TestSVGOffloadNoLeakOnUnmountAndDocGC(t *testing.T) {
+	svgOffloadAssets.drain()
+	t.Cleanup(svgOffloadAssets.drain)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ggui.SetClock(func() time.Time { return now }))
+
+	// Flush any pending cleanups from earlier tests before capturing baseline.
+	for range 4 {
+		runtime.GC()
+		runtime.Gosched()
+	}
+	svgOffloadAssets.drain()
+	base := svgOffloadAssets.stats()
+	src := flipDoc(`values="220;0" dur="1s" repeatCount="indefinite"`, `values="20;35" dur="1s" repeatCount="indefinite"`)
+
+	// Part 1: Ephemeral doc + svgOffload collected by GC must run both svgOffload's
+	// hold cleanup and doc's sweepDoc cleanup regardless of cleanup execution order,
+	// sweeping every entry for docWP back to baseline.
+	docWP, offWP := runEphemeralSVGOffload(t, src, base)
+
+	var st svgOffloadCacheStats
+	docEntries := -1
+	for range 60 {
+		runtime.GC()
+		runtime.Gosched()
+		st = svgOffloadAssets.stats()
+		svgOffloadAssets.mu.Lock()
+		docEntries = len(svgOffloadAssets.byDoc[docWP])
+		svgOffloadAssets.mu.Unlock()
+		if docWP.Value() == nil && offWP.Value() == nil && docEntries == 0 &&
+			st.bytes == base.bytes && st.count == base.count && st.pinned == base.pinned {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if docWP.Value() != nil || offWP.Value() != nil || docEntries != 0 ||
+		st.bytes != base.bytes || st.count != base.count || st.pinned != base.pinned {
+		t.Fatalf("leaked offload cache entries after doc/offload GC: docLive=%v offLive=%v docEntries=%d base=%+v stats=%+v",
+			docWP.Value() != nil, offWP.Value() != nil, docEntries, base, st)
+	}
+
+	// Unmounting a widget whose doc remains alive must still release its pins via
+	// GC cleanup so tight LRU budgets evict the old flipbook when new docs arrive.
+	svgOffloadAssets.mu.Lock()
+	prevBudget := svgOffloadAssets.budget
+	svgOffloadAssets.mu.Unlock()
+	t.Cleanup(func() {
+		svgOffloadAssets.mu.Lock()
+		svgOffloadAssets.budget = prevBudget
+		svgOffloadAssets.mu.Unlock()
+		svgOffloadAssets.drain()
+	})
+
+	doc1, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc2, err := ParseSVG([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := ggui.State(1)
+	var svgDoc1, svgDoc2 *SVGWidget
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			switch reactive.Get(mode) {
+			case 1:
+				svgDoc1 = SVG(doc1).Key("u1").Size(100, 100)
+				return Align(svgDoc1).At(0, 0)
+			case 2:
+				svgDoc2 = SVG(doc2).Key("u2").Size(100, 100)
+				return Align(svgDoc2).At(0, 0)
+			case 3:
+				return Column(EmptyBox().Size(10, 10), EmptyBox().Size(10, 10), EmptyBox().Size(10, 10))
+			default:
+				return Column(EmptyBox().Size(20, 20), EmptyBox().Size(20, 20), EmptyBox().Size(20, 20))
+			}
+		})
+	}, ggui.Sz(140, 140))
+	t.Cleanup(func() {
+		p.Close()
+		if svgDoc2 != nil && svgDoc2.slot != nil && svgDoc2.slot.offload != nil {
+			svgDoc2.slot.offload.release()
+		}
+	})
+	p.SetMotionHook(func(l []ggui.MotionLayer) bool { return true })
+
+	p.Step(0)
+	off1WP := weak.Make(svgDoc1.slot.offload)
+	svgDoc1 = nil
+	st1 := svgOffloadAssets.stats()
+	doc1Bytes := st1.bytes - base.bytes
+	if doc1Bytes <= 0 || st1.pinned <= base.pinned {
+		t.Fatalf("doc1 mount stats=%+v base=%+v", st1, base)
+	}
+
+	// Unmount doc1 across two non-skipped whole frames so both keeps and
+	// prevKeeps drop doc1's retained slot while p remains open.
+	reactive.Set(mode, 0)
+	fr1 := p.Step(16 * time.Millisecond)
+	reactive.Set(mode, 3)
+	fr2 := p.Step(16 * time.Millisecond)
+	doc1Pinned := func() int {
+		svgOffloadAssets.mu.Lock()
+		defer svgOffloadAssets.mu.Unlock()
+		n := 0
+		for _, e := range svgOffloadAssets.byDoc[weak.Make(doc1)] {
+			if e.refs > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	for range 60 {
+		runtime.GC()
+		runtime.Gosched()
+		if doc1Pinned() == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := doc1Pinned(); n != 0 {
+		t.Fatalf("unmounted doc1 kept pins: doc1Pinned=%d off1Live=%v fr1=%+v fr2=%+v",
+			n, off1WP.Value() != nil, fr1, fr2)
+	}
+
+	// Enforce a tight budget and mount doc2: unpinned doc1 must be evicted.
+	tightBudget := base.bytes + doc1Bytes + doc1Bytes/4
+	svgOffloadAssets.mu.Lock()
+	svgOffloadAssets.budget = tightBudget
+	svgOffloadAssets.mu.Unlock()
+	reactive.Set(mode, 2)
+	p.Step(16 * time.Millisecond)
+	if st2 := svgOffloadAssets.stats(); st2.bytes > tightBudget {
+		t.Fatalf("after mounting doc2, cache bytes %d exceeded tight budget %d", st2.bytes, tightBudget)
+	}
+	runtime.KeepAlive(doc1)
+	runtime.KeepAlive(doc2)
+}
+
+// Concurrent build/detach/reattach/eviction across multiple goroutines must be race-free.
+func TestSVGOffloadCacheConcurrentRace(t *testing.T) {
+	svgOffloadAssets.drain()
+	svgOffloadAssets.mu.Lock()
+	prevBudget := svgOffloadAssets.budget
+	svgOffloadAssets.budget = 256 << 10 // force frequent concurrent LRU evictions
+	svgOffloadAssets.mu.Unlock()
+	t.Cleanup(func() {
+		svgOffloadAssets.mu.Lock()
+		svgOffloadAssets.budget = prevBudget
+		svgOffloadAssets.mu.Unlock()
+		svgOffloadAssets.drain()
+	})
+
+	src := flipDoc(`values="220;0" dur="1s" repeatCount="indefinite"`, `values="20;35" dur="1s" repeatCount="indefinite"`)
+	docs := make([]*svgx.Document, 3)
+	for i := range docs {
+		d, err := ParseSVG([]byte(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs[i] = d
+	}
+
+	var wg sync.WaitGroup
+	const workers = 6
+	for g := range workers {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			doc := docs[worker%len(docs)]
+			for iter := range 12 {
+				sz := 60 + (iter%3)*20
+				w := SVG(doc).Size(float64(sz), float64(sz))
+				w.slot = &svgSlotState{doc: doc}
+				key := svgOffloadKey{
+					doc: doc, w: sz, h: sz, scale: 1,
+					color: packRGBA8(color.Black), flip: true,
+				}
+				off := w.buildOffload(ggui.NextNativeLoopID(), key, 0, svgFrame{color: color.Black}, now, true)
+				if off.failed {
+					t.Errorf("worker %d iter %d: buildOffload failed", worker, iter)
+					return
+				}
+				// Verify every content layer has valid non-nil pixels while pinned.
+				for _, l := range off.spec.Layers {
+					if l.Content.Kind == ggui.MotionSprite && (l.Content.Sprite == nil || len(l.Content.Sprite.Pix) == 0) {
+						t.Errorf("worker %d: nil Sprite while pinned", worker)
+						return
+					}
+					if l.Content.Kind == ggui.MotionFrames {
+						if len(l.Content.Frames) == 0 || l.Content.Frames[0] == nil {
+							t.Errorf("worker %d: nil Frames while pinned", worker)
+							return
+						}
+					}
+				}
+				off.detachPixels()
+				if off.ensureAssets(nil) {
+					for _, l := range off.spec.Layers {
+						if l.Content.Kind == ggui.MotionFrames && len(l.Content.Frames) == 0 {
+							t.Errorf("worker %d: reattached layer has empty Frames", worker)
+							return
+						}
+					}
+				}
+				off.release()
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	for _, d := range docs {
+		wp := weak.Make(d)
+		svgOffloadAssets.mu.Lock()
+		for _, e := range svgOffloadAssets.byDoc[wp] {
+			if e.refs != 0 {
+				svgOffloadAssets.mu.Unlock()
+				t.Fatalf("after concurrent stress test: entry still pinned (refs=%d)", e.refs)
+			}
+		}
+		svgOffloadAssets.mu.Unlock()
+	}
+	runtime.KeepAlive(docs)
+}
+
+func uniqueMotionLayerStats(layers []ggui.MotionLayer) (uniquePixBytes int64, uniqueSpriteIDs int) {
+	seenImg := make(map[*image.RGBA]struct{})
+	seenID := make(map[uint64]struct{})
+	for _, l := range layers {
+		switch l.Content.Kind {
+		case ggui.MotionSprite:
+			if l.Content.SpriteID != 0 {
+				seenID[l.Content.SpriteID] = struct{}{}
+			}
+			if sp := l.Content.Sprite; sp != nil {
+				if _, ok := seenImg[sp]; !ok {
+					seenImg[sp] = struct{}{}
+					uniquePixBytes += int64(len(sp.Pix))
+				}
+			}
+		case ggui.MotionFrames:
+			if l.Content.SpriteID != 0 {
+				seenID[l.Content.SpriteID] = struct{}{}
+			}
+			for _, f := range l.Content.Frames {
+				if f == nil {
+					continue
+				}
+				if _, ok := seenImg[f]; !ok {
+					seenImg[f] = struct{}{}
+					uniquePixBytes += int64(len(f.Pix))
+				}
+			}
+		}
+	}
+	return uniquePixBytes, len(seenID)
+}
+
+func BenchmarkSVGOffloadMultiFlipbook(b *testing.B) {
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		b.Fatal(err)
+	}
+	const n = 10
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	b.Cleanup(ggui.SetClock(func() time.Time { return now }))
+	b.Cleanup(svgOffloadAssets.drain)
+
+	var lastPixBytes int64
+	var lastSpriteIDs int
+	svgOffloadAssets.drain()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		var layers []ggui.MotionLayer
+		widgets := make([]*SVGWidget, n)
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			kids := make([]ggui.Widget, n)
+			for i := range kids {
+				widgets[i] = SVG(doc).Key(i).Size(180, 180)
+				kids[i] = widgets[i]
+			}
+			return Align(Row(kids...)).At(0, 0)
+		}, ggui.Sz(180*n, 200))
+		p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+			layers = append(layers[:0], l...)
+			return true
+		})
+		p.Step(0)
+		lastPixBytes, lastSpriteIDs = uniqueMotionLayerStats(layers)
+		p.Close()
+
+		b.StopTimer()
+		for _, w := range widgets {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+		svgOffloadAssets.drain()
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(lastPixBytes)/(1<<20), "unique_pix_MiB")
+	b.ReportMetric(float64(lastSpriteIDs), "unique_sprites")
+}
+
+func BenchmarkSVGOffloadMultiSprites(b *testing.B) {
+	doc, err := ParseSVG([]byte(svgOffloadDoc))
+	if err != nil {
+		b.Fatal(err)
+	}
+	const n = 10
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	b.Cleanup(ggui.SetClock(func() time.Time { return now }))
+	b.Cleanup(svgOffloadAssets.drain)
+
+	var lastPixBytes int64
+	var lastSpriteIDs int
+	svgOffloadAssets.drain()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		var layers []ggui.MotionLayer
+		widgets := make([]*SVGWidget, n)
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			kids := make([]ggui.Widget, n)
+			for i := range kids {
+				widgets[i] = SVG(doc).Key(i).Size(120, 120)
+				kids[i] = widgets[i]
+			}
+			return Align(Row(kids...)).At(0, 0)
+		}, ggui.Sz(120*n, 140))
+		p.SetMotionHook(func(l []ggui.MotionLayer) bool {
+			layers = append(layers[:0], l...)
+			return true
+		})
+		p.Step(0)
+		lastPixBytes, lastSpriteIDs = uniqueMotionLayerStats(layers)
+		p.Close()
+
+		b.StopTimer()
+		for _, w := range widgets {
+			if w != nil && w.slot != nil && w.slot.offload != nil {
+				w.slot.offload.release()
+			}
+		}
+		svgOffloadAssets.drain()
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(lastPixBytes)/1024.0, "unique_pix_KiB")
+	b.ReportMetric(float64(lastSpriteIDs), "unique_sprites")
+}
+
+func BenchmarkSVGOffloadBuildOnlyN10Flipbook(b *testing.B) {
+	src := flipDoc(`values="220;0" dur="2s" repeatCount="indefinite"`, `values="20;35" dur="2s" repeatCount="indefinite"`)
+	doc, err := ParseSVG([]byte(src))
+	if err != nil {
+		b.Fatal(err)
+	}
+	const n = 10
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	b.Cleanup(svgOffloadAssets.drain)
+
+	key := svgOffloadKey{
+		doc: doc, w: 180, h: 180, scale: 1,
+		color: packRGBA8(color.Black), flip: true,
+	}
+	frame := svgFrame{color: color.Black}
+	var lastPixBytes int64
+	var lastSpriteIDs int
+	svgOffloadAssets.drain()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		offs := make([]*svgOffload, n)
+		var allLayers []ggui.MotionLayer
+		for i := range n {
+			w := SVG(doc).Size(180, 180)
+			w.slot = &svgSlotState{doc: doc}
+			off := w.buildOffload(ggui.NextNativeLoopID(), key, 0, frame, now, true)
+			if off.failed {
+				b.Fatal("buildOffload failed")
+			}
+			offs[i] = off
+			allLayers = append(allLayers, off.spec.Layers...)
+		}
+		lastPixBytes, lastSpriteIDs = uniqueMotionLayerStats(allLayers)
+
+		b.StopTimer()
+		for _, off := range offs {
+			off.release()
+		}
+		svgOffloadAssets.drain()
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(lastPixBytes)/(1<<20), "unique_pix_MiB")
+	b.ReportMetric(float64(lastSpriteIDs), "unique_sprites")
 }
