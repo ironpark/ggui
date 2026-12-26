@@ -1561,32 +1561,36 @@ func (w *world) lookupCustom(bpID uint64, userKey any) *customMount {
 func (w *world) resolveScopeOwner(env Env) (*CachedWidget, *reactive.Computation) {
 	curCache, _ := env.Get(cacheOwner)
 	if st, ok := env.Get(stableEnvKey); ok && st.id != nil {
-		if curCache != nil && curCache != st.outerCache && curCache.scopeOwner != nil {
-			return curCache, curCache.scopeOwner
+		if owner := curCache.scopeWithin(st.outerCache); owner != nil {
+			return curCache, owner
 		}
 		return curCache, st.owner
 	}
 	if ov, ok := env.Get(overlayMountKey); ok && ov.entry != nil {
-		if curCache != nil && curCache != ov.outerCache && curCache.scopeOwner != nil {
-			return curCache, curCache.scopeOwner
+		if owner := curCache.scopeWithin(ov.outerCache); owner != nil {
+			return curCache, owner
 		}
 		return curCache, ov.owner
 	}
-	if curCache != nil {
-		owner := curCache.scopeOwner
-		if owner == nil {
-			if l := runningLoop(); l != nil {
-				owner = l.owner
-			} else {
-				owner = reactive.CurrentOwner()
-			}
-		}
+	if owner := curCache.scopeWithin(nil); owner != nil {
 		return curCache, owner
 	}
 	if l := runningLoop(); l != nil {
-		return nil, l.owner
+		return curCache, l.owner
 	}
-	return nil, reactive.CurrentOwner()
+	return curCache, reactive.CurrentOwner()
+}
+
+// scopeWithin returns the owner of the innermost scope around what c lays
+// out, looking no further out than until: a plain Cached has none of its
+// own, so what mounts under it lives as long as the component around it.
+func (c *CachedWidget) scopeWithin(until *CachedWidget) *reactive.Computation {
+	for ; c != nil && c != until; c = c.outer {
+		if c.scopeOwner != nil {
+			return c.scopeOwner
+		}
+	}
+	return nil
 }
 
 func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *customMount {
