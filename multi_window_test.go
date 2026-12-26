@@ -125,6 +125,13 @@ func TestAWriteReachesTheWindowsThatDependOnIt(t *testing.T) {
 				return shows(seen, false, func(*Canvas, Rect) float64 { return field })
 			})
 		},
+		"effect, a watch's": func(sig *StateValue[float64], seen *float64) Widget {
+			return Component(func(b Build) Widget {
+				field := 0.0
+				b.Watch(sig, func(_ UI, v float64) Cleanup { field, runs = v, runs+1; return nil })
+				return shows(seen, false, func(*Canvas, Rect) float64 { return field })
+			})
+		},
 		"effect writing on": func(sig *StateValue[float64], seen *float64) Widget {
 			return Component(func(Build) Widget {
 				copied := State(0.0)
@@ -316,6 +323,68 @@ func TestPostedWorkPaintsWhatItReaches(t *testing.T) {
 				}
 				if filled != reactive.Get(fill) || laid != reactive.Get(width) {
 					t.Errorf("shows %v and %v, want %v and %v", filled, laid, reactive.Get(fill), reactive.Get(width))
+				}
+			})
+		}
+	}
+}
+
+// What an effect keeps in a field shows with the write it ran for, though
+// all that reads the signal is a paint elsewhere in the window: whether the
+// write came posted, from an animation's step or on its own.
+func TestAnEffectsFieldShowsBesideAPaintOnlyWrite(t *testing.T) {
+	for _, kind := range []string{"posted", "posted, painted by nothing", "stepped", "stepped, painted by nothing", "written"} {
+		for effect, keep := range map[string]func(b Build, src Source[float64], set func(float64)){
+			"watch": func(b Build, src Source[float64], set func(float64)) {
+				b.Watch(src, func(_ UI, v float64) Cleanup { set(v); return nil })
+			},
+			"effect": func(b Build, src Source[float64], set func(float64)) {
+				b.Effect(func(r Read) Cleanup { set(r.Get(src)); return nil })
+			},
+		} {
+			t.Run(kind+"/"+effect, func(t *testing.T) {
+				sig := State(0.0)
+				var tw *TweenValue[float64]
+				var seen, filled float64
+				a, ps := probesOf(t, Sz(200, 100), func() Widget {
+					return Component(func(b Build) Widget {
+						var src Source[float64] = sig
+						at := Rct(Pt(100, 50), Sz(40, 30))
+						if strings.HasPrefix(kind, "stepped") {
+							tw = Tween(0.0, 48*time.Millisecond)
+							src = tw
+						}
+						if strings.HasSuffix(kind, "nothing") {
+							at.Size = Size{}
+						}
+						field := 0.0
+						keep(b, src, func(v float64) { field = v })
+						mark := shows(&seen, false, func(*Canvas, Rect) float64 { return field })
+						return FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(c.Max()) }, func(dst *Canvas, _ Rect) {
+							filled = paintOnly(dst, at, src)
+							dst.Paint(mark, Rct(Pt(0, 0), Sz(20, 20)))
+						})
+					})
+				})
+				switch {
+				case strings.HasPrefix(kind, "posted"):
+					ps[0].w.Post(func() { reactive.Set(sig, 5) })
+					if err := a.drain(); err != nil {
+						t.Fatal(err)
+					}
+				case kind == "written":
+					reactive.Set(sig, 5)
+				default:
+					reactive.Set(tw, 5)
+				}
+				for i := range 6 {
+					stepIn(t, a, ps[0], 16*time.Millisecond)
+					if seen != filled {
+						t.Fatalf("frame %d shows %v beside %v", i, seen, filled)
+					}
+				}
+				if seen != 5 {
+					t.Fatalf("shows %v, want 5", seen)
 				}
 			})
 		}

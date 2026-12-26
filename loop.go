@@ -202,6 +202,8 @@ type frameLoop struct {
 	rootCache          CachedWidget
 	layoutCount        uint64
 	paintedLayoutCount uint64
+	ownEffectRuns      uint64 // the runs of the loop's effects, in any loop's flush
+	paintedEffectRuns  uint64 // effectRuns as of the last whole paint
 	paintDeps          []paintDep
 	paintDepIdx        map[paintDepKey]int
 	paintDamageSeen    map[Rect]struct{}
@@ -971,6 +973,17 @@ func (l *frameLoop) paintOnlyChange(logical Size) bool {
 	return l.checkPaintDeps()
 }
 
+// EffectRan implements reactive.EffectLoop.
+func (l *frameLoop) EffectRan() { l.ownEffectRuns++ }
+
+// effectRuns counts the runs of the effects whose work l may show.
+func (l *frameLoop) effectRuns() uint64 { return l.ownEffectRuns + l.runtime().LooseEffectRuns() }
+
+// effectsRan reports whether an effect ran since the last whole paint. It may
+// have kept what it read in a field, which any widget may draw and no paint
+// read tells of.
+func (l *frameLoop) effectsRan() bool { return l.effectRuns() != l.paintedEffectRuns }
+
 // needsLayout reports whether the tree must be laid out again for a
 // viewport of the given logical size and the canvas's current scale, and
 // records that it will be: when the viewport changed size or scale, or a
@@ -1012,6 +1025,7 @@ func (l *frameLoop) paintTree(c *Canvas) {
 		c.fs().transforms = c.fs().transforms[:0]
 		c.fs().activeTransformsValid = false
 		l.paintedLayoutCount = l.layoutCount
+		l.paintedEffectRuns = l.effectRuns()
 		l.laidStateGen = reactive.StateGen()
 		l.laidPropGen = property.ChangeGen()
 		l.laidStateGenValid = true

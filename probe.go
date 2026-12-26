@@ -461,7 +461,7 @@ func (p *Probe) Frame() Size {
 		if p.closed || p.root == nil {
 			return Size{}
 		}
-		if !p.laidThisFrame && p.paintDirty {
+		if !p.laidThisFrame && p.paintDirty && !p.effectsRan() {
 			p.commitPaintDepVersions()
 			damage := slices.Clone(p.paintDamages)
 			p.paintDirty = false

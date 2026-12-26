@@ -280,6 +280,13 @@ func runEffect(e *Computation) bool {
 		}
 	}()
 
+	if e.cell == nil {
+		if l, ok := e.loop.(EffectLoop); ok {
+			l.EffectRan()
+		} else {
+			e.rt.looseRuns++
+		}
+	}
 	e.state = stateClean
 	e.setRunning(true)
 	completed := false
@@ -349,6 +356,8 @@ type Runtime struct {
 	effects effectSet
 	scope   *Scope
 	live    atomic.Int64
+	// looseRuns counts the runs of effects that belong to no EffectLoop.
+	looseRuns uint64
 
 	// Host is whatever the package driving this runtime keeps beside it.
 	// The root package keeps its animations and frame clock here.
@@ -562,6 +571,15 @@ func (rt *Runtime) flushPass() bool {
 	}
 	return s.runPass()
 }
+
+// EffectLoop is a frame loop told of each run of an effect that belongs to
+// it, whichever loop's flush runs it. What an effect does besides write
+// signals, set a field that a paint draws, say, no signal tells of.
+type EffectLoop interface{ EffectRan() }
+
+// LooseEffectRuns counts the runs of rt's effects that belong to no
+// EffectLoop: any loop may show what they did.
+func (rt *Runtime) LooseEffectRuns() uint64 { return rt.looseRuns }
 
 // Settled reports whether every write reaching rt has been flushed.
 func (rt *Runtime) Settled() bool {

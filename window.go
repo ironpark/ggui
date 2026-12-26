@@ -922,9 +922,10 @@ func (w *Window) unaffected() bool {
 			return false
 		}
 	}
-	// An effect that ran may have changed a field a paint reads, or written
-	// a signal: catching up settles that, and does not run it again.
-	if l.runtime().FlushUsers(l) {
+	// An effect that ran, now or in the other window's flush, may have
+	// changed a field a paint reads, or written a signal: catching up settles
+	// that, and does not run it again.
+	if l.runtime().FlushUsers(l) || l.effectsRan() {
 		return false
 	}
 	w.seenGen, l.laidGen, l.laidFree = layoutGen(), layoutGen(), freeGen()
