@@ -555,6 +555,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		f.first, f.last = virtual.Fixed(n, pitch, vp.Offset-f.lead, vp.Extent)
 	}
 	shown := f.last - f.first
+	rowEnv := ggui.InternalForkViewport(env, widgetseal.Token{})
 	f.frame++
 	f.seenCount = 0
 	f.visible = resize(f.visible, shown)
@@ -567,10 +568,10 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		e := f.entry(f.first + j)
 		f.markSeen(e)
 		f.visible[j] = e.widget
-		f.rects[j].Size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
+		f.rects[j].Size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), rowEnv)
 		crossUsed = max(crossUsed, f.cross(f.rects[j].Size))
 	}
-	f.layoutPinned(pitch, gap, crossMin, crossMax, env)
+	f.layoutPinned(pitch, gap, crossMin, crossMax, rowEnv)
 	result := c.Constrain(f.size(total, f.stretched(crossMax, crossUsed)))
 	f.evict()
 	for j := range f.rects {
@@ -895,6 +896,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 
 	vp, ok := viewportAlong(env, f.horizontal)
 	port := scrollPortAlong(env, f.horizontal)
+	rowEnv := ggui.InternalForkViewport(env, widgetseal.Token{})
 	windowed := ok && n > 0
 	// The window, in the list's own coordinates, where it will be once the
 	// Scroll keeps the rows in view in place; and as far again either side,
@@ -924,7 +926,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	for ; i < n && (!windowed || at < to+vp.Extent+reach); i++ {
 		e := f.entry(i)
 		f.markSeen(e)
-		s := f.measureRow(e, f.constraints(0, ggui.Unbounded, crossMin, crossMax), env)
+		s := f.measureRow(e, f.constraints(0, ggui.Unbounded, crossMin, crossMax), rowEnv)
 		resized = est.MeasureAt(i, f.keys[i], f.main(s)) || resized
 		f.visible = append(f.visible, e.widget)
 		f.virtualRects = append(f.virtualRects, ggui.Rect{Size: s})

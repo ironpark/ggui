@@ -101,10 +101,11 @@ func (f *EachWidget[T, K]) crossAt(i int) float64 {
 }
 
 // layoutPinned lays out, on the virtual path, the header of the section at
-// the window's start when it is not among the rows in view.
-func (f *EachWidget[T, K]) layoutPinned(pitch, gap, crossMin, crossMax float64, env ggui.Env) {
+// the window's start when it is not among the rows in view. It is laid out
+// under rowEnv, as they are, whose viewport the list does not read itself.
+func (f *EachWidget[T, K]) layoutPinned(pitch, gap, crossMin, crossMax float64, rowEnv ggui.Env) {
 	f.pin.row, f.pin.pitch, f.pin.gap = -1, pitch, gap
-	_, ok := viewportAlong(env, f.horizontal)
+	_, ok := viewportAlong(f.env, f.horizontal)
 	n := len(f.items)
 	if f.pin.header == nil || !ok || n == 0 || pitch <= 0 {
 		return
@@ -121,7 +122,7 @@ func (f *EachWidget[T, K]) layoutPinned(pitch, gap, crossMin, crossMax float64, 
 	}
 	e := f.entry(h)
 	f.markSeen(e)
-	f.pin.size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), env)
+	f.pin.size = f.measureRow(e, f.constraints(f.extent, f.extent, crossMin, crossMax), rowEnv)
 }
 
 // pinned returns the header row to draw pinned at the window's start, its

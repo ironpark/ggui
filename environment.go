@@ -1285,6 +1285,48 @@ func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
 
 type viewportValue interface{ GGUIViewport(widgetseal.Token) }
 
+// viewportFork marks the memo entry of an Env's InternalForkViewport.
+type viewportFork struct{}
+
+// InternalForkViewport returns env for what is laid out below a widget that
+// reads viewport bindings to choose what that is, as a virtualized list
+// does its rows. The bindings read so far are bound again to the same
+// values, to tell apart whether they are read below: a cache there that
+// never looks at them holds as the window moves, though the list read them.
+// One not read yet stays shared, so that a read of it below still reaches
+// the caches between here and the Scroll. It is for this module's widgets.
+func InternalForkViewport(env Env, _ widgetseal.Token) Env {
+	read := func(n *envNode) *trackedViewport {
+		if tv, ok := n.val.(*trackedViewport); ok && tv.read.Load() {
+			return tv
+		}
+		return nil
+	}
+	n := env.vals
+	for ; n != nil && read(n) == nil; n = n.next {
+	}
+	if n == nil {
+		return env
+	}
+	// Remembered, so that laid out again under one Env the rows have one
+	// too: a cache whose content did look holds until the window moves.
+	key := derivedKey{from: env.rev, key: viewportFork{}}
+	out, ok := env.world().envMemo.get(key)
+	if ok {
+		out.w, out.src = env.w, env.src
+		return out
+	}
+	out = env
+	for ; n != nil; n = n.next {
+		if tv := read(n); tv != nil {
+			out.vals = withEnvValue(out.vals, n.key, &trackedViewport{val: tv.val})
+		}
+	}
+	out.rev = nextRev()
+	env.world().envMemo.put(key, out)
+	return out
+}
+
 // A scroll changes the viewport bindings on every step. During a frame,
 // the loop owns the lifetime of the measured tree. Reuse a measurement
 // only when the changed bindings are unobserved viewports. Persistent copies

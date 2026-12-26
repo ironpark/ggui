@@ -212,7 +212,9 @@ layout. Input, animation, and other frame bookkeeping still run. See
 A custom widget that keeps size-affecting state outside signals calls
 `Invalidate(env)` when that state changes; `Scroll` does for its offset. A
 `Scroll` also tells its subtree the window it shows through the `Env`
-(`widget.ScrollViewportOf(env)`), which is how `VirtualList` virtualizes.
+(`widget.ScrollViewportOf(env)`), which is how `VirtualList` virtualizes. A
+cached subtree that does not read it keeps its measurements as the window
+moves, the rows of a `VirtualList` included.
 
 Effects are flushed until they are quiet. If writes keep retriggering effects without settling, the frame gives
 up, `App.Run` returns `ErrCycle` and `Probe` panics with it. Match it with
