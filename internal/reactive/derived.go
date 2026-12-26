@@ -1,5 +1,7 @@
 package reactive
 
+import "sync/atomic"
+
 // Map returns a DerivedValue holding fn applied to s's value, recomputed whenever s
 // changes. It is ownerless and observation-based: while unobserved it holds no
 // upstream subscriptions, and when the last subscriber unsubscribes it detaches
@@ -28,8 +30,11 @@ type DerivedValue[T any] struct {
 	deps         []depVer
 	sigBuf       StateValue[T]
 	effBuf       Computation
-	computed     bool
-	connected    bool
+	// checked is the genSeq deps were last found, or made, up to date at.
+	// It is atomic because goroutines may read one settled memo at once.
+	checked   atomic.Uint64
+	computed  bool
+	connected bool
 }
 
 func (m *DerivedValue[T]) markSubsCheck()  { m.sig.markSubsCheck() }
@@ -157,6 +162,14 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		Refresh(m.eff)
 		return
 	}
+	// Every write that can move a dependency's version advances genSeq. While
+	// it stands still there is nothing to look for, and a memo reached by
+	// several paths of a graph is walked once, not once a path. It is loaded
+	// first, so that a write made meanwhile is looked for next time.
+	seq := genSeq.Load()
+	if m.computed && m.checked.Load() == seq {
+		return
+	}
 	if !m.computed || m.depsStale() {
 		sc := pushScope(nil)
 		m.eff.setRunning(true)
@@ -177,6 +190,7 @@ func (m *DerivedValue[T]) ensureFresh(wantConnect bool) {
 		completed = true
 		m.eff.state = stateClean
 	}
+	m.checked.Store(seq)
 }
 
 func (m *DerivedValue[T]) disconnect() {
