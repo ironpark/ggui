@@ -42,6 +42,38 @@ fn fragment(v: Vertex) -> vec4f {
 }
 `
 
+// enlargeSource is a bilinear scaling whose taps past the image read its
+// nearest edge pixel. The built-in one reads what lies there on the texture:
+// for a part of a pooled image, what a layer before left.
+const enlargeSource = `
+fn fragment(v: Vertex) -> vec4f {
+	let lo = src0_origin() + 0.5;
+	let p = clamp(v.src_pos, lo, lo + src0_size() - 1.0);
+	let p0 = p - 0.5;
+	let p1 = p + 0.5;
+	let rate = fract(p1);
+	return mix(
+		mix(src0_at(p0), src0_at(vec2f(p1.x, p0.y)), rate.x),
+		mix(src0_at(vec2f(p0.x, p1.y)), src0_at(p1), rate.x),
+		rate.y);
+}
+`
+
+var sharedEnlarge = compile("enlarge shader", enlargeSource)
+
+// Enlarge draws all of src over all of dst.
+func Enlarge(dst, src *ggfx.Image) {
+	d, b := dst.Bounds(), src.Bounds()
+	if d.Empty() || b.Empty() {
+		return
+	}
+	op := &ggfx.DrawRectShaderOptions{Blend: ggfx.BlendCopy}
+	op.Images[0] = src
+	op.GeoM.Scale(float64(d.Dx())/float64(b.Dx()), float64(d.Dy())/float64(b.Dy()))
+	op.GeoM.Translate(float64(d.Min.X), float64(d.Min.Y))
+	dst.DrawRectShader(b.Dx(), b.Dy(), sharedEnlarge(), op)
+}
+
 var (
 	sharedBlur   = compile("blur shader", blurSource)
 	blurUniforms = newUniformBlocks(sharedBlur)

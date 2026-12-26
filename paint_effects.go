@@ -148,10 +148,7 @@ func (c *Canvas) blurImage(src *ggfx.Image, sigma float64, clampEdge bool) {
 		shrunk.DrawImage(src, op)
 		render.BlurPass(across, shrunk, sigma*sx, true, clampEdge)
 		render.BlurPass(shrunk, across, sigma*sy, false, clampEdge)
-		op = &ggfx.DrawImageOptions{Filter: ggfx.FilterLinear, Blend: ggfx.BlendCopy}
-		op.GeoM.Scale(1/sx, 1/sy)
-		op.GeoM.Translate(float64(area.Min.X), float64(area.Min.Y))
-		src.DrawImage(shrunk, op)
+		render.Enlarge(src, shrunk)
 	})
 }
 
