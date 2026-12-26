@@ -1174,12 +1174,15 @@ func (c *Canvas) clipInto(child *Canvas, r Rect) *Canvas {
 }
 
 // clipDamage returns a synthetic clipped, inert Canvas for paintDamage without
-// polluting layoutClip or explicitInert.
+// polluting layoutClip or explicitInert. It draws in every pixel r reaches,
+// all of which the background is filled in: cut to r itself, a clip within
+// it that starts further into the last pixel would draw nothing there.
 func (c *Canvas) clipDamage(r Rect) *Canvas {
 	child := c.Clip(r)
 	if child == nil {
 		return nil
 	}
+	child.clip = c.logicalOf(c.physical(child.clip))
 	child.layoutClip, child.hasLayoutClip = c.layoutClip, c.hasLayoutClip
 	child.inert = true
 	return child

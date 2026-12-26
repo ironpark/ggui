@@ -1,6 +1,7 @@
 package pixeltest_test
 
 import (
+	"fmt"
 	"image/color"
 	"testing"
 	"time"
@@ -168,5 +169,25 @@ func TestABlurReachedByAContainedFrame(t *testing.T) {
 			})
 			paintedAs(t, frames, ggui.FrameContained)
 		})
+	}
+}
+
+// A region that ends within a pixel paints that whole pixel row, and what
+// a clip that starts further into it shows there.
+func TestARegionEndingWithinAPixel(t *testing.T) {
+	for _, frac := range []float64{0, 0.2, 0.3, 0.5, 0.7} {
+		for _, off := range []float64{0.1, 0.2, 0.4, 0.6} {
+			t.Run(fmt.Sprint(frac, "+", off), func(t *testing.T) {
+				frames := sameAsWhole(t, ggui.Sz(160, 120), setOn(func(on ggui.Source[bool]) ggui.Widget {
+					// The region ends motionSlack, 4, past the box.
+					clipped := func() ggui.Widget {
+						return widget.Box(widget.EmptyBox().Size(60, 30).Fill(green)).Size(60, 30).Clip()
+					}
+					return widget.Stack(at(40+frac, 40+frac, shaded(ggui.Sz(20, 20), on)),
+						at(40, 64+frac+off, clipped()), at(64+frac+off, 30, clipped()))
+				}))
+				paintedAs(t, frames, ggui.FramePartial)
+			})
+		}
 	}
 }

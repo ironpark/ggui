@@ -558,7 +558,7 @@ func (p *Probe) runPartialPaint(damage []Rect) bool {
 		at := c.clipDamage(d)
 		at.Paint(p.root, Rect{Size: p.rootSize})
 		if p.strict && p.hasStrictBaseline {
-			mergedDraws = mergeSinglePartialDraws(mergedDraws, f.strict.draws, d)
+			mergedDraws = mergeSinglePartialDraws(mergedDraws, f.strict.draws, at.clip) // all d reaches of its pixels
 		}
 	}
 	if len(f.overlays) > 0 || f.spilled {
