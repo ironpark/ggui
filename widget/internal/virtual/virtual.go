@@ -306,21 +306,19 @@ func (e *Estimate[K]) Place(keys []K, estimate, gap float64) {
 	}
 	e.estimate = estimate
 	e.gap = gap
+	if len(e.pending) > 0 {
+		for _, p := range e.pending {
+			i := p.index
+			if i < 0 || i >= e.n {
+				continue
+			}
+			e.applyIndex(i, p.size)
+		}
+		e.pending = e.pending[:0]
+	}
 	if len(e.pendingKeys) > 0 && !e.resolvePendingKeys(keys) {
 		e.rebuild(keys, estimate, gap)
-		return
 	}
-	if len(e.pending) == 0 {
-		return
-	}
-	for _, p := range e.pending {
-		i := p.index
-		if i < 0 || i >= e.n {
-			continue
-		}
-		e.applyIndex(i, p.size)
-	}
-	e.pending = e.pending[:0]
 }
 
 func (e *Estimate[K]) rebuild(keys []K, estimate, gap float64) {

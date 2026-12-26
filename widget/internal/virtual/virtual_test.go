@@ -577,6 +577,75 @@ func TestEstimateUnindexedMeasureIncrementalAndSpareMapReuse(t *testing.T) {
 	}
 }
 
+// Regression test: mixing MeasureAt and unindexed Measure on the same key
+// before Place on a fresh Estimate (where measuredIdx == nil) must always land
+// on the latest size in both orderings (MeasureAt->Measure and Measure->MeasureAt),
+// both in-window and out-of-window.
+func TestEstimateFreshMixedMeasureAtAndMeasureOrdering(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		n    int
+		idx  int
+	}{
+		{"small", 20, 5},
+		{"large_in_window", 2000, 10},
+		{"large_out_of_window", 2000, 1500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			keys := make([]int, tc.n)
+			for i := range keys {
+				keys[i] = i * 7
+			}
+			const est, gap = 30.0, 4.0
+
+			// Ordering 1: MeasureAt(i, k, 50) then Measure(k, 80) -> want 80.
+			var e1 Estimate[int]
+			e1.Place(keys, est, gap)
+			if e1.measuredIdx != nil {
+				t.Fatal("expected nil measuredIdx on fresh unmeasured Estimate")
+			}
+			e1.MeasureAt(tc.idx, keys[tc.idx], 50)
+			e1.Measure(keys[tc.idx], 80)
+			e1.Place(keys, est, gap)
+			wantStart1 := float64(tc.idx)*(est+gap) + 80 + gap
+			if got, ok := e1.Start(tc.idx + 1); !ok || math.Abs(got-wantStart1) > 1e-9 {
+				t.Fatalf("MeasureAt->Measure: Start(%d) = (%v, %v), want %v", tc.idx+1, got, ok, wantStart1)
+			}
+			wantTotal1 := float64(tc.n-1)*est + 80 + float64(tc.n-1)*gap
+			if got := e1.Total(); math.Abs(got-wantTotal1) > 1e-9 {
+				t.Fatalf("MeasureAt->Measure: Total() = %v, want %v", got, wantTotal1)
+			}
+
+			// Ordering 2: Measure(k, 50) then MeasureAt(i, k, 80) -> want 80.
+			var e2 Estimate[int]
+			e2.Place(keys, est, gap)
+			e2.Measure(keys[tc.idx], 50)
+			e2.MeasureAt(tc.idx, keys[tc.idx], 80)
+			e2.Place(keys, est, gap)
+			if got, ok := e2.Start(tc.idx + 1); !ok || math.Abs(got-wantStart1) > 1e-9 {
+				t.Fatalf("Measure->MeasureAt: Start(%d) = (%v, %v), want %v", tc.idx+1, got, ok, wantStart1)
+			}
+			if got := e2.Total(); math.Abs(got-wantTotal1) > 1e-9 {
+				t.Fatalf("Measure->MeasureAt: Total() = %v, want %v", got, wantTotal1)
+			}
+
+			// Ordering 3: MeasureAt(i, k, 50) -> Measure(k, 80) -> MeasureAt(i, k, 95) -> want 95.
+			var e3 Estimate[int]
+			e3.Place(keys, est, gap)
+			e3.MeasureAt(tc.idx, keys[tc.idx], 50)
+			e3.Measure(keys[tc.idx], 80)
+			e3.MeasureAt(tc.idx, keys[tc.idx], 95)
+			e3.Place(keys, est, gap)
+			wantStart3 := float64(tc.idx)*(est+gap) + 95 + gap
+			if got, ok := e3.Start(tc.idx + 1); !ok || math.Abs(got-wantStart3) > 1e-9 {
+				t.Fatalf("MeasureAt->Measure->MeasureAt: Start(%d) = (%v, %v), want %v", tc.idx+1, got, ok, wantStart3)
+			}
+		})
+	}
+}
+
 func BenchmarkEstimateKeysChangedSteady(b *testing.B) {
 	keys := make([]int, 10_000)
 	var e Estimate[int]
