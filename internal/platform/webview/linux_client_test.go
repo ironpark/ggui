@@ -413,3 +413,27 @@ func TestLinuxFrameReuseConcurrentRace(t *testing.T) {
 	d.DrainOnPaint()
 	d.DrainOnPaint()
 }
+
+func TestLinuxDriverUnavailableReason(t *testing.T) {
+	var _ UnavailableReasoner = (*linuxDriver)(nil)
+
+	missing := &linuxDriver{probe: func() bool { return false }}
+	if missing.Available() {
+		t.Fatal("driver without the library reports available")
+	}
+	if err := missing.UnavailableReason(); !errors.Is(err, ErrWPENotFound) {
+		t.Fatalf("reason without the library = %v, want ErrWPENotFound", err)
+	}
+
+	d := &linuxDriver{probe: func() bool { return true }}
+	if err := d.UnavailableReason(); err != nil {
+		t.Fatalf("reason of an available driver = %v, want nil", err)
+	}
+	d.failures = 3
+	if d.Available() {
+		t.Fatal("driver whose helper failed three times reports available")
+	}
+	if err := d.UnavailableReason(); !errors.Is(err, errLinuxHelperFailed) {
+		t.Fatalf("reason after helper failures = %v, want errLinuxHelperFailed", err)
+	}
+}
