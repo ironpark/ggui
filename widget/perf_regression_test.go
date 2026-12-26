@@ -537,7 +537,7 @@ func TestPopupPlaceBesideNoCacheThrash(t *testing.T) {
 // skipping Layout and triggering FramePartial with proper damage bounds.
 func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
 	t.Run("Opacity", func(t *testing.T) {
-		alpha := ggui.State(1.0)
+		alpha := ggui.State(0.8)
 		layouts := 0
 		tg := &tapTarget{size: ggui.Sz(40, 40)}
 		var op *OpacityWidget
@@ -554,11 +554,12 @@ func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
 		}, ggui.Sz(300, 200))
 		defer p.Close()
 		p.Step(0)
-		if layouts != 1 || op.shown != 1 {
-			t.Fatalf("initial layouts=%d shown=%v, want 1, 1", layouts, op.shown)
+		if layouts != 1 || op.shown != 0.8 {
+			t.Fatalf("initial layouts=%d shown=%v, want 1, 0.8", layouts, op.shown)
 		}
 
-		for _, next := range []float64{0.5, 0.25, 0.0, 1.0} {
+		// Active fades strictly within (0, 1) skip Layout and paint partially.
+		for _, next := range []float64{0.5, 0.25, 0.6} {
 			reactive.Set(alpha, next)
 			fr := p.Step(16 * time.Millisecond)
 			if fr.Painted != ggui.FramePartial {
@@ -566,6 +567,19 @@ func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
 			}
 			if layouts != 1 {
 				t.Fatalf("opacity=%v triggered Layout (layouts=%d, want 1)", next, layouts)
+			}
+			if op.shown != next {
+				t.Fatalf("opacity=%v: shown=%v", next, op.shown)
+			}
+		}
+
+		// Crossing into endpoints 0 or 1 falls back to whole paint so child
+		// transforms/shadows outside r.Grow(damageReach) stay exact.
+		for _, next := range []float64{0.0, 1.0} {
+			reactive.Set(alpha, next)
+			fr := p.Step(16 * time.Millisecond)
+			if fr.Painted != ggui.FrameWhole {
+				t.Fatalf("opacity=%v painted %v, want FrameWhole", next, fr.Painted)
 			}
 			if op.shown != next {
 				t.Fatalf("opacity=%v: shown=%v", next, op.shown)
@@ -583,7 +597,7 @@ func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
 	})
 
 	t.Run("BackdropBlur", func(t *testing.T) {
-		sigma := ggui.State(4.0)
+		sigma := ggui.State(10.0)
 		layouts := 0
 		var bb *BackdropBlurWidget
 		p := ggui.NewWindowProbe(func() ggui.Widget {
@@ -599,10 +613,11 @@ func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
 		}, ggui.Sz(300, 200))
 		defer p.Close()
 		p.Step(0)
-		if layouts != 1 || bb.shown != 4 {
-			t.Fatalf("initial layouts=%d shown=%v, want 1, 4", layouts, bb.shown)
+		if layouts != 1 || bb.shown != 10 {
+			t.Fatalf("initial layouts=%d shown=%v, want 1, 10", layouts, bb.shown)
 		}
-		for _, next := range []float64{10.0, 2.0, 0.0} {
+		// Shrinking sigma or turning off fits inside the previous halo and skips Layout.
+		for _, next := range []float64{4.0, 2.0, 0.0} {
 			reactive.Set(sigma, next)
 			fr := p.Step(16 * time.Millisecond)
 			if fr.Painted != ggui.FramePartial {
@@ -610,6 +625,17 @@ func TestCompositeBoundVisualsSkipLayout(t *testing.T) {
 			}
 			if layouts != 1 {
 				t.Fatalf("backdrop sigma=%v triggered Layout (layouts=%d, want 1)", next, layouts)
+			}
+			if bb.shown != next {
+				t.Fatalf("backdrop sigma=%v: shown=%v", next, bb.shown)
+			}
+		}
+		// Turning on from 0 or widening the blur halo falls back to FrameWhole.
+		for _, next := range []float64{4.0, 10.0} {
+			reactive.Set(sigma, next)
+			fr := p.Step(16 * time.Millisecond)
+			if fr.Painted != ggui.FrameWhole {
+				t.Fatalf("backdrop sigma=%v painted %v, want FrameWhole", next, fr.Painted)
 			}
 			if bb.shown != next {
 				t.Fatalf("backdrop sigma=%v: shown=%v", next, bb.shown)

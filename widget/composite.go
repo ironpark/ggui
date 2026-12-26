@@ -14,14 +14,19 @@ import (
 // blurred, over a blurred backdrop, faded, transformed or cut to a shape.
 // None changes layout.
 
-// readPaintBlurSigma evaluates src on the Paint channel and records its
-// dependencies against r grown by ceil(3 * max(prev, cur)), covering both the
-// previous and current Gaussian blur halos on partial repaints.
-func readPaintBlurSigma(dst *ggui.Canvas, r ggui.Rect, prev float64, src ggui.Source[float64]) float64 {
+// layerDamageReach matches ggui's LayerOptions.Bounds margin (damageReach = 48):
+// a Layer with Bounds: r is strictly clipped to r.Grow(layerDamageReach).
+const layerDamageReach = 48
+
+// readPaintEffect evaluates src while collecting its reactive dependencies.
+// When pure is true, dependencies are recorded on the Paint channel against
+// bounds so changes trigger a zero-layout partial repaint; when pure is false,
+// dependencies are left implicit so changes trigger a clean whole repaint.
+func readPaintEffect[T any](dst *ggui.Canvas, src ggui.Source[T], classify func(T) (bounds ggui.Rect, pure bool, spill bool)) T {
 	var deps [4]reactive.LayoutSource
 	var n int
 	var extra []reactive.LayoutSource
-	var out float64
+	var out T
 	reactive.Measure(func(dep reactive.LayoutSource, _ uint64) {
 		if n < len(deps) {
 			deps[n] = dep
@@ -32,7 +37,17 @@ func readPaintBlurSigma(dst *ggui.Canvas, r ggui.Rect, prev float64, src ggui.So
 	}, func() {
 		out = reactive.Get(src)
 	})
-	bounds := r.Grow(blurDamagePad(prev, out))
+	bounds, pure, spill := classify(out)
+	if spill && dst != nil {
+		dst.InternalSpill(widgetseal.Token{})
+	}
+	if !pure {
+		// Re-read outside custom Measure so the paint pass's implicit
+		// dependency recorder marks these sources as requiring a whole paint
+		// on their next change.
+		_ = reactive.Get(src)
+		return out
+	}
 	for _, dep := range deps[:n] {
 		if dst != nil {
 			dst.RecordPaintRead(bounds, dep)
@@ -50,18 +65,11 @@ func readPaintBlurSigma(dst *ggui.Canvas, r ggui.Rect, prev float64, src ggui.So
 	return out
 }
 
-func blurDamagePad(prev, cur float64) float64 {
-	m := 0.0
-	if prev > 0 && !math.IsInf(prev, 0) {
-		m = prev
-	}
-	if cur > m && !math.IsInf(cur, 0) {
-		m = cur
-	}
-	if m <= 0 {
+func blurHalo(sigma float64) float64 {
+	if !(sigma > 0) || math.IsInf(sigma, 0) {
 		return 0
 	}
-	return math.Ceil(3 * m)
+	return math.Ceil(3 * sigma)
 }
 
 // BlurWidget paints its child blurred. Build one with Blur.
@@ -130,7 +138,20 @@ func (b *BlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (b *BlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	sigma := b.sigma
 	if b.sigmaSrc != nil {
-		sigma = readPaintBlurSigma(dst, r, b.shown, b.sigmaSrc)
+		prev := b.shown
+		prevActive := prev > 0 && !math.IsInf(prev, 0)
+		sigma = readPaintEffect(dst, b.sigmaSrc, func(cur float64) (ggui.Rect, bool, bool) {
+			curActive := cur > 0 && !math.IsInf(cur, 0)
+			if !curActive {
+				// Leaving blurred mode (layer -> unclipped child) spills any
+				// partial pass; while unblurred, stay impure so 0 -> >0 runs whole.
+				return ggui.Rect{}, false, prevActive
+			}
+			// Turning blur on or widening the halo beyond the previous frame's
+			// damage rect must fall back to a whole paint.
+			spill := !prevActive || cur > prev
+			return r.Grow(blurHalo(cur)), true, spill
+		})
 	}
 	b.shown = sigma
 	dst.Blur(r, sigma, func(dst *ggui.Canvas) { dst.Paint(b.child, r) })
@@ -219,7 +240,19 @@ func (b *BackdropBlurWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 func (b *BackdropBlurWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	sigma := b.sigma
 	if b.sigmaSrc != nil {
-		sigma = readPaintSource(dst, r, b.sigmaSrc)
+		prev := b.shown
+		prevActive := prev > 0 && !math.IsInf(prev, 0)
+		sigma = readPaintEffect(dst, b.sigmaSrc, func(cur float64) (ggui.Rect, bool, bool) {
+			curActive := cur > 0 && !math.IsInf(cur, 0)
+			if !curActive {
+				// Turning backdrop blur off needs only r (already inside the
+				// previous frame's r.Grow(3*prev) damage), while turning it on
+				// from 0 requires a whole frame so backdrop sampling covers 3*sigma.
+				return ggui.Rect{}, false, false
+			}
+			spill := !prevActive || cur > prev
+			return r.Grow(blurHalo(cur)), true, spill
+		})
 	}
 	b.shown = sigma
 	dst.BackdropBlur(r, b.radius, sigma)
@@ -337,7 +370,22 @@ func (o *OpacityWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (o *OpacityWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	shown := o.opacity
 	if o.opacitySrc != nil {
-		shown = readPaintSource(dst, r, o.opacitySrc)
+		prev := o.shown
+		prevLayered := prev > 0 && prev < 1
+		shown = readPaintEffect(dst, o.opacitySrc, func(raw float64) (ggui.Rect, bool, bool) {
+			cur := xutil.Clamp(raw, 0, 1)
+			curLayered := cur > 0 && cur < 1
+			if !curLayered {
+				// Crossing into 0 (invisible) or 1 (unlayered, where child
+				// transforms/shadows may draw outside r.Grow(damageReach))
+				// spills a partial pass; at endpoints stay impure so leaving
+				// 0 or 1 runs a whole paint.
+				return ggui.Rect{}, false, prevLayered
+			}
+			// Within (0, 1), Canvas.Layer(Bounds: r) clips strictly to
+			// r.Grow(layerDamageReach), so partial repaints are exact.
+			return r.Grow(layerDamageReach), true, !prevLayered
+		})
 	}
 	shown = xutil.Clamp(shown, 0, 1)
 	o.shown = shown

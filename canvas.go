@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
@@ -252,6 +253,18 @@ func (c *Canvas) RecordPaintRead(bounds Rect, src reactive.LayoutSource) {
 		bounds = c.toWindow(bounds)
 	}
 	RecordPaintRead(bounds, src)
+}
+
+// InternalSpill aborts an active partial paint pass so the frame falls back to
+// a whole repaint (for example when a Paint-channel effect crosses a layer
+// clipping/visibility boundary or widens its halo beyond the partial damage).
+func (c *Canvas) InternalSpill(_ widgetseal.Token) {
+	if c == nil {
+		return
+	}
+	if f := c.fs(); f.partial {
+		f.spilled = true
+	}
 }
 
 // frameBuffers holds the state that persists across frames: the logical
