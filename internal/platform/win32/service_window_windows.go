@@ -89,6 +89,7 @@ type serviceWindowState struct {
 	subs    []serviceSub
 	queue   []*serviceTask
 	ready   chan struct{}
+	done    chan struct{}
 }
 
 var (
@@ -158,7 +159,9 @@ func EnsureServiceWindow() uintptr {
 		if ready != nil {
 			<-ready
 			svc.mu.Lock()
-			h = svc.hwnd
+			if svc.ready == ready {
+				h = svc.hwnd
+			}
 			svc.mu.Unlock()
 			return h
 		}
@@ -166,47 +169,55 @@ func EnsureServiceWindow() uintptr {
 	}
 	svc.started = true
 	ready := make(chan struct{})
+	done := make(chan struct{})
 	svc.ready = ready
+	svc.done = done
 	svc.mu.Unlock()
 
-	go runServicePump(ready)
+	go runServicePump(ready, done)
 	<-ready
 	svc.mu.Lock()
-	h := svc.hwnd
+	var h uintptr
+	if svc.ready == ready {
+		h = svc.hwnd
+	}
 	svc.mu.Unlock()
 	return h
 }
 
-func runServicePump(ready chan struct{}) {
+func runServicePump(ready, done chan struct{}) {
+	defer close(done)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	h := serviceCreateWindowFn()
 
 	svc.mu.Lock()
-	svc.hwnd = h
-	if h == 0 {
-		svc.started = false
-		if svc.ready == ready {
+	owned := svc.ready == ready
+	if owned {
+		svc.hwnd = h
+		if h == 0 {
+			svc.started = false
 			svc.ready = nil
 		}
 	}
 	close(ready)
 	svc.mu.Unlock()
-	if h == 0 {
+	if h == 0 || !owned {
 		return
 	}
 
 	serviceRunLoopFn()
 
 	svc.mu.Lock()
-	svc.hwnd = 0
-	svc.started = false
+	var pending []*serviceTask
 	if svc.ready == ready {
+		svc.hwnd = 0
+		svc.started = false
 		svc.ready = nil
+		pending = svc.queue
+		svc.queue = nil
 	}
-	pending := svc.queue
-	svc.queue = nil
 	svc.mu.Unlock()
 	for _, t := range pending {
 		close(t.done)

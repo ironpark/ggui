@@ -18,10 +18,21 @@ func resetServiceWindowForTest(t *testing.T) {
 	svc.started = false
 	svc.hwnd = 0
 	svc.ready = nil
+	svc.done = nil
 	svc.queue = nil
 	svc.subs = nil
 	svc.mu.Unlock()
 	t.Cleanup(func() {
+		svc.mu.Lock()
+		done := svc.done
+		svc.mu.Unlock()
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Errorf("service pump goroutine did not exit before test cleanup")
+			}
+		}
 		serviceCreateWindowFn = origCreate
 		serviceRunLoopFn = origLoop
 		servicePostMessageFn = origPost
@@ -29,6 +40,7 @@ func resetServiceWindowForTest(t *testing.T) {
 		svc.started = false
 		svc.hwnd = 0
 		svc.ready = nil
+		svc.done = nil
 		svc.queue = nil
 		svc.subs = nil
 		svc.mu.Unlock()
@@ -161,6 +173,9 @@ func TestRunOnServicePumpUnblocksOnPumpExit(t *testing.T) {
 	resetServiceWindowForTest(t)
 
 	exitLoop := make(chan struct{})
+	var exitOnce sync.Once
+	stopLoop := func() { exitOnce.Do(func() { close(exitLoop) }) }
+	defer stopLoop()
 	posted := make(chan struct{})
 	serviceCreateWindowFn = func() uintptr { return 0xAAAA }
 	serviceRunLoopFn = func() { <-exitLoop }
@@ -176,7 +191,7 @@ func TestRunOnServicePumpUnblocksOnPumpExit(t *testing.T) {
 
 	<-posted
 	// Simulate pump exiting before wmRunOnPump is dispatched.
-	close(exitLoop)
+	stopLoop()
 
 	select {
 	case ok := <-resCh:
