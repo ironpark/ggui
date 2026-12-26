@@ -890,3 +890,56 @@ func TestWhatDrewFarFromItsRectIsNoted(t *testing.T) {
 		t.Errorf("widgets that drew within reach of their Rects were noted: %v", got)
 	}
 }
+
+// A widget that follows the pointer hands what it draws to a child, which
+// a frame painted in part cuts to the regions it paints: that cut is no
+// clip of the widget's, and what lies past it still spills.
+func TestAChildDrawingPastTheRegionsSpills(t *testing.T) {
+	p := NewWindowProbe(func() Widget {
+		return stack(FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }, func(dst *Canvas, r Rect) {
+			at := r
+			if pt, _ := dst.Pointer(); pt.X > 0 {
+				at.Size.W = 180
+			}
+			dst.Paint(filled(at.Size.W, at.Size.H, color.White), at)
+		}))
+	}, Sz(400, 400))
+	defer p.Close()
+	p.Step(0)
+	p.Move(Pt(8, 8))
+	if fr := p.Step(0); fr.Painted != FrameWhole {
+		t.Fatalf("a frame that cut what the child drew was painted %v within %v, want whole", fr.Painted, fr.Damage)
+	}
+}
+
+// What a Clip within a widget's Rect cuts is no part of what the widget
+// drew: the Scroll is not noted as reaching all of its content. A clip that
+// reaches past the Rect tells nothing, as it may open further, and one
+// clipped away with the widget holds what is in it.
+func TestWhatAClipHoldsIsNotNoted(t *testing.T) {
+	content := FromFuncs(func(c Constraints, _ Env) Size { return Size{} }, func(dst *Canvas, r Rect) { dst.FillRect(r, color.Black) })
+	in := func(at, clip, child Rect) Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+			dst.Paint(FromFuncs(nil, func(dst *Canvas, _ Rect) { dst.Clip(clip).Paint(content, child) }), at)
+		})
+	}
+	noted := func(w Widget) (n int) {
+		p := NewWindowProbe(func() Widget { return w }, Sz(200, 200))
+		defer p.Close()
+		p.Step(0)
+		return len(p.w.canvas.fs().transforms)
+	}
+	port, long := Rct(Pt(10, 10), Sz(60, 60)), Rct(Pt(10, -300), Sz(60, 900))
+	if n := noted(in(port, port, long)); n != 0 {
+		t.Errorf("%d widgets around a clip within its widget's Rect were noted, want none", n)
+	}
+	if n := noted(in(port, Rct(Pt(10, 10), Sz(60, 80)), long)); n == 0 {
+		t.Error("a clip that reaches past its widget's Rect hid what it cut")
+	}
+	away := port.Origin.Add(Pt(0, 400))
+	if n := noted(FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, r Rect) {
+		dst.Clip(r).Paint(in(Rct(away, port.Size), Rct(away, port.Size), Rct(Pt(10, 100), Sz(60, 900))), r)
+	})); n != 0 {
+		t.Errorf("%d widgets around a clip wholly scrolled away were noted, want none", n)
+	}
+}

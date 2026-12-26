@@ -630,3 +630,34 @@ func TestABoundScrollLaysOutOnceAStep(t *testing.T) {
 		})
 	}
 }
+
+// A row that changes its look alone, in a Scroll of far more than it shows,
+// has the rows near it painted again and not every row in view: what the
+// Scroll cuts off is no part of where it drew.
+func TestARowsChangePaintsTheRowsNearIt(t *testing.T) {
+	src, painted := ggui.State(0), 0
+	rows := make([]ggui.Widget, 200)
+	for i := range rows {
+		rows[i] = ggui.FromFuncs(
+			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
+			func(*ggui.Canvas, ggui.Rect) { painted++ },
+		)
+	}
+	rows[0] = ggui.Leaf(func(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
+		lc.Present()
+		return c.Constrain(ggui.Sz(100, 20))
+	}, func(pc *ggui.Paint) { pc.Get(src) })
+	p := ggui.NewWindowProbe(func() ggui.Widget { return Scroll(Column(rows...)) }, ggui.Sz(120, 400))
+	defer p.Close()
+	p.Step(0)
+	p.Step(frameTime)
+	painted = 0
+	reactive.Set(src, 1)
+	if fr := p.Step(frameTime); fr.Painted != ggui.FramePartial {
+		t.Fatalf("a row's change of look was painted %v, want in part", fr.Painted)
+	}
+	// Those within 48 pixels of the row, 20 tall each.
+	if painted == 0 || painted > 4 {
+		t.Fatalf("%d rows beside the one that changed were painted, want the few near it", painted)
+	}
+}

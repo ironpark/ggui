@@ -61,8 +61,13 @@ type paintScope struct {
 	// misses the region painted (see skips). What is painted inside one is
 	// painted whenever the widget that opened it is.
 	skippable bool
-	pointer   pointerUse   // what of the pointer it read in its own Paint
-	cur       regionCursor // the region cursor as the scope opened, restored as it closes
+	// hidden is set for a widget whose Rect lies wholly outside what clips
+	// it, and held for one clipped to within its parent's Rect: whatever it
+	// draws, nothing of it shows past that Rect, which the parent's bounds
+	// hold already. A Scroll's content is held by the Scroll.
+	hidden, held bool
+	pointer      pointerUse   // what of the pointer it read in its own Paint
+	cur          regionCursor // the region cursor as the scope opened, restored as it closes
 }
 
 // pointerUse is what a widget's own Paint read of the pointer: where it is,
@@ -149,6 +154,21 @@ func (f *frameState) openScopeAt(c *Canvas, r, rect Rect, marks uint64) {
 	s.start, s.kids = marks, 0
 	s.skippable, s.cur = c.space == nil, f.cur
 	s.pointer = pointerUse{}
+	s.hidden, s.held = false, false
+	// Not the clip of a region painted in part: past that, a widget drew
+	// where it no longer shows what it should (see spill).
+	if clip, ok := c.enclosingLayoutClip(); ok && c.space == nil {
+		s.hidden = !rect.Empty() && !rect.Overlaps(clip)
+		if n > 0 {
+			// An empty clip lies nowhere in particular: it holds what is
+			// in it only as long as the parent, too, is clipped away.
+			p := &f.scopes[n-1]
+			s.held = holds(p.rect, clip)
+			if clip.Empty() {
+				s.held = p.hidden
+			}
+		}
+	}
 	f.cur.outer = outer
 	f.cur.at = outer
 }
@@ -206,7 +226,9 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	if n := len(f.scopes); n > 0 {
 		p := &f.scopes[n-1]
 		p.kids += total
-		p.bounds = p.bounds.Cover(s.bounds)
+		if !s.held {
+			p.bounds = p.bounds.Cover(s.bounds)
+		}
 	}
 }
 
