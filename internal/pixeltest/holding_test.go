@@ -56,6 +56,13 @@ func sameAsWhole(t *testing.T, size ggui.Size, s scene) []ggui.WindowFrame {
 // returns the first window's frames after the first act.
 func sameAsWholeAlong(t *testing.T, size ggui.Size, s walk) []ggui.WindowFrame {
 	t.Helper()
+	return sameAsWholeBy(t, size, s, func(kept, whole []byte, width int) string { return pixelDiff(kept, whole, width, 0, 0) })
+}
+
+// sameAsWholeBy is sameAsWholeAlong with what counts as a difference said by
+// differ: it describes the one between two screens of a width, or is empty.
+func sameAsWholeBy(t *testing.T, size ggui.Size, s walk, differ func(kept, whole []byte, width int) string) []ggui.WindowFrame {
+	t.Helper()
 	build, act := s()
 	kept := ggui.NewWindowProbe(build, size)
 
@@ -112,7 +119,7 @@ func sameAsWholeAlong(t *testing.T, size ggui.Size, s walk) []ggui.WindowFrame {
 		if fr := whole.Step(d); fr.Painted != ggui.FrameWhole {
 			t.Fatalf("frame %d of the window asked to paint whole was painted %v", i-acted[0]-1, fr.Painted)
 		}
-		if diff := screenDiff(shown[i], whole.Screen()); diff != "" {
+		if diff := differ(shown[i], pixels(whole.Screen()), whole.Screen().Bounds().Dx()); diff != "" {
 			fr := paints[i]
 			t.Fatalf("frame %d, painted %v within %v, differs from the frame painted whole: %s", i-acted[0]-1, fr.Painted, fr.Damage, diff)
 		}
@@ -144,8 +151,13 @@ func screenDiff(pa []byte, b interface {
 	Bounds() image.Rectangle
 	ReadPixels([]byte)
 }) string {
-	r := b.Bounds()
-	pb := pixels(b)
+	return pixelDiff(pa, pixels(b), b.Bounds().Dx(), 0, 0)
+}
+
+// pixelDiff describes where two screens of a width differ, or is empty where
+// they do not: where a channel is off by more than levels, in more than few
+// pixels.
+func pixelDiff(pa, pb []byte, width, levels, few int) string {
 	if len(pa) != len(pb) {
 		return fmt.Sprintf("%d bytes and %d", len(pa), len(pb))
 	}
@@ -155,11 +167,17 @@ func screenDiff(pa []byte, b interface {
 	var where image.Rectangle
 	n := 0
 	for i := 0; i < len(pa); i += 4 {
-		if !bytes.Equal(pa[i:i+4], pb[i:i+4]) {
-			x, y := i/4%r.Dx(), i/4/r.Dx()
-			where = where.Union(image.Rect(x, y, x+1, y+1))
-			n++
+		for k := i; k < i+4; k++ {
+			if d := int(pa[k]) - int(pb[k]); d > levels || -d > levels {
+				x, y := i/4%width, i/4/width
+				where = where.Union(image.Rect(x, y, x+1, y+1))
+				n++
+				break
+			}
 		}
+	}
+	if n <= few {
+		return ""
 	}
 	return fmt.Sprintf("%d pixels within %v", n, where)
 }

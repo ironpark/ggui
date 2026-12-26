@@ -229,6 +229,28 @@ tolerance. For whole catalogs of charts and controls, see the
 [chart](charts.md#complete-reference-catalog-and-visual-validation) and
 [control](carousel-and-otp.md#examples-and-validation) render catalogs.
 
+### Random scenes
+
+`TestRandomScenesShowWhatPaintingThemWholeDoes` in `internal/pixeltest` makes
+windows at random and changes them at random: signals written, the pointer
+moved, scrolls turned, or nothing done for a frame. Each window runs twice, once
+painting only what changed and once painting every frame whole, and the two must
+show the same at every frame. Run it over more seeds after a change to how
+frames are skipped or painted in part:
+
+```bash
+GGUI_SCENES=1000-1999 go test -count=1 -run TestRandomScenes ./internal/pixeltest
+```
+
+`GGUI_SCENES` takes a seed, a range, or several of either with commas between; a
+thousand take a minute or two. Without it the test runs about thirty fixed seeds
+in a few seconds, the same every time. A failure prints its seed and the command
+that replays it. Up to 60 pixels may differ, and any by two levels of 255: an
+edge drawn into part of the screen may round otherwise than drawn into all of it.
+
+A seed that shows a bug joins `sceneSeeds` with the fix. One that differs for a
+reason not yet mended is listed in `knownScenes` with that reason.
+
 See the [counter tests](../examples/counter/main_test.go) for a full app
 example, the [todo tests](../examples/todo/main_test.go) for keyed rows and a
 dialog, and the [settings tests](../examples/settings/main_test.go) for
