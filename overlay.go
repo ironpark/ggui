@@ -619,11 +619,9 @@ func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
 		counts[e.spec.Layer] = idx + 1
 		env := e.resolveEnv(baseEnv, idx)
 		f.cur = regionCursor{}
-		before := clock.marks.Load()
+		f.openOverlay(clock)
 		h.paintEntry(c, e, viewport, env)
-		if clock.marks.Load() != before {
-			f.motionLost = true
-		}
+		f.closeOverlay(clock)
 	}
 	f.cur = savedCur
 }

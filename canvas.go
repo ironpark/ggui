@@ -9,7 +9,6 @@ import (
 	"runtime"
 
 	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -938,16 +937,11 @@ func (c *Canvas) paintOverlays() {
 	for i := 0; i < len(f.overlays); i++ {
 		o := f.overlays[i]
 		f.cur = regionCursor{}
-		before := clock.marks.Load()
-		drawn := f.paintOverlay(c, o)
-		f.shown = append(f.shown, shownOverlay{anchor: o.anchor, drawn: drawn, by: o.by})
-		if clock.marks.Load() != before {
-			// Overlay callbacks paint outside any widget paintScope, so an
-			// active Motion or clock read inside one (such as Drawer snapMotion)
-			// must mark motionLost so the next frame is not skipped.
-			f.motionLost = true
-			framestats.Lost("overlay", "overlay")
-		}
+		blurred := f.blurred
+		f.blurred = Rect{}
+		drawn := f.paintOverlay(c, o, clock)
+		f.shown = append(f.shown, shownOverlay{anchor: o.anchor, drawn: drawn, blurred: f.blurred, by: o.by})
+		f.blurred = blurred
 	}
 	f.cur = saved
 	clear(f.overlays)
@@ -965,21 +959,17 @@ func (o overlay) shown(s shownOverlay) bool { return s.queued(o) }
 // content reads with CurrentEnv the Env of the subtree that opened it, and
 // returns where in the window it drew. An overlay o queues is anchored as
 // o is.
-func (f *frameState) paintOverlay(c *Canvas, o overlay) Rect {
+func (f *frameState) paintOverlay(c *Canvas, o overlay, clock *frameClock) Rect {
 	defer o.env.enter().leave()
 	prevScope := c.scope
 	c.scope = o.scope
 	defer func() { c.scope = prevScope }()
-	// A scope of its own gathers what it draws: one never skipped, as an
-	// overlay is painted whenever it is queued.
-	f.scopes = append(f.scopes, paintScope{cur: f.cur})
+	f.openOverlay(clock)
 	was := f.anchoring
 	f.anchoring = o.anchor
 	c.scoped(o.owner, o.fn)
 	f.anchoring = was
-	drawn := f.scopes[len(f.scopes)-1].bounds
-	f.scopes = f.scopes[:len(f.scopes)-1]
-	return drawn
+	return f.closeOverlay(clock)
 }
 
 // Adopter is a handler that can take over from the handler that held the

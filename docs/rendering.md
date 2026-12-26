@@ -306,16 +306,18 @@ only paints read the value, a bound fill, an opacity or `pc.Get`, in part over
 them, and whole where a layout reads it, as a bound width or a `Transform`
 does. An `Overlay` that stays open,
 a hover card or a menu, is kept by such frames as the last whole one
-painted it where what they paint misses the widget that opened it; where
-they paint that widget again, as a button under its tooltip easing its
-hover, they paint all of the overlay again too, over the region it lay
-in. One that opens, closes, or draws past where it lay has the frame
-painted whole, as does one painting over an overlay whose widget it
-leaves be. So does one that reaches the slot of a mounted web view, or any
-while a web view is drawn as a texture, as on Linux. Under an overlay that
-was presented, a dialog or a toast, a frame is painted in part too, the
-overlay again over each region, unless the overlay blurs what is under it
-or moves with time itself. A
+painted it where what they paint misses both it and the widget that opened it.
+Where they reach either, as a menu's row or a button under its tooltip easing
+its hover, they paint that widget and all of the overlay again too, over the
+region it lay in, and any overlay that shares it. One that opens, closes, draws
+past where it lay, or opens another from within has the frame painted whole. So
+does a frame that reaches the slot of a mounted web view, or any while a web
+view is drawn as a texture, as on Linux. Under or in an overlay that was
+presented, a dialog or a toast, a frame is painted in part too, the overlay
+again over each region. An overlay of either kind that blurs what is under it
+has a frame that reaches it painted whole, and one that reads the clock in its
+own function, rather than in the `Paint` of a widget it holds, keeps every frame
+whole while it moves. A
 layout asked for outside a boundary, a key, a click or a resize still paint
 the whole window. A pointer or key handler that changes how widgets look
 with no signal written, beyond the region its event reached, a click that
