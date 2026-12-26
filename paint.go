@@ -355,12 +355,20 @@ func (c *Canvas) scratch(area image.Rectangle, fn func(img *ggfx.Image)) {
 	}
 	img := f.layers.Borrow(whole, area, newLayerImage)
 	defer f.layers.Return()
+	// A layer scaled or turned is filtered with the texels beside it, which
+	// are cleared too: they hold what a layer before it left.
+	if around := area.Inset(-1).Intersect(img.Bounds()); around != img.Bounds() {
+		sub := img.RecyclableSubImage(around)
+		sub.Clear()
+		sub.Recycle()
+	} else {
+		img.Clear()
+	}
 	if img.Bounds() != area {
 		sub := img.RecyclableSubImage(area)
 		defer sub.Recycle()
 		img = sub
 	}
-	img.Clear()
 	fn(img)
 }
 

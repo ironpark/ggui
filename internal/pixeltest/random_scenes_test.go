@@ -37,14 +37,13 @@ const (
 var sceneSeeds = slices.Concat(seedRange(0, 24), []int{
 	80, 451, // a blur cut at the edge of what a scroll contains
 	200, 230, 335, // a tooltip left where its fade was as its button scrolled away
-	235, // a control painted past the Rect around it, stopped in a frame painted in part
+	1149, // what an earlier layer left, blended into the edge of a scaled one
+	235,  // a control painted past the Rect around it, stopped in a frame painted in part
 })
 
 // knownScenes are the seeds that differ for a reason known and not yet mended,
 // which a run of several leaves out and one of that seed alone does not.
-var knownScenes = map[int]string{
-	1149: "a scaled Layer blends in what an earlier one left beside it in the pooled image",
-}
+var knownScenes = map[int]string{}
 
 func seedRange(from, to int) (seeds []int) {
 	for s := from; s <= to; s++ {
