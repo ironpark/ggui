@@ -839,3 +839,73 @@ func TestResetManyChildrenAndNestedFlushUsers(t *testing.T) {
 		t.Fatalf("nested FlushUsers ran second effect %d times, want 1", ranNested)
 	}
 }
+
+// The disposal of a tree marks it disposed once, from the top, before any
+// cleanup runs. The levels below dispose without marking theirs again: the
+// first cleanup takes a mark off here, and the last level finds it still off.
+func TestDisposalMarksATreeOnce(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+	var leaf *Computation
+	marked, remarked := false, false
+	dispose := rt.Root(func() {
+		Observe(func() {
+			OnCleanup(func() {
+				marked = leaf.Disposed()
+				leaf.disposedAtomic.Store(false)
+			})
+		})
+		Observe(func() {
+			Observe(func() {
+				Observe(func() { OnCleanup(func() { remarked = leaf.Disposed() }) })
+				Observe(func() { leaf = CurrentOwner() })
+			})
+		})
+	})
+	dispose()
+	if !marked {
+		t.Error("the leaf was not marked before the first cleanup ran")
+	}
+	if remarked {
+		t.Error("a level below the root marked its subtree again")
+	}
+	if !leaf.Disposed() || rt.Count() != 0 || rt.Live() != 0 {
+		t.Errorf("leaf disposed %v, %d computations registered, %d live; want true, 0 and 0", leaf.Disposed(), rt.Count(), rt.Live())
+	}
+}
+
+// What a cleanup makes under an owner still to be reached by the disposal
+// under way is disposed from the start, down to what it makes in turn, as
+// the rest of the tree is, and torn down when the disposal gets there.
+func TestAComputationJoiningADoomedOwnerIsDisposed(t *testing.T) {
+	t.Parallel()
+	rt := NewRuntime()
+	var doomed, joined, below *Computation
+	cleaned := false
+	dispose := rt.Root(func() {
+		Observe(func() {
+			OnCleanup(func() {
+				WithOwner(doomed, func() {
+					Root(func() {
+						joined = CurrentOwner()
+						Observe(func() {
+							below = CurrentOwner()
+							OnCleanup(func() { cleaned = true })
+						})
+					})
+				})
+				if !joined.Disposed() || !below.Disposed() {
+					t.Errorf("joining a doomed owner: disposed %v, and below it %v; want both", joined.Disposed(), below.Disposed())
+				}
+				if cleaned {
+					t.Error("torn down before the disposal reached it")
+				}
+			})
+		})
+		Observe(func() { doomed = CurrentOwner() })
+	})
+	dispose()
+	if !cleaned || rt.Count() != 0 || rt.Live() != 0 {
+		t.Errorf("after the disposal: cleaned up %v, %d computations registered, %d live; want true, 0 and 0", cleaned, rt.Count(), rt.Live())
+	}
+}

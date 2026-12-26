@@ -216,7 +216,10 @@ func (e *Computation) ensurePath() string {
 	return e.path
 }
 
-// attach appends a child to its owner's ordered list.
+// attach appends e, new and with no children yet, to its owner's ordered
+// list. Joining an owner that the disposal of an ancestor has marked and not
+// reached yet, it takes the mark: what is under a marked computation is
+// marked too, which dispose relies on.
 func (e *Computation) attach(owner *Computation) {
 	e.owner = owner
 	e.prevSibling = owner.lastChild
@@ -226,6 +229,9 @@ func (e *Computation) attach(owner *Computation) {
 		owner.firstChild = e
 	}
 	owner.lastChild = e
+	if owner.disposedAtomic.Load() {
+		e.disposedAtomic.Store(true)
+	}
 }
 
 // detach releases the parent's reference before running cleanup. reset can
@@ -517,8 +523,13 @@ func (e *Computation) dispose() {
 	if e.isDisposed() {
 		return
 	}
+	// Marked by an ancestor's disposal, e has a subtree marked with it: each
+	// level marking its own again would make a deep tree's disposal quadratic.
+	marked := e.disposedAtomic.Load()
 	e.markDisposed()
-	e.markSubtreeDisposedAtomic()
+	if !marked {
+		e.markSubtreeDisposedAtomic()
+	}
 	if e.isLiveTracked() {
 		e.flags &^= flagLiveTracked
 		untrackLive(e.rt)
