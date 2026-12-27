@@ -103,6 +103,12 @@ func (f *TextFieldWidget) BindDisabled(r ggui.Readable[bool]) *TextFieldWidget {
 // Placeholder sets the muted text shown while the value is empty.
 func (f *TextFieldWidget) Placeholder(s string) *TextFieldWidget { f.input.Placeholder(s); return f }
 
+// BindPlaceholder follows r for Placeholder without a rebuild.
+func (f *TextFieldWidget) BindPlaceholder(r ggui.Readable[string]) *TextFieldWidget {
+	f.input.BindPlaceholder(r)
+	return f
+}
+
 // Name names the field for Probe.Find and the inspector; the placeholder
 // serves until one is set.
 func (f *TextFieldWidget) Name(s string) *TextFieldWidget { f.input.Name(s); return f }

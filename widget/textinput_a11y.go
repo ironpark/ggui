@@ -15,7 +15,7 @@ func (t *TextInputWidget) Semantics() (ggui.Role, string) {
 	if t.SemanticName() != "" {
 		return ggui.RoleTextField, t.SemanticName()
 	}
-	return ggui.RoleTextField, t.placeholder
+	return ggui.RoleTextField, t.placeholder.Current()
 }
 
 // Describe implements Describer: the field, its contents and whether it
