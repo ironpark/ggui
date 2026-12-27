@@ -416,3 +416,94 @@ func BenchmarkFlowLayoutMixed(b *testing.B) {
 		col.Layout(c, ggui.Env{})
 	}
 }
+
+func benchPartialContainer(b *testing.B, build func(alpha *ggui.StateValue[float64]) ggui.Widget, size ggui.Size) {
+	alpha := ggui.State(0.5)
+	root := build(alpha)
+	p := ggui.NewProbe(topLeft(root), size)
+	p.RenderTo(ggfx.NewImage(int(size.W), int(size.H)))
+	defer p.Close()
+	for range 4 {
+		p.Frame()
+	}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		reactive.Set(alpha, 0.2+0.6*float64(i%10)/10)
+		p.Frame()
+	}
+}
+
+func BenchmarkPartialPaintGrid(b *testing.B) {
+	for _, n := range []int{64, 512, 2048} {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			benchPartialContainer(b, func(alpha *ggui.StateValue[float64]) ggui.Widget {
+				kids := make([]ggui.Widget, n)
+				for i := range kids {
+					if i == n/2 {
+						kids[i] = Opacity(EmptyBox().Size(20, 12).Fill(color.White), 1).BindOpacity(alpha)
+					} else {
+						kids[i] = EmptyBox().Size(20, 12)
+					}
+				}
+				return Grid(16, kids...).Gap(2)
+			}, ggui.Sz(400, 2000))
+		})
+	}
+}
+
+func BenchmarkPartialPaintWrap(b *testing.B) {
+	for _, n := range []int{64, 512, 2048} {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			benchPartialContainer(b, func(alpha *ggui.StateValue[float64]) ggui.Widget {
+				kids := make([]ggui.Widget, n)
+				for i := range kids {
+					if i == n/2 {
+						kids[i] = Opacity(EmptyBox().Size(24, 14).Fill(color.White), 1).BindOpacity(alpha)
+					} else {
+						kids[i] = EmptyBox().Size(24, 14)
+					}
+				}
+				return Wrap(kids...).Gap(2)
+			}, ggui.Sz(400, 2400))
+		})
+	}
+}
+
+func BenchmarkPartialPaintRow(b *testing.B) {
+	for _, n := range []int{64, 512, 2048} {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			benchPartialContainer(b, func(alpha *ggui.StateValue[float64]) ggui.Widget {
+				kids := make([]ggui.Widget, n)
+				for i := range kids {
+					if i == n/2 {
+						kids[i] = Opacity(EmptyBox().Size(10, 20).Fill(color.White), 1).BindOpacity(alpha)
+					} else {
+						kids[i] = EmptyBox().Size(10, 20)
+					}
+				}
+				return Row(kids...).Gap(2)
+			}, ggui.Sz(25000, 40))
+		})
+	}
+}
+
+func BenchmarkPartialPaintStack(b *testing.B) {
+	for _, n := range []int{64, 512} {
+		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
+			benchPartialContainer(b, func(alpha *ggui.StateValue[float64]) ggui.Widget {
+				kids := make([]ggui.Widget, n)
+				cols := 16
+				for i := range kids {
+					x := float64((i % cols) * 24)
+					y := float64((i / cols) * 20)
+					var w ggui.Widget = EmptyBox().Size(20, 16)
+					if i == n/2 {
+						w = Opacity(EmptyBox().Size(20, 16).Fill(color.White), 1).BindOpacity(alpha)
+					}
+					kids[i] = Padding(w, y, 0, 0, x)
+				}
+				return Stack(kids...)
+			}, ggui.Sz(500, 800))
+		})
+	}
+}

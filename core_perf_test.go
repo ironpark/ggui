@@ -1391,3 +1391,146 @@ func TestCoreStructSizesAndPtrData(t *testing.T) {
 		}
 	}
 }
+
+type bvhTestPointer struct {
+	id      int
+	consume bool
+}
+
+func (h *bvhTestPointer) HandlePointer(PointerEvent) bool { return h.consume }
+
+type bvhTestDrag struct{ id int }
+
+func (d *bvhTestDrag) DragValue() any         { return d.id }
+func (d *bvhTestDrag) DragMoved(Point, Point) {}
+func (d *bvhTestDrag) DragEnded(bool)         {}
+
+// TestHitRegionBVHEquivalence verifies that the lazy OrderedIndex BVH over
+// inputState.regions produces identical topmost results to brute-force reverse
+// scanning across overlapping rects, HitReach, pass-through handlers, focus
+// scopes, cursors, drag sources, empty rects, and exact half-open boundaries.
+func TestHitRegionBVHEquivalence(t *testing.T) {
+	const n = 220
+	scopeA := &focusScope{owner: "A"}
+	regions := make([]hitRegion, n)
+	for i := range n {
+		col := i % 15
+		row := i / 15
+		r := Rct(Pt(float64(col*16), float64(row*14)), Sz(20, 18)) // intentionally overlapping neighbors
+		reg := hitRegion{rect: r, full: r}
+		switch {
+		case i%17 == 0:
+			// Empty rect with non-empty reach.
+			reg.rect = Rect{}
+			reg.reach = Rct(Pt(float64(col*16)-4, float64(row*14)-4), Sz(10, 10))
+			reg.pointer = &bvhTestPointer{id: i, consume: true}
+		case i%19 == 0:
+			// Completely empty region.
+			reg.rect = Rect{}
+			reg.pointer = &bvhTestPointer{id: i, consume: true}
+		case i%3 == 0:
+			// Pass-through pointer handler: BVH must continue to lower regions.
+			reg.pointer = &bvhTestPointer{id: i, consume: false}
+		default:
+			reg.pointer = &bvhTestPointer{id: i, consume: true}
+		}
+		if i%5 == 0 {
+			reg.reach = r.Grow(3)
+		}
+		if i%7 == 0 {
+			reg.key = &benchKeyHandler{id: i, tabStop: true}
+			if i%14 == 0 {
+				reg.scope = scopeA
+			}
+		}
+		if i%6 == 0 {
+			reg.shaped = true
+			reg.cursor = CursorShape(i%5 + 1)
+		}
+		if i%11 == 0 {
+			reg.drag = &bvhTestDrag{id: i}
+		}
+		regions[i] = reg
+	}
+
+	var in inputState
+	in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+
+	// Brute-force oracle functions matching pre-BVH reverse linear scans.
+	oracleSend := func(p Point) int32 {
+		for i := int32(len(regions)) - 1; i >= 0; i-- {
+			r := &regions[i]
+			if r.pointer != nil && r.contains(p) && r.pointer.HandlePointer(PointerEvent{Kind: PointerMove, Pos: p}) {
+				return i
+			}
+		}
+		return -1
+	}
+	oracleFocus := func(p Point, blocker int32) *hitRegion {
+		scope := in.activeScope()
+		for i := len(regions) - 1; i >= 0; i-- {
+			r := &regions[i]
+			if r.key == nil || !r.contains(p) || !r.inScope(scope) {
+				continue
+			}
+			if blocker >= 0 && int32(i) < blocker && !in.isAncestorOf(int32(i), blocker) {
+				continue
+			}
+			return r
+		}
+		return nil
+	}
+	oracleCursor := func(p Point) CursorShape {
+		for i := len(regions) - 1; i >= 0; i-- {
+			if r := &regions[i]; r.shaped && r.contains(p) {
+				return r.cursor
+			}
+		}
+		return CursorShapeDefault
+	}
+	oracleDrag := func(p Point) Draggable {
+		for i := len(regions) - 1; i >= 0; i-- {
+			if r := &regions[i]; r.drag != nil && r.contains(p) {
+				return r.drag
+			}
+		}
+		return nil
+	}
+
+	// Sweep a dense grid of query points including exact edges, negative coords, and misses.
+	for y := -6; y <= 240; y += 7 {
+		for x := -6; x <= 260; x += 8 {
+			p := Pt(float64(x), float64(y))
+			if got, want := in.sendAt(PointerEvent{Kind: PointerMove, Pos: p}), oracleSend(p); got != want {
+				t.Fatalf("sendAt(%v) = %d, want %d", p, got, want)
+			}
+			if got, want := in.focusTargetAt(p, -1), oracleFocus(p, -1); got != want {
+				t.Fatalf("focusTargetAt(%v) = %p, want %p", p, got, want)
+			}
+			in.updateCursor(p)
+			if want := oracleCursor(p); in.cursor != want {
+				t.Fatalf("updateCursor(%v) = %v, want %v", p, in.cursor, want)
+			}
+			in.drag = nil
+			in.pressDrag(p, nil)
+			var gotDrag Draggable
+			if in.drag != nil {
+				gotDrag = in.drag.candidate.drag
+			}
+			if want := oracleDrag(p); gotDrag != want {
+				t.Fatalf("pressDrag(%v) = %v, want %v", p, gotDrag, want)
+			}
+		}
+	}
+
+	// Verify 0 allocations on warm BVH queries.
+	warmPt := Pt(64, 56)
+	if allocs := testing.AllocsPerRun(50, func() {
+		_ = in.sendAt(PointerEvent{Kind: PointerMove, Pos: warmPt})
+		_ = in.focusTargetAt(warmPt, -1)
+		in.cursorCacheValid = false
+		in.updateCursor(warmPt)
+	}); allocs != 0 {
+		t.Fatalf("warm hit-region BVH queries allocated %v times, want 0", allocs)
+	}
+}

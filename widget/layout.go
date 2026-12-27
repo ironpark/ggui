@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -140,6 +141,7 @@ type flow struct {
 	// paint to search, and empties are those of no size; see noteOrder.
 	ordered bool
 	empties []int
+	spatial *rectIndex // lazy partial-paint BVH fallback when non-monotone
 	// sharedItems is the scratch for the items of a placement after the
 	// first, which keeps its own in its slot.
 	sharedItems []layout.Item
@@ -366,32 +368,101 @@ func (f *flow) layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	} else {
 		f.rects = result.Children
 		f.noteOrder()
+		if f.spatial != nil {
+			f.spatial.valid = false
+		}
 	}
 	return result.Size
 }
 
-// mostScannedChildren is how many children a flow asks one by one whether a
-// frame painted in part reaches them, before it searches for those it does.
+// mostScannedChildren is how many children a container asks one by one whether
+// a frame painted in part reaches them, before it uses a spatial search.
 const mostScannedChildren = 32
 
-// noteOrder notes whether each of a long column's rects starts and ends no
-// higher than the one before it, as all but an absent child that has a size
-// do, and which of them are empty, for paintReach.
+// emptyChildMask tags zero-size children in a container's OrderedIndex so
+// partial-paint culling never skips them and paints them in exact paint order.
+const emptyChildMask uint32 = 1
+
+// rectIndex holds a lazily built order-preserving BVH over a container's
+// layout-local child rects for partial-paint culling.
+type rectIndex struct {
+	tree  bvh.OrderedIndex
+	valid bool
+}
+
+// paintReachIndexed paints every child whose local rect overlaps the
+// container-local partial reach (plus any empty child) in exact paint order.
+func paintReachIndexed(dst *ggui.Canvas, parent any, r, reach ggui.Rect, children []ggui.Widget, rects []ggui.Rect, idx **rectIndex) {
+	ri := *idx
+	if ri == nil {
+		ri = &rectIndex{}
+		*idx = ri
+	}
+	if !ri.valid {
+		boxes, masks := ri.tree.PrepareMasked(len(rects))
+		for i := range rects {
+			rc := &rects[i]
+			if rc.Empty() {
+				boxes[i] = bvh.EmptyBox()
+				masks[i] = emptyChildMask
+			} else {
+				boxes[i] = bvh.Box{
+					MinX: rc.Origin.X,
+					MinY: rc.Origin.Y,
+					MaxX: rc.Origin.X + rc.Size.W,
+					MaxY: rc.Origin.Y + rc.Size.H,
+				}
+				masks[i] = 0
+			}
+		}
+		ri.tree.Finish()
+		ri.valid = true
+	}
+	q := bvh.Box{
+		MinX: reach.Origin.X - r.Origin.X,
+		MinY: reach.Origin.Y - r.Origin.Y,
+		MaxX: reach.Origin.X + reach.Size.W - r.Origin.X,
+		MaxY: reach.Origin.Y + reach.Size.H - r.Origin.Y,
+	}
+	ri.tree.QueryBoxOrMask(q, emptyChildMask, func(i int) bool {
+		rc := rects[i]
+		dst.PaintSlot(parent, i, children[i], ggui.Rct(r.Origin.Add(rc.Origin), rc.Size))
+		return true
+	})
+}
+
+// noteOrder notes whether each of a long flow's rects starts and ends no
+// earlier along the main axis than the one before it, as all but an absent
+// child that has a size do, and which of them are empty, for paintReach.
 func (f *flow) noteOrder() {
 	f.ordered, f.empties = false, f.empties[:0]
-	if f.horizontal || f.slotOwner != nil || len(f.rects) < mostScannedChildren {
+	if f.slotOwner != nil || len(f.rects) < mostScannedChildren {
 		return
 	}
-	top, bottom := math.Inf(-1), math.Inf(-1)
-	for i := range f.rects {
-		r := &f.rects[i]
-		end := r.Origin.Y + r.Size.H
-		if !(r.Origin.Y >= top && end >= bottom) { // nor a NaN
-			return
+	start, end := math.Inf(-1), math.Inf(-1)
+	if f.horizontal {
+		for i := range f.rects {
+			r := &f.rects[i]
+			rEnd := r.Origin.X + r.Size.W
+			if !(r.Origin.X >= start && rEnd >= end) { // nor a NaN
+				return
+			}
+			start, end = r.Origin.X, rEnd
+			if r.Empty() {
+				f.empties = append(f.empties, i)
+			}
 		}
-		top, bottom = r.Origin.Y, end
-		if r.Empty() {
-			f.empties = append(f.empties, i)
+	} else {
+		for i := range f.rects {
+			r := &f.rects[i]
+			rEnd := r.Origin.Y + r.Size.H
+			if !(r.Origin.Y >= start && rEnd >= end) { // nor a NaN
+				return
+			}
+			start, end = r.Origin.Y, rEnd
+			if r.Empty() {
+				f.empties = append(f.empties, i)
+			}
 		}
 	}
 	f.ordered = true
@@ -528,10 +599,16 @@ func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widge
 }
 
 func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) {
-	if f.ordered && !f.slotMulti && len(f.rects) == len(f.children) {
+	if !f.slotMulti && len(f.rects) >= mostScannedChildren && len(f.rects) == len(f.children) {
 		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
-			f.paintReach(dst, r, reach)
-			return
+			if f.ordered {
+				f.paintReach(dst, r, reach)
+				return
+			}
+			if f.slotOwner == nil {
+				paintReachIndexed(dst, f, r, reach, f.children, f.rects, &f.spatial)
+				return
+			}
 		}
 	}
 	paintRects(dst, f, r, f.children, slotRects(dst, f, f.slotMulti, f.rects))
@@ -540,6 +617,13 @@ func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) {
 // reached returns the children, from lo to before hi, that may reach the
 // part of the window reach, with the flow painted at r. Its rects are ordered.
 func (f *flow) reached(r, reach ggui.Rect) (lo, hi int) {
+	if f.horizontal {
+		left := reach.Origin.X
+		right := left + reach.Size.W
+		lo = sort.Search(len(f.rects), func(i int) bool { return r.Origin.X+f.rects[i].Origin.X+f.rects[i].Size.W >= left })
+		hi = lo + sort.Search(len(f.rects)-lo, func(i int) bool { return r.Origin.X+f.rects[lo+i].Origin.X > right })
+		return lo, hi
+	}
 	top := reach.Origin.Y
 	bottom := top + reach.Size.H
 	lo = sort.Search(len(f.rects), func(i int) bool { return r.Origin.Y+f.rects[i].Origin.Y+f.rects[i].Size.H >= top })
@@ -915,6 +999,7 @@ type StackWidget struct {
 	rects      []ggui.Rect // borrowed from engine
 	underRects []ggui.Rect
 	overRects  []ggui.Rect
+	spatial    *rectIndex
 }
 
 // Stack layers children in order, all anchored at the top-left corner. It is
@@ -1004,6 +1089,9 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		ggui.StoreSlotStateIn(env, st, stackGeometry{slices.Clone(result.Children), under, over})
 	} else {
 		st.rects, st.underRects, st.overRects = result.Children, under, over
+		if st.spatial != nil {
+			st.spatial.valid = false
+		}
 	}
 	return stackSize
 }
@@ -1021,7 +1109,15 @@ func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	for i, child := range st.under {
 		dst.PaintSlot(st, -(i + 1), child, ggui.Rct(r.Origin.Add(g.underRects[i].Origin), g.underRects[i].Size))
 	}
-	paintRects(dst, st, r, st.children, g.rects)
+	if !st.slotMulti && len(g.rects) >= mostScannedChildren && len(g.rects) == len(st.children) {
+		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
+			paintReachIndexed(dst, st, r, reach, st.children, g.rects, &st.spatial)
+		} else {
+			paintRects(dst, st, r, st.children, g.rects)
+		}
+	} else {
+		paintRects(dst, st, r, st.children, g.rects)
+	}
 	for i, layer := range st.over {
 		dst.PaintSlot(st, stackOverSlotBase+i, layer.child, ggui.Rct(r.Origin.Add(g.overRects[i].Origin), g.overRects[i].Size))
 	}
@@ -1293,7 +1389,8 @@ type WrapWidget struct {
 	runGap   axisGap // between lines
 	align    CrossAlign
 
-	rects []ggui.Rect // borrowed from engine
+	rects   []ggui.Rect // borrowed from engine
+	spatial *rectIndex
 }
 
 // Wrap flows children left to right, wrapping onto new lines at the width
@@ -1343,12 +1440,21 @@ func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		ggui.StoreSlotStateIn(env, w, slices.Clone(result.Children))
 	} else {
 		w.rects = result.Children
+		if w.spatial != nil {
+			w.spatial.valid = false
+		}
 	}
 	return result.Size
 }
 
 // Paint implements Widget.
 func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if !w.slotMulti && len(w.rects) >= mostScannedChildren && len(w.rects) == len(w.children) {
+		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
+			paintReachIndexed(dst, w, r, reach, w.children, w.rects, &w.spatial)
+			return
+		}
+	}
 	paintRects(dst, w, r, w.children, slotRects(dst, w, w.slotMulti, w.rects))
 }
 
@@ -1376,8 +1482,9 @@ type GridWidget struct {
 	gap      axisGap
 	rowGap   axisGap
 
-	rects []ggui.Rect // borrowed from engine
-	cellW float64
+	rects   []ggui.Rect // borrowed from engine
+	cellW   float64
+	spatial *rectIndex
 }
 
 // Grid places children in rows of cols cells, left to right then top to
@@ -1423,12 +1530,21 @@ func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		ggui.StoreSlotStateIn(env, g, slices.Clone(result.Children))
 	} else {
 		g.rects = result.Children
+		if g.spatial != nil {
+			g.spatial.valid = false
+		}
 	}
 	return result.Size
 }
 
 // Paint implements Widget.
 func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if !g.slotMulti && len(g.rects) >= mostScannedChildren && len(g.rects) == len(g.children) {
+		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
+			paintReachIndexed(dst, g, r, reach, g.children, g.rects, &g.spatial)
+			return
+		}
+	}
 	paintRects(dst, g, r, g.children, slotRects(dst, g, g.slotMulti, g.rects))
 }
 

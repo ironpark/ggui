@@ -3,6 +3,7 @@ package ggui
 import (
 	"slices"
 
+	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/kinetics"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggwd"
@@ -495,6 +496,8 @@ type inputState struct {
 	// Lazy handler->topmost region maps reused across frames when len(regions) > 32.
 	regionKeyMap map[any]int
 	regionPtrMap map[any]int
+	// Lazy order-preserving 2D BVH over regions when len(regions) >= regionBVHThreshold.
+	regionBVH bvh.OrderedIndex
 
 	// These are copies: regions is rebuilt every frame in a reused buffer,
 	// so a pointer into it would soon describe a different region.
@@ -974,9 +977,9 @@ func (in *inputState) updateDrag(f frameInput) {
 	var now *hitRegion
 	if f.drag {
 		over := DragEvent{Kind: DragOver, Pos: f.dragAt}
-		now = in.topmost(func(r *hitRegion) bool {
+		now = in.topmostAt(over.Pos, regionMaskPointer, func(r *hitRegion) bool {
 			h, ok := r.pointer.(DragHandler)
-			return ok && r.contains(over.Pos) && h.HandleDrag(DragEvent{Kind: over.Kind, Pos: r.at(over.Pos)})
+			return ok && h.HandleDrag(DragEvent{Kind: over.Kind, Pos: r.at(over.Pos)})
 		})
 	}
 	if in.dragTarget != nil && !in.continues(now, in.dragTarget) {
@@ -1001,7 +1004,7 @@ func (in *inputState) updateCursor(pos Point) {
 		return
 	}
 	in.cursor = CursorShapeDefault
-	if r := in.topmost(func(r *hitRegion) bool { return r.shaped && r.contains(pos) }); r != nil {
+	if r := in.topmostAt(pos, regionMaskShaped, func(r *hitRegion) bool { return r.shaped }); r != nil {
 		in.cursor = r.cursor
 	}
 	in.cursorCacheValid = true

@@ -597,4 +597,153 @@ func BenchmarkGradientDevice(b *testing.B) {
 	}
 }
 
+// --- 11. Spatial hit-testing benchmarks ---
+
+func makeGridHitRegions(n int) []hitRegion {
+	cols := max(int(math.Sqrt(float64(n))), 1)
+	regions := make([]hitRegion, n)
+	for i := range n {
+		col := i % cols
+		row := i / cols
+		r := Rct(Pt(float64(col*24), float64(row*20)), Sz(20, 16))
+		h := &benchPointerHandler{id: i}
+		reg := hitRegion{
+			rect:    r,
+			full:    r,
+			pointer: h,
+		}
+		if i%10 == 0 {
+			reg.key = &benchKeyHandler{id: i, tabStop: true}
+		}
+		if i%10 == 5 {
+			reg.shaped = true
+			reg.cursor = CursorShapePointer
+		}
+		regions[i] = reg
+	}
+	return regions
+}
+
+func BenchmarkHitTestSendAt(b *testing.B) {
+	for _, n := range []int{32, 128, 512, 2048} {
+		regions := makeGridHitRegions(n)
+		cols := max(int(math.Sqrt(float64(n))), 1)
+		pts := make([]Point, 64)
+		for i := range pts {
+			idx := (i * 37) % n
+			col := idx % cols
+			row := idx / cols
+			pts[i] = Pt(float64(col*24)+10, float64(row*20)+8)
+		}
+		b.Run(benchSizeName(n), func(b *testing.B) {
+			var in inputState
+			in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+			// Warm query once so steady-state query cost is isolated.
+			_ = in.sendAt(PointerEvent{Kind: PointerMove, Pos: pts[0]})
+			b.ReportAllocs()
+			i := 0
+			for b.Loop() {
+				ev := PointerEvent{Kind: PointerMove, Pos: pts[i&63]}
+				if in.sendAt(ev) < 0 {
+					b.Fatal("expected hit")
+				}
+				i++
+			}
+		})
+	}
+}
+
+func BenchmarkHitTestFocusTargetAt(b *testing.B) {
+	for _, n := range []int{128, 512, 2048} {
+		regions := makeGridHitRegions(n)
+		cols := max(int(math.Sqrt(float64(n))), 1)
+		pts := make([]Point, 64)
+		for i := range pts {
+			idx := ((i * 37) % (n / 10)) * 10
+			col := idx % cols
+			row := idx / cols
+			pts[i] = Pt(float64(col*24)+10, float64(row*20)+8)
+		}
+		b.Run(benchSizeName(n), func(b *testing.B) {
+			var in inputState
+			in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+			_ = in.focusTargetAt(pts[0], -1)
+			b.ReportAllocs()
+			i := 0
+			for b.Loop() {
+				if in.focusTargetAt(pts[i&63], -1) == nil {
+					b.Fatal("expected focus target")
+				}
+				i++
+			}
+		})
+	}
+}
+
+func BenchmarkHitTestUpdateCursor(b *testing.B) {
+	for _, n := range []int{128, 512, 2048} {
+		regions := makeGridHitRegions(n)
+		cols := max(int(math.Sqrt(float64(n))), 1)
+		pts := make([]Point, 64)
+		for i := range pts {
+			idx := (i * 37) % n
+			col := idx % cols
+			row := idx / cols
+			pts[i] = Pt(float64(col*24)+10, float64(row*20)+8)
+		}
+		b.Run(benchSizeName(n), func(b *testing.B) {
+			var in inputState
+			in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+			in.updateCursor(pts[0])
+			b.ReportAllocs()
+			i := 0
+			for b.Loop() {
+				in.updateCursor(pts[i&63])
+				i++
+			}
+		})
+	}
+}
+
+func BenchmarkHitTestSetRegionsAndQueryOnce(b *testing.B) {
+	for _, n := range []int{128, 512, 2048} {
+		regions := makeGridHitRegions(n)
+		pos := Pt(10, 8) // index 0 (worst case for backwards linear scan)
+		b.Run(benchSizeName(n), func(b *testing.B) {
+			var in inputState
+			b.ReportAllocs()
+			for b.Loop() {
+				in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+				if in.sendAt(PointerEvent{Kind: PointerMove, Pos: pos}) != 0 {
+					b.Fatal("expected region 0")
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkHitTestSetRegionsNoQuery(b *testing.B) {
+	regions := makeGridHitRegions(2048)
+	var in inputState
+	b.ReportAllocs()
+	for b.Loop() {
+		in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+	}
+}
+
+func benchSizeName(n int) string {
+	switch n {
+	case 32:
+		return "n=32"
+	case 128:
+		return "n=128"
+	case 512:
+		return "n=512"
+	case 2048:
+		return "n=2048"
+	default:
+		return "n"
+	}
+}
+
 var _ = property.Equal[int]
