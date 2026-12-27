@@ -143,6 +143,9 @@ func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// panel's edge, in the padding around the list.
 	coverTop, coverBottom := selectArrowHeight(t)-t.PanelPad.Top, selectArrowHeight(t)-t.PanelPad.Bottom
 	limit := max(0, v.natural-r.Size.H)
+	if limit <= selectScrollTolerance {
+		limit = 0
+	}
 	offset := scrollEdge(reactive.Peek(v.offset), limit)
 	v.up.view, v.up.up, v.down.view = v, true, v
 	for _, a := range []*selectScrollArrow[T]{&v.up, &v.down} {
@@ -180,19 +183,22 @@ func selectArrowHeight(t *theme.Theme) float64 { return t.IconSize + t.Space }
 // one of its arrows, as Base UI's SelectScrollArrow has it.
 const selectArrowPace = 40 * time.Millisecond
 
+// selectScrollTolerance is how close to an edge (or how small a residual
+// float rounding overflow) counts as flush with the viewport.
+const selectScrollTolerance = 1
+
 // scrollEdge is offset kept within a list that scrolls as far as limit, and
 // brought to an end it is within a pixel of: Base UI's
 // normalizeScrollOffset, which is what decides whether an arrow shows.
 func scrollEdge(offset, limit float64) float64 {
-	const tolerance = 1
 	limit = max(limit, 0)
 	offset = clamp(offset, 0, limit)
 	switch {
-	case offset <= tolerance && limit-offset <= tolerance:
+	case offset <= selectScrollTolerance && limit-offset <= selectScrollTolerance:
 		return pick(offset <= limit-offset, 0, limit)
-	case offset <= tolerance:
+	case offset <= selectScrollTolerance:
 		return 0
-	case limit-offset <= tolerance:
+	case limit-offset <= selectScrollTolerance:
 		return limit
 	}
 	return offset
@@ -235,14 +241,13 @@ func (a *selectScrollArrow[T]) due(offset, limit float64) bool {
 // first one wholly shown comes out from under the up arrow, and the row
 // after the last one from under the down arrow.
 func (a *selectScrollArrow[T]) step(offset, limit, height, cover float64) float64 {
-	const tolerance = 1
 	s := a.view.owner
 	n := len(s.items)
 	if n == 0 {
 		return pick(a.up, 0, limit)
 	}
 	if a.up {
-		target := offset + cover - tolerance
+		target := offset + cover - selectScrollTolerance
 		first := sort.Search(n, func(i int) bool {
 			top, _ := s.rowSpan(i)
 			return top >= target
@@ -253,7 +258,7 @@ func (a *selectScrollArrow[T]) step(offset, limit, height, cover float64) float6
 		top, _ := s.rowSpan(first - 1)
 		return scrollEdge(top-cover, limit)
 	}
-	target := offset + height - cover + tolerance
+	target := offset + height - cover + selectScrollTolerance
 	i := sort.Search(n, func(i int) bool {
 		top, h := s.rowSpan(i)
 		return top+h > target

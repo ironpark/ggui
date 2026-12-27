@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -106,5 +107,56 @@ func TestSelectKeyboardRowClearsTheScrollArrow(t *testing.T) {
 	edge := last.Origin.Y + last.Size.H + th.PanelPad.Bottom
 	if row.Empty() || row.Origin.Y+row.Size.H > edge-selectArrowHeight(th)+.5 {
 		t.Fatalf("the highlighted row %v runs under the down arrow, which starts at %v", row, edge-selectArrowHeight(th))
+	}
+}
+
+// A trigger-aligned Select whose options all fit shows no scroll arrows at any
+// UI scale, even when scaled heights differ from natural height by subpixel
+// float rounding.
+func TestSelectAlignedFittingListShowsNoScrollArrows(t *testing.T) {
+	t.Parallel()
+	all := []string{"Mac", "Studio", "Box"}
+	scaleInsets := func(in ggui.EdgeInsets, s float64) ggui.EdgeInsets {
+		return ggui.EdgeInsets{Top: in.Top * s, Right: in.Right * s, Bottom: in.Bottom * s, Left: in.Left * s}
+	}
+	for count := 1; count <= len(all); count++ {
+		for percent := 50; percent <= 200; percent += 5 {
+			scale := float64(percent) / 100
+			opts := all[:count]
+			value := ggui.State(opts[0])
+			s := Select(value).Options(opts).Name("Node")
+			th := theme.Default()
+			th.Space *= scale
+			th.ControlSize *= scale
+			th.ControlGap *= scale
+			th.IconSize *= scale
+			th.MenuWidth *= scale
+			th.ButtonPad = scaleInsets(th.ButtonPad, scale)
+			th.FieldPad = scaleInsets(th.FieldPad, scale)
+			th.ItemPad = scaleInsets(th.ItemPad, scale)
+			th.PanelPad = scaleInsets(th.PanelPad, scale)
+			root := ggui.WithEnv(func(env ggui.Env) ggui.Env {
+				return th.Apply(env).With(ggui.TextScaleKey, scale)
+			}, widget.Center(s))
+			p := ggui.NewProbe(root, ggui.Sz(600, 500))
+			p.Tap("Node")
+			p.Advance(0)
+			if s.viewport.up.shown || s.viewport.down.shown {
+				p.Close()
+				t.Fatalf("%d options at %d%%: up=%v down=%v, want no scroll arrows", count, percent, s.viewport.up.shown, s.viewport.down.shown)
+			}
+			shown := p.FindAll(ggui.RoleOption)
+			if len(shown) != count {
+				p.Close()
+				t.Fatalf("%d options at %d%%: %d options shown", count, percent, len(shown))
+			}
+			p.Click(shown[count-1].Rect.Center())
+			p.Advance(0)
+			if got := reactive.Peek(value); got != opts[count-1] {
+				p.Close()
+				t.Fatalf("%d options at %d%%: clicked last option, got %q want %q", count, percent, got, opts[count-1])
+			}
+			p.Close()
+		}
 	}
 }
