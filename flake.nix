@@ -63,7 +63,7 @@
             fileset = ./cmd/ggui;
           };
 
-          vendorHash = "sha256-zXIknLN12kokffl/+xGmhzQmkkpumiuGPy8ElzDL2L4=";
+          vendorHash = "sha256-Go7nkjPU+DSjLRyQewOMHpiFywjGgKNaZXAa3wLwKso=";
 
           # As the Homebrew formula builds it. Signing a macOS app away from
           # a Mac needs the cgo build of the release archives.

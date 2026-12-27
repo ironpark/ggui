@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/ironpark/ggfx v0.17.1
+	github.com/ironpark/ggfx v0.18.0
 	github.com/ironpark/ggwd v0.11.1
 	github.com/ironpark/homun v0.16.1
 	github.com/ironpark/keychain v0.1.1
@@ -18,6 +18,6 @@ require (
 
 require (
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
-	github.com/gogpu/naga v0.22.8 // indirect
+	github.com/gogpu/naga v0.22.12 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 )
