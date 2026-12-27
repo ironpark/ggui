@@ -131,8 +131,8 @@ supply your own decoration. Both bind to a string value.
 | `.Placeholder(s)` | Show a hint when empty. `.BindPlaceholder(reader)` follows a source. |
 | `.Password()` | Mask the displayed value. |
 | `.MinWidth(w)` | Set a minimum editor width. |
-| `.Multiline()` | Wrap text and accept line breaks. |
-| `.Lines(n)` | Enable multiline editing with at least `n` lines of height. |
+| `.Multiline()` | Wrap text and accept line breaks. A `ui.TextField` is then no shorter than a textarea, 64px in the default theme. |
+| `.Lines(n)` | Enable multiline editing with at least `n` lines of height. On `ui.TextField` this replaces the textarea minimum: `.Lines(1)` is one line that grows with its text. |
 | `.OnChange(fn)` | Handle edits. |
 | `.OnSubmit(fn)` | Handle Enter in a single-line field or ⌘/Ctrl+Enter in a multiline field. |
 | `.OnBlur(fn)` | Observe focus leaving the editor, whether or not the text changed. |

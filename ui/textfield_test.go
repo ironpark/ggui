@@ -97,6 +97,40 @@ func TestTextFieldBindPlaceholderFollowsItsReader(t *testing.T) {
 	}
 }
 
+// Lines says how tall a multiline field is at least: one line is about as
+// tall as a single-line field and each line more adds a line, where
+// Multiline alone, and a TextArea, keep a textarea's least height.
+func TestTextFieldLinesSetsItsLeastHeight(t *testing.T) {
+	t.Parallel()
+	env := theme.Default().Apply(ggui.Env{})
+	height := func(f *ui.TextFieldWidget) float64 {
+		return f.Layout(ggui.Loose(ggui.Sz(300, ggui.Unbounded)), env).H
+	}
+	field := func() *ui.TextFieldWidget { return ui.TextField(ggui.State("")) }
+	single, area := height(field()), height(ui.TextArea(ggui.State("")))
+	if got := height(field().Multiline()); got != area || area != 64 {
+		t.Fatalf("a Multiline field is %v tall and a TextArea %v, want both a textarea's 64", got, area)
+	}
+	one, two, three := height(field().Lines(1)), height(field().Lines(2)), height(field().Lines(3))
+	if one < single || one > single+1 {
+		t.Fatalf("Lines(1) is %v tall, want about a single-line field's %v", one, single)
+	}
+	if step := two - one; step < 12 || three-two < step-.01 || three-two > step+.01 || two >= area {
+		t.Fatalf("Lines(1), (2) and (3) are %v, %v and %v tall, want a line more each and two lines under a textarea's %v", one, two, three, area)
+	}
+	// Multiline neither undoes Lines nor is undone by it, in either order.
+	if got := height(field().Multiline().Lines(1)); got != one {
+		t.Fatalf("Multiline().Lines(1) is %v tall, want %v", got, one)
+	}
+	if got := height(field().Lines(1).Multiline()); got != one {
+		t.Fatalf("Lines(1).Multiline() is %v tall, want %v", got, one)
+	}
+	// One line grows by the line as its text does.
+	if got := height(ui.TextField(ggui.State("a\nb\nc")).Lines(1)); got != three {
+		t.Fatalf("Lines(1) holding three lines is %v tall, want %v", got, three)
+	}
+}
+
 func TestTextFieldMinWidthStyleAndBaselineShapeTheBox(t *testing.T) {
 	t.Parallel()
 	plain := ui.TextField(ggui.State("x")).Name("Plain")
