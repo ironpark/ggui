@@ -1980,6 +1980,8 @@ func (l *frameLoop) rootProvider() *EnvWidget {
 			cur = w.child
 		case *CachedWidget:
 			cur = w.child
+		case *envSyncWidget:
+			cur = w.child
 		case *IfWidget:
 			if w.comp == nil {
 				return last
