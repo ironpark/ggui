@@ -17,6 +17,7 @@ type TextFieldWidget struct {
 	widgetseal.Impl
 	props       property.Owner
 	multiline   bool
+	lines       int              // the fewest lines Lines asked for, or 0 for a textarea's least height
 	inter       ggui.Interactive // only disabled is used; the editor tracks its own focus
 	input       *widget.TextInputWidget
 	line        *fieldLine // the editor in the box
@@ -130,17 +131,30 @@ func (f *TextFieldWidget) Password() *TextFieldWidget { f.input.Password(); retu
 func (f *TextFieldWidget) MinWidth(w float64) *TextFieldWidget { f.input.MinWidth(w); return f }
 
 // Multiline wraps the text and grows the field by the line; Enter breaks
-// the line and ⌘/Ctrl+Enter submits.
-func (f *TextFieldWidget) Multiline() *TextFieldWidget { return f.Lines(1) }
+// the line and ⌘/Ctrl+Enter submits. The field is no shorter than a
+// textarea, eight of the theme's Space, until Lines says how many lines it
+// is at least.
+func (f *TextFieldWidget) Multiline() *TextFieldWidget {
+	defer property.Watch(&f.props, &f.multiline)()
+	f.multiline = true
+	if f.lines == 0 {
+		f.input.Lines(1)
+	}
+	return f
+}
 
 // NoWrap makes the field Multiline with lines that do not wrap.
 func (f *TextFieldWidget) NoWrap() *TextFieldWidget { f.Multiline(); f.input.NoWrap(); return f }
 
-// Lines sets the fewest lines a Multiline field is tall.
+// Lines sets the fewest lines a Multiline field is tall, and makes the
+// field Multiline. The field is then as tall as those lines and its padding,
+// where Multiline alone keeps a textarea's least height: Lines(1) is one
+// line that grows as the text wraps, as a chat's composer is.
 func (f *TextFieldWidget) Lines(n int) *TextFieldWidget {
 	defer property.Watch(&f.props, &f.multiline)()
-	f.multiline = true
-	f.input.Lines(n)
+	defer property.Watch(&f.props, &f.lines)()
+	f.multiline, f.lines = true, max(n, 1)
+	f.input.Lines(f.lines)
 	return f
 }
 
@@ -259,10 +273,14 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		f.box.Fill(nil).Border(0, nil)
 	}
 	// A line of text and the padding, or shadcn's four-line minimum of a
-	// textarea: eight of the theme's Space.
-	c.MinH = min(c.MaxH, max(c.MinH, pick(f.multiline, t.Space*8, 20+t.FieldPad.Top+t.FieldPad.Bottom)))
-	if !f.multiline {
+	// textarea: eight of the theme's Space. A field told its Lines is as
+	// tall as they are, which the editor sees to.
+	switch {
+	case !f.multiline:
+		c.MinH = min(c.MaxH, max(c.MinH, 20+t.FieldPad.Top+t.FieldPad.Bottom))
 		f.line.least = max(c.MinH-pad.Vertical(), 0)
+	case f.lines == 0:
+		c.MinH = min(c.MaxH, max(c.MinH, t.Space*8))
 	}
 	return f.box.Layout(c, env.With(ggui.InputDisabledKey, f.inter.IsInert()))
 }
