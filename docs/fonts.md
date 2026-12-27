@@ -229,7 +229,18 @@ Missing roles retain the Lucide defaults. Decorative icons stay out of
 accessibility; name the button that contains them, or use `Alt` for a
 standalone image.
 
-For icons beyond the 23 control roles, import one of the standalone
+`ui/icons/facet` is ggui's own library: 102 icons in outline, fill and duotone,
+with adjustable stroke, corners and cut, an optional second color, and a way to
+draw your own in the same style:
+
+```go
+import "github.com/ironpark/ggui/ui/icons/facet"
+
+facet.Search.With(facet.Duotone).Tone(blue).Size(20)
+ggui.Provide(icons.SetKey, facet.Set(facet.Outline.Stroke(1.25).Corner(0)), page)
+```
+
+For other icons beyond the 23 control roles, import one of the standalone
 whole-library modules (`github.com/ironpark/ggui/icons/{lucide,tabler,heroicons}`).
 Each icon is an exported, pre-parsed `*icons.Glyph` variable, so Go's linker
 tree-shakes unused icons and embeds only what your code names:

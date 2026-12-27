@@ -69,6 +69,62 @@ References:
 - https://ui.shadcn.com/docs/cli#migrate-icons
 - [Lucide source and license](lucideset/README.md)
 
+## Facet, ggui's own icons
+
+`ui/icons/facet` holds 102 icons drawn for ggui, the control roles among them.
+A shape with a corner at its top right is cut flat there, as a gem is, and in
+duotone the side away from the cut is in shade. Each icon is drawn once and its
+versions are made from that drawing, so they can be adjusted:
+
+```go
+import "github.com/ironpark/ggui/ui/icons/facet"
+
+facet.Search.Icon().Size(20)                        // the Style around it, or Outline
+facet.Search.With(facet.Fill)                       // one version, wherever it is
+facet.Search.With(facet.Duotone).Tone(blue)         // a second color
+facet.Outline.Stroke(1.25).Corner(0).Cut(0)         // thin, square, uncut
+facet.Duotone.Tone(.5).Shade(1)                     // a stronger shade, over all of a shape
+
+// A subtree, its controls and its second color:
+ggui.Provide(icons.SetKey, facet.Set(facet.Duotone), ggui.Provide(icons.ToneKey, color.Color(blue), page))
+
+// A theme: facet.Library, facet.LibraryFill or facet.LibraryDuotone.
+recipe := theme.Config{Icons: facet.LibraryDuotone}
+
+facet.Search.Source(facet.Fill)                     // SVG text, to use elsewhere
+```
+
+| Setting | Range | Default |
+| --- | --- | --- |
+| `Stroke` | 0.5 to 3 | 1.75 |
+| `Corner` | 0 to 6 | 3 |
+| `Cut` | 0 to 6 | 5 |
+| `Tone`, the shade's opacity in one color | 0 to 1 | 0.35 |
+| `Shade`, the part of a shape in shade | 0 to 1 | 0.5 |
+
+Curved shapes (`Cloud`, `Database`, `Eye`, `EyeOff`, `Heart`, `Moon`, `Pin`,
+`Sparkle` and `ChartPie`) keep their corners and cut whatever `Corner` and
+`Cut` are. A stroke above 2.5 closes the small details of some icons.
+
+Draw your own with a `Pen`. Saying what each part is gives all three versions:
+
+```go
+var Ticket = facet.New("ticket", func(p *facet.Pen) {
+    p.Body(p.Rect(3, 6, 18, 12)) // a surface: a line, solid, or half in shade
+    p.Mark("M14 9v6")            // on a surface: Fill cuts it out
+})
+
+Ticket.Icon()
+```
+
+`Line` is a stroke beside the surfaces and `Soft` one in duotone's second
+color; `Front` and `Over` leave a gap around what is in front. `facet.All()`
+and `facet.Lookup(name)` find icons by name. The gallery's Facet icons page has
+a slider for each setting.
+
+A second color works for any library: `icons.Duotone` gives an `*icons.SVG` the
+two layers that `Tone` and `ToneKey` color.
+
 ## Whole libraries
 
 The sets bundled here hold only the roles the controls draw. The whole of each

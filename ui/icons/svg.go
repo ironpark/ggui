@@ -28,6 +28,8 @@ type SVG struct {
 	cache      []*raster // under rasters.mu, least recently drawn first
 	cleanupSet bool      // under rasters.mu; runtime.AddCleanup registered
 
+	layers func() (ink, tone *SVG) // what Duotone gave it, or nil
+
 	// Cached CPU alpha-mask sprites for compositor-driven NativeLoops (e.g. Spinner).
 	spriteMu    sync.Mutex
 	spriteID    uint64

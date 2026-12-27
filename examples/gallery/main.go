@@ -200,6 +200,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 	}
 
 	iconDemo := iconPreview()
+	facetDemo := facetPreview()
 	build := func(t *theme.Theme) ggui.Widget {
 		var isDark bool
 		ggui.RunAction(func(u ggui.UI) { isDark = u.Peek(dark) })
@@ -273,6 +274,7 @@ func newGalleryWithTheme(present func([]ggui.Widget) ggui.Widget, fixedTheme *th
 				ui.CaptionOf(themeAction),
 			).Gap(12).Stretch()),
 			preview("Icons", iconDemo),
+			preview("Facet icons", facetDemo),
 
 			preview("Emoji", widget.Column(
 				widget.Text("Faces 😀 😭 🫩   Reactions 👍 🔥 👀").Size(22),

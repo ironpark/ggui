@@ -97,6 +97,7 @@ Package-specific READMEs remain beside their code and assets:
 
 - [Icon sets, custom SVGs, precedence, and caching](../ui/icons/README.md)
 - [Bundled Lucide icons](../ui/icons/lucideset/README.md), [Tabler icons](../ui/icons/tablerset/README.md), and [Heroicons](../ui/icons/heroiconsset/README.md)
+- [Facet, ggui's own icons in outline, fill and duotone](../ui/icons/README.md#facet-gguis-own-icons)
 - [Full icon library modules: Lucide](../icons/lucide/README.md), [Tabler](../icons/tabler/README.md), [Heroicons](../icons/heroicons/README.md)
 - [Optional Noto Color Emoji font, a module of its own](../fonts/notoemoji/README.md)
 - [Optional Go fonts, with bold, for every platform](../fonts/gofont/README.md)

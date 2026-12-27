@@ -4,6 +4,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
+	"github.com/ironpark/ggui/ui/icons/facet"
 	"github.com/ironpark/ggui/ui/icons/heroiconsset"
 	"github.com/ironpark/ggui/ui/icons/lucideset"
 	"github.com/ironpark/ggui/ui/icons/tablerset"
@@ -21,7 +22,7 @@ func iconPreview() ggui.Widget {
 	}
 	custom := icons.Map{icons.Check: plus}
 	return widget.Column(
-		ui.Select(selected).Options([]string{"Lucide", "Tabler", "Heroicons"}).Name("Icon library"),
+		ui.Select(selected).Options([]string{"Lucide", "Tabler", "Heroicons", "Facet"}).Name("Icon library"),
 		// Keyed remounts the subtree when the library changes: the checkbox
 		// inside is rebuilt on purpose, so it picks up the new check glyph.
 		ggui.Remount(selected, func(_ ggui.Build, library string) ggui.Widget {
@@ -31,6 +32,8 @@ func iconPreview() ggui.Widget {
 				set = tablerset.Set()
 			case "Heroicons":
 				set = heroiconsset.Set()
+			case "Facet":
+				set = facet.Set(facet.Outline)
 			}
 			return ggui.Provide(icons.SetKey, set, widget.Column(
 				widget.Row(ui.Icon(icons.Check), ui.Icon(icons.Close), ui.Icon(icons.Search),

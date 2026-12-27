@@ -26,7 +26,7 @@ var auditNames = []string{
 	"Toast", "Dialog", "Progress", "Collapsible", "Pagination", "Accordion", "Tabs", "Resizable",
 	"Data Table", "Table", "Sheets and drawers", "Sidebar", "Groups and addons", "Profile and media",
 	"Attachment", "Bubble", "Message", "Marker", "Message Scroller", "Questionnaire", "Control states",
-	"Theme presets", "Card", "Form layout", "Validation states", "Choice cards", "Dropdown menu", "Input group", "Tooltip", "Alert dialog",
+	"Facet icons", "Theme presets", "Card", "Form layout", "Validation states", "Choice cards", "Dropdown menu", "Input group", "Tooltip", "Alert dialog",
 }
 
 // actionNames is the control each example activates for its alternate

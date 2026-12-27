@@ -4,6 +4,7 @@ package icons
 
 import (
 	"image/color"
+	"sync"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -117,6 +118,19 @@ func (m Map) Resolve(r Role) *SVG { return m[r] }
 // SetKey selects icons in an Env or Theme. Env overrides Theme per role.
 var SetKey = ggui.NewEnvKey[Set]("icons")
 
+// ToneKey is the second color of the duotone icons in an Env or Theme, which
+// Widget.Tone overrides. Without either they are drawn in one color.
+var ToneKey = ggui.NewEnvKey[color.Color]("icon tone")
+
+// Duotone gives flat, an icon in one color, the two layers a Widget draws in
+// its place when it has a Tone: tone in that color, and ink over it. layers
+// runs once, when they are first needed. It returns flat, and is for one not
+// drawn yet.
+func Duotone(flat *SVG, layers func() (ink, tone *SVG)) *SVG {
+	flat.layers = sync.OnceValues(layers)
+	return flat
+}
+
 // Resolve looks in the local Env, the theme, and finally fallback.
 func Resolve(env ggui.Env, fallback Set, role Role) *SVG {
 	if local, ok := env.Get(SetKey); ok && local != nil {
@@ -151,6 +165,7 @@ type Widget struct {
 	fallback Set
 	size     float64
 	color    color.Color
+	tone     color.Color
 	rotation float64
 	alt      string
 	env      ggui.Env
@@ -189,6 +204,28 @@ func (w *Widget) Color(c color.Color) *Widget {
 	w.color = c
 	w.resolveInk()
 	return w
+}
+
+// Tone sets the color of a duotone icon's second layer; nil inherits ToneKey.
+// Icons of one layer ignore it. Like Color, it is paint-only.
+func (w *Widget) Tone(c color.Color) *Widget {
+	w.tone = c
+	return w
+}
+
+// second is the color of the second layer, or nil to draw in one color.
+func (w *Widget) second() color.Color {
+	c := w.tone
+	if c == nil {
+		c, _ = w.env.Get(ToneKey)
+	}
+	if c == nil {
+		c, _ = theme.InternalOf(w.env, widgetseal.Borrow()).Get(ToneKey)
+	}
+	if c == nil {
+		return nil
+	}
+	return ggui.ResolveColor(c, w.env)
 }
 
 // resolveInk sets ink from Color or, without one, from the inherited
@@ -243,5 +280,12 @@ func (w *Widget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	side := min(w.size, r.Size.W, r.Size.H)
 	at := ggui.Rct(r.Origin.Add(ggui.Pt((r.Size.W-side)/2, (r.Size.H-side)/2)), ggui.Sz(side, side))
+	if asset != nil && asset.layers != nil {
+		if second := w.second(); second != nil {
+			ink, tone := asset.layers()
+			tone.Draw(dst, at, second, w.rotation)
+			asset = ink
+		}
+	}
 	asset.Draw(dst, at, col, w.rotation)
 }

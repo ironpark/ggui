@@ -19,6 +19,7 @@ var previewDetails = map[string]previewInfo{
 	"Reactive blocks":          {"Data", "Cancellable search, await branches, keyed row identity and component cleanup."},
 	"Theme presets":            {"Layout", "shadcn semantic tokens: base palettes, accents, seven styles, radius, menu and chart colors, icon sets and light, dark or system mode."},
 	"Icons":                    {"Inputs", "Embedded Lucide SVGs, semantic placeholders and scoped icon-set overrides."},
+	"Facet icons":              {"Inputs", "ggui's own icons in outline, fill and duotone, with sliders for weight, corners and cut, and a second color."},
 	"Rich text":                {"Inputs", "Styled spans in one paragraph, tappable links, selection and copy, and right-to-left text."},
 	"Emoji":                    {"Inputs", "Color emoji in ordinary text and editors, with skin tones, flags, keycaps and joined sequences."},
 	"Attachment":               {"Data", "File and image attachments, upload states, sizes, independent actions and snapping groups."},
