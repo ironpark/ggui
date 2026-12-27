@@ -83,6 +83,20 @@ func TestTextFieldMultilineBreaksOnEnterAndSubmitsOnCmdEnter(t *testing.T) {
 	}
 }
 
+func TestTextFieldBindPlaceholderFollowsItsReader(t *testing.T) {
+	t.Parallel()
+	hint := ggui.State("Message #general")
+	p := ggui.NewProbe(ui.TextField(ggui.State("")).BindPlaceholder(hint), ggui.Sz(300, 60))
+	defer p.Close()
+	if _, ok := p.FindRole(ggui.RoleTextField, "Message #general"); !ok {
+		t.Fatal("a field is not found by its bound placeholder")
+	}
+	reactive.Set(hint, "Message #random")
+	if _, ok := p.FindRole(ggui.RoleTextField, "Message #random"); !ok {
+		t.Fatal("the field's placeholder did not follow its binding")
+	}
+}
+
 func TestTextFieldMinWidthStyleAndBaselineShapeTheBox(t *testing.T) {
 	t.Parallel()
 	plain := ui.TextField(ggui.State("x")).Name("Plain")
