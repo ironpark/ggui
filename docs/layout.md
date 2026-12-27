@@ -107,8 +107,9 @@ narrow there: `widget.Center(widget.Box(form).MaxWidth(640))`.
 child's size unless `.Expand()` is set. Attach a badge with
 `widget.Stack(page).Over(badge)` or a background with `.Under(background)`.
 These layers take the resolved stack size without inflating it. `Align` fills available space and positions its child by fraction
-(`.At(0.25, 1)`) or edge (`.Bottom().Right()`); `.Shrink()`, `.ShrinkWidth()`
-and `.ShrinkHeight()` hug the child on one or both axes instead of expanding.
+(`.At(0.25, 1)`) or edge (`.Bottom().Right()`); wrapped in `widget.Hug`,
+`widget.HugX` or `widget.HugY` it hugs the child on both axes or one instead
+of expanding (see [Hugging and filling](#hugging-and-filling)).
 `Center` places it at `(0.5, 0.5)`. `Box(w).Border(w, c).Dashed(dash, gap)`
 strokes a dashed rounded border, and `widget.FadeEdges(w, sides...)` fades
 content edges to transparency using CSS inset shorthand without changing layout.
