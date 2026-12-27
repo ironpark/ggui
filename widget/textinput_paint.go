@@ -128,9 +128,9 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	op := &t.drawOp
 	*op = text.DrawOptions{}
 	op.GeoM.Translate(px(dst, v.x0), px(dst, v.y0))
-	if shown == "" && t.placeholder != "" {
+	if placeholder := t.placeholder.Current(); shown == "" && placeholder != "" {
 		op.ColorScale.ScaleWithColor(t.muted)
-		fontsys.DrawText(v.clip.Image, placeholderLines(t.placeholder, false)[0], t.face(dst.Scale()), op)
+		fontsys.DrawText(v.clip.Image, placeholderLines(placeholder, false)[0], t.face(dst.Scale()), op)
 	} else {
 		var batch text.GlyphBatch
 		t.drawText(&batch, &v, 0, t.textColors(shown), op)
@@ -203,11 +203,11 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 
 		op := &t.drawOp
 		*op = text.DrawOptions{}
-		if shown == "" && t.placeholder != "" {
+		if placeholder := t.placeholder.Current(); shown == "" && placeholder != "" {
 			// The text drawer stacks no lines of its own: each line of the
 			// placeholder goes on a line of the field, as typed text would.
 			op.ColorScale.ScaleWithColor(t.muted)
-			lines := placeholderLines(t.placeholder, true)
+			lines := placeholderLines(placeholder, true)
 			pFirst, pLast := t.visibleLines(&v, len(lines), r)
 			for i := pFirst; i < pLast; i++ {
 				op.GeoM.Reset()

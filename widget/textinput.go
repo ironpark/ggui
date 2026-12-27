@@ -47,7 +47,7 @@ type TextInputWidget struct {
 	inter ggui.Interactive
 
 	value             ggui.Binding[string]
-	placeholder       string
+	placeholder       property.Value[string]
 	style             ggui.TextStyle
 	password          bool
 	multiline         bool
@@ -204,8 +204,13 @@ func (t *TextInputWidget) Disabled(v bool) *TextInputWidget {
 
 // Placeholder sets the muted text shown while the value is empty.
 func (t *TextInputWidget) Placeholder(s string) *TextInputWidget {
-	defer property.Watch(&t.props, &t.placeholder)()
-	t.placeholder = s
+	property.Set(&t.props, &t.placeholder, s)
+	return t
+}
+
+// BindPlaceholder follows r for Placeholder without a rebuild.
+func (t *TextInputWidget) BindPlaceholder(r ggui.Readable[string]) *TextInputWidget {
+	property.Bind(&t.props, &t.placeholder, r, "BindPlaceholder")
 	return t
 }
 
@@ -673,6 +678,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	t.inter.Sync()
+	t.placeholder.Get()
 	t.inheritedDisabled = env.Inert()
 	t.resolved = env.ResolveText(t.style)
 	t.lang = env.Language()

@@ -841,6 +841,39 @@ func TestTextInputIsFoundByPlaceholderThenName(t *testing.T) {
 	}
 }
 
+// BindPlaceholder follows a reader: the field is found by what it reads now
+// and laid out again when that changes, until Placeholder sets a literal.
+func TestTextInputBindPlaceholderFollowsItsReader(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	hint := ggui.State("Message #general")
+	w := TextInput(ggui.State("")).BindPlaceholder(hint)
+	p := ggui.NewProbe(w, ggui.Sz(200, 30))
+	defer p.Close()
+	if _, ok := p.FindRole(ggui.RoleTextField, "Message #general"); !ok {
+		t.Fatal("a field is not found by its bound placeholder")
+	}
+	laid := p.LayoutCount()
+	reactive.Set(hint, "Message #random")
+	if _, ok := p.FindRole(ggui.RoleTextField, "Message #random"); !ok {
+		t.Fatal("the field's placeholder did not follow its binding")
+	}
+	if p.LayoutCount() == laid {
+		t.Fatal("a new placeholder did not have the field laid out and drawn again")
+	}
+	w.Placeholder("Search")
+	reactive.Set(hint, "Message #dev")
+	if _, ok := p.FindRole(ggui.RoleTextField, "Search"); !ok {
+		t.Fatal("Placeholder did not take the field from the reader BindPlaceholder gave it")
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("BindPlaceholder(nil) did not panic")
+		}
+	}()
+	w.BindPlaceholder(nil)
+}
+
 func TestTextInputBindDisabledStopsInputAndActions(t *testing.T) {
 	t.Parallel()
 	useFakeIME(t)

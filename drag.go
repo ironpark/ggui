@@ -98,8 +98,8 @@ func (in *inputState) pressDrag(at Point, pressed *hitRegion) {
 	if pressed != nil {
 		p = in.indexOf(pressed)
 	}
-	r := in.topmost(func(r *hitRegion) bool {
-		if r.drag == nil || !r.contains(at) {
+	r := in.topmostAt(at, regionMaskDrag, func(r *hitRegion) bool {
+		if r.drag == nil {
 			return false
 		}
 		if p < 0 {
@@ -200,9 +200,9 @@ func (in *inputState) updateAppDrag(f frameInput) {
 // value, telling the zone it leaves and the one it comes over, and returns
 // that zone, or nil.
 func (in *inputState) hoverDropZone(d *appDrag, pos Point) *hitRegion {
-	now := in.topmost(func(r *hitRegion) bool {
+	now := in.topmostAt(pos, regionMaskPointer, func(r *hitRegion) bool {
 		t, ok := r.pointer.(DropTarget)
-		return ok && r.contains(pos) && t.AcceptsDrop(d.value)
+		return ok && t.AcceptsDrop(d.value)
 	})
 	if in.drag != d {
 		return nil

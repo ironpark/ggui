@@ -128,7 +128,7 @@ supply your own decoration. Both bind to a string value.
 
 | Option | Behavior |
 | --- | --- |
-| `.Placeholder(s)` | Show a hint when empty. |
+| `.Placeholder(s)` | Show a hint when empty. `.BindPlaceholder(reader)` follows a source. |
 | `.Password()` | Mask the displayed value. |
 | `.MinWidth(w)` | Set a minimum editor width. |
 | `.Multiline()` | Wrap text and accept line breaks. A `ui.TextField` is then no shorter than a textarea, 64px in the default theme. |

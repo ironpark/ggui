@@ -73,6 +73,34 @@ func (in *inputState) sendAt(ev PointerEvent) int32 {
 	if watch {
 		in.offered = in.offered[:0]
 	}
+	if tree := in.ensureRegionBVH(); tree != nil {
+		mask := regionMaskPointer
+		if watch {
+			mask |= regionMaskWithin
+		}
+		res := int32(-1)
+		tree.QueryPointReverse(ev.Pos.X, ev.Pos.Y, mask, func(idx int) bool {
+			i := int32(idx)
+			r := &in.regions[i]
+			if !r.contains(ev.Pos) {
+				return true
+			}
+			if watch {
+				if w, took := in.offerWithin(i, ev); took {
+					if in.regions[w].pointer != nil {
+						res = w
+					}
+					return false
+				}
+			}
+			if r.pointer != nil && in.deliver(r, ev) {
+				res = i
+				return false
+			}
+			return true
+		})
+		return res
+	}
 	for i := int32(len(in.regions)) - 1; i >= 0; i-- {
 		r := &in.regions[i]
 		if r.pointer == nil && !(watch && r.within) || !r.contains(ev.Pos) {

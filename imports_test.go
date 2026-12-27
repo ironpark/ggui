@@ -31,6 +31,7 @@ var enginePackages = []string{
 	"widget/internal/virtual",
 	"internal/shape",
 	"internal/xutil",
+	"bvh",
 	"layout",
 	"ui/internal/markdown",
 }
@@ -196,6 +197,7 @@ func TestCoreDoesNotImportShipOrDev(t *testing.T) {
 		"./ui/...",
 		"./internal/a11y",
 		"./inspect/...",
+		"./bvh",
 		"./layout",
 		"./property",
 		"./platform",

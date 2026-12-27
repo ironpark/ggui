@@ -943,3 +943,88 @@ func TestReadPaintEffectZeroAllocs(t *testing.T) {
 		t.Fatalf("readPaintEffect derived source allocs = %v, want 0 (<=1 under -race)", allocs)
 	}
 }
+
+// TestSpatialPartialPaintStrictEquivalence verifies that partial-paint culling
+// via bvh.OrderedIndex (Grid, Wrap, Stack, non-monotone Column) and horizontal
+// binary search (Row) matches a fresh full paint under Probe.Strict(), and
+// never skips zero-size empty children.
+func TestSpatialPartialPaintStrictEquivalence(t *testing.T) {
+	t.Parallel()
+	const n = 96
+
+	checkContainer := func(t *testing.T, name string, build func(alpha *ggui.StateValue[float64], emptyCount *int) ggui.Widget, size ggui.Size) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			alpha := ggui.State(0.5)
+			emptyPaints := 0
+			root := build(alpha, &emptyPaints)
+			p := ggui.NewProbe(topLeft(root), size).Strict()
+			p.RenderTo(ggfx.NewImage(int(size.W), int(size.H)))
+			defer p.Close()
+			p.Frame()
+			before := emptyPaints
+			for _, next := range []float64{0.3, 0.7, 0.4} {
+				reactive.Set(alpha, next)
+				p.Frame()
+			}
+			if emptyPaints <= before {
+				t.Fatalf("%s: empty zero-size child was skipped during partial paint (before=%d after=%d)", name, before, emptyPaints)
+			}
+		})
+	}
+
+	makeChildren := func(alpha *ggui.StateValue[float64], emptyCount *int, w, h float64) []ggui.Widget {
+		kids := make([]ggui.Widget, n)
+		for i := range kids {
+			switch i {
+			case 0, n - 1:
+				// Zero-size sentinel children at start and end must never be skipped.
+				kids[i] = ggui.FromFuncs(
+					func(ggui.Constraints, ggui.Env) ggui.Size { return ggui.Size{} },
+					func(*ggui.Canvas, ggui.Rect) { *emptyCount++ },
+				)
+			case n / 2:
+				kids[i] = Opacity(EmptyBox().Size(w, h).Fill(color.RGBA{R: 200, G: 80, B: 80, A: 255}), 1).BindOpacity(alpha)
+			default:
+				kids[i] = EmptyBox().Size(w, h).Fill(color.RGBA{R: 40, G: 60, B: 90, A: 255})
+			}
+		}
+		return kids
+	}
+
+	checkContainer(t, "Grid", func(alpha *ggui.StateValue[float64], ec *int) ggui.Widget {
+		return Grid(8, makeChildren(alpha, ec, 20, 14)...).Gap(2)
+	}, ggui.Sz(260, 400))
+
+	checkContainer(t, "Wrap", func(alpha *ggui.StateValue[float64], ec *int) ggui.Widget {
+		return Wrap(makeChildren(alpha, ec, 22, 14)...).Gap(2)
+	}, ggui.Sz(260, 400))
+
+	checkContainer(t, "Row", func(alpha *ggui.StateValue[float64], ec *int) ggui.Widget {
+		return Row(makeChildren(alpha, ec, 12, 18)...).Gap(2)
+	}, ggui.Sz(1600, 60))
+
+	checkContainer(t, "Row_RTL", func(alpha *ggui.StateValue[float64], ec *int) ggui.Widget {
+		return ggui.Provide(ggui.DirectionKey, ggui.DirRTL, Row(makeChildren(alpha, ec, 12, 18)...).Gap(2))
+	}, ggui.Sz(1600, 60))
+
+	checkContainer(t, "Stack", func(alpha *ggui.StateValue[float64], ec *int) ggui.Widget {
+		kids := make([]ggui.Widget, n)
+		for i := range kids {
+			switch i {
+			case 0, n - 1:
+				kids[i] = ggui.FromFuncs(
+					func(ggui.Constraints, ggui.Env) ggui.Size { return ggui.Size{} },
+					func(*ggui.Canvas, ggui.Rect) { *ec++ },
+				)
+			case n / 2:
+				kids[i] = Padding(Opacity(EmptyBox().Size(20, 16).Fill(color.RGBA{R: 220, G: 100, B: 40, A: 255}), 1).BindOpacity(alpha), 100, 0, 0, 120)
+			default:
+				x := float64((i % 8) * 24)
+				y := float64((i / 8) * 18)
+				kids[i] = Padding(EmptyBox().Size(16, 12).Fill(color.RGBA{R: 30, G: 90, B: 140, A: 255}), y, 0, 0, x)
+			}
+		}
+		return Stack(kids...)
+	}, ggui.Sz(320, 320))
+}

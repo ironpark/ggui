@@ -1,6 +1,9 @@
 package ggui
 
-import "github.com/ironpark/ggui/internal/xutil"
+import (
+	"github.com/ironpark/ggui/bvh"
+	"github.com/ironpark/ggui/internal/xutil"
+)
 
 // A hitRegion is a part of the window a widget registered with the Canvas
 // for input in the frame painted last: its handlers, what it is called,
@@ -18,23 +21,25 @@ type hitRegion struct {
 	label   string
 
 	rect   Rect
-	full   Rect  // rect before clipping, for scrolling it into view
-	reach  Rect  // set by HitReach: where the pointer lands on it besides rect
-	local  Rect  // rect in that space, clipped there; see contains
-	near   Rect  // reach in that space
-	origin Point // full's corner in that space, before placeRegion moved it
+	reach  Rect // set by HitReach: where the pointer lands on it besides rect
 	cursor CursorShape
 	// parent is the index, plus one, in the same list of the region this
 	// one is inside, 0 for none: see parentFor. It is always below the
 	// region's own index plus one, so a scan from the end of the list
 	// reaches a region before any it is inside. A copy kept past its frame
-	// has it cleared, as the list it indexes is gone. It sits beside shaped,
-	// in what would be padding.
+	// has it cleared, as the list it indexes is gone. It sits beside shaped
+	// and within in the trailing 8-byte word.
 	parent int32
 	shaped bool // the region asks for cursor, the default arrow included
 	// within marks a region registered with HitWithin, whose handler is
 	// kept beside the list, in inputState.withins: see withinOf.
 	within bool
+
+	// Cold geometry used only on Transform hits, scrolling into view, or drag offset.
+	full   Rect  // rect before clipping, for scrolling it into view
+	local  Rect  // rect in that space, clipped there; see contains
+	near   Rect  // reach in that space
+	origin Point // full's corner in that space, before placeRegion moved it
 }
 
 // merge folds o into r when they share a Rect and o only adds what r lacks.
@@ -223,9 +228,21 @@ type regionIndex struct {
 	// Lazy handler->topmost index maps built on demand in regionOf when
 	// len(regions) > regionMapThreshold and a lookup misses the 1-entry hint.
 	keyMapReady, ptrMapReady bool
+	// Lazy order-preserving BVH built on demand for spatial point queries when
+	// len(regions) >= regionBVHThreshold.
+	bvhReady bool
 }
 
 const regionMapThreshold = 32
+const regionBVHThreshold = 64
+
+const (
+	regionMaskPointer uint32 = 1 << iota
+	regionMaskKey
+	regionMaskShaped
+	regionMaskDrag
+	regionMaskWithin
+)
 
 // handlerHint is where the topmost region with handler h is, or -1 when
 // none has it; a zero hint knows of no handler.
@@ -248,7 +265,7 @@ func (x *regionIndex) describes(rs []hitRegion) bool {
 func (in *inputState) setRegions(rs []hitRegion, withins []withinEntry, found regionIndex) {
 	in.regions, in.withins, in.ix = rs, withins, found
 	in.ix.made, in.ix.n, in.ix.base = true, len(rs), nil
-	in.ix.keyMapReady, in.ix.ptrMapReady = false, false
+	in.ix.keyMapReady, in.ix.ptrMapReady, in.ix.bvhReady = false, false, false
 	if len(in.regionKeyMap) > 0 {
 		clear(in.regionKeyMap)
 	}
@@ -393,12 +410,115 @@ func (in *inputState) isAncestorOf(ancestor, descendant int32) bool {
 	return false
 }
 
+// hitRegionBounds returns the conservative window-space AABB enclosing both
+// r.rect and r.reach (the union checked by r.contains).
+func hitRegionBounds(r *hitRegion) bvh.Box {
+	if r.reach.Size.W <= 0 || r.reach.Size.H <= 0 {
+		if r.rect.Empty() {
+			return bvh.EmptyBox()
+		}
+		return bvh.Box{
+			MinX: r.rect.Origin.X,
+			MinY: r.rect.Origin.Y,
+			MaxX: r.rect.Origin.X + r.rect.Size.W,
+			MaxY: r.rect.Origin.Y + r.rect.Size.H,
+		}
+	}
+	b := r.rect.Cover(r.reach)
+	if b.Empty() {
+		return bvh.EmptyBox()
+	}
+	return bvh.Box{
+		MinX: b.Origin.X,
+		MinY: b.Origin.Y,
+		MaxX: b.Origin.X + b.Size.W,
+		MaxY: b.Origin.Y + b.Size.H,
+	}
+}
+
+// ensureRegionBVH lazily builds an order-preserving 2D BVH over in.regions
+// when the list is large enough to benefit from spatial pruning, returning nil
+// below regionBVHThreshold.
+func (in *inputState) ensureRegionBVH() *bvh.OrderedIndex {
+	n := len(in.regions)
+	if n < regionBVHThreshold {
+		return nil
+	}
+	x := in.index()
+	if !x.bvhReady {
+		boxes, masks := in.regionBVH.PrepareMasked(n)
+		regions := in.regions
+		for i := range regions {
+			r := &regions[i]
+			boxes[i] = hitRegionBounds(r)
+			var m uint32
+			if r.pointer != nil {
+				m |= regionMaskPointer
+			}
+			if r.key != nil {
+				m |= regionMaskKey
+			}
+			if r.shaped {
+				m |= regionMaskShaped
+			}
+			if r.drag != nil {
+				m |= regionMaskDrag
+			}
+			if r.within {
+				m |= regionMaskWithin
+			}
+			masks[i] = m
+		}
+		in.regionBVH.Finish()
+		x.bvhReady = true
+	}
+	return &in.regionBVH
+}
+
+// topmostAt returns the topmost region containing p whose flag mask matches
+// mask (when non-zero) and that match accepts, or nil.
+func (in *inputState) topmostAt(p Point, mask uint32, match func(*hitRegion) bool) *hitRegion {
+	if tree := in.ensureRegionBVH(); tree != nil {
+		var found *hitRegion
+		tree.QueryPointReverse(p.X, p.Y, mask, func(i int) bool {
+			r := &in.regions[i]
+			if r.contains(p) && match(r) {
+				found = r
+				return false
+			}
+			return true
+		})
+		return found
+	}
+	for i := len(in.regions) - 1; i >= 0; i-- {
+		if r := &in.regions[i]; r.contains(p) && match(r) {
+			return r
+		}
+	}
+	return nil
+}
+
 // focusTargetAt returns the topmost focusable region under p that is inside
 // the active focus trap (if any) and not occluded by blockerIdx, the region
 // that consumed PointerDown (except when the focusable region is an ancestor
 // enclosing the blocker, such as a Focus wrapper around a clickable label).
 func (in *inputState) focusTargetAt(p Point, blockerIdx int32) *hitRegion {
 	scope := in.activeScope()
+	if tree := in.ensureRegionBVH(); tree != nil {
+		var found *hitRegion
+		tree.QueryPointReverse(p.X, p.Y, regionMaskKey, func(i int) bool {
+			r := &in.regions[i]
+			if r.key == nil || !r.contains(p) || !r.inScope(scope) {
+				return true
+			}
+			if blockerIdx >= 0 && int32(i) < blockerIdx && !in.isAncestorOf(int32(i), blockerIdx) {
+				return true
+			}
+			found = r
+			return false
+		})
+		return found
+	}
 	for i := len(in.regions) - 1; i >= 0; i-- {
 		r := &in.regions[i]
 		if r.key == nil || !r.contains(p) || !r.inScope(scope) {

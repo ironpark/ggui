@@ -193,3 +193,33 @@ func TestMessageScrollerEdgeButtonEasesInAndOut(t *testing.T) {
 		t.Fatalf("the settled scroll-to-start button is at %v, want 16px off the top", start.Rect)
 	}
 }
+
+// StartButton(false) and EndButton(false) leave an edge's button out, and
+// the transcript still says which edges it can scroll to.
+func TestMessageScrollerLeavesOutAnEdgeButton(t *testing.T) {
+	t.Parallel()
+	s := chat.MessageScroller(ggui.State(transcript(6))).Height(200).Opening(chat.ScrollStart).Animation(0).StartButton(false)
+	p := ggui.NewProbe(s, ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	s.ScrollToMessage("3", chat.ScrollAlignStart)
+	p.Advance(600 * time.Millisecond)
+	if v := s.Visibility(); !v.CanScrollStart || !v.CanScrollEnd {
+		t.Fatalf("in the middle of the transcript Visibility is %+v, want both edges to scroll to", v)
+	}
+	if _, ok := p.Find("Scroll to start"); ok {
+		t.Fatal("StartButton(false) left the scroll-to-start button in")
+	}
+	if _, ok := p.Find("Scroll to end"); !ok {
+		t.Fatal("StartButton(false) took the scroll-to-end button out too")
+	}
+	s.StartButton(true).EndButton(false)
+	p.Frame() // the buttons begin to ease in and out
+	p.Advance(600 * time.Millisecond)
+	if _, ok := p.Find("Scroll to start"); !ok {
+		t.Fatal("StartButton(true) did not bring the scroll-to-start button back")
+	}
+	if _, ok := p.Find("Scroll to end"); ok {
+		t.Fatal("EndButton(false) left the scroll-to-end button in")
+	}
+}
