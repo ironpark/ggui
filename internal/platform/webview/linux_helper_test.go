@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,4 +211,53 @@ func TestWPEHeadlessSmoke(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
+}
+
+func TestLoaderFindsLibrary(t *testing.T) {
+	if !loaderFinds("libc.so.6", 10*time.Second) {
+		t.Fatal("the loader does not find libc.so.6")
+	}
+	if loaderFinds("libggui-no-such-library.so.9", 10*time.Second) {
+		t.Fatal("the loader finds a library that does not exist")
+	}
+}
+
+// A library only LD_LIBRARY_PATH leads to is in none of the known places,
+// and the loader finds it.
+func TestLoaderFindsLibraryOnLibraryPath(t *testing.T) {
+	const soname = "libggui-probe-test.so.1"
+	libc := ""
+	for _, pat := range []string{"/lib/*-linux-gnu/libc.so.6", "/usr/lib/libc.so.6", "/lib64/libc.so.6", "/usr/lib64/libc.so.6", "/lib/libc.so.6"} {
+		if m, _ := filepath.Glob(pat); len(m) > 0 {
+			libc = m[0]
+			break
+		}
+	}
+	if libc == "" {
+		// Where the libraries are in no usual place: the one this process maps.
+		maps, _ := os.ReadFile("/proc/self/maps")
+		for _, line := range strings.Split(string(maps), "\n") {
+			if i := strings.Index(line, "/"); i >= 0 && strings.Contains(line[i:], "/libc.so") {
+				libc = line[i:]
+				break
+			}
+		}
+	}
+	if libc == "" {
+		t.Skip("no shared library to stand in")
+	}
+	dir := t.TempDir()
+	if err := os.Symlink(libc, filepath.Join(dir, soname)); err != nil {
+		t.Fatal(err)
+	}
+	if libraryInKnownPlace(soname) {
+		t.Fatal("the stand-in is in a known place")
+	}
+	if loaderFinds(soname, 10*time.Second) {
+		t.Fatal("the loader finds the stand-in before it is on the path")
+	}
+	t.Setenv("LD_LIBRARY_PATH", dir)
+	if !loaderFinds(soname, 10*time.Second) {
+		t.Fatal("the loader does not find a library on LD_LIBRARY_PATH")
+	}
 }
