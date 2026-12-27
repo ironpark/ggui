@@ -217,7 +217,6 @@ func (o *OrderedIndex) Finish() {
 	// empty/NaN boxes inline during the same single memory pass.
 	boxes := o.boxes
 	dstOff := int(o.off[1])
-	dstCnt := int(o.cnt[1])
 	full := n >> orderedLeafShift
 	if o.prepared {
 		o.prepared = false
@@ -292,7 +291,6 @@ func (o *OrderedIndex) Finish() {
 		srcOff := int(o.off[l-1])
 		srcCnt := int(o.cnt[l-1])
 		dstOff = int(o.off[l])
-		dstCnt = int(o.cnt[l])
 		full4 := srcCnt >> orderedFanShift
 		for k := range full4 {
 			base := srcOff + k<<orderedFanShift
@@ -321,7 +319,6 @@ func (o *OrderedIndex) Finish() {
 				masks[dstOff+full4] = acc
 			}
 		}
-		_ = dstCnt
 	}
 }
 

@@ -152,8 +152,9 @@ func TestAnchorAndMovedBoundsCheckedBeforePlace(t *testing.T) {
 func FuzzEstimate(f *testing.F) {
 	f.Add(uint64(1), 20, 3.0)
 	f.Add(uint64(7), 200, 0.0)
+	f.Add(uint64(1), 80, 584.0/7.0)
 	f.Fuzz(func(t *testing.T, seed uint64, n int, gap float64) {
-		if n < 1 || n > 500 || gap < 0 || gap > 100 {
+		if n < 1 || n > 500 || !(gap >= 0 && gap <= 100) {
 			return
 		}
 		r := rand.New(rand.NewPCG(seed, 0))
@@ -180,7 +181,10 @@ func FuzzEstimate(f *testing.F) {
 		for i := range n {
 			s0, _ := e.Start(i)
 			s1, _ := e.Start(i + 1)
-			if s1 < s0+gap {
+			// Start(i) evaluates sum + (i-cnt)*estimate + i*gap analytically, so
+			// for a zero-size row with a non-dyadic gap, s0+gap can exceed s1 by
+			// a few ULPs even though s1 is exact; starts must still never decrease.
+			if s1 < s0 || s1+1e-9*max(1, math.Abs(s1)) < s0+gap {
 				t.Fatalf("row %d starts at %v, the next at %v, with gap %v", i, s0, s1, gap)
 			}
 			if s1 > s0 {
@@ -189,7 +193,7 @@ func FuzzEstimate(f *testing.F) {
 				}
 			}
 		}
-		if got := e.Moved(keys); math.Abs(got-above) > 1e-9*max(1, math.Abs(above)) {
+		if got := e.Moved(keys); !(math.Abs(got-above) <= 1e-9*max(1, math.Abs(above))) {
 			t.Fatalf("Moved = %v, want %v", got, above)
 		}
 	})

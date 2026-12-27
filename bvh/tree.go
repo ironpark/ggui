@@ -630,7 +630,6 @@ func (t *Tree[T]) refitAndRotate(index int32) {
 	nodes := t.nodes
 	for index != nullNode {
 		index = t.balance(index)
-		nodes = t.nodes
 		n := &nodes[index]
 		c1 := &nodes[n.child1]
 		c2 := &nodes[n.child2]

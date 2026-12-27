@@ -404,7 +404,7 @@ func TestTreeStatefulHomun(t *testing.T) {
 	updateRule := stateful.MixedBundleRule("Update", 8,
 		func(m treeModel) stateful.Bundle[Handle] { return m.live },
 		0.85,
-		gen.OneOf[Handle](0, Handle(1<<32|999)),
+		gen.OneOf[Handle](0, makeHandle(999, 1)),
 		func(Handle, treeModel) homun.Gen[updateArgs] { return updGen },
 		func(sut *Tree[int], h Handle, a updateArgs) bool {
 			return sut.UpdateDisplaced(h, a.box, a.dx, a.dy)
@@ -425,7 +425,7 @@ func TestTreeStatefulHomun(t *testing.T) {
 	removeRule := stateful.MixedBundleRule("Remove", 6,
 		func(m treeModel) stateful.Bundle[Handle] { return m.live },
 		0.85,
-		gen.OneOf[Handle](0, Handle(2<<32|0)),
+		gen.OneOf[Handle](0, makeHandle(0, 2)),
 		nil,
 		func(sut *Tree[int], h Handle, _ struct{}) bool {
 			return sut.Remove(h)
