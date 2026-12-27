@@ -101,6 +101,7 @@ type MessageScrollerWidget struct {
 	// and how long easing in and out takes.
 	startSize, endSize   ggui.Size
 	startShown, endShown ggui.Motion
+	noStart, noEnd       bool // StartButton(false) and EndButton(false): the button is never offered
 	buttonIn, buttonOut  time.Duration
 	fadeLen, buttonInset float64 // the faded end's length, and a button's distance from its edge
 	// What paintRows paints into and reports to, and paintRows as a value,
@@ -238,6 +239,24 @@ func (s *MessageScrollerWidget) PreviousPeek(v float64) *MessageScrollerWidget {
 func (s *MessageScrollerWidget) EdgeThreshold(v float64) *MessageScrollerWidget {
 	defer property.Watch(&s.props, &s.threshold)()
 	s.threshold = max(0, v)
+	return s
+}
+
+// StartButton says whether the button that scrolls to the start is offered
+// once the reader has scrolled away from it, as it is until this says
+// otherwise. A transcript that loads older messages as the reader nears its
+// start has no use for it. ScrollToStart and Visibility are as before.
+func (s *MessageScrollerWidget) StartButton(v bool) *MessageScrollerWidget {
+	defer property.Watch(&s.props, &s.noStart)()
+	s.noStart = !v
+	return s
+}
+
+// EndButton says whether the button that scrolls to the end is offered once
+// the reader has scrolled away from it, as it is until this says otherwise.
+func (s *MessageScrollerWidget) EndButton(v bool) *MessageScrollerWidget {
+	defer property.Watch(&s.props, &s.noEnd)()
+	s.noEnd = !v
 	return s
 }
 func (s *MessageScrollerWidget) Animation(d time.Duration) *MessageScrollerWidget {
@@ -486,8 +505,8 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		s.rowsRect, s.painting = r, &v
 		clip.FadeEdges(r, false, 0, min(s.limit()-s.offset, s.fadeLen), s.paintRowsFn)
 		s.painting = nil
-		s.paintEdgeButton(clip, r, edgeButton{button: s.startButton, shown: &s.startShown, size: s.startSize, side: -1}, v.CanScrollStart)
-		s.paintEdgeButton(clip, r, edgeButton{button: s.endButton, shown: &s.endShown, size: s.endSize, side: 1}, v.CanScrollEnd)
+		s.paintEdgeButton(clip, r, edgeButton{button: s.startButton, shown: &s.startShown, size: s.startSize, side: -1}, v.CanScrollStart && !s.noStart)
+		s.paintEdgeButton(clip, r, edgeButton{button: s.endButton, shown: &s.endShown, size: s.endSize, side: 1}, v.CanScrollEnd && !s.noEnd)
 	})
 	s.visScratch = v.VisibleMessageIDs
 	changed := v.CurrentAnchorID != s.visibility.CurrentAnchorID || v.CanScrollStart != s.visibility.CanScrollStart || v.CanScrollEnd != s.visibility.CanScrollEnd || !slices.Equal(v.VisibleMessageIDs, s.visibility.VisibleMessageIDs)
