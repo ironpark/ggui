@@ -439,3 +439,20 @@ func TestRootSurfaceBackground(t *testing.T) {
 		})
 	}
 }
+
+// A component that watches a source has its child wrapped to follow its Env.
+// The root's background is found through the wrapper.
+func TestRootSurfaceBackgroundUnderWatch(t *testing.T) {
+	dark := color.RGBA{10, 10, 10, 255}
+	win := NewWindowProbe(func() Widget {
+		return Component(func(b Build) Widget {
+			b.Watch(State(0), func(UI, int) Cleanup { return nil })
+			return Provide(BackgroundKey, color.Color(dark), sized(10, 10))
+		})
+	}, Sz(64, 64))
+	defer win.Close()
+	win.Step(0)
+	if got := win.Window().background(); got != dark {
+		t.Fatalf("window background = %v, want %v", got, dark)
+	}
+}
