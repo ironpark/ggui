@@ -32,6 +32,7 @@ func init() {
 			}
 			os.Exit(0)
 		case probeArg:
+			os.Unsetenv(helperMarker)
 			if len(os.Args) < 3 {
 				os.Exit(2)
 			}

@@ -455,7 +455,19 @@ func TestImgCacheParallelLinearizableHomun(t *testing.T) {
 						return nil
 					},
 				),
-				stateful.StaticRule("Drop", 5, keyGen,
+				stateful.Rule("Drop", 5,
+					func(m parModel) homun.Gen[int] {
+						var held []int
+						for i, h := range m.holds {
+							if h > 0 {
+								held = append(held, i)
+							}
+						}
+						if len(held) == 0 {
+							return keyGen
+						}
+						return gen.OneOf(held...)
+					},
 					func(s *parCacheSUT, idx int) dropResult { return s.drop(idx) },
 					func(m *parModel, idx int, got dropResult) error {
 						// Total under RunParallel: another worker may have dropped the last hold
