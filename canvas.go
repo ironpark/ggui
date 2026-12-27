@@ -112,8 +112,9 @@ type passState struct {
 	coveredLoops       map[uint64]bool
 	offloads           []offloadGroup
 	loopWatches        []loopWatch
-	unarmedLoops       int // count of loopWatches with !armed
-	activeLoops        int // count of loopWatches with armed && !covered
+	loopWatchBase      int // start index in loopWatches active for noteCover in the current damage region
+	unarmedLoops       int // count of loopWatches[loopWatchBase:] with !armed
+	activeLoops        int // count of loopWatches[loopWatchBase:] with armed && !covered
 
 	// Native view slots painted in this pass, reconciled after paint.
 	nativeWindow *Window
@@ -343,6 +344,48 @@ func (f *frameState) addLoopWatch(lw loopWatch) {
 	}
 }
 
+// mergeLoopWatches deduplicates watches accumulated across multiple damage
+// regions (preserving covered/accepted if any region observed them) and
+// restores loopWatchBase and activeLoops so subsequent overlay painting checks
+// every region's watches.
+func (f *frameState) mergeLoopWatches() {
+	f.loopWatchBase = 0
+	f.unarmedLoops = 0
+	f.activeLoops = 0
+	if len(f.loopWatches) == 0 {
+		return
+	}
+	out := 0
+	for i := range f.loopWatches {
+		lw := f.loopWatches[i]
+		merged := false
+		if lw.id != 0 {
+			for j := range out {
+				if f.loopWatches[j].id == lw.id {
+					f.loopWatches[j].covered = f.loopWatches[j].covered || lw.covered
+					f.loopWatches[j].accepted = f.loopWatches[j].accepted || lw.accepted
+					f.loopWatches[j].rect = f.loopWatches[j].rect.Union(lw.rect)
+					merged = true
+					break
+				}
+			}
+		}
+		if !merged {
+			f.loopWatches[out] = lw
+			out++
+		}
+	}
+	f.loopWatches = f.loopWatches[:out]
+	for i := range f.loopWatches {
+		lw := &f.loopWatches[i]
+		if !lw.armed {
+			f.unarmedLoops++
+		} else if !lw.covered {
+			f.activeLoops++
+		}
+	}
+}
+
 func (f *frameState) recordTransformSpan(anchor, reach Rect) {
 	if anchor.Empty() || reach.Empty() {
 		return
@@ -401,6 +444,7 @@ func (f *frameState) beginPass(clock *frameClock) {
 	clear(f.offloads)
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
+	f.loopWatchBase = 0
 	f.unarmedLoops = 0
 	f.activeLoops = 0
 	clear(f.nativeSlots)
@@ -447,6 +491,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	clear(f.offloads)
 	f.offloads = f.offloads[:0]
 	f.loopWatches = f.loopWatches[:0]
+	f.loopWatchBase = 0
 	f.unarmedLoops = 0
 	f.activeLoops = 0
 	clear(f.nativeSlots)
@@ -1752,7 +1797,7 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 		f.caretOccluded = true
 	}
 	if needLoops {
-		for i := range f.loopWatches {
+		for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
 			lw := &f.loopWatches[i]
 			if lw.armed && !lw.covered && win.Overlaps(lw.rect) {
 				lw.covered = true

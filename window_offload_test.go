@@ -1527,3 +1527,78 @@ func TestOffloadResidentRefRejectionRecovery(t *testing.T) {
 		}
 	})
 }
+
+// A FramePartial pass with multiple damage rects re-traverses the widget tree
+// once per damage rect. Draws below an offloaded widget in a second damage
+// rect must not falsely mark the watch armed by the first damage rect covered.
+func TestPartialPaintMultiDamageDoesNotSelfCoverOffload(t *testing.T) {
+	const loopID uint64 = 901
+	var coverAbove bool
+	rWrap := Rct(Pt(10, 40), Sz(200, 40))
+	rLeft := Rct(Pt(15, 45), Sz(30, 30))
+	rRight := Rct(Pt(160, 45), Sz(30, 30))
+
+	p := NewWindowProbe(func() Widget {
+		child := FromFuncs(func(c Constraints, _ Env) Size { return rWrap.Size }, func(dst *Canvas, r Rect) {
+			// Background fills painted BELOW the wrapper's Offload call.
+			dst.FillRect(rLeft, color.NRGBA{R: 40, G: 80, B: 120, A: 255})
+			dst.FillRect(rRight, color.NRGBA{R: 80, G: 120, B: 40, A: 255})
+		})
+		wrapper := FromFuncs(func(c Constraints, env Env) Size {
+			return MeasureWidget(child, Tight(rWrap.Size), env)
+		}, func(dst *Canvas, r Rect) {
+			dst.Paint(child, r)
+			dst.Offload(r, OffloadSpec{
+				ID: loopID,
+				Layers: []MotionLayer{{
+					ID:      loopID,
+					Frame:   image.Rect(0, 0, int(r.Size.W), int(r.Size.H)),
+					Content: MotionContent{Kind: MotionSprite, Sprite: testOffloadSprite(8, 8, 255, 255, 255, 255)},
+				}},
+			})
+		})
+		return FromFuncs(func(c Constraints, env Env) Size {
+			MeasureWidget(wrapper, Tight(rWrap.Size), env)
+			return c.Max()
+		}, func(dst *Canvas, _ Rect) {
+			dst.Paint(wrapper, rWrap)
+			if coverAbove {
+				dst.FillRect(rRight, color.NRGBA{R: 255, G: 0, B: 0, A: 255})
+			}
+		})
+	}, Sz(240, 120))
+	defer p.Close()
+
+	var last []MotionLayer
+	p.SetMotionHook(func(layers []MotionLayer) bool {
+		last = append(last[:0], layers...)
+		return true
+	})
+
+	p.Step(0)
+	if len(last) != 1 {
+		t.Fatalf("initial offload layers = %d, want 1", len(last))
+	}
+
+	// Dirty two disjoint rects both inside rWrap -> paintDamage iterates twice.
+	p.Window().RepaintRect(rLeft)
+	p.Window().RepaintRect(rRight)
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Painted != FramePartial {
+		t.Fatalf("expected FramePartial (no false self-cover retry), got %v", fr.Painted)
+	}
+	if len(last) != 1 || len(p.w.activeOffloads) != 1 || p.w.coveredLoops[loopID] {
+		t.Fatalf("offload dropped on multi-damage partial pass: layers=%d active=%d covered=%v",
+			len(last), len(p.w.activeOffloads), p.w.coveredLoops[loopID])
+	}
+
+	// Now paint a real occluder ABOVE wrapper in the second damage rect -> must detect cover.
+	coverAbove = true
+	p.Window().RepaintRect(rLeft)
+	p.Window().RepaintRect(rRight)
+	fr2 := p.Step(16 * time.Millisecond)
+	if fr2.Painted != FrameWhole || !p.w.coveredLoops[loopID] {
+		t.Fatalf("expected real occluder in second damage rect to trigger whole fallback and cover loop, got painted=%v covered=%v",
+			fr2.Painted, p.w.coveredLoops[loopID])
+	}
+}

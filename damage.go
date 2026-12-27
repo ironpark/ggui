@@ -179,7 +179,7 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 	// so draws painted after this widget (popups, menus, toasts) trigger cover
 	// detection while the widget's own fallback draw never covers itself.
 	if f.unarmedLoops > 0 {
-		for i := len(f.loopWatches) - 1; i >= 0; i-- {
+		for i := len(f.loopWatches) - 1; i >= f.loopWatchBase; i-- {
 			if f.loopWatches[i].armed {
 				continue
 			}
@@ -853,6 +853,13 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 	prev := w.world().beginPaintPass(&w.rootCache)
 	defer w.world().endPaintPass(prev)
 	for _, d := range damage {
+		// Each damage region re-traverses w.root from Z-order 0. Scope
+		// noteCover to watches registered in this region so draws below an
+		// offloaded widget in a later damage rect do not falsely cover the
+		// watch armed by an earlier damage rect.
+		f.loopWatchBase = len(f.loopWatches)
+		f.unarmedLoops = 0
+		f.activeLoops = 0
 		f.setDamage(d)
 		at := w.canvas.clipDamage(d)
 		at.Image.Fill(background)
@@ -871,6 +878,7 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 			return true
 		}
 	}
+	f.mergeLoopWatches()
 	// The widgets the regions painted again queued their overlays again,
 	// once for each region that painted them: each is painted, once over
 	// every region, as the last whole frame painted it over the window,
