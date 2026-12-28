@@ -858,11 +858,18 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	}
 	if !s.animStart.IsZero() {
+		if s.following && !s.stepping {
+			// The end moves on as rows arrive and are measured.
+			s.animTo = s.limit()
+		}
 		f := min(1, float64(ggui.Now().Sub(s.animStart))/float64(s.animFor))
 		s.offset = s.animFrom + (s.animTo-s.animFrom)*(1-math.Pow(1-f, 3))
 		if f >= 1 {
 			s.animStart, s.stepping = time.Time{}, false
 		}
+	}
+	if dst.Image == nil {
+		s.measureAll()
 	}
 	s.offset = clamp(s.offset, 0, s.limit())
 	s.visScratch = s.visScratch[:0]
@@ -946,10 +953,6 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 	// semantics for ActionScrollIntoView.
 	pos := 0.0
 	for i, row := range s.rows {
-		if s.rowMeasGen[i] != s.measureGen && s.laidWidth > 0 {
-			s.measureRow(i, s.laidWidth, s.env, false)
-			s.total = s.extents.Total()
-		}
 		h := s.rowSize(i)
 		y := pos - s.offset
 		if i >= first && y < r.Size.H {
@@ -957,6 +960,30 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 		}
 		dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
 		pos += h + gap
+	}
+}
+
+// measureAll measures the rows the layout left at an estimate, for a paint
+// that emits them all, and holds the reader's place as they change size.
+func (s *MessageScrollerWidget) measureAll() {
+	if s.laidWidth <= 0 || !slices.ContainsFunc(s.rowMeasGen, func(gen uint32) bool { return gen != s.measureGen }) {
+		return
+	}
+	at := s.Save()
+	atEnd := s.following && s.animStart.IsZero()
+	for i := range s.rows {
+		s.measureRow(i, s.laidWidth, s.env, false)
+	}
+	s.total = s.extents.Total()
+	if atEnd {
+		s.offset = s.limit()
+	} else if i := s.index(at.MessageID); i >= 0 {
+		moved := s.rowStart(i) + at.Offset - s.offset
+		s.offset += moved
+		if !s.animStart.IsZero() {
+			s.animFrom += moved
+			s.animTo += moved
+		}
 	}
 }
 

@@ -316,3 +316,68 @@ func TestMessageScrollerReplacesAListThatGrew(t *testing.T) {
 		}
 	}
 }
+
+// ScrollToEnd is called for a message as it arrives, before the transcript
+// has laid it out, and still ends below it.
+func TestMessageScrollerScrollsToAnEndThatMoves(t *testing.T) {
+	t.Parallel()
+	rows := ggui.State(transcript(30))
+	s := chat.MessageScroller(rows).Height(200).Gap(10).AutoScroll(true)
+	p := ggui.NewProbe(s, ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	p.Do(func(u ggui.UI) {
+		s.ScrollToMessage("0", chat.ScrollAlignStart)
+	})
+	p.Settle(time.Second)
+	p.Do(func(u ggui.UI) {
+		s.ScrollToEnd()
+		u.Set(rows, transcript(33))
+	})
+	p.Settle(time.Second)
+	// 33 rows of 80, ten apart, in a viewport of 200.
+	if got, want := s.Position(), 33*90.0-10-200; got != want {
+		t.Errorf("at %v, the end is at %v", got, want)
+	}
+}
+
+// Rows are of a height of their own, and those out of sight are measured
+// late: neither the end nor the row being read moves for it.
+func TestMessageScrollerHoldsItsPlaceAsRowsAreMeasured(t *testing.T) {
+	t.Parallel()
+	list := func(n int) []chat.MessageEntry {
+		out := make([]chat.MessageEntry, n, n+1)
+		for i := range out {
+			out[i] = chat.MessageEntry{ID: fmt.Sprint(i), Content: widget.EmptyBox().Height(float64(40 + 10*(i%7)))}
+		}
+		// What the heights not known yet are taken for.
+		return append(out, chat.MessageEntry{ID: "end", Content: widget.EmptyBox().Height(16)})
+	}
+	total := func(n int) (sum float64) {
+		for i := range n {
+			sum += float64(40 + 10*(i%7))
+		}
+		return sum + 16
+	}
+	rows := ggui.State(list(100))
+	s := chat.MessageScroller(rows).Height(200).Gap(0).AutoScroll(true).Animation(0)
+	p := ggui.NewProbe(s, ggui.Sz(300, 200))
+	defer p.Close()
+	p.Settle(time.Second)
+	if got, want := s.Position(), total(100)-200; got != want {
+		t.Errorf("opened at %v, the end is at %v", got, want)
+	}
+	p.Do(func(u ggui.UI) { u.Set(rows, list(101)) })
+	p.Settle(time.Second)
+	if got, want := s.Position(), total(101)-200; got != want {
+		t.Errorf("after a message at %v, the end is at %v", got, want)
+	}
+	p.Do(func(ggui.UI) { s.ScrollToMessage("50", chat.ScrollAlignStart) })
+	p.Settle(time.Second)
+	before := s.Save()
+	p.Do(func(u ggui.UI) { u.Set(rows, list(102)) })
+	p.Settle(time.Second)
+	if after := s.Save(); after != before {
+		t.Errorf("a message moved the reader from %+v to %+v", before, after)
+	}
+}
