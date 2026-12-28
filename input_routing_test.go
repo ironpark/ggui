@@ -1035,6 +1035,31 @@ func TestAGestureStaysWithTheViewThatTookIt(t *testing.T) {
 	}
 }
 
+// The scrolls of a gesture that stays with a view are each offered around it,
+// not just the one that began it, and the one taken there does not reach it.
+func TestWithinHearsEveryScrollOfAGesture(t *testing.T) {
+	t.Parallel()
+	var log []string
+	inner := &scroller{child: sized(100, 300)}
+	w := &watcher{name: "pane", log: &log, child: around(100, 100, inner)}
+	var in inputState
+	paintFrame(&in, column(w), Sz(100, 100))
+	at := Pt(50, 50)
+	in.dispatch(gestureFrame(at, Pt(0, -10), ScrollPhaseBegan))
+	in.dispatch(gestureFrame(at, Pt(0, -10), ScrollPhaseChanged))
+	in.dispatch(gestureFrame(at, Pt(0, -10), ScrollPhaseChanged))
+	wantLog(t, &log, "a gesture of three scrolls", "pane:scroll", "pane:scroll", "pane:scroll")
+	if inner.offset != 30 {
+		t.Fatalf("the view is at %v, want 30", inner.offset)
+	}
+	w.take = func(PointerEvent) bool { return true }
+	in.dispatch(gestureFrame(at, Pt(0, -10), ScrollPhaseChanged))
+	wantLog(t, &log, "a scroll the pane takes", "pane:scroll")
+	if inner.offset != 30 {
+		t.Fatalf("the view moved to %v on a scroll taken around it", inner.offset)
+	}
+}
+
 func TestANewGestureGoesToTheViewThatCanMove(t *testing.T) {
 	t.Parallel()
 	outer, inner := nestedScrollers()

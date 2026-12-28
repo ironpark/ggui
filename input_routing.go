@@ -615,7 +615,7 @@ func (in *inputState) latchedOn(a int) *hitRegion {
 // acted on: the gesture stays with it.
 func (in *inputState) sendLatched(cur *hitRegion, ev PointerEvent) {
 	if in.index().within {
-		in.offered = in.offered[:0]
+		in.beginOfferEpoch()
 		if i := in.indexOf(cur); i >= 0 {
 			if _, took := in.offerWithin(i, ev); took {
 				return

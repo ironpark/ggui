@@ -501,7 +501,9 @@ type inputState struct {
 	// Lazy secondary indexes over regions, rebuilt at most once per paint.
 	revealerIdx  []int32
 	keyRegionIdx []int32
-	// Generation-stamped epoch array for O(1) offerWithin dedup (replaces O(depth^2) slices.Contains).
+	// offeredGen has, by region, the epoch of the last event its within
+	// handlers were offered, and offerEpoch that of the event being sent;
+	// see beginOfferEpoch and offerWithin.
 	offeredGen []uint32
 	offerEpoch uint32
 
@@ -521,10 +523,8 @@ type inputState struct {
 	hover   regionPath
 	hoverAt []int32
 	// withins are the handlers of the HitWithin regions of regions, by
-	// index; see withinOf. offered are the regions whose within handlers
-	// the event being sent was offered; see offerWithin.
+	// index; see withinOf.
 	withins []withinEntry
-	offered []int32
 	// focusWithin is the focus path: the regions with a FocusWithinHandler
 	// on the focused region's chain, the innermost first; focusAt is the
 	// buffer this frame's is found in. See updateFocusWithin.
