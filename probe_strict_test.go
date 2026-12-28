@@ -2,12 +2,15 @@ package ggui
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 type probeMeasureWidget struct {
@@ -231,5 +234,36 @@ func TestAngleRoundTripPrecision(t *testing.T) {
 		if math.Abs(roundTrip-tc.rad) > eps {
 			t.Errorf("Deg(Rad(%v).Degrees()).Radians() = %.17g, want %.17g", tc.rad, roundTrip, tc.rad)
 		}
+	}
+}
+
+var movingBoxSlot = NewSlot[*Motion]("moving box")
+
+// What an animation moves is painted again in a frame that a signal another
+// widget paints from drives, as a window does it.
+func TestProbePaintsWhatMovesBesideAPaintOnlyChange(t *testing.T) {
+	t.Parallel()
+	on, level := false, State(0)
+	box := FromFuncs(func(c Constraints, _ Env) Size { return c.Constrain(Sz(20, 20)) }, func(dst *Canvas, r Rect) {
+		v := dst.Ease(Anchor{Rect: r}, movingBoxSlot, xutil.Pick(on, 1.0, 0.0), 200*time.Millisecond)
+		dst.FillRect(r, color.NRGBA{R: uint8(255 * v), A: 255})
+	})
+	meter := Leaf(func(_ *Layout, c Constraints) Size { return c.Constrain(Sz(20, 20)) }, func(pc *Paint) {
+		pc.Canvas().FillRect(pc.Rect(), color.NRGBA{G: uint8(pc.Get(level)), A: 255})
+	})
+	p := NewProbe(row(box, meter), Sz(100, 40)).Strict()
+	defer p.Close()
+	p.Advance(0)
+	p.Frame()
+	on = true
+	p.Frame()
+	for n := range 8 {
+		reactive.Set(level, n+1)
+		p.Advance(40 * time.Millisecond) // Strict panics where the box is stale
+	}
+	reactive.Set(level, 100)
+	p.Frame()
+	if len(p.lastDamage) == 0 {
+		t.Error("with the box at rest, the meter's change still painted the whole frame")
 	}
 }

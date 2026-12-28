@@ -468,8 +468,11 @@ func (p *Probe) Frame() Size {
 	}
 
 	// 2-channel Paint-only fast path: skip Layout and paint only damaged regions
-	// when the last whole paint already reflects the latest layout.
-	if p.hasWholeFrame && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && !p.overlays.active() && !f.overlaid && p.paintOnlyChange(p.size) {
+	// when the last whole paint already reflects the latest layout. Where the
+	// last paint left something moving, no signal's damage says so, and the
+	// frame is painted whole, or what moves would stay as it was.
+	moving := len(f.motion) > 0 || f.motionLost
+	if p.hasWholeFrame && !moving && p.paintedLayoutCount == p.layoutCount && len(p.sinks) == 0 && !p.overlays.active() && !f.overlaid && p.paintOnlyChange(p.size) {
 		if err := p.settle(p.size); err != nil {
 			panic(err)
 		}
