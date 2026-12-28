@@ -99,6 +99,7 @@ type MessageScrollerWidget struct {
 	// is a wheel's notch easing, which the next notch adds to.
 	animFor                time.Duration
 	stepping               bool
+	toEnd                  bool // the move under way is ScrollToEnd's, to wherever the end is
 	reduced                bool
 	pendingID              string
 	pendingAlign           ScrollAlignment
@@ -325,6 +326,7 @@ func (s *MessageScrollerWidget) Pause() {
 	}
 }
 func (s *MessageScrollerWidget) jump(v float64, animate bool) {
+	s.toEnd = false
 	v = clamp(v, 0, s.limit())
 	if animate && !s.reduced && s.duration > 0 {
 		s.animFrom, s.animTo, s.animStart = s.offset, v, ggui.Now()
@@ -344,6 +346,7 @@ func (s *MessageScrollerWidget) ScrollToEnd() {
 	s.clearTargets()
 	s.following = s.auto
 	s.jump(s.limit(), true)
+	s.toEnd = true
 	ggui.Invalidate(s.env)
 }
 
@@ -753,16 +756,23 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	}
 	if i := s.index(s.anchor); s.anchor != "" && i >= 0 {
 		s.measureRow(i, size.W, env, false)
-		start := max(0, s.rowStart(i)-s.margin-s.peek)
-		s.total = max(s.total, start+s.viewport)
+		s.keepAnchorRoom()
 		if s.following {
-			s.offset = max(start, s.limit())
+			s.offset = s.limit()
 		}
 	}
 	s.offset = clamp(s.offset, 0, s.limit())
 	s.startSize = s.startButton.Layout(c.Loosen(), env)
 	s.endSize = s.endButton.Layout(c.Loosen(), env)
 	return size
+}
+
+// keepAnchorRoom makes the transcript long enough to scroll the anchor up to
+// its place below the margin and the peek, however little comes after it.
+func (s *MessageScrollerWidget) keepAnchorRoom() {
+	if i := s.index(s.anchor); s.anchor != "" && i >= 0 {
+		s.total = max(s.total, max(0, s.rowStart(i)-s.margin-s.peek)+s.viewport)
+	}
 }
 
 // open places the first nonempty transcript at the edge or the last anchor
@@ -840,6 +850,10 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.HitPointer(r, s)
 	dst.HitKey(r, s)
 	dst.ObserveInput(r, s.pause)
+	if dst == nil || dst.Image == nil {
+		// Before a move is aimed, which takes the rows' sizes.
+		s.measureAll()
+	}
 	if s.restore != nil {
 		if i := s.index(s.restore.MessageID); i >= 0 {
 			st := s.measureAroundRow(i, s.restore.Offset, s.laidWidth, s.env)
@@ -854,11 +868,14 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			off := s.target(i, s.pendingAlign)
 			s.measureAroundRow(i, off-s.rowStart(i), s.laidWidth, s.env)
 			s.jump(s.target(i, s.pendingAlign), true)
+			// The layout may have followed the end since the message was
+			// asked for, as the first one does.
+			s.following = false
 			s.pendingID = ""
 		}
 	}
 	if !s.animStart.IsZero() {
-		if s.following && !s.stepping {
+		if s.toEnd {
 			// The end moves on as rows arrive and are measured.
 			s.animTo = s.limit()
 		}
@@ -867,9 +884,6 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if f >= 1 {
 			s.animStart, s.stepping = time.Time{}, false
 		}
-	}
-	if dst.Image == nil {
-		s.measureAll()
 	}
 	s.offset = clamp(s.offset, 0, s.limit())
 	s.visScratch = s.visScratch[:0]
@@ -964,26 +978,31 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 }
 
 // measureAll measures the rows the layout left at an estimate, for a paint
-// that emits them all, and holds the reader's place as they change size.
+// that emits them all. The reader's place and the ends of a move under way
+// stay on the rows they are on as those change size.
 func (s *MessageScrollerWidget) measureAll() {
 	if s.laidWidth <= 0 || !slices.ContainsFunc(s.rowMeasGen, func(gen uint32) bool { return gen != s.measureGen }) {
 		return
 	}
-	at := s.Save()
-	atEnd := s.following && s.animStart.IsZero()
+	places := [...]*float64{&s.offset, &s.animFrom, &s.animTo}
+	var on [len(places)]int
+	var into [len(places)]float64
+	for p, v := range places {
+		on[p] = s.rowAtOffset(*v)
+		into[p] = *v - s.rowStart(on[p])
+	}
 	for i := range s.rows {
 		s.measureRow(i, s.laidWidth, s.env, false)
 	}
 	s.total = s.extents.Total()
-	if atEnd {
-		s.offset = s.limit()
-	} else if i := s.index(at.MessageID); i >= 0 {
-		moved := s.rowStart(i) + at.Offset - s.offset
-		s.offset += moved
-		if !s.animStart.IsZero() {
-			s.animFrom += moved
-			s.animTo += moved
+	s.keepAnchorRoom()
+	for p, v := range places {
+		if on[p] < len(s.rows) {
+			*v = s.rowStart(on[p]) + into[p]
 		}
+	}
+	if s.following && s.animStart.IsZero() {
+		s.offset = s.limit()
 	}
 }
 
@@ -1057,7 +1076,7 @@ func (s *MessageScrollerWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		s.anchor = ""
 		if to := clamp(heading-by, 0, s.limit()); to != before {
 			s.animFrom, s.animTo, s.animStart = before, to, ggui.Now()
-			s.animFor, s.stepping = wheelEase, true
+			s.animFor, s.stepping, s.toEnd = wheelEase, true, false
 		}
 		return s.limit() > 0
 	}

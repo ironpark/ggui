@@ -381,3 +381,148 @@ func TestMessageScrollerHoldsItsPlaceAsRowsAreMeasured(t *testing.T) {
 		t.Errorf("a message moved the reader from %+v to %+v", before, after)
 	}
 }
+
+// A message asked for is where the scroller goes, though it opened at the end
+// and follows it: only ScrollToEnd heads for an end that moves.
+func TestMessageScrollerGoesToTheMessageAskedForWhileFollowing(t *testing.T) {
+	t.Parallel()
+	t.Run("before the first layout", func(t *testing.T) {
+		t.Parallel()
+		s := chat.MessageScroller(ggui.State(transcript(30))).Height(200).Gap(10).AutoScroll(true)
+		p := ggui.NewWindowProbe(func() ggui.Widget { return s }, ggui.Sz(300, 200))
+		defer p.Close()
+		s.ScrollToMessage("3", chat.ScrollAlignStart)
+		for range 5 {
+			p.Step(100 * time.Millisecond)
+		}
+		if got := s.Position(); got != 270 {
+			t.Errorf("at %v, message 3 is at 270", got)
+		}
+		if s.Save().Following {
+			t.Error("still follows the end after going to a message")
+		}
+	})
+	t.Run("with an anchor arriving", func(t *testing.T) {
+		t.Parallel()
+		rows := ggui.State(transcript(30))
+		s := chat.MessageScroller(rows).Height(200).Gap(10).AutoScroll(true)
+		p := ggui.NewProbe(s, ggui.Sz(300, 200))
+		defer p.Close()
+		p.Frame()
+		p.Do(func(u ggui.UI) {
+			s.ScrollToMessage("3", chat.ScrollAlignStart)
+			u.Set(rows, append(transcript(30), chat.MessageEntry{ID: "q", Anchor: true, Content: widget.EmptyBox().Height(80)}))
+		})
+		p.Settle(time.Second)
+		if got := s.Position(); got != 270 {
+			t.Errorf("at %v, message 3 is at 270", got)
+		}
+	})
+}
+
+// ScrollToEnd reaches the end there is when it arrives, whether or not the
+// scroller goes on following it.
+func TestMessageScrollerScrollsToAMovingEndWithoutAutoScroll(t *testing.T) {
+	t.Parallel()
+	rows := ggui.State(transcript(30))
+	s := chat.MessageScroller(rows).Height(200).Gap(10).Opening(chat.ScrollStart)
+	p := ggui.NewProbe(s, ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	p.Do(func(u ggui.UI) {
+		s.ScrollToEnd()
+		u.Set(rows, transcript(33))
+	})
+	p.Settle(time.Second)
+	end := 33*90.0 - 10 - 200
+	if got := s.Position(); got != end {
+		t.Errorf("at %v, the end is at %v", got, end)
+	}
+	p.Do(func(u ggui.UI) { u.Set(rows, transcript(34)) })
+	p.Settle(time.Second)
+	if got := s.Position(); got != end {
+		t.Errorf("followed a later message from %v to %v without AutoScroll", end, got)
+	}
+}
+
+// The rows out of sight are measured before a move is aimed, and one under
+// way keeps to where it was going as they change size.
+func TestMessageScrollerMovesPastRowsMeasuredLate(t *testing.T) {
+	t.Parallel()
+	list := func(n int, h float64) []chat.MessageEntry {
+		out := make([]chat.MessageEntry, n)
+		for i := range out {
+			out[i] = chat.MessageEntry{ID: fmt.Sprint(i), Content: widget.EmptyBox().Height(h + float64(10*(i%7)))}
+		}
+		return out
+	}
+	start := func(i int, h float64) (sum float64) {
+		for j := range i {
+			sum += h + float64(10*(j%7))
+		}
+		return sum
+	}
+	t.Run("to a message before the first layout", func(t *testing.T) {
+		t.Parallel()
+		s := chat.MessageScroller(ggui.State(list(100, 40))).Height(200).Gap(0)
+		p := ggui.NewProbe(s, ggui.Sz(300, 200))
+		defer p.Close()
+		s.ScrollToMessage("50", chat.ScrollAlignStart)
+		p.Settle(time.Second)
+		if got, want := s.Position(), start(50, 40); got != want {
+			t.Errorf("at %v, message 50 is at %v", got, want)
+		}
+	})
+	t.Run("to the start as the rows grow", func(t *testing.T) {
+		t.Parallel()
+		rows := ggui.State(list(100, 40))
+		s := chat.MessageScroller(rows).Height(200).Gap(0)
+		p := ggui.NewProbe(s, ggui.Sz(300, 200))
+		defer p.Close()
+		p.Frame()
+		p.Do(func(u ggui.UI) {
+			s.ScrollToStart()
+			u.Set(rows, list(100, 60))
+		})
+		p.Settle(time.Second)
+		if got := s.Position(); got != 0 {
+			t.Errorf("stopped at %v on the way to the start", got)
+		}
+	})
+}
+
+// A new anchor keeps the room it needs below it when the rows before it are
+// measured after the layout.
+func TestMessageScrollerAnchorKeepsItsRoomAsRowsAreMeasured(t *testing.T) {
+	t.Parallel()
+	for _, auto := range []bool{false, true} {
+		t.Run(fmt.Sprint("AutoScroll ", auto), func(t *testing.T) {
+			t.Parallel()
+			rows := ggui.State(transcript(40))
+			s := chat.MessageScroller(rows).Height(200).Gap(10).Animation(0).PreviousPeek(30).AutoScroll(auto)
+			p := ggui.NewProbe(s, ggui.Sz(300, 200))
+			defer p.Close()
+			p.Frame()
+			// Every row's content is new, so all are measured again.
+			p.Do(func(u ggui.UI) {
+				u.Set(rows, append(transcript(40), chat.MessageEntry{ID: "q", Anchor: true, Content: widget.EmptyBox().Height(80)}))
+			})
+			for range 2 {
+				p.Frame()
+				if got := s.Position(); got != 40*90-30 {
+					t.Fatalf("a new anchor scrolled to %v, want %v", got, 40*90-30)
+				}
+			}
+		})
+	}
+}
+
+// A nil Canvas paints nothing, which is what a layout test wants.
+func TestMessageScrollerPaintsWithoutACanvas(t *testing.T) {
+	t.Parallel()
+	s := chat.MessageScroller(ggui.State(transcript(30))).Height(200)
+	p := ggui.NewProbe(s, ggui.Sz(300, 200))
+	defer p.Close()
+	p.Frame()
+	s.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(300, 200)))
+}
