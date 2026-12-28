@@ -582,14 +582,11 @@ func (s *MessageScrollerWidget) syncRows(gap float64) {
 		s.rows = s.rows[:n]
 	}
 	copy(s.rows, items)
-	if cap(s.rowMeasGen) < n {
-		s.rowMeasGen = make([]uint32, n)
-		s.rowH = make([]float64, n)
-	} else {
-		s.rowMeasGen = s.rowMeasGen[:n]
-		clear(s.rowMeasGen)
-		s.rowH = s.rowH[:n]
-	}
+	// The two grow by their own steps, so one may have room when the other
+	// has not.
+	s.rowMeasGen = slices.Grow(s.rowMeasGen[:0], n)[:n]
+	clear(s.rowMeasGen)
+	s.rowH = slices.Grow(s.rowH[:0], n)[:n]
 	for i := range n {
 		s.rowH[i] = -1
 	}

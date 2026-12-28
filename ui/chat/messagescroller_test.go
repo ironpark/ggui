@@ -288,3 +288,31 @@ func TestMessageScrollerIncrementalStreamingAndResize(t *testing.T) {
 		t.Fatalf("prepend shifted reading position: before=%+v after=%+v", before, after)
 	}
 }
+
+// The buffers kept for each row grow by steps of their own as messages are
+// added, so a list put in place of another has to find room in every one.
+func TestMessageScrollerReplacesAListThatGrew(t *testing.T) {
+	t.Parallel()
+	list := func(prefix string, n int) []chat.MessageEntry {
+		out := make([]chat.MessageEntry, n)
+		for i := range out {
+			out[i] = chat.MessageEntry{ID: fmt.Sprint(prefix, i), Content: widget.EmptyBox().Height(20)}
+		}
+		return out
+	}
+	for first := 1; first <= 10; first++ {
+		for grown := first + 1; grown <= 12; grown++ {
+			for next := grown + 1; next <= grown+6; next++ {
+				rows := ggui.State(list("a", first))
+				s := chat.MessageScroller(rows).Height(200).Gap(0).Animation(0)
+				p := ggui.NewProbe(s, ggui.Sz(300, 200))
+				p.Frame()
+				p.Do(func(u ggui.UI) { u.Set(rows, list("a", grown)) })
+				p.Frame()
+				p.Do(func(u ggui.UI) { u.Set(rows, list("b", next)) })
+				p.Frame()
+				p.Close()
+			}
+		}
+	}
+}
