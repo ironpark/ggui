@@ -8,7 +8,13 @@ import (
 )
 
 // The tests paint with no renderer: see gfxtest.MainHeadless.
-func TestMain(m *testing.M) { gfxtest.MainHeadless(m) }
+func TestMain(m *testing.M) {
+	// New reads these in the background, and what that allocates is counted
+	// by whichever test then measures its own allocations.
+	systemUIFonts()
+	SystemFonts()
+	gfxtest.MainHeadless(m)
+}
 
 // A whole frame of a window, damage and all, around a tree that costs
 // nothing to paint: what Window.draw itself costs a frame.
