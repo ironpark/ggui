@@ -146,6 +146,14 @@ type ctrlModel struct {
 	closed    bool
 }
 
+// toggled is what a tap on Toggle did. The player runs on its own goroutine,
+// so the clip may run out around the tap: ran tells that it did, and then a
+// tap meant to pause may have started it again instead.
+type toggled struct {
+	before, after ggau.PlayerState
+	ran           bool
+}
+
 func TestHomunControllerStateful(t *testing.T) {
 	t.Parallel()
 	stateful.Run(t, stateful.Config[*ctrlSUT, ctrlModel]{
@@ -200,40 +208,32 @@ func TestHomunControllerStateful(t *testing.T) {
 		},
 		Actions: []stateful.ActionSpec[*ctrlSUT, ctrlModel]{
 			stateful.NoArgRule("Toggle", 5,
-				func(s *ctrlSUT) struct {
-					before ggau.PlayerState
-					after  ggau.PlayerState
-				} {
+				func(s *ctrlSUT) toggled {
 					s.p.WaitFor(func() bool { return s.p.Read(s.ctrl.State()) == s.ctrl.Player().State() }, time.Second)
-					before := s.ctrl.Player().State()
+					before, done := s.ctrl.Player().State(), s.ctrl.Player().Done()
 					s.p.Tap("Toggle")
 					s.p.WaitFor(func() bool { return s.p.Read(s.ctrl.State()) == s.ctrl.Player().State() }, time.Second)
-					return struct {
-						before ggau.PlayerState
-						after  ggau.PlayerState
-					}{
-						before: before,
-						after:  s.p.Read(s.ctrl.State()),
+					got := toggled{before: before, after: s.p.Read(s.ctrl.State())}
+					if before != ggau.Ended {
+						select {
+						case <-done:
+							got.ran = true
+						default:
+						}
 					}
+					return got
 				},
-				func(m *ctrlModel, got struct {
-					before ggau.PlayerState
-					after  ggau.PlayerState
-				}) error {
-					if got.before == ggau.Playing {
-						m.playing = false
-						if got.after != ggau.Paused && got.after != ggau.Ended {
-							return fmt.Errorf("after pause toggle (before=%v) got %v", got.before, got.after)
-						}
-						if got.after == ggau.Ended {
-							m.ended = true
-						}
-					} else {
-						m.playing = true
-						m.ended = false
-						if got.after != ggau.Playing {
-							return fmt.Errorf("after play toggle (before=%v) got %v", got.before, got.after)
-						}
+				func(m *ctrlModel, got toggled) error {
+					m.playing, m.ended = got.after == ggau.Playing, got.after == ggau.Ended
+					switch {
+					case got.after == ggau.Ended && got.ran:
+						return nil
+					case got.before == ggau.Playing && !got.ran && got.after != ggau.Paused:
+						return fmt.Errorf("after pause toggle (before=%v) got %v", got.before, got.after)
+					case got.before == ggau.Playing && got.ran && got.after != ggau.Playing && got.after != ggau.Paused:
+						return fmt.Errorf("after a toggle as the clip ended (before=%v) got %v", got.before, got.after)
+					case got.before != ggau.Playing && got.after != ggau.Playing:
+						return fmt.Errorf("after play toggle (before=%v) got %v", got.before, got.after)
 					}
 					return nil
 				},

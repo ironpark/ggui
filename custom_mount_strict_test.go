@@ -752,11 +752,11 @@ func TestCustomMountSteadyLayoutAndPaintZeroAllocs(t *testing.T) {
 	cm.layout(cs, env)
 	cm.paint(c, r)
 
-	allocs := testing.AllocsPerRun(100, func() {
+	allocs, where := allocsPerRun(100, func() {
 		cm.layout(cs, env)
 		cm.paint(c, r)
 	})
 	if allocs != 0 {
-		t.Fatalf("steady CustomNode layout+paint allocs = %v, want 0", allocs)
+		t.Fatalf("steady CustomNode layout+paint allocs = %v, want 0\n%s", allocs, where)
 	}
 }

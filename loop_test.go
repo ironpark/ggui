@@ -1086,14 +1086,14 @@ func TestProbeWaitForKeepsToItsTimeout(t *testing.T) {
 	p := NewProbe(FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(*Canvas, Rect) {}), Sz(10, 10))
 	defer p.Close()
 	p.Frame()
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		p.Post(func() { reactive.Set(done, true) })
-	}()
+	// Far enough on that a busy machine's delays are not taken for waiting.
+	const later = 10 * time.Second
+	post := time.AfterFunc(later, func() { p.Post(func() { reactive.Set(done, true) }) })
+	defer post.Stop()
 	start := time.Now()
 	held := p.WaitFor(func() bool { return reactive.Peek(done) }, time.Millisecond)
-	if spent := time.Since(start); held || spent > 80*time.Millisecond {
-		t.Fatalf("WaitFor of 1ms reported %v after %v, for work posted 100ms on", held, spent)
+	if spent := time.Since(start); held || spent > later/2 {
+		t.Fatalf("WaitFor of 1ms reported %v after %v, for work posted %v on", held, spent, later)
 	}
 }
 

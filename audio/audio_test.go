@@ -529,12 +529,15 @@ func TestWaveformScrubKeyboardSemanticsZoomAndBuildPeaks(t *testing.T) {
 			audio.Waveform(loader.Peaks()).Height(32).Name("StaticWave"),
 		).Gap(8)
 	}), ggui.Sz(320, 140))
-	p.Strict()
 	p.Frame()
 
 	if !p.WaitFor(func() bool { return p.Read(loader.Done()) }, time.Second) {
 		t.Fatalf("BuildPeaks did not finish: err=%v", p.Read(loader.Err()))
 	}
+	// Not before: Strict paints a frame twice to compare the two, and peaks
+	// still being built in the background may grow between them.
+	p.Strict()
+	p.Frame()
 	if loader.Peaks().Frames() != ggautest.Rate {
 		t.Fatalf("peaks frames = %d, want %d", loader.Peaks().Frames(), ggautest.Rate)
 	}

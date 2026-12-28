@@ -1240,14 +1240,14 @@ func TestWindowFrameSkippedAllocatesNothing(t *testing.T) {
 	if fr := p.Step(16 * time.Millisecond); fr.Painted != FrameSkipped {
 		t.Fatalf("got %v, want FrameSkipped", fr.Painted)
 	}
-	allocs := testing.AllocsPerRun(100, func() {
+	allocs, where := allocsPerRun(100, func() {
 		fr := p.Step(16 * time.Millisecond)
 		if fr.Painted != FrameSkipped {
 			t.Fatalf("got %v, want FrameSkipped", fr.Painted)
 		}
 	})
 	if allocs != 0 {
-		t.Fatalf("skipped WindowProbe.Step allocated %v times/frame, want 0", allocs)
+		t.Fatalf("skipped WindowProbe.Step allocated %v times/frame, want 0\n%s", allocs, where)
 	}
 }
 
