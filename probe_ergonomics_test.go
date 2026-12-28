@@ -235,9 +235,10 @@ func TestProbeSystemPreferencesParallelIsolation(t *testing.T) {
 	t.Parallel()
 
 	type snap struct {
-		rm bool
-		hc bool
-		ac color.NRGBA
+		dark bool
+		rm   bool
+		hc   bool
+		ac   color.NRGBA
 	}
 
 	const workers = 4
@@ -255,9 +256,10 @@ func TestProbeSystemPreferencesParallelIsolation(t *testing.T) {
 				return ggui.FromFuncs(
 					func(c ggui.Constraints, _ ggui.Env) ggui.Size {
 						seen = snap{
-							rm: reactive.Get(ggui.SystemReducedMotion()),
-							hc: reactive.Get(ggui.SystemHighContrast()),
-							ac: reactive.Get(ggui.SystemAccentColor()),
+							dark: reactive.Get(ggui.SystemDark()),
+							rm:   reactive.Get(ggui.SystemReducedMotion()),
+							hc:   reactive.Get(ggui.SystemHighContrast()),
+							ac:   reactive.Get(ggui.SystemAccentColor()),
 						}
 						return c.Constrain(ggui.Sz(20, 20))
 					},
@@ -274,11 +276,12 @@ func TestProbeSystemPreferencesParallelIsolation(t *testing.T) {
 			}
 
 			want := snap{
-				rm: id%2 == 1,
-				hc: id >= 2,
-				ac: color.NRGBA{R: uint8(20 * (id + 1)), G: uint8(40 * (id + 1)), B: 99, A: 255},
+				dark: id%2 == 0,
+				rm:   id%2 == 1,
+				hc:   id >= 2,
+				ac:   color.NRGBA{R: uint8(20 * (id + 1)), G: uint8(40 * (id + 1)), B: 99, A: 255},
 			}
-			p.SetReducedMotion(want.rm).SetHighContrast(want.hc).SetAccentColor(want.ac)
+			p.SetSystemDark(want.dark).SetReducedMotion(want.rm).SetHighContrast(want.hc).SetAccentColor(want.ac)
 			p.Frame()
 			if seen != want {
 				t.Errorf("worker %d updated snap = %+v, want %+v", id, seen, want)
@@ -290,8 +293,9 @@ func TestProbeSystemPreferencesParallelIsolation(t *testing.T) {
 	wg.Wait()
 
 	// Outside any Probe (before App.Run), global system preferences remain at zero defaults.
-	if reactive.Peek(ggui.SystemReducedMotion()) || reactive.Peek(ggui.SystemHighContrast()) || reactive.Peek(ggui.SystemAccentColor()) != (color.NRGBA{}) {
-		t.Fatalf("Probe mutations leaked into global syspref signals: rm=%v hc=%v ac=%+v",
+	if reactive.Peek(ggui.SystemDark()) || reactive.Peek(ggui.SystemReducedMotion()) || reactive.Peek(ggui.SystemHighContrast()) || reactive.Peek(ggui.SystemAccentColor()) != (color.NRGBA{}) {
+		t.Fatalf("Probe mutations leaked into global syspref signals: dark=%v rm=%v hc=%v ac=%+v",
+			reactive.Peek(ggui.SystemDark()),
 			reactive.Peek(ggui.SystemReducedMotion()),
 			reactive.Peek(ggui.SystemHighContrast()),
 			reactive.Peek(ggui.SystemAccentColor()))

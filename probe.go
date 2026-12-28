@@ -44,6 +44,7 @@ type Probe struct {
 
 	notes probeNotifications // what Notify recorded
 
+	systemDark    *StateValue[bool]
 	reducedMotion *StateValue[bool]
 	highContrast  *StateValue[bool]
 	accentColor   *StateValue[color.NRGBA]
@@ -247,6 +248,13 @@ func probeState[T any](p *Probe, zero T) *StateValue[T] {
 	})
 }
 
+func (p *Probe) systemDarkSignal() *StateValue[bool] {
+	if p.systemDark == nil {
+		p.systemDark = probeState(p, false)
+	}
+	return p.systemDark
+}
+
 func (p *Probe) reducedMotionSignal() *StateValue[bool] {
 	if p.reducedMotion == nil {
 		p.reducedMotion = probeState(p, false)
@@ -266,6 +274,13 @@ func (p *Probe) accentColorSignal() *StateValue[color.NRGBA] {
 		p.accentColor = probeState(p, color.NRGBA{})
 	}
 	return p.accentColor
+}
+
+// SetSystemDark sets what SystemDark reports under p, notifying reactive
+// readers on the next Flush or Frame.
+func (p *Probe) SetSystemDark(v bool) *Probe {
+	reactive.Set(p.systemDarkSignal(), v)
+	return p
 }
 
 // SetReducedMotion sets what SystemReducedMotion reports under p, notifying

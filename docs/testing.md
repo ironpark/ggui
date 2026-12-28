@@ -48,7 +48,7 @@ func TestCheckbox(t *testing.T) {
 | `Host` | The surface `Window` and `Probe` share (`Post`, `OnFrame`, `OnKey`, `Shortcut`, `OnDrop`, `Dialogs`, `OnCloseRequest`, `Clipboard`, `Keychain`, `PerformAction`, `Announce`, `Semantics`, `Notify`, `RemoveNotification`, `OnNotification`, `Close`), so the same setup function drives both app and tests. Replace a probe's stand-ins with `SetDialogs`, `SetClipboard`, and `SetKeychain`. |
 | `Tap(label)`, `Find(label)`, `FindRole(role, label)` | Locating controls by semantics. |
 | `Click`, `Press`, `Move`, `Release`, `Scroll`, `ScrollWith`, `ScrollPixels` | Pointer interaction, wheel scrolling with modifiers (`ScrollWith`), and pixel-delta trackpad scrolling (`ScrollPixels`). `Move` hovers the region under the pointer and the regions it is painted inside, as a window does. |
-| `SetReducedMotion`, `SetHighContrast`, `SetAccentColor` | Overriding reactive system preferences (`SystemReducedMotion`, `SystemHighContrast`, `SystemAccentColor`) on this probe alone, isolated across parallel tests. |
+| `SetSystemDark`, `SetReducedMotion`, `SetHighContrast`, `SetAccentColor` | Overriding reactive system preferences (`SystemDark`, `SystemReducedMotion`, `SystemHighContrast`, `SystemAccentColor`) on this probe alone, isolated across parallel tests. |
 | `Key("cmd+v")`, `Type`, `Text` | Shortcuts, written as `ParseChord` reads them so `cmd` is ⌘ on macOS and Ctrl elsewhere; other key events; text entry. |
 | `p.Read(src)`, `p.Set(dst, value)`, `p.Do(action)` | Inspect and change state on the probe’s UI turn. |
 | `p.Strict()` | Compare incremental frames with a full layout and paint pass and fail on unexpected diagnostics. |

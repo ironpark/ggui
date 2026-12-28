@@ -1366,9 +1366,13 @@ var systemDark = State(false)
 //	theme.Bind(ggui.SystemDark(), theme.Dark(), theme.Default())
 //
 // It is seeded when the App starts and updated immediately when the operating
-// system reports an appearance change. Before Run, under a Probe and where the
-// platform cannot tell, it is false.
+// system reports an appearance change. Before Run and where the platform
+// cannot tell, it is false; under a Probe it follows Probe.SetSystemDark
+// (false by default).
 func SystemDark() Readable[bool] {
+	if p, ok := lookupProbe(); ok {
+		return p.systemDarkSignal()
+	}
 	return systemDark
 }
 
