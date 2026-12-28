@@ -768,7 +768,19 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		center = r.Center()
 	}
 	align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
-	for i, line := range t.lines {
+	firstLine, lastLine := 0, len(t.lines)
+	if upright && lastLine > 32 {
+		if clip, clipped := dst.ClipBounds(); clipped {
+			if sp := t.spacing(); sp > 0 {
+				visTop := clip.Origin.Y - r.Origin.Y - t.lead - sp - 2
+				visBot := clip.Origin.Y + clip.Size.H - r.Origin.Y - t.lead + sp + 2
+				firstLine = max(0, int(math.Floor(visTop/sp))-1)
+				lastLine = min(len(t.lines), int(math.Ceil(visBot/sp))+1)
+			}
+		}
+	}
+	for i := firstLine; i < lastLine; i++ {
+		line := t.lines[i]
 		lw := t.widths[i]
 		if align != 0 && scale != t.wrapped.scale {
 			if face == nil {

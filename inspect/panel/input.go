@@ -51,7 +51,7 @@ func (in *View) Input(f ggui.OverlayInput) bool {
 	}
 	// Picker clicks belong to devtools, including the release after pinning.
 	if in.picking && !over && leftDown {
-		in.selectEntry(in.frame, inspect.Deepest(in.nodes(), f.Pos))
+		in.selectEntry(in.frame, in.frame.Deepest(f.Pos))
 		in.picking = false
 		in.capture = true
 		in.focus = true

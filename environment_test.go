@@ -24,11 +24,7 @@ func TestEnvironmentReplacementsPreserveParentsWithoutAccumulatingBindings(t *te
 	if got, _ := env.Get(other); got != "kept" {
 		t.Fatal("replacement lost an unrelated key")
 	}
-	count := 0
-	for n := env.vals; n != nil; n = n.next {
-		count++
-	}
-	if count != 2 {
+	if count := env.vals.len(); count != 2 {
 		t.Fatalf("repeated root changes retained %d bindings", count)
 	}
 }

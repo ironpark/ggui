@@ -3,7 +3,7 @@ package theme
 import (
 	"image/color"
 	"math"
-	"sync"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui"
 )
@@ -32,7 +32,7 @@ func Mix(a, b color.Color, amount float64) color.Color {
 	ar, ag, ab, aa := a.RGBA()
 	br, bg, bb, ba := b.RGBA()
 	blend := func(x, y uint32) uint8 { return uint8((float64(x)*(1-amount) + float64(y)*amount) / 257) }
-	return color.RGBA{blend(ar, br), blend(ag, bg), blend(ab, bb), blend(aa, ba)}
+	return internRGBA(blend(ar, br), blend(ag, bg), blend(ab, bb), blend(aa, ba))
 }
 
 // Fade returns c at opacity alpha, from 0 to 1: Fade(fg, 1-t.DisabledMix)
@@ -51,55 +51,45 @@ func Fade(c color.Color, alpha float64) color.Color {
 		return faded{e, alpha}
 	}
 	r, g, b, a := c.RGBA()
-	k := fadeKey{r, g, b, a, alpha}
-	fadesMu.Lock()
-	defer fadesMu.Unlock()
-	if f, ok := fades[k]; ok {
-		return f
-	}
-	if f, ok := fadesPrev[k]; ok {
-		putFade(k, f)
-		return f
-	}
 	// Every channel scales, alpha included, because a premultiplied color
 	// stays premultiplied only if they all do.
 	scale := func(v uint32) uint8 { return uint8(min(max(float64(v>>8)*alpha, 0), 255)) }
-	var f color.Color = color.RGBA{scale(r), scale(g), scale(b), scale(a)}
-	putFade(k, f)
-	return f
+	return internRGBA(scale(r), scale(g), scale(b), scale(a))
 }
 
-// fades keeps the colors Fade made, boxed: a widget fades the same colors
-// every frame it paints, and each a fresh color.Color is an allocation.
-// Entries live in two generations (matching ggui's envMemo): a color hit in
-// fadesPrev moves back to fades, so animated opacities cycling through the
-// current generation do not wipe static cached colors.
-var (
-	fadesMu   sync.Mutex
-	fades     = map[fadeKey]color.Color{}
-	fadesPrev map[fadeKey]color.Color
+// rgbaIntern is a lock-free direct-mapped intern table for boxed color.RGBA
+// values produced by Fade and Mix. Keying by the quantized 8-bit output RGBA
+// deduplicates across all float alphas/mix amounts that quantize to the same
+// color and returns a pre-boxed color.Color with zero allocations and zero
+// lock contention on hit.
+const (
+	rgbaInternSize = 2048
+	rgbaInternMask = rgbaInternSize - 1
 )
 
-func putFade(k fadeKey, f color.Color) {
-	if len(fades) >= mostFades {
-		fadesPrev, fades = fades, fadesPrev
-		if fades == nil {
-			fades = make(map[fadeKey]color.Color, mostFades)
-		} else {
-			clear(fades)
-		}
+type internedRGBA struct {
+	rgba uint32
+	col  color.Color
+}
+
+var rgbaIntern [rgbaInternSize]atomic.Pointer[internedRGBA]
+
+func internRGBA(r, g, b, a uint8) color.Color {
+	packed := uint32(r)<<24 | uint32(g)<<16 | uint32(b)<<8 | uint32(a)
+	h := packed
+	h ^= h >> 16
+	h *= 0x85ebca6b
+	h ^= h >> 13
+	h *= 0xc2b2ae35
+	h ^= h >> 16
+	slot := &rgbaIntern[h&rgbaInternMask]
+	if e := slot.Load(); e != nil && e.rgba == packed {
+		return e.col
 	}
-	fades[k] = f
+	e := &internedRGBA{rgba: packed, col: color.RGBA{R: r, G: g, B: b, A: a}}
+	slot.Store(e)
+	return e.col
 }
-
-// fadeKey is a color Fade faded, and by how much.
-type fadeKey struct {
-	r, g, b, a uint32
-	alpha      float64
-}
-
-// mostFades is how many faded colors Fade keeps.
-const mostFades = 256
 
 // Disabled is c as a disabled control draws it, faded by DisabledMix.
 func (t Theme) Disabled(c color.Color) color.Color { return Fade(c, 1-t.DisabledMix) }

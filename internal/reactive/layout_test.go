@@ -25,8 +25,8 @@ func TestStructLayoutAndPointerPrefix(t *testing.T) {
 
 	stateTyp := reflect.TypeFor[StateValue[int]]()
 	stateSize := stateTyp.Size()
-	statePtrEnd := fieldOffset(stateTyp, "subs") + ptrSize
-	stateScalarStart := fieldOffset(stateTyp, "mu")
+	statePtrEnd := fieldOffset(stateTyp, "signalCore") + fieldOffset(reflect.TypeFor[signalCore](), "subs") + ptrSize
+	stateScalarStart := fieldOffset(stateTyp, "signalCore") + fieldOffset(reflect.TypeFor[signalCore](), "version")
 
 	derivedSize := reflect.TypeFor[DerivedValue[int]]().Size()
 
@@ -95,7 +95,7 @@ func TestSourcesBufInlineAndNoStalePointers(t *testing.T) {
 	readS1 = false
 	Set(s1, 10)
 	rt.Flush()
-	if len(inlineComp.sources) != 0 || inlineComp.sourcesBuf[0] != nil {
+	if len(inlineComp.sources) != 0 || inlineComp.sourcesBuf[0].src != nil {
 		t.Fatalf("after inline trim: len=%d sourcesBuf[0]=%v, want 0 and nil", len(inlineComp.sources), inlineComp.sourcesBuf[0])
 	}
 	disposeInline()
@@ -111,7 +111,7 @@ func TestSourcesBufInlineAndNoStalePointers(t *testing.T) {
 		t.Fatalf("inlineComp2: expected 1 inline source")
 	}
 	disposeInline2()
-	if inlineComp2.sources != nil || inlineComp2.sourcesBuf[0] != nil {
+	if inlineComp2.sources != nil || inlineComp2.sourcesBuf[0].src != nil {
 		t.Fatalf("after inline dispose: sources=%v sourcesBuf[0]=%v, want nil", inlineComp2.sources, inlineComp2.sourcesBuf[0])
 	}
 
@@ -138,7 +138,7 @@ func TestSourcesBufInlineAndNoStalePointers(t *testing.T) {
 		t.Fatalf("mode 1: expected 3 heap sources, len=%d", len(comp.sources))
 	}
 	for i, src := range comp.sourcesBuf {
-		if src != nil {
+		if src.src != nil {
 			t.Fatalf("mode 1: sourcesBuf[%d] retained stale pointer after spill", i)
 		}
 	}
@@ -147,7 +147,7 @@ func TestSourcesBufInlineAndNoStalePointers(t *testing.T) {
 		t.Fatalf("after dispose: comp.sources = %v, want nil", comp.sources)
 	}
 	for i, src := range comp.sourcesBuf {
-		if src != nil {
+		if src.src != nil {
 			t.Fatalf("after dispose: sourcesBuf[%d] retained stale pointer", i)
 		}
 	}

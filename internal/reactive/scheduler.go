@@ -2,9 +2,7 @@ package reactive
 
 import (
 	"cmp"
-	"container/heap"
 	"slices"
-	"sync"
 	"sync/atomic"
 )
 
@@ -194,8 +192,8 @@ func refreshIn(sc *Scope, e *Computation) (ran bool) {
 // settleSourcesIn refreshes the producers e read, stopping once e is dirty,
 // settled or disposed.
 func (e *Computation) settleSourcesIn(sc *Scope) {
-	for _, src := range e.sources {
-		p := src.producer()
+	for _, ent := range e.sources {
+		p := ent.src.memo
 		if p == nil {
 			continue
 		}
@@ -365,16 +363,22 @@ func runEffectIn(sc *Scope, e *Computation) bool {
 	return true
 }
 
+// orderedComp pairs a Computation with its cached creation order so sorting
+// and 4-ary min-heap sifting never chase pointers into 240 B Computation structs.
+type orderedComp struct {
+	comp  *Computation
+	order uint64
+}
+
 type passFrame struct {
-	pass   []*Computation
+	pass   []orderedComp
 	idx    int
-	marked *orderHeap
+	marked []orderedComp // 4-ary min-heap by order
 	later  []*Computation
 }
 
 type effectSet struct {
-	mu        sync.Mutex
-	count     int
+	count     atomic.Int64
 	nextOrder uint64
 
 	// The computations marked since they last ran, in no order: what a
@@ -398,13 +402,13 @@ type effectSet struct {
 	// reused, so a settled frame allocates nothing for it.
 	lastPass []*Computation
 
-	// passBuf is runPass's sorted copy of the queue, kept from pass to
-	// pass and taken while one runs, so that a flush nested in a binding
-	// makes its own. laterBuf and userPassBuf are the same for deferred items
-	// and flushUsers.
-	passBuf     []*Computation
+	// Reusable scratch buffers pooled across passes to keep steady-state
+	// flushes zero-allocation.
+	passBuf     []orderedComp
+	markedBuf   []orderedComp
+	radixBuf    []orderedComp
 	laterBuf    []*Computation
-	userPassBuf []*Computation
+	userPassBuf []orderedComp
 }
 
 // Runtime is one reactive graph's scheduler: the computations it owns and
@@ -452,22 +456,18 @@ func (rt *Runtime) Scope() *Scope {
 }
 
 func (s *effectSet) add(e *Computation) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.nextOrder++
 	e.order = s.nextOrder
 	e.flags |= flagRegistered
-	s.count++
+	s.count.Add(1)
 }
 
 func (s *effectSet) remove(e *Computation) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !e.isRegistered() {
 		return
 	}
 	e.flags &^= flagRegistered
-	s.count--
+	s.count.Add(-1)
 }
 
 // unsettled returns the effects the last flush pass ran, which when the
@@ -476,15 +476,11 @@ func (s *effectSet) remove(e *Computation) {
 // Computation in a cycle is clean the moment after it runs and dirty the moment
 // after its partner does.
 func (s *effectSet) unsettled() (stuck []*Computation, total int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastPass, s.count
+	return s.lastPass, int(s.count.Load())
 }
 
 func (s *effectSet) len() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.count
+	return int(s.count.Load())
 }
 
 // MaxFlushPasses bounds how far a change propagates through derived values in
@@ -510,19 +506,118 @@ func (s *effectSet) enqueue(e *Computation) {
 	}
 }
 
-// orderHeap is a min-heap of computations by creation order.
-type orderHeap []*Computation
+// Concrete zero-alloc 4-ary min-heap over orderedComp by order.
+func heapPush4(h []orderedComp, item orderedComp) []orderedComp {
+	h = append(h, item)
+	i := len(h) - 1
+	for i > 0 {
+		p := (i - 1) >> 2
+		if h[p].order <= item.order {
+			break
+		}
+		h[i] = h[p]
+		i = p
+	}
+	h[i] = item
+	return h
+}
 
-func (h orderHeap) Len() int           { return len(h) }
-func (h orderHeap) Less(i, j int) bool { return h[i].order < h[j].order }
-func (h orderHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *orderHeap) Push(x any)        { *h = append(*h, x.(*Computation)) }
-func (h *orderHeap) Pop() any {
-	old := *h
-	e := old[len(old)-1]
-	old[len(old)-1] = nil
-	*h = old[:len(old)-1]
-	return e
+func heapPop4(h []orderedComp) (orderedComp, []orderedComp) {
+	top := h[0]
+	last := len(h) - 1
+	item := h[last]
+	h[last] = orderedComp{}
+	h = h[:last]
+	if last == 0 {
+		return top, h
+	}
+	i := 0
+	for {
+		c := (i << 2) + 1
+		if c >= last {
+			break
+		}
+		best := c
+		bestOrd := h[c].order
+		end := min(c+4, last)
+		for j := c + 1; j < end; j++ {
+			if h[j].order < bestOrd {
+				best = j
+				bestOrd = h[j].order
+			}
+		}
+		if item.order <= bestOrd {
+			break
+		}
+		h[i] = h[best]
+		i = best
+	}
+	h[i] = item
+	return top, h
+}
+
+// sortOrderedComps sorts a in ascending order using an O(N) already-sorted
+// check, pdqsort for small batches, and zero-alloc LSD radix sort for large
+// unsorted batches (>= 64).
+func (s *effectSet) sortOrderedComps(a []orderedComp) {
+	n := len(a)
+	if n <= 1 {
+		return
+	}
+	sorted := true
+	minOrd, maxOrd := a[0].order, a[0].order
+	for i := 1; i < n; i++ {
+		ord := a[i].order
+		if ord < a[i-1].order {
+			sorted = false
+		}
+		if ord < minOrd {
+			minOrd = ord
+		}
+		if ord > maxOrd {
+			maxOrd = ord
+		}
+	}
+	if sorted {
+		return
+	}
+	if n < 64 {
+		slices.SortFunc(a, func(x, y orderedComp) int { return cmp.Compare(x.order, y.order) })
+		return
+	}
+	span := maxOrd - minOrd
+	passes := 0
+	for v := span; v > 0; v >>= 8 {
+		passes++
+	}
+	tmp := slices.Grow(s.radixBuf[:0], n)[:n]
+	src, dst := a, tmp
+	var counts [256]int
+	for p := range passes {
+		shift := uint(p * 8)
+		counts = [256]int{}
+		for i := range n {
+			b := ((src[i].order - minOrd) >> shift) & 0xff
+			counts[b]++
+		}
+		off := 0
+		for b := range 256 {
+			c := counts[b]
+			counts[b] = off
+			off += c
+		}
+		for i := range n {
+			b := ((src[i].order - minOrd) >> shift) & 0xff
+			dst[counts[b]] = src[i]
+			counts[b]++
+		}
+		src, dst = dst, src
+	}
+	if passes&1 == 1 {
+		copy(a, src)
+	}
+	clear(tmp)
+	s.radixBuf = tmp[:0]
 }
 
 // reclaimOuterFrames pulls any remaining unrun computations from enclosing
@@ -531,8 +626,8 @@ func (s *effectSet) reclaimOuterFrames() {
 	for fi := range s.frames {
 		f := &s.frames[fi]
 		for f.idx < len(f.pass) {
-			e := f.pass[f.idx]
-			f.pass[f.idx] = nil
+			e := f.pass[f.idx].comp
+			f.pass[f.idx] = orderedComp{}
 			f.idx++
 			if !e.isDisposed() && e.state != stateClean {
 				e.setQueued(true)
@@ -541,8 +636,9 @@ func (s *effectSet) reclaimOuterFrames() {
 				e.setQueued(false)
 			}
 		}
-		if f.marked != nil && len(*f.marked) > 0 {
-			for _, e := range *f.marked {
+		if len(f.marked) > 0 {
+			for _, item := range f.marked {
+				e := item.comp
 				if !e.isDisposed() && e.state != stateClean {
 					e.setQueued(true)
 					s.queue = append(s.queue, e)
@@ -550,8 +646,8 @@ func (s *effectSet) reclaimOuterFrames() {
 					e.setQueued(false)
 				}
 			}
-			clear(*f.marked)
-			*f.marked = (*f.marked)[:0]
+			clear(f.marked)
+			f.marked = f.marked[:0]
 		}
 		if len(f.later) > 0 {
 			for _, e := range f.later {
@@ -568,34 +664,30 @@ func (s *effectSet) reclaimOuterFrames() {
 	}
 }
 
-// runPassIn runs the queued bindings oldest first, as a scan of every
-// computation in creation order would, and reports whether any ran. One
-// marked while the pass runs joins it if it comes later in that order, and
-// waits for the next pass if it comes earlier, as the scan would leave it.
-//
-// The queue is sorted once and walked in order. Only what is marked while
-// the pass runs, usually nothing, goes into a heap, merged with the walk
-// by order: heaping the whole queue spent a third of a large flush in
-// container/heap's interface calls. The sorted copy is taken from the set
-// for the length of the pass, since a binding may flush in the middle of
-// one.
 func (s *effectSet) runPassIn(sc *Scope, recordLast bool) (ran bool) {
-	pass := append(s.passBuf[:0], s.queue...)
+	pass := s.passBuf[:0]
 	s.passBuf = nil
+	pass = slices.Grow(pass, len(s.queue))
+	for _, e := range s.queue {
+		pass = append(pass, orderedComp{comp: e, order: e.order})
+	}
 	clear(s.queue)
 	s.queue = s.queue[:0]
-	slices.SortFunc(pass, func(a, b *Computation) int { return cmp.Compare(a.order, b.order) })
+	s.sortOrderedComps(pass)
 	depth := len(s.frames)
 	later := s.laterBuf[:0]
 	s.laterBuf = nil
-	s.frames = append(s.frames, passFrame{pass: pass, later: later})
+	marked := s.markedBuf[:0]
+	s.markedBuf = nil
+	s.frames = append(s.frames, passFrame{pass: pass, marked: marked, later: later})
 	var cur *Computation
 	defer func() {
 		f := &s.frames[depth]
 		if cur != nil && !cur.isDisposed() && cur.state != stateClean {
 			s.enqueue(cur)
 		}
-		for _, e := range f.pass[f.idx:] {
+		for _, item := range f.pass[f.idx:] {
+			e := item.comp
 			if !e.isDisposed() && e.state != stateClean {
 				e.setQueued(true)
 				s.queue = append(s.queue, e)
@@ -603,14 +695,13 @@ func (s *effectSet) runPassIn(sc *Scope, recordLast bool) (ran bool) {
 				e.setQueued(false)
 			}
 		}
-		if f.marked != nil {
-			for _, e := range *f.marked {
-				if !e.isDisposed() && e.state != stateClean {
-					e.setQueued(true)
-					s.queue = append(s.queue, e)
-				} else {
-					e.setQueued(false)
-				}
+		for _, item := range f.marked {
+			e := item.comp
+			if !e.isDisposed() && e.state != stateClean {
+				e.setQueued(true)
+				s.queue = append(s.queue, e)
+			} else {
+				e.setQueued(false)
 			}
 		}
 		for _, e := range f.later {
@@ -625,6 +716,10 @@ func (s *effectSet) runPassIn(sc *Scope, recordLast bool) (ran bool) {
 		if cap(f.pass) > cap(s.passBuf) {
 			s.passBuf = f.pass[:0]
 		}
+		clear(f.marked)
+		if cap(f.marked) > cap(s.markedBuf) {
+			s.markedBuf = f.marked[:0]
+		}
 		clear(f.later)
 		if cap(f.later) > cap(s.laterBuf) {
 			s.laterBuf = f.later[:0]
@@ -634,17 +729,21 @@ func (s *effectSet) runPassIn(sc *Scope, recordLast bool) (ran bool) {
 	}()
 	for {
 		f := &s.frames[depth]
-		hasMarked := f.marked != nil && f.marked.Len() > 0
+		hasMarked := len(f.marked) > 0
 		if f.idx >= len(f.pass) && !hasMarked {
 			break
 		}
 		var e *Computation
-		if hasMarked && (f.idx == len(f.pass) || (*f.marked)[0].order < f.pass[f.idx].order) {
-			e = heap.Pop(f.marked).(*Computation)
+		var eOrder uint64
+		if hasMarked && (f.idx == len(f.pass) || f.marked[0].order < f.pass[f.idx].order) {
+			var top orderedComp
+			top, f.marked = heapPop4(f.marked)
+			e, eOrder = top.comp, top.order
 		} else {
-			e = f.pass[f.idx]
-			f.pass[f.idx] = nil
+			item := f.pass[f.idx]
+			f.pass[f.idx] = orderedComp{}
 			f.idx++
+			e, eOrder = item.comp, item.order
 		}
 		if e.isRunning() {
 			// Actively executing in an enclosing stack frame; retain in later
@@ -671,11 +770,8 @@ func (s *effectSet) runPassIn(sc *Scope, recordLast bool) (ran bool) {
 				n.setQueued(false)
 				continue
 			}
-			if n.order > e.order {
-				if f.marked == nil {
-					f.marked = new(orderHeap)
-				}
-				heap.Push(f.marked, n)
+			if n.order > eOrder {
+				f.marked = heapPush4(f.marked, orderedComp{comp: n, order: n.order})
 			} else {
 				f.later = append(f.later, n)
 			}
@@ -760,7 +856,7 @@ func (s *effectSet) flushUsersIn(sc *Scope, loop any) (ran bool) {
 		case e.isDisposed() || e.state == stateClean:
 			e.setQueued(false)
 		case e.loop == nil || e.loop == loop:
-			pending = append(pending, e)
+			pending = append(pending, orderedComp{comp: e, order: e.order})
 		default:
 			kept = append(kept, e)
 			s.userPending = true
@@ -768,7 +864,7 @@ func (s *effectSet) flushUsersIn(sc *Scope, loop any) (ran bool) {
 	}
 	clear(s.userQueue[len(kept):])
 	s.userQueue = kept
-	slices.SortFunc(pending, func(a, b *Computation) int { return cmp.Compare(a.order, b.order) })
+	s.sortOrderedComps(pending)
 	clear(s.lastPass)
 	s.lastPass = s.lastPass[:0]
 	var cur *Computation
@@ -777,7 +873,8 @@ func (s *effectSet) flushUsersIn(sc *Scope, loop any) (ran bool) {
 		if cur != nil && !cur.isDisposed() && cur.state != stateClean {
 			s.enqueue(cur)
 		}
-		for _, e := range pending[i:] {
+		for _, item := range pending[i:] {
+			e := item.comp
 			if !e.isDisposed() && e.state != stateClean {
 				e.setQueued(true)
 				s.userPending = true
@@ -792,7 +889,7 @@ func (s *effectSet) flushUsersIn(sc *Scope, loop any) (ran bool) {
 		}
 	}()
 	for i < len(pending) {
-		e := pending[i]
+		e := pending[i].comp
 		i++
 		if e.isRunning() {
 			if !e.isDisposed() && e.state != stateClean {

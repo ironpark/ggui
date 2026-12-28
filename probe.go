@@ -447,7 +447,7 @@ func (p *Probe) Frame() Size {
 	var preKeeps map[retainKey]any
 	var preInput inputView
 	if p.strict {
-		preKeeps = snapshotRetainedKeeps(f.retained.keeps)
+		preKeeps = f.retained.snapshot()
 		preInput.take(&p.input)
 		preInput.pointer, preInput.hasPointer = p.pointer, p.hasPointer
 	}
@@ -582,22 +582,6 @@ func (p *Probe) checkStrictDiagnostics() {
 	}
 }
 
-func snapshotRetainedKeeps(src map[retainKey]any) map[retainKey]any {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make(map[retainKey]any, len(src))
-	for k, v := range src {
-		if m, ok := v.(*Motion); ok && m != nil {
-			cp := *m
-			out[k] = &cp
-			continue
-		}
-		out[k] = v
-	}
-	return out
-}
-
 func (p *Probe) verifyStrict(wasPartial bool, damage []Rect, preKeeps map[retainKey]any, preInput inputView) {
 	p.checkStrictDiagnostics()
 	if p.closed || p.root == nil || !p.hasStrictBaseline {
@@ -652,7 +636,7 @@ func (p *Probe) verifyStrictPass(wasPartial bool, damage []Rect, preKeeps map[re
 	defer rf.endPass()
 	rf.logical = p.size
 	rf.inputView = preInput
-	rf.retained.prevKeeps = preKeeps
+	rf.retained.loadPrevSnapshot(preKeeps)
 	rf.strict.reset(true)
 	refCanvas.resetSemantics()
 	p.paintTree(refCanvas)

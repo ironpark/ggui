@@ -215,11 +215,11 @@ func TestZeroBasedColorIndex(t *testing.T) {
 		}
 	}
 
-	// dataEqual distinguishes unset ColorIndex: 0 from explicit WithColorIndex(0).
+	// matrixEqual distinguishes unset ColorIndex: 0 from explicit WithColorIndex(0).
 	unsetSlice := []Datum{{Label: "A", Values: map[string]float64{"a": 10}}}
 	explicitZeroSlice := []Datum{Datum{Label: "A", Values: map[string]float64{"a": 10}}.WithColorIndex(0)}
-	if dataEqual(unsetSlice, explicitZeroSlice) {
-		t.Error("dataEqual treated unset Datum and WithColorIndex(0) Datum as equal")
+	if matrixEqual(packMatrix(unsetSlice, Config{{Key: "a"}}), explicitZeroSlice, Config{{Key: "a"}}) {
+		t.Error("matrixEqual treated unset Datum and WithColorIndex(0) Datum as equal")
 	}
 }
 
@@ -339,8 +339,8 @@ func TestBindDataReactiveWithoutRebuildOrReplay(t *testing.T) {
 		c.Data([]Datum{{Label: "Static", Values: map[string]float64{"a": 7}}})
 		reactive.Set(src, initial)
 		p.Frame()
-		if len(c.core.data) != 1 || c.core.data[0].Label != "Static" {
-			t.Fatalf("literal Data did not detach BindData source: got %+v", c.core.data)
+		if c.core.dataLen() != 1 || c.core.labelAt(0) != "Static" {
+			t.Fatalf("literal Data did not detach BindData source: len=%d label=%q", c.core.dataLen(), c.core.labelAt(0))
 		}
 	})
 

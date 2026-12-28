@@ -311,12 +311,13 @@ func (in *View) visible(fr *inspect.Frame) []int {
 	in.visibilityNext = in.visibilityNext[:0]
 	in.matches = 0
 	filter, folds := strings.ToLower(in.filter), 0
+	hasFolds := len(in.collapsed) > 0
 	for i := range tr {
 		match := filter != "" && fr.Matches(i, filter)
 		if match {
 			in.matches++
 		}
-		folded := in.folded(&tr[i])
+		folded := hasFolds && in.folded(&tr[i])
 		if folded {
 			folds++
 		}
@@ -406,7 +407,7 @@ func (in *View) selection(dst *ggui.Canvas, fr *inspect.Frame) (int, []int) {
 	sel := in.find(fr)
 	pointer, hasPointer := dst.Pointer()
 	if !in.pinned && hasPointer && !in.panel.Contains(pointer) {
-		if hit := inspect.Deepest(tr, pointer); hit >= 0 {
+		if hit := fr.Deepest(pointer); hit >= 0 {
 			sel = hit
 		}
 	}
@@ -458,9 +459,13 @@ func (in *View) selection(dst *ggui.Canvas, fr *inspect.Frame) (int, []int) {
 // longest gap between frames in a sliding 10-second window so "never idle"
 // regressions remain visible even after an earlier idle stretch.
 type frameRate struct {
-	stamps []time.Time
-	last   time.Time
-	gaps   []frameGap
+	stamps     []time.Time
+	stampHead  int
+	stampCount int
+	last       time.Time
+	gaps       []frameGap
+	gapHead    int
+	gapCount   int
 }
 
 type frameGap struct {
@@ -468,31 +473,68 @@ type frameGap struct {
 	gap time.Duration
 }
 
+func (f *frameRate) pushStamp(t time.Time) {
+	if f.stampCount == len(f.stamps) {
+		nextCap := max(len(f.stamps)*2, 64)
+		buf := make([]time.Time, nextCap)
+		n1 := copy(buf, f.stamps[f.stampHead:])
+		copy(buf[n1:], f.stamps[:f.stampHead])
+		f.stamps = buf
+		f.stampHead = 0
+	}
+	idx := (f.stampHead + f.stampCount) % len(f.stamps)
+	f.stamps[idx] = t
+	f.stampCount++
+}
+
+func (f *frameRate) pushGap(g frameGap) {
+	if f.gapCount == len(f.gaps) {
+		nextCap := max(len(f.gaps)*2, 64)
+		buf := make([]frameGap, nextCap)
+		n1 := copy(buf, f.gaps[f.gapHead:])
+		copy(buf[n1:], f.gaps[:f.gapHead])
+		f.gaps = buf
+		f.gapHead = 0
+	}
+	idx := (f.gapHead + f.gapCount) % len(f.gaps)
+	f.gaps[idx] = g
+	f.gapCount++
+}
+
 // count records a frame at now and returns how many fell in the second
 // before it.
 func (f *frameRate) count(now time.Time) int {
 	if !f.last.IsZero() && now.After(f.last) {
-		f.gaps = append(f.gaps, frameGap{at: now, gap: now.Sub(f.last)})
+		f.pushGap(frameGap{at: now, gap: now.Sub(f.last)})
 	}
 	f.last = now
-	f.stamps = append(f.stamps, now)
-	keep := 0
-	for keep < len(f.stamps) && now.Sub(f.stamps[keep]) >= time.Second {
-		keep++
+	f.pushStamp(now)
+	for f.stampCount > 0 && now.Sub(f.stamps[f.stampHead]) >= time.Second {
+		f.stampHead++
+		if f.stampHead == len(f.stamps) {
+			f.stampHead = 0
+		}
+		f.stampCount--
 	}
-	f.stamps = append(f.stamps[:0], f.stamps[keep:]...)
-	keepGaps := 0
-	for keepGaps < len(f.gaps) && now.Sub(f.gaps[keepGaps].at) > 10*time.Second {
-		keepGaps++
+	for f.gapCount > 0 && now.Sub(f.gaps[f.gapHead].at) > 10*time.Second {
+		f.gapHead++
+		if f.gapHead == len(f.gaps) {
+			f.gapHead = 0
+		}
+		f.gapCount--
 	}
-	f.gaps = append(f.gaps[:0], f.gaps[keepGaps:]...)
-	return len(f.stamps)
+	return f.stampCount
 }
 
 // maxGap returns the longest inter-frame gap observed over the last 10 seconds.
 func (f *frameRate) maxGap(now time.Time) time.Duration {
 	var best time.Duration
-	for _, g := range f.gaps {
+	for i := range f.gapCount {
+		idx := f.gapHead + i
+		if idx >= len(f.gaps) {
+			idx -= len(f.gaps)
+		}
+		g := f.gaps[idx]
 		if now.Sub(g.at) <= 10*time.Second && g.gap > best {
 			best = g.gap
 		}

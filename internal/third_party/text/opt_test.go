@@ -232,8 +232,8 @@ func TestSingleChunkFastPathMatchesAppendChunks(t *testing.T) {
 	}
 	face := &GoTextFace{Source: freshSrc, Size: 14}
 	_ = freshSrc.advanceAt("plain ascii string", face, len("plain ascii string"))
-	if len(freshSrc.chunkPlanCache.values) != 0 {
-		t.Errorf("chunkPlanCache has %d entries after plain ASCII LTR, want 0", len(freshSrc.chunkPlanCache.values))
+	if freshSrc.chunkPlanCache.len() != 0 {
+		t.Errorf("chunkPlanCache has %d entries after plain ASCII LTR, want 0", freshSrc.chunkPlanCache.len())
 	}
 }
 

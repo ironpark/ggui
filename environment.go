@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"image/color"
+	"math/bits"
 	"reflect"
 	"slices"
 	"sync"
@@ -505,9 +506,9 @@ func (e Env) world() *world {
 type Env struct {
 	w       *world
 	src     *EnvWidget // innermost EnvWidget (or loop root sentinel) this Env came from
-	vals    *envNode
+	vals    *envTable
 	text    TextStyle
-	present uint64 // 64-bit Bloom presence mask of EnvKey bits stored in vals
+	present uint64 // exact presence bitset for EnvKey IDs 0..63 stored in vals
 	rev     uint64 // advanced by every change; Cached compares it
 }
 
@@ -517,11 +518,39 @@ var envRev atomic.Uint64
 
 func nextRev() uint64 { return envRev.Add(1) }
 
-type envNode struct {
-	key  *byte // the EnvKey's id: a pointer, which an interface holds without allocating
-	next *envNode
-	val  any
+// envTable is a 1-level POPCNT-indexed immutable bitmap-array holding up to 64
+// dense EnvKey values contiguously in ascending key-ID order (plus an optional
+// overflow table for process key IDs >= 64). Ordering ext before vals keeps GC
+// ptrdata to 16 bytes (ext pointer + vals.ptr).
+type envTable struct {
+	ext    *envExtTable // nil unless any key with seq >= 64 is present
+	vals   []any        // densely packed in popcount order of mask
+	mask   uint64       // exact presence bitset for key IDs 0..63
+	vpMask uint64       // exact bitset of present keys in 0..63 storing *trackedViewport
 }
+
+type envExt struct {
+	key *byte
+	val any
+}
+
+type envExtTable struct {
+	entries []envExt
+	hasVP   bool
+}
+
+func (t *envTable) len() int {
+	if t == nil {
+		return 0
+	}
+	n := len(t.vals)
+	if t.ext != nil {
+		n += len(t.ext.entries)
+	}
+	return n
+}
+
+var envKeyIDBySeq [64]*byte
 
 // trackedViewport wraps a viewportValue stored in envNode.val alongside its
 // read flag so non-viewport envNodes stay 32 B and persistent copies share the
@@ -751,15 +780,21 @@ func (e Env) Motion(d time.Duration) time.Duration {
 
 var envKeyMaskSeq atomic.Uint64
 
-func nextEnvMask() uint64 {
-	return uint64(1) << ((envKeyMaskSeq.Add(1) - 1) & 63)
+func allocEnvKeyID() (*byte, uint64) {
+	id := new(byte)
+	seq := envKeyMaskSeq.Add(1) - 1
+	if seq < 64 {
+		envKeyIDBySeq[seq] = id
+		return id, uint64(1) << seq
+	}
+	return id, 0
 }
 
 // EnvKey names a value that can travel down the tree in an Env. Make one per
 // concept with NewEnvKey; the type parameter keeps reads and writes in step.
 type EnvKey[T any] struct {
 	id       *byte
-	mask     uint64 // single-bit Bloom mask for O(1) absent-key Env.lookup
+	mask     uint64 // exact single-bit mask for key IDs 0..63, or 0 for ext keys (>= 64)
 	name     string
 	same     *envSame[T] // what equal means for With; nil is ==
 	safeHash bool        // T is always safely comparable as a map key without runtime inspection
@@ -769,9 +804,10 @@ type EnvKey[T any] struct {
 // messages only. For non-comparable types (slices, maps, funcs), use
 // NewEnvKeyFunc.
 func NewEnvKey[T comparable](name string) EnvKey[T] {
+	id, mask := allocEnvKeyID()
 	return EnvKey[T]{
-		id:       new(byte),
-		mask:     nextEnvMask(),
+		id:       id,
+		mask:     mask,
 		name:     name,
 		safeHash: safeComparableType(reflect.TypeFor[T]()),
 	}
@@ -785,7 +821,8 @@ func NewEnvKey[T comparable](name string) EnvKey[T] {
 // value included, so the caches below hold and the first value stays the
 // one read. same must not panic.
 func NewEnvKeyFunc[T any](name string, same func(a, b T) bool) EnvKey[T] {
-	return EnvKey[T]{id: new(byte), mask: nextEnvMask(), name: name, same: &envSame[T]{same}}
+	id, mask := allocEnvKeyID()
+	return EnvKey[T]{id: id, mask: mask, name: name, same: &envSame[T]{same}}
 }
 
 // envSame holds an EnvKey's equality behind a pointer, so EnvKeys stay
@@ -861,14 +898,12 @@ func (e Env) deriveLocked(m *envMemo, key *byte, mask uint64, val any, exists, s
 	}
 	out := e
 	stored := val
-	if _, isVP := val.(viewportValue); isVP && e.w != nil {
+	isVP := false
+	if _, ok := val.(viewportValue); ok && e.w != nil {
 		stored = &trackedViewport{val: val}
+		isVP = true
 	}
-	if exists {
-		out.vals = withEnvValue(e.vals, key, stored)
-	} else {
-		out.vals = &envNode{key: key, val: stored, next: e.vals}
-	}
+	out.vals = withEnvTable(e.vals, key, mask, stored, isVP)
 	out.present = e.present | mask
 	out.rev = nextRev()
 	if hashable {
@@ -896,11 +931,7 @@ func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
 		}
 	}
 	out := e
-	if exists {
-		out.vals = withEnvValue(e.vals, k.id, v)
-	} else {
-		out.vals = &envNode{key: k.id, val: v, next: e.vals}
-	}
+	out.vals = withEnvTable(e.vals, k.id, k.mask, v, false)
 	out.present = e.present | k.mask
 	out.rev = nextRev()
 	if len(derived) == envSameMax {
@@ -910,35 +941,76 @@ func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
 	return out
 }
 
-// Replace the nearest binding persistently instead of retaining every old
-// value, promoting the updated binding to the head so repeated overrides and
-// lookups of the same key stay O(1) while ancestor Envs remain immutable.
-func withEnvValue(node *envNode, key *byte, value any) *envNode {
-	if node == nil {
-		return &envNode{key: key, val: value}
-	}
-	if node.key == key {
-		return &envNode{key: key, val: value, next: node.next}
-	}
-	depth := 0
-	for cur := node; cur != nil; cur = cur.next {
-		if cur.key == key {
-			buf := make([]envNode, depth+1)
-			buf[0] = envNode{key: key, val: value, next: &buf[1]}
-			for i, src := 1, node; i <= depth; i, src = i+1, src.next {
-				var next *envNode
-				if i < depth {
-					next = &buf[i+1]
-				} else {
-					next = cur.next
-				}
-				buf[i] = envNode{key: src.key, val: src.val, next: next}
+// withEnvTable returns a new immutable envTable with (key, value) inserted or
+// replaced persistently without mutating t.
+func withEnvTable(t *envTable, key *byte, mask uint64, value any, isVP bool) *envTable {
+	if mask != 0 {
+		if t == nil {
+			var vp uint64
+			if isVP {
+				vp = mask
 			}
-			return &buf[0]
+			return &envTable{vals: []any{value}, mask: mask, vpMask: vp}
 		}
-		depth++
+		idx := bits.OnesCount64(t.mask & (mask - 1))
+		var vals []any
+		if t.mask&mask != 0 {
+			vals = make([]any, len(t.vals))
+			copy(vals, t.vals)
+			vals[idx] = value
+		} else {
+			vals = make([]any, len(t.vals)+1)
+			copy(vals[:idx], t.vals[:idx])
+			vals[idx] = value
+			copy(vals[idx+1:], t.vals[idx:])
+		}
+		vp := t.vpMask
+		if isVP {
+			vp |= mask
+		} else {
+			vp &^= mask
+		}
+		return &envTable{ext: t.ext, vals: vals, mask: t.mask | mask, vpMask: vp}
 	}
-	return &envNode{key: key, val: value, next: node}
+	// Overflow path for EnvKey IDs >= 64.
+	var oldEntries []envExt
+	var oldHasVP bool
+	if t != nil && t.ext != nil {
+		oldEntries = t.ext.entries
+		oldHasVP = t.ext.hasVP
+	}
+	found := -1
+	for i := range oldEntries {
+		if oldEntries[i].key == key {
+			found = i
+			break
+		}
+	}
+	var entries []envExt
+	if found >= 0 {
+		entries = make([]envExt, len(oldEntries))
+		copy(entries, oldEntries)
+		entries[found].val = value
+	} else {
+		entries = make([]envExt, len(oldEntries)+1)
+		copy(entries, oldEntries)
+		entries[len(oldEntries)] = envExt{key: key, val: value}
+	}
+	hasVP := oldHasVP || isVP
+	if !isVP && found >= 0 && oldHasVP {
+		hasVP = false
+		for i := range entries {
+			if _, ok := entries[i].val.(*trackedViewport); ok {
+				hasVP = true
+				break
+			}
+		}
+	}
+	ext := &envExtTable{entries: entries, hasVP: hasVP}
+	if t == nil {
+		return &envTable{ext: ext}
+	}
+	return &envTable{ext: ext, vals: t.vals, mask: t.mask, vpMask: t.vpMask}
 }
 
 // derivedKey names an Env derived from another: the parent's revision and
@@ -1276,16 +1348,27 @@ func (e Env) Get[T any](k EnvKey[T]) (T, bool) {
 // With compares bindings without consuming them. Only a caller reading
 // the viewport makes a cache depend on its position.
 func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
-	if k.mask != 0 && e.present&k.mask == 0 {
-		var zero T
-		return zero, false
+	if k.mask != 0 {
+		if e.present&k.mask == 0 {
+			var zero T
+			return zero, false
+		}
+		t := e.vals
+		idx := bits.OnesCount64(e.present & (k.mask - 1))
+		v := t.vals[idx]
+		if t.vpMask&k.mask != 0 {
+			return v.(*trackedViewport).get(observe).(T), true
+		}
+		return v.(T), true
 	}
-	for n := e.vals; n != nil; n = n.next {
-		if n.key == k.id {
-			if tv, ok := n.val.(*trackedViewport); ok {
-				return tv.get(observe).(T), true
+	if e.vals != nil && e.vals.ext != nil {
+		for _, ent := range e.vals.ext.entries {
+			if ent.key == k.id {
+				if tv, ok := ent.val.(*trackedViewport); ok {
+					return tv.get(observe).(T), true
+				}
+				return ent.val.(T), true
 			}
-			return n.val.(T), true
 		}
 	}
 	var zero T
@@ -1317,13 +1400,12 @@ type liveBinding struct {
 // to ask as it paints or is clicked, answers with where the window is as of
 // this layout and not of its own.
 func (f *InternalViewportFork) Env(env Env, _ widgetseal.Token) Env {
-	depth, forked := 0, 0 // down to the last binding to fork, and how many
-	for n, i := env.vals, 1; n != nil; n, i = n.next, i+1 {
-		if _, ok := n.val.(*trackedViewport); ok {
-			depth, forked = i, forked+1
-		}
+	t := env.vals
+	if t == nil {
+		return env
 	}
-	if forked == 0 {
+	hasExtVP := t.ext != nil && t.ext.hasVP
+	if t.vpMask == 0 && !hasExtVP {
 		return env
 	}
 	// Laid out again under one Env, what is below has one too: a cache
@@ -1333,20 +1415,43 @@ func (f *InternalViewportFork) Env(env Env, _ widgetseal.Token) Env {
 		out.src = env.src
 		return out
 	}
-	nodes, bindings := make([]envNode, depth), make([]trackedViewport, 0, forked)
-	src := env.vals
-	for i := range nodes {
-		nodes[i] = *src
-		if tv, ok := src.val.(*trackedViewport); ok {
-			bindings = append(bindings, trackedViewport{val: tv.val, now: f.follow(src.key, tv), from: tv})
-			nodes[i].val = &bindings[len(bindings)-1]
-		}
-		if src = src.next; i+1 < depth {
-			nodes[i].next = &nodes[i+1]
+	forked := bits.OnesCount64(t.vpMask)
+	if hasExtVP {
+		for _, ent := range t.ext.entries {
+			if _, ok := ent.val.(*trackedViewport); ok {
+				forked++
+			}
 		}
 	}
+	bindings := make([]trackedViewport, 0, forked)
+	vals := t.vals
+	if t.vpMask != 0 {
+		vals = make([]any, len(t.vals))
+		copy(vals, t.vals)
+		for m := t.vpMask; m != 0; m &= m - 1 {
+			bit := m & -m
+			idx := bits.OnesCount64(t.mask & (bit - 1))
+			tv := vals[idx].(*trackedViewport)
+			key := envKeyIDBySeq[bits.TrailingZeros64(bit)]
+			bindings = append(bindings, trackedViewport{val: tv.val, now: f.follow(key, tv), from: tv})
+			vals[idx] = &bindings[len(bindings)-1]
+		}
+	}
+	ext := t.ext
+	if hasExtVP {
+		entries := make([]envExt, len(t.ext.entries))
+		copy(entries, t.ext.entries)
+		for i := range entries {
+			if tv, ok := entries[i].val.(*trackedViewport); ok {
+				bindings = append(bindings, trackedViewport{val: tv.val, now: f.follow(entries[i].key, tv), from: tv})
+				entries[i].val = &bindings[len(bindings)-1]
+			}
+		}
+		ext = &envExtTable{entries: entries, hasVP: true}
+	}
 	out := env
-	out.vals, out.rev = &nodes[0], nextRev()
+	out.vals = &envTable{ext: ext, vals: vals, mask: t.mask, vpMask: t.vpMask}
+	out.rev = nextRev()
 	f.from, f.env = env.rev, out
 	return out
 }
@@ -1375,24 +1480,80 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 	if e.w == nil || e.w != other.w || e.present != other.present || !sameTextStyle(e.text, other.text) {
 		return false
 	}
+	ta, tb := e.vals, other.vals
+	if ta == tb {
+		return false
+	}
+	if ta == nil || tb == nil || ta.mask != tb.mask {
+		return false
+	}
 	changed := false
-	for a, b := e.vals, other.vals; a != b; a, b = a.next, b.next {
-		if a == nil || b == nil || a.key != b.key {
-			return false
-		}
-		av, bv := a.val, b.val
-		if ta, ok := av.(*trackedViewport); ok {
-			if _, okB := bv.(*trackedViewport); okB && !ta.read.Load() {
-				changed = true
-				continue
+	for i := range ta.vals {
+		av, bv := ta.vals[i], tb.vals[i]
+		if taVP, ok := av.(*trackedViewport); ok {
+			if tbVP, okB := bv.(*trackedViewport); okB {
+				if taVP == tbVP {
+					continue
+				}
+				if !taVP.read.Load() {
+					changed = true
+					continue
+				}
+				bv = tbVP.val
 			}
-			av = ta.val
-		}
-		if tb, ok := bv.(*trackedViewport); ok {
-			bv = tb.val
+			av = taVP.val
+		} else if tbVP, okB := bv.(*trackedViewport); okB {
+			bv = tbVP.val
 		}
 		if !xutil.Same(av, bv) {
 			return false
+		}
+	}
+	if ta.ext != tb.ext {
+		var ea, eb []envExt
+		if ta.ext != nil {
+			ea = ta.ext.entries
+		}
+		if tb.ext != nil {
+			eb = tb.ext.entries
+		}
+		if len(ea) != len(eb) {
+			return false
+		}
+		for i := range ea {
+			a, b := ea[i], eb[i]
+			if a.key != b.key {
+				found := -1
+				for j := range eb {
+					if eb[j].key == a.key {
+						found = j
+						break
+					}
+				}
+				if found < 0 {
+					return false
+				}
+				b = eb[found]
+			}
+			av, bv := a.val, b.val
+			if taVP, ok := av.(*trackedViewport); ok {
+				if tbVP, okB := bv.(*trackedViewport); okB {
+					if taVP == tbVP {
+						continue
+					}
+					if !taVP.read.Load() {
+						changed = true
+						continue
+					}
+					bv = tbVP.val
+				}
+				av = taVP.val
+			} else if tbVP, okB := bv.(*trackedViewport); okB {
+				bv = tbVP.val
+			}
+			if !xutil.Same(av, bv) {
+				return false
+			}
 		}
 	}
 	return changed

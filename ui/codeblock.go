@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"maps"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/sumtree"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -542,7 +542,8 @@ type codeBlockBody struct {
 	widgetseal.Impl
 	owner                           *CodeBlockWidget
 	measure                         *widget.RichTextWidget
-	lines                           []codeBlockLine // populated only when wrapped
+	wrappedExtents                  sumtree.ExtentTree // sparse RLE wrapped line heights when wrapped & any line wraps
+	hasWrappedLines                 bool               // true only when c.wrap && at least one source line wrapped
 	lineCount                       int
 	wrapped                         bool
 	lineStride                      float64 // b.lineH + b.leading when !wrapped
@@ -589,10 +590,6 @@ func (g codeBlockGutter) same(o codeBlockGutter) bool {
 		g.lineNumbers == o.lineNumbers && g.startLine == o.startLine && g.styleGen == o.styleGen
 }
 
-type codeBlockLine struct {
-	top, height float64
-}
-
 // codeNumberMin is the least width of the line number column, and
 // codeNumberGap what parts it from the code.
 const (
@@ -606,7 +603,8 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	sides, ends := 2*c.pad, c.padTop+c.padBottom
 	// Plain logs need no second pass over every source line for gutter geometry.
 	if !c.lineNumbers && len(c.lineStyles) == 0 {
-		b.lines, b.lineCount, b.gutter = b.lines[:0], 0, 0
+		b.hasWrappedLines, b.lineCount, b.gutter = false, 0, 0
+		b.wrappedExtents.Reset(0, 0, 0)
 		textW := ggui.Unbounded
 		if c.wrap {
 			textW = max(1, c.viewportW-sides)
@@ -651,38 +649,91 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	b.wrapped = c.wrap
 	// The lines the text shows: it breaks at every line break, a "\r\n"
 	// once, and each is a line to number and to style.
-	var sourceLines []string
-	if c.wrap {
-		for _, line := range ggui.HardLines(c.laidCode) {
-			sourceLines = append(sourceLines, line)
-		}
-		b.lineCount = len(sourceLines)
-	} else {
-		n := 0
-		for range ggui.HardLines(c.laidCode) {
-			n++
-		}
-		b.lineCount = n
-		b.lines = b.lines[:0]
+	n := 0
+	for range ggui.HardLines(c.laidCode) {
+		n++
 	}
+	b.lineCount = n
 	b.layoutGutter(style, loose, env)
 	if c.wrap {
 		textW = max(1, c.viewportW-b.gutter-sides)
 	}
 	textCS := ggui.Loose(ggui.Sz(textW, ggui.Unbounded))
 	b.textSize = c.text.Layout(textCS, env)
-	if c.wrap {
-		if cap(b.lines) < len(sourceLines) {
-			b.lines = make([]codeBlockLine, len(sourceLines))
+	b.hasWrappedLines = false
+	if c.wrap && b.lineCount > 0 && b.lineStride > 0 {
+		// Compare total laid-out visual lines against hard line count: if no
+		// line wrapped, skip per-line measurement completely; otherwise use a
+		// conservative single-char width upper bound to skip short ASCII lines
+		// and record only wrapped lines in the sparse RLE ExtentTree, stopping
+		// as soon as every extra visual line is accounted for.
+		totalVis := int(math.Round((b.textSize.H + b.leading) / b.lineStride))
+		extraVis := totalVis - b.lineCount
+		if extraVis > 0 {
+			b.hasWrappedLines = true
+			b.wrappedExtents.Reset(b.lineCount, b.lineStride, 0)
+			// Estimate a conservative upper bound for printable ASCII character width
+			// so short unwrapped lines skip b.measure completely.
+			const sample = "WWWWWWWWWW"
+			charW := b.measure.Spans(widget.Span(sample)).Layout(loose, env).W / float64(len(sample))
+			safeASCII := 0
+			if charW > 0 {
+				safeASCII = max(0, int(math.Floor(textW/(charW*1.08)))-1)
+			}
+			isShortPrintableASCII := func(s string) bool {
+				if len(s) > safeASCII {
+					return false
+				}
+				for i := 0; i < len(s); i++ {
+					if s[i] < 0x20 || s[i] > 0x7e {
+						return false
+					}
+				}
+				return true
+			}
+			remExtra := extraVis
+			idx := 0
+			skippedAny := false
+			for _, source := range ggui.HardLines(c.laidCode) {
+				if remExtra <= 0 {
+					break
+				}
+				if source != "" {
+					if isShortPrintableASCII(source) {
+						skippedAny = true
+					} else {
+						h := b.measure.Spans(widget.Span(source)).Layout(textCS, env).H + b.leading
+						if visLines := int(math.Round(h / b.lineStride)); visLines > 1 {
+							b.wrappedExtents.MeasureAt(idx, h)
+							remExtra -= visLines - 1
+						}
+					}
+				}
+				idx++
+			}
+			// Exactness fallback for non-monospace fonts where a short ASCII line
+			// contained a glyph wider than 'W': measure skipped lines until accounted.
+			if remExtra > 0 && skippedAny {
+				idx = 0
+				for _, source := range ggui.HardLines(c.laidCode) {
+					if remExtra <= 0 {
+						break
+					}
+					if source != "" && isShortPrintableASCII(source) {
+						h := b.measure.Spans(widget.Span(source)).Layout(textCS, env).H + b.leading
+						if visLines := int(math.Round(h / b.lineStride)); visLines > 1 {
+							b.wrappedExtents.MeasureAt(idx, h)
+							remExtra -= visLines - 1
+						}
+					}
+					idx++
+				}
+			}
 		} else {
-			b.lines = b.lines[:len(sourceLines)]
+			b.wrappedExtents.Reset(0, b.lineStride, 0)
 		}
-		top := 0.0
-		for i, source := range sourceLines {
-			h := b.measure.Spans(widget.Span(source)).Layout(textCS, env).H + b.leading
-			b.lines[i] = codeBlockLine{top: top, height: h}
-			top += h
-		}
+	} else {
+		b.wrappedExtents.Reset(0, b.lineStride, 0)
 	}
 	return cs.Constrain(ggui.Sz(b.textSize.W+b.gutter+sides, b.textSize.H+ends))
 }
@@ -761,15 +812,16 @@ func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui
 	words := c.words.orDefault()
 	hasStyles := len(c.lineStyles) > 0
 	var first int
-	if !b.wrapped {
+	var wrappedTop float64
+	if !b.hasWrappedLines {
 		if b.lineStride > 0 {
 			relTop := visible.Origin.Y - (r.Origin.Y + c.padTop)
 			first = max(0, int(math.Floor(relTop/b.lineStride))-1)
 		}
 	} else {
-		first = sort.Search(len(b.lines), func(i int) bool {
-			return r.Origin.Y+c.padTop+b.lines[i].top+b.lines[i].height >= visible.Origin.Y
-		})
+		relTop := max(0.0, visible.Origin.Y-(r.Origin.Y+c.padTop))
+		first = b.wrappedExtents.RowAt(relTop)
+		wrappedTop, _ = b.wrappedExtents.Start(first)
 	}
 	visBottom := visible.Origin.Y + visible.Size.H
 	loose := ggui.Loose(ggui.Sz(ggui.Unbounded, ggui.Unbounded))
@@ -796,10 +848,12 @@ func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui
 	}
 	for i := first; i < b.lineCount; i++ {
 		var top, height float64
-		if !b.wrapped {
+		if !b.hasWrappedLines {
 			top, height = float64(i)*b.lineStride, b.lineStride
 		} else {
-			top, height = b.lines[i].top, b.lines[i].height
+			top = wrappedTop
+			height = b.wrappedExtents.SizeAt(i)
+			wrappedTop += height
 		}
 		at := r.Origin.Add(ggui.Pt(c.pad, c.padTop+top))
 		if at.Y+height < visible.Origin.Y {

@@ -1,10 +1,16 @@
 package ui
 
 import (
+	"fmt"
 	"math"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui/internal/hangul"
+	"github.com/ironpark/homun"
+	"github.com/ironpark/homun/gen"
 )
 
 // The scores are what cmdk's own commandScore (cmdk/src/command-score.ts)
@@ -127,5 +133,283 @@ func TestCommandScorePrecheckEdgeCases(t *testing.T) {
 	longText := string(make([]rune, 2000))
 	if got := commandScore(longText, "notfound"); got != 0 {
 		t.Fatalf("commandScore(longText, notfound) = %v, want 0", got)
+	}
+}
+
+// refCommandScore is the exact original recursive memoized O(|s|^2 * |q|)
+// commandScore algorithm used as the differential oracle for the O(|s| * |q|)
+// suffix-max DP implementation.
+func refCommandScore(text, query string) float64 {
+	if text == "" {
+		return 0
+	}
+	score := refCommandScoreOf(text, query)
+	if keys, ok := hangul.Qwerty(query); ok {
+		score = max(score, refCommandScoreOf(text, keys))
+	}
+	return score
+}
+
+func refCommandScoreOf(text, query string) float64 {
+	s, q := []rune(text), []rune(query)
+	if len(q) == 0 {
+		if len(s) == 0 {
+			return scoreContinue
+		}
+		return penaltyIncomplete
+	}
+	if len(s) == 0 {
+		return 0
+	}
+	refLower := func(rs []rune) []rune {
+		out := make([]rune, len(rs))
+		for i, r := range rs {
+			if r == '-' || unicode.IsSpace(r) {
+				out[i] = ' '
+			} else {
+				out[i] = unicode.ToLower(r)
+			}
+		}
+		return out
+	}
+	ls, lq := refLower(s), refLower(q)
+	last := hangul.Keys([]rune{}, lq[len(lq)-1])
+	memo := make([]float64, len(s)*len(q))
+	for i := range memo {
+		memo[i] = -1
+	}
+	refGap := func(r rune) bool { return strings.ContainsRune(`\/_+.#"@[({&`, r) }
+	refSpace := func(r rune) bool { return r == '-' || unicode.IsSpace(r) }
+	take := func(at, qi int) int {
+		if ls[at] == lq[qi] {
+			return 1
+		}
+		if !hangul.IsHangul(lq[qi]) {
+			return 0
+		}
+		var lk []rune
+		if qi == len(lq)-1 {
+			lk = last
+		}
+		return hangul.Match(ls, at, lq[qi], lk)
+	}
+	var from func(si, qi int) float64
+	from = func(si, qi int) float64 {
+		if qi == len(q) {
+			if si == len(s) {
+				return scoreContinue
+			}
+			return penaltyIncomplete
+		}
+		if si >= len(s) {
+			return 0
+		}
+		idx := si*len(q) + qi
+		if v := memo[idx]; v >= 0 {
+			return v
+		}
+		high := 0.0
+		gaps, spaces := 0, 0
+		for at := si; at < len(s); at++ {
+			if at >= si+2 {
+				r := s[at-2]
+				if refGap(r) {
+					gaps++
+				}
+				if refSpace(r) {
+					spaces++
+				}
+			}
+			n := take(at, qi)
+			if n == 0 {
+				continue
+			}
+			score := from(at+n, qi+1)
+			if n > 1 || ls[at] != lq[qi] {
+				score *= penaltyJamo
+			}
+			if score > high {
+				switch {
+				case at == si:
+					score *= scoreContinue
+				case refGap(s[at-1]):
+					score *= scoreGapJump
+					if gaps > 0 && si > 0 {
+						score *= math.Pow(penaltySkipped, float64(gaps))
+					}
+				case refSpace(s[at-1]):
+					score *= scoreSpaceJump
+					if spaces > 0 && si > 0 {
+						score *= math.Pow(penaltySkipped, float64(spaces))
+					}
+				default:
+					score *= scoreLetterJump
+					if si > 0 {
+						score *= math.Pow(penaltySkipped, float64(at-si))
+					}
+				}
+				if s[at] != q[qi] {
+					score *= penaltyCase
+				}
+			}
+			before := rune(-1)
+			if at > 0 {
+				before = ls[at-1]
+			}
+			if qi+1 < len(lq) && (score < scoreTransposed && before == lq[qi+1] || lq[qi+1] == lq[qi] && before != lq[qi]) {
+				if swapped := from(at+1, qi+2) * scoreTransposed; swapped > score {
+					score = swapped
+				}
+			}
+			high = max(high, score)
+		}
+		memo[idx] = high
+		return high
+	}
+	return from(0, 0)
+}
+
+type scoreDiffInput struct {
+	Text  string
+	Query string
+}
+
+func TestCommandScoreSuffixMaxDPDiffHomun(t *testing.T) {
+	t.Parallel()
+	alphabet := "abcdeABCDE012 -_/.+#\"@[({&세션닫기설정열기한글셋ㅅㄴㄷ샤ㄱㅎㅏㅣéÉß"
+	puncAlphabet := "abAB/\\_+.#\"@[({&- \t"
+	koAlphabet := "세션 닫기 설정-열기/검색 셋 ㅅㅅ ㄴㄷㅅ샤 가나다라 ㄱㄴㄷㄹ"
+	smallAlphabet := "abcAB /"
+	inputGen := homun.Custom(func(s *homun.Source) scoreDiffInput {
+		mode := s.Draw(gen.IntRange(0, 4))
+		switch mode {
+		case 0:
+			// Independent arbitrary query across ASCII, punctuation, Hangul, Jamo, Unicode.
+			return scoreDiffInput{
+				Text:  s.Draw(gen.StringFrom(alphabet, 0, 28)),
+				Query: s.Draw(gen.StringFrom(alphabet, 0, 12)),
+			}
+		case 1:
+			// Subsequence of text with random case flips, transpositions, and doubled letters.
+			text := s.Draw(gen.StringFrom(alphabet, 0, 28))
+			rs := []rune(text)
+			if len(rs) == 0 {
+				return scoreDiffInput{Text: text, Query: ""}
+			}
+			var q []rune
+			for _, r := range rs {
+				if s.Draw(gen.BoolP(0.45)) {
+					if s.Draw(gen.BoolP(0.3)) {
+						if unicode.IsLower(r) {
+							r = unicode.ToUpper(r)
+						} else if unicode.IsUpper(r) {
+							r = unicode.ToLower(r)
+						}
+					}
+					q = append(q, r)
+					if s.Draw(gen.BoolP(0.2)) {
+						q = append(q, r)
+					}
+				}
+			}
+			if len(q) >= 2 && s.Draw(gen.BoolP(0.4)) {
+				i := s.Draw(gen.IntRange(0, len(q)-2))
+				q[i], q[i+1] = q[i+1], q[i]
+			}
+			return scoreDiffInput{Text: text, Query: string(q)}
+		case 2:
+			// Dense punctuation & gap/space breaks to stress skipped break penalties.
+			return scoreDiffInput{
+				Text:  s.Draw(gen.StringFrom(puncAlphabet, 1, 24)),
+				Query: s.Draw(gen.StringFrom(puncAlphabet, 0, 8)),
+			}
+		case 3:
+			// Hangul syllables, partial Jamo, and 2-set Qwerty queries.
+			return scoreDiffInput{
+				Text:  s.Draw(gen.StringFrom(koAlphabet, 1, 20)),
+				Query: s.Draw(gen.StringFrom(koAlphabet, 0, 8)),
+			}
+		default:
+			// Short dense transposition / doubled-letter stress ("a", "b", "c").
+			return scoreDiffInput{
+				Text:  s.Draw(gen.StringFrom(smallAlphabet, 1, 14)),
+				Query: s.Draw(gen.StringFrom(smallAlphabet, 0, 8)),
+			}
+		}
+	})
+
+	homun.CheckDiff(t, homun.DiffSpec[scoreDiffInput, float64]{
+		Gen: inputGen,
+		Reference: func(in scoreDiffInput) (float64, error) {
+			return refCommandScore(in.Text, in.Query), nil
+		},
+		Candidate: func(in scoreDiffInput) (float64, error) {
+			// Verify both direct commandScore and the flat arena + asciiMask + scorePrepared path.
+			direct := commandScore(in.Text, in.Query)
+			var idx commandSearchIndex
+			idx.rebuild([]CommandEntry{CommandItem(in.Text, nil)}, false)
+			var arenaScore float64
+			if len(idx.spans) == 1 && idx.spans[0].length > 0 {
+				sp := idx.spans[0]
+				pq := prepareQuery(in.Query)
+				var dp []float64
+				if (sp.asciiMask & pq.asciiMask) == pq.asciiMask {
+					arenaScore = scorePrepared(idx.sArena[sp.off:sp.off+sp.length], idx.lsArena[sp.off:sp.off+sp.length], &pq, &dp)
+				}
+				if keys, ok := hangul.Qwerty(in.Query); ok {
+					pqQ := prepareQuery(keys)
+					if (sp.asciiMask & pqQ.asciiMask) == pqQ.asciiMask {
+						arenaScore = max(arenaScore, scorePrepared(idx.sArena[sp.off:sp.off+sp.length], idx.lsArena[sp.off:sp.off+sp.length], &pqQ, &dp))
+					}
+				}
+			}
+			// Compare arena path only when TrimSpace didn't alter in.Text (commandText trims label).
+			if strings.TrimSpace(in.Text) == in.Text && math.Abs(direct-arenaScore) > 1e-12 {
+				return arenaScore, fmt.Errorf("arena path %v != direct %v", arenaScore, direct)
+			}
+			return direct, nil
+		},
+		Equal: func(ref, cand float64) bool {
+			return math.Abs(ref-cand) <= 1e-12
+		},
+	}, homun.WithChecks(2000))
+}
+
+func TestTypeaheadFoldedPrefixZeroAllocs(t *testing.T) {
+	for _, tc := range []struct {
+		s, lowerPrefix string
+		want           bool
+	}{
+		{"New York", "new y", true},
+		{"New York", "new z", false},
+		{"Éclair", "écl", true},
+		{"Kelvin", "kel", true},
+		{"세션 닫기", "세션", true},
+		{"a", "ab", false},
+	} {
+		if got := hasFoldedPrefix(tc.s, tc.lowerPrefix); got != tc.want {
+			t.Errorf("hasFoldedPrefix(%q, %q) = %v, want %v", tc.s, tc.lowerPrefix, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		s    string
+		want bool
+	}{
+		{"Llama", true},
+		{"AAron", true},
+		{"Ééclair", true},
+		{"Apple", false},
+		{"a", false},
+		{"", false},
+	} {
+		if got := hasDoubledInitial(tc.s); got != tc.want {
+			t.Errorf("hasDoubledInitial(%q) = %v, want %v", tc.s, got, tc.want)
+		}
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		_ = hasFoldedPrefix("Toggle Dark Theme", "toggle")
+		_ = hasDoubledInitial("Llama")
+	}); allocs != 0 {
+		t.Fatalf("typeahead folding allocated %v times, want 0", allocs)
 	}
 }

@@ -246,3 +246,65 @@ func TestDataTableColumnMenuOpensUnderTheButtonsTrailingEdge(t *testing.T) {
 		t.Fatalf("menu item at %v, want it to end at the right edge of the button %v", item.Rect, button.Rect)
 	}
 }
+
+func TestDataTableTrigramPrefixAndCachedPermutationSort(t *testing.T) {
+	t.Parallel()
+	const n = 600
+	data := make([]person, n)
+	for i := range n {
+		data[i] = person{ID: i + 1, Name: "User-" + strconv.Itoa(i) + "-Éclair", Age: (n - i) % 97}
+	}
+	rows := ggui.State(data)
+	cmpCalls := 0
+	m := ui.NewTableModel(rows, func(p person) int { return p.ID },
+		ui.TextCol("Name", func(p person) string { return p.Name }).Sortable(func(a, b person) int {
+			cmpCalls++
+			return cmp.Compare(a.Name, b.Name)
+		}),
+		ui.TextCol("Age", func(p person) string { return strconv.Itoa(p.Age) }).Sortable(func(a, b person) int {
+			cmpCalls++
+			return cmp.Compare(a.Age, b.Age)
+		}),
+	)
+	m.SetPageSize(1000)
+
+	// Sort once by Age ascending.
+	m.ToggleSort("Age")
+	sortedAll := reactive.Get(m.Rows())
+	if len(sortedAll) != n || cmpCalls == 0 {
+		t.Fatalf("expected initial sort calls > 0 and len=%d, got calls=%d len=%d", n, cmpCalls, len(sortedAll))
+	}
+	afterSortCalls := cmpCalls
+
+	// Keystroke prefix narrowing and non-prefix trigram queries must reuse cached
+	// sorted permutation with ZERO additional comparator invocations.
+	for _, q := range []string{"user-5", "user-55", "user-555", "éclair", "user-123", "no-such-match", "user-42"} {
+		m.SetQuery(q)
+		got := reactive.Get(m.Rows())
+		wantFiltered := reactive.Get(m.FilteredRows())
+		if len(got) != len(wantFiltered) {
+			t.Fatalf("query %q: visible=%d filtered=%d", q, len(got), len(wantFiltered))
+		}
+		for i := 1; i < len(got); i++ {
+			if got[i-1].Age > got[i].Age || (got[i-1].Age == got[i].Age && got[i-1].ID > got[i].ID) {
+				t.Fatalf("query %q: sort/stability broken at %d: %+v vs %+v", q, i, got[i-1], got[i])
+			}
+		}
+	}
+	if cmpCalls != afterSortCalls {
+		t.Fatalf("filtering sorted table re-ran comparator: %d -> %d", afterSortCalls, cmpCalls)
+	}
+
+	// Toggling Age Asc -> Desc -> None -> Asc hits cached Asc permutation on return.
+	m.SetQuery("")
+	m.ToggleSort("Age") // Desc
+	_ = reactive.Get(m.Rows())
+	afterDescCalls := cmpCalls
+	m.ToggleSort("Age") // None
+	_ = reactive.Get(m.Rows())
+	m.ToggleSort("Age") // Asc (cached!)
+	_ = reactive.Get(m.Rows())
+	if cmpCalls != afterDescCalls {
+		t.Fatalf("returning to cached Asc sort re-ran comparator: %d -> %d", afterDescCalls, cmpCalls)
+	}
+}

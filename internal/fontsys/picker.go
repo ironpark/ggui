@@ -15,6 +15,11 @@ import (
 //
 // A Picker is not safe for concurrent use; its fonts are, and Pick may run
 // on any goroutine while others pick from the same fonts.
+type pickerDirectSlot struct {
+	r   rune
+	val int32 // 0 = empty, -1 = not found, >= 1 = fontIndex + 1
+}
+
 type Picker struct {
 	fonts  []ChainFont
 	metas  []*text.GoTextFaceSource // each font's cmap, read without its glyphs
@@ -23,6 +28,7 @@ type Picker struct {
 	found  map[*Font]int
 	misses uint16       // fallback picks before allocating runes cache
 	runes  map[rune]int // cached pick index for non-primary runes, -1 for none
+	direct [32]pickerDirectSlot
 }
 
 // resolvedChain is a cached fallback chain and its cmaps for one weight.
@@ -133,15 +139,29 @@ func (p *Picker) Pick(r rune) (int, bool) {
 	if len(p.metas) > 0 && HasGlyph(p.metas[0], r) {
 		return 0, true
 	}
+	slot := &p.direct[(uint32(r)^(uint32(r)>>5))&31]
+	if slot.val != 0 && slot.r == r {
+		if slot.val < 0 {
+			return 0, false
+		}
+		return int(slot.val - 1), true
+	}
 	if p.runes != nil {
 		if i, ok := p.runes[r]; ok {
 			if i < 0 {
+				*slot = pickerDirectSlot{r: r, val: -1}
 				return 0, false
 			}
+			*slot = pickerDirectSlot{r: r, val: int32(i + 1)}
 			return i, true
 		}
 	}
 	i, ok := p.pickFallback(r)
+	if ok {
+		*slot = pickerDirectSlot{r: r, val: int32(i + 1)}
+	} else {
+		*slot = pickerDirectSlot{r: r, val: -1}
+	}
 	if p.runes != nil {
 		if ok {
 			p.runes[r] = i
@@ -150,8 +170,8 @@ func (p *Picker) Pick(r rune) (int, bool) {
 		}
 	} else {
 		p.misses++
-		if p.misses >= 16 {
-			p.runes = make(map[rune]int, 32)
+		if p.misses >= 32 {
+			p.runes = make(map[rune]int, 64)
 			if ok {
 				p.runes[r] = i
 			} else {

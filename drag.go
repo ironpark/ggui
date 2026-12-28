@@ -419,7 +419,7 @@ func droppedPaths(paths []string) []DroppedFile {
 // the cursor, else to every handler the host registered.
 func (in *inputState) dispatchDrop(f frameInput) {
 	ev := DropEvent{Pos: f.pos, Files: f.drop}
-	taken := in.topmost(func(r *hitRegion) bool {
+	taken := in.topmostAt(ev.Pos, regionMaskPointer, func(r *hitRegion) bool {
 		h, ok := r.pointer.(DropHandler)
 		return ok && r.contains(ev.Pos) && h.HandleDrop(DropEvent{Pos: r.at(ev.Pos), Files: ev.Files})
 	})

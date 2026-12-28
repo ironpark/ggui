@@ -1457,11 +1457,11 @@ func TestSVGOffloadDetachLRUEvictionAndRebuild(t *testing.T) {
 		svgOffloadAssets.mu.Lock()
 		defer svgOffloadAssets.mu.Unlock()
 		n := 0
-		for _, e := range svgOffloadAssets.byDoc[weak.Make(docA)] {
+		svgOffloadAssets.forEachDocAssetLocked(weak.Make(docA), func(e *svgOffloadAsset) {
 			if e.refs > 0 {
 				n++
 			}
-		}
+		})
 		return n
 	}
 	if n := docAPinned(); n != 0 {
@@ -1570,7 +1570,8 @@ func TestSVGOffloadNoLeakOnUnmountAndDocGC(t *testing.T) {
 		runtime.Gosched()
 		st = svgOffloadAssets.stats()
 		svgOffloadAssets.mu.Lock()
-		docEntries = len(svgOffloadAssets.byDoc[docWP])
+		docEntries = 0
+		svgOffloadAssets.forEachDocAssetLocked(docWP, func(*svgOffloadAsset) { docEntries++ })
 		svgOffloadAssets.mu.Unlock()
 		if docWP.Value() == nil && offWP.Value() == nil && docEntries == 0 &&
 			st.bytes == base.bytes && st.count == base.count && st.pinned == base.pinned {
@@ -1649,11 +1650,11 @@ func TestSVGOffloadNoLeakOnUnmountAndDocGC(t *testing.T) {
 		svgOffloadAssets.mu.Lock()
 		defer svgOffloadAssets.mu.Unlock()
 		n := 0
-		for _, e := range svgOffloadAssets.byDoc[weak.Make(doc1)] {
+		svgOffloadAssets.forEachDocAssetLocked(weak.Make(doc1), func(e *svgOffloadAsset) {
 			if e.refs > 0 {
 				n++
 			}
-		}
+		})
 		return n
 	}
 	for range 60 {
@@ -1764,13 +1765,16 @@ func TestSVGOffloadCacheConcurrentRace(t *testing.T) {
 	for _, d := range docs {
 		wp := weak.Make(d)
 		svgOffloadAssets.mu.Lock()
-		for _, e := range svgOffloadAssets.byDoc[wp] {
+		var badRefs, badPix int
+		svgOffloadAssets.forEachDocAssetLocked(wp, func(e *svgOffloadAsset) {
 			if e.refs != 0 || e.pixelRefs != 0 {
-				svgOffloadAssets.mu.Unlock()
-				t.Fatalf("after concurrent stress test: entry still pinned (refs=%d pixelRefs=%d)", e.refs, e.pixelRefs)
+				badRefs, badPix = e.refs, e.pixelRefs
 			}
-		}
+		})
 		svgOffloadAssets.mu.Unlock()
+		if badRefs != 0 || badPix != 0 {
+			t.Fatalf("after concurrent stress test: entry still pinned (refs=%d pixelRefs=%d)", badRefs, badPix)
+		}
 	}
 	runtime.KeepAlive(docs)
 }
@@ -2118,9 +2122,9 @@ func docPixelBytes(doc *svgx.Document) int64 {
 	svgOffloadAssets.mu.Lock()
 	defer svgOffloadAssets.mu.Unlock()
 	var total int64
-	for _, e := range svgOffloadAssets.byDoc[weak.Make(doc)] {
+	svgOffloadAssets.forEachDocAssetLocked(weak.Make(doc), func(e *svgOffloadAsset) {
 		total += e.pixBytes
-	}
+	})
 	return total
 }
 

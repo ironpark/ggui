@@ -49,6 +49,11 @@ type LineStyle struct {
 // from the line's left edge and w wide, in logical pixels. Before and After
 // are the padding the line leaves to its left and right, which X is past:
 // its style's, at the ends of the style the piece holds.
+type piecePos struct {
+	ltr  textlayout.PrefixTable
+	segs []textlayout.PrefixTable
+}
+
 type Piece struct {
 	// Pointer-bearing fields are placed first to minimize GC ptrdata.
 	//
@@ -61,9 +66,9 @@ type Piece struct {
 	// scanning the text.
 	glyphFace text.Face
 	drawFace  text.Face
-	pos       func(b int) float64 // x of offset b within the Piece; built on first use
-	lang      *shapeLang          // what a right-to-left Piece is shaped in (nil for LTR)
-	segs      []rtlSeg            // a right-to-left Piece's runs, in logical order
+	pos       *piecePos  // cached prefix table(s) for OffsetX/CaretAt; built on first use
+	lang      *shapeLang // what a right-to-left Piece is shaped in (nil for LTR)
+	segs      []rtlSeg   // a right-to-left Piece's runs, in logical order
 	glyphs    []text.LazyGlyph
 
 	Start, End    int // in the line
@@ -720,46 +725,56 @@ var rtlScripts = []struct {
 	{"Thaa", unicode.Thaana}, {"Nkoo", unicode.Nko}, {"Adlm", unicode.Adlam},
 }
 
+// ensurePos initializes p's cached prefix table(s).
+func (p *Piece) ensurePos(s string, styles []LineStyle) *piecePos {
+	if p.pos != nil {
+		return p.pos
+	}
+	sc := sanitizeScale(p.scale)
+	st := styles[p.Style]
+	if !p.RTL {
+		p.pos = &piecePos{
+			ltr: textlayout.NewPrefixTable(s[p.Start:p.End], st.Style.Face(sc)),
+		}
+		return p.pos
+	}
+	chain := rtlFaces(st.Style, sc, p.lang)
+	widths := make([]textlayout.PrefixTable, len(p.segs))
+	for i, sg := range p.segs {
+		face, _ := chain.faceOf(s[sg.Start:sg.End])
+		widths[i] = textlayout.NewPrefixTable(s[sg.Start:sg.End], face)
+	}
+	p.pos = &piecePos{segs: widths}
+	return p.pos
+}
+
 // OffsetX returns the logical x, from the line's left edge, of offset b
 // within p: a right-to-left piece counts from its right edge.
 func (p *Piece) OffsetX(s string, styles []LineStyle, b int) float64 {
-	if p.pos == nil {
-		sc := sanitizeScale(p.scale)
-		st := styles[p.Style]
-		if p.Object {
-			p.pos = func(b int) float64 {
-				if b > p.Start {
-					return p.W
-				}
-				return 0
-			}
-		} else if !p.RTL {
-			w := textlayout.PrefixWidths(s[p.Start:p.End], st.Style.Face(sc))
-			p.pos = func(b int) float64 { return w(b-p.Start) / sc }
-		} else {
-			chain := rtlFaces(st.Style, sc, p.lang)
-			widths := make([]func(int) float64, len(p.segs))
-			for i, sg := range p.segs {
-				face, _ := chain.faceOf(s[sg.Start:sg.End])
-				widths[i] = textlayout.PrefixWidths(s[sg.Start:sg.End], face)
-			}
-			p.pos = func(b int) float64 {
-				x := 0.0
-				for i, sg := range p.segs {
-					if b < sg.End {
-						return x + widths[i](max(b-sg.Start, 0))/sc
-					}
-					x += sg.W
-				}
-				return x
-			}
-		}
-	}
 	b = min(max(b, p.Start), p.End)
-	if p.RTL {
-		return p.X + p.W - p.pos(b)
+	if p.Object {
+		off := 0.0
+		if b > p.Start {
+			off = p.W
+		}
+		if p.RTL {
+			return p.X + p.W - off
+		}
+		return p.X + off
 	}
-	return p.X + p.pos(b)
+	sc := sanitizeScale(p.scale)
+	pp := p.ensurePos(s, styles)
+	if !p.RTL {
+		return p.X + pp.ltr.X(s[p.Start:p.End], b-p.Start)/sc
+	}
+	x := 0.0
+	for i, sg := range p.segs {
+		if b < sg.End {
+			return p.X + p.W - (x + pp.segs[i].X(s[sg.Start:sg.End], max(b-sg.Start, 0))/sc)
+		}
+		x += sg.W
+	}
+	return p.X + p.W - x
 }
 
 // CaretX returns the x, from the line's left edge at scale 1, where the
@@ -815,6 +830,10 @@ func CaretAt(s string, ps []Piece, styles []LineStyle, x float64) int {
 	}
 	if isGraphemeBoundary(s, p.Start) && isGraphemeBoundary(s, p.End) {
 		sub := s[p.Start:p.End]
+		if !p.RTL {
+			pp := p.ensurePos(s, styles)
+			return p.Start + pp.ltr.OffsetAt(sub, (x-p.X)*sanitizeScale(p.scale))
+		}
 		if isASCII(sub) && !strings.Contains(sub, "\r\n") {
 			n := p.End - p.Start + 1
 			return caretAtSearch(p, s, styles, x, n, func(k int) int { return p.Start + k })

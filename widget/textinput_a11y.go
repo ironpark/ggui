@@ -121,21 +121,22 @@ func (t *TextInputWidget) updateRuns(key runsKey) []ggui.TextRun {
 	}
 	delta := len(s) - len(old)
 	from := strings.LastIndexByte(s[:a], '\n') + 1
+	nLines := r.LineCount()
 	head := sort.Search(len(d.measured), func(k int) bool { return d.measured[k].Start >= from })
-	newHead := sort.Search(len(r.Spans), func(k int) bool { return r.Spans[k].Start >= from })
+	newHead := sort.Search(nLines, func(k int) bool { return r.Span(k).Start >= from })
 	if head != newHead || (head > 0 && d.measured[head-1].End >= from) {
 		return t.measureRuns()
 	}
-	oldTail, newTail := len(d.measured), len(r.Spans)
+	oldTail, newTail := len(d.measured), nLines
 	if i := strings.IndexByte(s[len(s)-z:], '\n'); i >= 0 {
 		to := len(s) - z + i
 		oldTail = sort.Search(len(d.measured), func(k int) bool { return d.measured[k].Start > to-delta })
-		newTail = sort.Search(len(r.Spans), func(k int) bool { return r.Spans[k].Start > to })
-		if oldTail < head || newTail < head || len(d.measured)-oldTail != len(r.Spans)-newTail {
+		newTail = sort.Search(nLines, func(k int) bool { return r.Span(k).Start > to })
+		if oldTail < head || newTail < head || len(d.measured)-oldTail != nLines-newTail {
 			return t.measureRuns()
 		}
 	}
-	next := slices.Grow(d.spare[:0], len(r.Spans))[:len(r.Spans)]
+	next := slices.Grow(d.spare[:0], nLines)[:nLines]
 	copy(next[:head], d.measured[:head])
 	h := t.height()
 	spacing := t.spacing()
@@ -143,7 +144,7 @@ func (t *TextInputWidget) updateRuns(key runsKey) []ggui.TextRun {
 	for i := head; i < newTail; i++ {
 		next[i] = t.measureRun(r, i, h, spacing, scale)
 	}
-	for m := 0; m < len(r.Spans)-newTail; m++ {
+	for m := 0; m < nLines-newTail; m++ {
 		run := d.measured[oldTail+m]
 		newIdx := newTail + m
 		run.Start += delta
@@ -163,7 +164,7 @@ func (t *TextInputWidget) updateRuns(key runsKey) []ggui.TextRun {
 
 // measureRun measures a single line i of r into a TextRun.
 func (t *TextInputWidget) measureRun(r *editlayout.Wrap, i int, h, spacing, scale float64) ggui.TextRun {
-	sp := r.Spans[i]
+	sp := r.Span(i)
 	y := 0.0
 	if t.multiline {
 		y = float64(i) * spacing
@@ -173,12 +174,13 @@ func (t *TextInputWidget) measureRun(r *editlayout.Wrap, i int, h, spacing, scal
 	if bl := t.bidiAt(r, i); bl != nil {
 		width, w = func(b int) float64 { return bl.X(b-sp.Start) / scale }, bl.Width()/scale
 	} else if !t.password && t.multiline {
-		prefix := t.layout.Prefix(r, i)
-		w = prefix(sp.End-sp.Start) / scale
+		tbl := t.layout.PrefixTable(r, i)
+		line := t.ed.Text[sp.Start:sp.End]
+		w = tbl.X(line, sp.End-sp.Start) / scale
 		run := ggui.TextRun{Start: t.toDisplay(sp.Start), End: t.toDisplay(sp.End), Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
 		for b, last := sp.Start, -1; ; b = textedit.NextRune(t.ed.Text, b) {
 			if at := t.toDisplay(b); at != last {
-				run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: prefix(b-sp.Start) / scale})
+				run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: tbl.X(line, b-sp.Start) / scale})
 				last = at
 			}
 			if b >= sp.End {
@@ -209,11 +211,12 @@ func (t *TextInputWidget) measureRun(r *editlayout.Wrap, i int, h, spacing, scal
 // measureRuns is runs, measured from the editor's top left, unscrolled.
 func (t *TextInputWidget) measureRuns() []ggui.TextRun {
 	r := t.wrap(t.ed.Text)
-	out := make([]ggui.TextRun, 0, len(r.Spans))
+	nLines := r.LineCount()
+	out := make([]ggui.TextRun, 0, nLines)
 	h := t.height()
 	spacing := t.spacing()
 	scale := t.measureScale()
-	for i := range r.Spans {
+	for i := range nLines {
 		out = append(out, t.measureRun(r, i, h, spacing, scale))
 	}
 	return out

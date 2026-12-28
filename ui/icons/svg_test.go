@@ -4,7 +4,10 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"runtime"
 	"testing"
+	"time"
+	"weak"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
@@ -87,10 +90,35 @@ func BenchmarkSVGDrawAnimatedSize(b *testing.B) {
 func drain(svgs ...*SVG) {
 	rasters.mu.Lock()
 	defer rasters.mu.Unlock()
+	if rasters.cache == nil {
+		return
+	}
 	for _, s := range svgs {
-		for len(s.cache) > 0 {
-			rasters.free(s.cache[0])
+		if s != nil && s.rasterID != 0 {
+			if rasters.cache.DeleteOwner(s.rasterID, nil) > 0 {
+				rasters.epoch++
+			}
 		}
+	}
+}
+
+// BenchmarkSVGDrawWarmHit measures repeated draws of the same SVG at the same
+// device size hitting the 1-slot per-SVG hint.
+func BenchmarkSVGDrawWarmHit(b *testing.B) {
+	asset, err := Parse([]byte(squareSVG))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer drain(asset)
+	img := ggfx.NewImage(64, 64)
+	defer img.Deallocate()
+	c := &ggui.Canvas{Image: img}
+	r := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(24, 24))
+	asset.Draw(c, r, color.White, 0)
+	asset.Draw(c, r, color.White, 0)
+	b.ReportAllocs()
+	for b.Loop() {
+		asset.Draw(c, r, color.White, 0)
 	}
 }
 
@@ -125,8 +153,8 @@ func TestScratchIsClearAndSized(t *testing.T) {
 }
 
 // An SVG keeps eight sizes; every SVG's rasters together keep to the
-// budget, the least recently drawn freed first; the Icons gauge holds the
-// bytes of the rasters kept. Not parallel: the list and gauge are shared.
+// budget, evicted via S3-FIFO; the Icons gauge holds the bytes of the
+// rasters kept. Not parallel: the cache and gauge are shared.
 func TestSVGRasterBudgetAndGauge(t *testing.T) {
 	img := ggfx.NewImage(64, 64)
 	defer img.Deallocate()
@@ -152,13 +180,21 @@ func TestSVGRasterBudgetAndGauge(t *testing.T) {
 	for size := 12; size < 20; size++ {
 		want += int64(size * size)
 	}
-	for _, r := range svgs[0].cache {
-		if f := r.image.Format(); f != ggfx.PixelFormatAlpha {
-			t.Fatalf("a raster of %d of format %v, want alpha", r.size, f)
+	rasters.mu.Lock()
+	for size := 12; size < 20; size++ {
+		v, ok := rasters.cache.Peek(rasterKey{owner: svgs[0].rasterID, size: int32(size)})
+		if !ok {
+			rasters.mu.Unlock()
+			t.Fatalf("missing cached raster for size %d", size)
+		}
+		if f := v.img.Format(); f != ggfx.PixelFormatAlpha {
+			rasters.mu.Unlock()
+			t.Fatalf("a raster of %d of format %v, want alpha", size, f)
 		}
 	}
-	if len(svgs[0].cache) != 8 || gauge() != want {
-		t.Fatalf("ten sizes: %d kept, gauge %d want %d", len(svgs[0].cache), gauge(), want)
+	rasters.mu.Unlock()
+	if got := rasters.ownerLen(svgs[0]); got != 8 || gauge() != want {
+		t.Fatalf("ten sizes: %d kept, gauge %d want %d", got, gauge(), want)
 	}
 	drain(svgs[0])
 	if gauge() != 0 {
@@ -166,30 +202,108 @@ func TestSVGRasterBudgetAndGauge(t *testing.T) {
 	}
 
 	one := int64(32 * 32)
-	rasters.mu.Lock()
-	rasters.budget = rasters.bytes + 3*one
-	rasters.mu.Unlock()
-	defer func() { rasters.mu.Lock(); rasters.budget = 0; rasters.mu.Unlock() }()
+	rasters.setBudget(rasters.bytes() + 3*one)
+	defer rasters.setBudget(0)
 	draw(svgs[0], 32)
 	draw(svgs[1], 32)
 	draw(svgs[2], 32)
-	draw(svgs[0], 32) // drawn again: svgs[1] is the least recent now
+	draw(svgs[0], 32) // drawn again: promoted to Main; svgs[1] is evicted next
 	draw(svgs[3], 32)
-	if len(svgs[1].cache) != 0 {
+	if rasters.ownerLen(svgs[1]) != 0 {
 		t.Fatal("past the budget, the least recently drawn raster was kept")
 	}
+	// Evicted SVG must also have its 1-slot hint cleared so no stale image can be reused.
+	rasters.mu.Lock()
+	staleHint := svgs[1].lastImg != nil || svgs[1].lastSize != 0
+	rasters.mu.Unlock()
+	if staleHint {
+		t.Fatal("evicted SVG retained stale 1-slot raster hint")
+	}
 	for _, i := range []int{0, 2, 3} {
-		if len(svgs[i].cache) != 1 {
+		if rasters.ownerLen(svgs[i]) != 1 {
 			t.Fatalf("svg %d lost its raster", i)
 		}
 	}
 	if gauge() != 3*one {
 		t.Fatalf("gauge %d, want three rasters' %d", gauge(), 3*one)
 	}
+	// Redrawing evicted svgs[1] cleanly re-uploads without touching deallocated images.
+	draw(svgs[1], 32)
+	if rasters.ownerLen(svgs[1]) != 1 {
+		t.Fatal("re-drawn evicted SVG was not re-cached")
+	}
 	drain(svgs...)
 	if gauge() != 0 {
 		t.Fatalf("drained: gauge %d", gauge())
 	}
+}
+
+// TestSVGGCCleanupDeletesOwner verifies that GC'ing an SVG invokes wcache's
+// O(owned) DeleteOwner cleanup and returns its accounted texture bytes.
+func TestSVGGCCleanupDeletesOwner(t *testing.T) {
+	img := ggfx.NewImage(64, 64)
+	defer img.Deallocate()
+	c := &ggui.Canvas{Image: img}
+	base := inspect.ReadTextureBytes().Icons
+
+	var ownerID uint64
+	func() {
+		s, err := Parse([]byte(squareSVG))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Draw(c, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(24, 24)), color.White, 0)
+		s.Draw(c, ggui.Rct(ggui.Pt(0, 0), ggui.Sz(32, 32)), color.White, 0)
+		rasters.mu.Lock()
+		ownerID = s.rasterID
+		rasters.mu.Unlock()
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		rasters.mu.Lock()
+		n := 0
+		if rasters.cache != nil {
+			n = rasters.cache.OwnerLen(ownerID)
+		}
+		rasters.mu.Unlock()
+		if n == 0 && inspect.ReadTextureBytes().Icons == base {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("GC cleanup did not reclaim SVG owner %d rasters (gauge delta=%d)", ownerID, inspect.ReadTextureBytes().Icons-base)
+}
+
+// TestSpriteMaskDoesNotLeakBackingArray verifies that cycling through more than
+// 4 sprite mask sizes shifts in-place without retaining evicted *image.RGBA
+// references in the underlying slice array.
+func TestSpriteMaskDoesNotLeakBackingArray(t *testing.T) {
+	a, err := Parse([]byte(squareSVG))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstWeak weak.Pointer[image.RGBA]
+	func() {
+		_, first := a.SpriteMask(16)
+		firstWeak = weak.Make(first)
+	}()
+	for _, sz := range []int{20, 24, 28, 32, 36} {
+		_, _ = a.SpriteMask(sz)
+	}
+	if len(a.spriteMasks) != 4 || cap(a.spriteMasks) != 4 {
+		t.Fatalf("spriteMasks len=%d cap=%d, want 4/4", len(a.spriteMasks), cap(a.spriteMasks))
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if firstWeak.Value() == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("evicted SpriteMask *image.RGBA was still retained by spriteMasks backing array")
 }
 
 // An icon's lines are as wide as its size makes them: a third thinner at

@@ -6,6 +6,7 @@ package router
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/ggui"
@@ -40,10 +41,9 @@ func Of(env ggui.Env) (*Router, bool) {
 
 // Router matches locations, reconciles the mounted branch and drives history.
 type Router struct {
-	leaves    []*route
-	notFounds []*route
-	targets   map[RouteID]*route
-	builtin   *route // the screen used when no NotFound applies
+	trie    routeTrie
+	targets map[RouteID]*route
+	builtin *route // the screen used when no NotFound applies
 
 	history  History
 	viewMade bool
@@ -52,11 +52,11 @@ type Router struct {
 	keep     string                   // the key Keep gave, or ""
 	kept     *ggui.StateValue[string] // the URL ggui dev keeps, while mounted under it
 
-	loc  *ggui.StateValue[Location]
-	path *ggui.StateValue[string]
-	leaf *ggui.StateValue[*route]
-	pos  *ggui.StateValue[[2]int]
-	root *ggui.StateValue[*entry]
+	loc           *ggui.StateValue[Location]
+	canonicalPath *ggui.StateValue[string] // cached canonicalDecoded(u.decoded), or "" for unparseable URL
+	leaf          *ggui.StateValue[*route]
+	pos           *ggui.StateValue[[2]int]
+	root          *ggui.StateValue[*entry]
 
 	current []*entry
 	chain   int
@@ -74,12 +74,12 @@ type entry struct {
 // mutates routes, so a []Route slice can be safely reused across routers.
 func New(routes ...Route) *Router {
 	r := &Router{
-		targets: map[RouteID]*route{},
-		loc:     ggui.State(Location{Path: "/"}).WithEqual(Location.Equal),
-		path:    ggui.State("/"),
-		leaf:    ggui.State[*route](nil),
-		pos:     ggui.State([2]int{0, 1}),
-		root:    ggui.State[*entry](nil),
+		targets:       map[RouteID]*route{},
+		loc:           ggui.State(Location{Path: "/"}).WithEqual(Location.Equal),
+		canonicalPath: ggui.State("/"),
+		leaf:          ggui.State[*route](nil),
+		pos:           ggui.State([2]int{0, 1}),
+		root:          ggui.State[*entry](nil),
 	}
 	compile(r, routes)
 	return r
@@ -162,7 +162,7 @@ type dispatched interface{ setDispatch(post func(func())) }
 // most specific enclosing layout/section.
 func (r *Router) match(u parsedURL) (parsedURL, *route, map[string]string, bool, error) {
 	redirected := false
-	var firstPath string
+	var firstRaw []string
 	var seen map[string]bool
 	for hops := 0; ; hops++ {
 		leaf, params := r.matchLeaf(u.decoded)
@@ -175,16 +175,19 @@ func (r *Router) match(u parsedURL) (parsedURL, *route, map[string]string, bool,
 		if hops >= maxChain {
 			return parsedURL{}, nil, nil, false, ErrRedirectLoop
 		}
-		key := u.path()
 		switch hops {
 		case 0:
-			firstPath = key
+			firstRaw = u.raw
 		case 1:
-			if key == firstPath {
+			if slices.Equal(u.raw, firstRaw) {
 				return parsedURL{}, nil, nil, false, ErrRedirectLoop
 			}
-			seen = map[string]bool{firstPath: true, key: true}
+			seen = map[string]bool{
+				"/" + strings.Join(firstRaw, "/"): true,
+				u.path():                          true,
+			}
 		default:
+			key := u.path()
 			if seen[key] {
 				return parsedURL{}, nil, nil, false, ErrRedirectLoop
 			}
@@ -208,13 +211,14 @@ func (r *Router) traverse(e Entry) {
 	u, err := parseURL(e.URL)
 	if err != nil {
 		loc := Location{Path: e.URL, Entry: e.ID}
-		r.commit(loc, r.builtin, nil)
+		r.commit(loc, "", r.builtin, nil)
 		return
 	}
+	origDecoded := u.decoded
 	u, leaf, params, redirected, err := r.match(u)
 	if err != nil {
 		loc := Location{Path: e.URL, Entry: e.ID}
-		r.commit(loc, r.builtin, nil)
+		r.commit(loc, canonicalDecoded(origDecoded), r.builtin, nil)
 		return
 	}
 	loc := u.location()
@@ -224,7 +228,7 @@ func (r *Router) traverse(e Entry) {
 		}
 	}
 	loc.Entry = e.ID
-	r.commit(loc, leaf, params)
+	r.commit(loc, canonicalDecoded(u.decoded), leaf, params)
 }
 
 // Navigate pushes an application-absolute URL such as /projects/1?tab=a.
@@ -307,18 +311,18 @@ func (r *Router) navigate(url string, replace bool) error {
 		return err
 	}
 	loc.Entry = e.ID
-	r.commit(loc, leaf, params)
+	r.commit(loc, canonicalDecoded(u.decoded), leaf, params)
 	return nil
 }
 
 // commit publishes the location and match together, then reconciles.
-func (r *Router) commit(loc Location, leaf *route, params map[string]string) {
+func (r *Router) commit(loc Location, canonical string, leaf *route, params map[string]string) {
 	index, length := r.history.Position()
 	if r.kept != nil {
 		reactive.Set(r.kept, loc.String())
 	}
 	reactive.Set(r.loc, loc)
-	reactive.Set(r.path, loc.Path)
+	reactive.Set(r.canonicalPath, canonical)
 	reactive.Set(r.leaf, leaf)
 	reactive.Set(r.pos, [2]int{index, length})
 	r.reconcile(branch(leaf, params))
@@ -427,19 +431,18 @@ type activeKey struct {
 }
 
 var activeLift = ggui.NewLift(func(rd ggui.Read, k activeKey) bool {
-	p := rd.Get(k.r.path)
+	curCanon := rd.Get(k.r.canonicalPath)
 	if !k.exact && k.canonical == "/" {
 		return true
 	}
-	cur, err := parseURL(p)
-	if err != nil {
+	if curCanon == "" {
 		return false
 	}
-	curCanon := canonicalDecoded(cur.decoded)
 	if k.exact {
 		return curCanon == k.canonical
 	}
-	return curCanon == k.canonical || strings.HasPrefix(curCanon, k.canonical+"/")
+	return curCanon == k.canonical ||
+		(len(curCanon) > len(k.canonical) && curCanon[len(k.canonical)] == '/' && strings.HasPrefix(curCanon, k.canonical))
 })
 
 // ActiveExact reports whether the normalized current path equals path exactly,

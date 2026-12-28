@@ -1,6 +1,9 @@
 package ggui
 
-import "github.com/ironpark/ggui/internal/xutil"
+import (
+	"github.com/ironpark/ggui/bvh"
+	"github.com/ironpark/ggui/internal/xutil"
+)
 
 // paintedInput is what a paint registers for input to take when it ends:
 // the hit regions, with the last frame's for Adopter handoff, and the
@@ -78,9 +81,12 @@ type inputView struct {
 	// pointerLost, that one read it where that cannot be told, drawing
 	// nothing with no Rect, or outside any widget's Paint, and the move
 	// repaints the whole window.
-	pointerRead bool
-	pointerLost bool
-	pointerAt   []pointerReader
+	pointerRead     bool
+	pointerLost     bool
+	pointerAt       []pointerReader
+	pointerBVH      bvh.OrderedIndex
+	pointerAnyIdx   []int32
+	pointerBVHValid bool
 	// pointerWas is where the pointer was as the frame before began, and
 	// wasKnown whether it was known: what a move from there changed is
 	// what a frame painted in part for it must show.
@@ -110,6 +116,8 @@ func (v *inputView) take(in *inputState) {
 		v.pressPointer = in.pressed.pointer
 	}
 	v.pointerRead, v.pointerLost, v.pointerAt = false, false, v.pointerAt[:0]
+	v.pointerBVHValid = false
+	v.pointerAnyIdx = v.pointerAnyIdx[:0]
 	v.found = regionIndex{scopeAt: -1}
 	if v.focusKey != nil {
 		v.found.key = handlerHint{h: v.focusKey, at: -1}
@@ -126,6 +134,7 @@ func (v *inputView) note(r *hitRegion, i int) {
 	x := &v.found
 	if r.scope != nil {
 		x.scopeAt = i
+		x.noteScope(r.scope.owner)
 	}
 	if r.shaped {
 		x.cursors = true

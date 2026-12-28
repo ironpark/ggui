@@ -97,6 +97,7 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 		hitEnd:      hitEnd,
 		holePunched: punched,
 	})
+	f.nativeTileMask |= f.tileMask(clipRect)
 }
 
 // punchHole clears physical pixels to premultiplied alpha 0 so an OS underlay

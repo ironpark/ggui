@@ -36,7 +36,16 @@ func oklab(r, g, b float64) [3]float64 {
 		}
 		return math.Pow((c+0.055)/1.055, 2.4)
 	}
-	lr, lg, lb := lin(r), lin(g), lin(b)
+	return oklabLinear(lin(r), lin(g), lin(b))
+}
+
+// oklabU8 returns the 8-bit sRGB color r, g, b in Oklab, matching
+// oklab(float64(r), float64(g), float64(b)) bit-for-bit without range checks.
+func oklabU8(r, g, b uint8) [3]float64 {
+	return oklabLinear(srgbLinear[r], srgbLinear[g], srgbLinear[b])
+}
+
+func oklabLinear(lr, lg, lb float64) [3]float64 {
 	l := math.Cbrt(0.4122214708*lr + 0.5363325363*lg + 0.0514459929*lb)
 	m := math.Cbrt(0.2119034982*lr + 0.6806995451*lg + 0.1073969566*lb)
 	s := math.Cbrt(0.0883024619*lr + 0.2817188376*lg + 0.6299787005*lb)

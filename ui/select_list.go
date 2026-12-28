@@ -39,10 +39,9 @@ func (a selectAnchor[T]) Paint(dst *ggui.Canvas, r ggui.Rect) { a.s.paintField(d
 type selectItem[T comparable] struct {
 	widgetseal.Impl
 	ggui.Interactive
-	owner  *SelectWidget[T]
-	index  int
-	text   *widget.TextWidget
-	active bool // highlighted from the keyboard
+	owner *SelectWidget[T]
+	index int
+	text  *widget.TextWidget
 
 	pad      ggui.EdgeInsets
 	textSize ggui.Size
@@ -80,7 +79,7 @@ func (it *selectItem[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !it.IsInert() {
 		dst.HitPointer(r, it)
 		dst.HitCursor(r, ggui.CursorShapeDefault)
-		lit := it.Hovered || it.active
+		lit := it.Hovered || it.index == it.owner.highlight
 		if lit {
 			dst.FillRoundRect(r, t.RadiusSm, t.Accent)
 		}

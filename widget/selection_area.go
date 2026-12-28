@@ -2,9 +2,11 @@ package widget
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -21,6 +23,9 @@ type SelectionAreaWidget struct {
 	// is the order a selection runs through them; painting gathers the
 	// next frame's.
 	texts, painting []*RichTextWidget
+	spatial         bvh.OrderedIndex
+	spatialValid    bool
+	yOrdered        bool // true when texts are non-decreasing in Origin.Y and Origin.Y+Size.H
 
 	// The selection runs from the anchor, where it began, to the focus,
 	// where it ends, each a text and an offset in it.
@@ -71,6 +76,7 @@ func (a *SelectionAreaWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		a.selLo, a.selEnd = 0, len(a.painting)
 	}
 	a.texts, a.painting = a.painting, a.texts
+	a.spatialValid = false
 	clear(a.painting)
 }
 
@@ -99,7 +105,22 @@ func (a *SelectionAreaWidget) SelectedText() string {
 }
 
 // painted notes t, a Selectable text inside the area, as painted now.
-func (a *SelectionAreaWidget) painted(t *RichTextWidget) { a.painting = append(a.painting, t) }
+func (a *SelectionAreaWidget) painted(t *RichTextWidget) {
+	t.areaIdx = int32(len(a.painting))
+	a.painting = append(a.painting, t)
+}
+
+// indexOf returns t's index in a.texts in O(1) using the index stamped during
+// painted, falling back to slices.Index if t was never stamped or rebuilt.
+func (a *SelectionAreaWidget) indexOf(t *RichTextWidget) int {
+	if t == nil {
+		return -1
+	}
+	if idx := int(t.areaIdx); idx >= 0 && idx < len(a.texts) && a.texts[idx] == t {
+		return idx
+	}
+	return slices.Index(a.texts, t)
+}
 
 // pointer handles the pointer for t, a text inside the area: a press
 // starts a selection in it, as a lone text's would, and a drag carries the
@@ -110,7 +131,7 @@ func (a *SelectionAreaWidget) pointer(t *RichTextWidget, ev ggui.PointerEvent) b
 		if ev.Button != ggui.MouseButtonLeft {
 			return false
 		}
-		if ev.Mods.Shift && a.anchor != nil && slices.Contains(a.texts, a.anchor) && a.anchor != t {
+		if ev.Mods.Shift && a.anchor != nil && a.indexOf(a.anchor) >= 0 && a.anchor != t {
 			a.extend(t, t.offsetAt(ev.Pos))
 			return true
 		}
@@ -118,19 +139,19 @@ func (a *SelectionAreaWidget) pointer(t *RichTextWidget, ev ggui.PointerEvent) b
 		t.clicks.Press(&t.ed, ggui.ClockTime(), ev.Pos, t.offsetAt, ev.Mods.Shift)
 		a.anchor, a.anchorAt = t, t.ed.Anchor
 		a.focus, a.focusAt = t, t.ed.Caret
-		if idx := slices.Index(a.texts, t); idx >= 0 {
+		if idx := a.indexOf(t); idx >= 0 {
 			a.selLo, a.selEnd = idx, idx+1
 		}
 		return true
 	case ggui.PointerDrag:
 		u, at := a.textAt(ev.Pos)
-		if u == nil || u == a.anchor || !slices.Contains(a.texts, a.anchor) {
+		if u == nil || u == a.anchor || a.indexOf(a.anchor) < 0 {
 			// Within the text it began in, the selection grows as a lone
 			// text's does: by words after a double click.
 			cleared := a.clear(t)
 			moved := t.clicks.Drag(&t.ed, ev.Pos, t.offsetAt)
 			a.anchor, a.anchorAt, a.focus, a.focusAt = t, t.ed.Anchor, t, t.ed.Caret
-			if idx := slices.Index(a.texts, t); idx >= 0 {
+			if idx := a.indexOf(t); idx >= 0 {
 				a.selLo, a.selEnd = idx, idx+1
 			}
 			if !cleared && !moved {
@@ -151,7 +172,7 @@ func (a *SelectionAreaWidget) pointer(t *RichTextWidget, ev ggui.PointerEvent) b
 // is selected from the anchor on toward u, the texts between wholly, and
 // u up to at.
 func (a *SelectionAreaWidget) extend(u *RichTextWidget, at int) {
-	i, j := slices.Index(a.texts, a.anchor), slices.Index(a.texts, u)
+	i, j := a.indexOf(a.anchor), a.indexOf(u)
 	if i < 0 || j < 0 {
 		return
 	}
@@ -247,10 +268,85 @@ func (a *SelectionAreaWidget) clear(keep *RichTextWidget) bool {
 	return cleared
 }
 
+const selectionAreaBVHThreshold = 32
+
+func (a *SelectionAreaWidget) ensureSpatial() {
+	n := len(a.texts)
+	if a.spatialValid && a.spatial.Len() == n {
+		return
+	}
+	boxes := a.spatial.Prepare(n)
+	yOrd := true
+	prevY0 := -1e308
+	prevY1 := -1e308
+	for i, t := range a.texts {
+		rc := t.rect
+		if rc.Empty() {
+			boxes[i] = bvh.EmptyBox()
+			yOrd = false
+			continue
+		}
+		y0 := rc.Origin.Y
+		y1 := y0 + rc.Size.H
+		if !(y0 >= prevY0 && y1 >= prevY1) {
+			yOrd = false
+		}
+		prevY0, prevY1 = y0, y1
+		boxes[i] = bvh.Box{
+			MinX: rc.Origin.X,
+			MinY: y0,
+			MaxX: rc.Origin.X + rc.Size.W,
+			MaxY: y1,
+		}
+	}
+	a.spatial.Finish()
+	a.yOrdered = yOrd
+	a.spatialValid = true
+}
+
 // textAt returns the text inside the area at the window point at, and the
 // offset in it nearest at. Between texts it is the one level with at, or
 // the one above it, at its end; above every text, the first, at its start.
 func (a *SelectionAreaWidget) textAt(at ggui.Point) (*RichTextWidget, int) {
+	n := len(a.texts)
+	if n == 0 {
+		return nil, 0
+	}
+	if n >= selectionAreaBVHThreshold {
+		a.ensureSpatial()
+		var hit *RichTextWidget
+		a.spatial.QueryPoint(at.X, at.Y, 0, func(i int) bool {
+			t := a.texts[i]
+			if t.rect.Contains(at) {
+				hit = t
+				return false
+			}
+			return true
+		})
+		if hit != nil {
+			return hit, hit.offsetAt(at)
+		}
+		if a.yOrdered {
+			// Find first text whose bottom > at.Y (candidate for level).
+			first := sort.Search(n, func(i int) bool {
+				rc := a.texts[i].rect
+				return rc.Origin.Y+rc.Size.H > at.Y
+			})
+			if first < n && a.texts[first].rect.Origin.Y <= at.Y {
+				t := a.texts[first]
+				return t, t.offsetAt(at)
+			}
+			// Find last text with Origin.Y <= at.Y.
+			after := sort.Search(n, func(i int) bool {
+				return a.texts[i].rect.Origin.Y > at.Y
+			})
+			if after > 0 {
+				t := a.texts[after-1]
+				return t, len(t.ed.Text)
+			}
+			return a.texts[0], 0
+		}
+	}
 	var level, above *RichTextWidget
 	for _, t := range a.texts {
 		if t.rect.Contains(at) {
@@ -269,10 +365,7 @@ func (a *SelectionAreaWidget) textAt(at ggui.Point) (*RichTextWidget, int) {
 	if above != nil {
 		return above, len(above.ed.Text)
 	}
-	if len(a.texts) > 0 {
-		return a.texts[0], 0
-	}
-	return nil, 0
+	return a.texts[0], 0
 }
 
 // snapClusterEnd clamps i into s and advances past the end of the grapheme
@@ -302,13 +395,14 @@ func (a *SelectionAreaWidget) Find(needle string, top float64, n int) (at ggui.R
 	if needle == "" || n < 0 {
 		return ggui.Rect{}, false
 	}
+	matcher := textedit.CompileFold(needle)
 	for idx, t := range a.texts {
 		if t.rect.Origin.Y+t.rect.Size.H <= top {
 			continue
 		}
 		text := t.copied(0, len(t.para.Text))
 		for i := 0; ; {
-			lo, hi := textedit.IndexFold(text, needle, i)
+			lo, hi := matcher.Index(text, i)
 			if lo < 0 {
 				break
 			}

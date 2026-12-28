@@ -283,3 +283,35 @@ func TestTreeBindCollapsedStartsOpen(t *testing.T) {
 		t.Fatalf("toggled %v", toggled)
 	}
 }
+
+func TestTreeVisTreeNestedCollapseAndHiddenExternalToggle(t *testing.T) {
+	t.Parallel()
+	open := ggui.State(map[string]bool{"Fruits": true, "Pear": true})
+	p := ggui.NewProbe(folderTree().BindExpanded(open), ggui.Sz(300, 400))
+	defer p.Close()
+	if got := treeItems(p); !slices.Equal(got, []string{"Fruits", "Apple", "Pear", "Conference", "Vegetables", "Bread"}) {
+		t.Fatalf("initial open tree: %q", got)
+	}
+	// Collapse Pear, then collapse Fruits, then expand Fruits: Pear must remain collapsed.
+	clickChevron(t, p, "Pear")
+	clickChevron(t, p, "Fruits")
+	if got := treeItems(p); !slices.Equal(got, []string{"Fruits", "Vegetables", "Bread"}) {
+		t.Fatalf("after collapsing Fruits: %q", got)
+	}
+	clickChevron(t, p, "Fruits")
+	if got := treeItems(p); !slices.Equal(got, []string{"Fruits", "Apple", "Pear", "Vegetables", "Bread"}) {
+		t.Fatalf("after re-expanding Fruits (Pear still collapsed): %q", got)
+	}
+	// Collapse Fruits again, then externally expand Pear while hidden, then expand Fruits:
+	// Conference must now be visible!
+	clickChevron(t, p, "Fruits")
+	reactive.Set(open, map[string]bool{"Pear": true})
+	p.Frame()
+	if got := treeItems(p); !slices.Equal(got, []string{"Fruits", "Vegetables", "Bread"}) {
+		t.Fatalf("expanding hidden Pear leaked children: %q", got)
+	}
+	clickChevron(t, p, "Fruits")
+	if got := treeItems(p); !slices.Equal(got, []string{"Fruits", "Apple", "Pear", "Conference", "Vegetables", "Bread"}) {
+		t.Fatalf("re-expanding Fruits missed externally opened Pear: %q", got)
+	}
+}

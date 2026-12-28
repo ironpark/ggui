@@ -153,12 +153,12 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 		t.scrollText, t.scrollCaret = shown, caret
 	}
 	wrapped := t.wrap(shown)
-	spans := wrapped.Spans
-	li := textlayout.LineOf(spans, caret)
+	nLines := wrapped.LineCount()
+	li := wrapped.LineOf(caret)
 	caretX := t.xAt(wrapped, li, caret)
 	caretY := float64(li) * t.spacing()
 	h := t.height()
-	contentH := t.linesHeight(len(spans))
+	contentH := t.linesHeight(nLines)
 	t.contentH = contentH
 	maxY := contentH - r.Size.H
 	if maxY < scrollSlack {
@@ -170,7 +170,7 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 		t.scroll = scrollToFit(t.scroll, caretY, caretY+h, r.Size.H, maxY)
 	}
 	v := inputView{shown: shown, wrapped: wrapped, x0: r.Origin.X, y0: r.Origin.Y - t.scroll, spacing: t.spacing(), h: h}
-	v.first, v.last = t.visibleLines(&v, len(spans), r)
+	v.first, v.last = t.visibleLines(&v, nLines, r)
 	if t.noWrap {
 		maxW := 0.0
 		for i := v.first; i < v.last; i++ {
@@ -325,10 +325,10 @@ func (t *TextInputWidget) eachLine(v *inputView, lo, hi int, fn func(i int, a, b
 	if v.first >= v.last {
 		return
 	}
-	spans := v.wrapped.Spans
-	start := max(v.first, textlayout.LineOf(spans, lo))
+	nLines := v.wrapped.LineCount()
+	start := max(v.first, v.wrapped.LineOf(lo))
 	for i := start; i < v.last; i++ {
-		sp := spans[i]
+		sp := v.wrapped.Span(i)
 		if sp.Start > hi {
 			break
 		}
@@ -338,7 +338,7 @@ func (t *TextInputWidget) eachLine(v *inputView, lo, hi int, fn func(i int, a, b
 		// A range that runs on past the line takes a space's width at
 		// its end, which shows the line break in it.
 		runOn := 0.0
-		if hi > sp.End && i+1 < len(spans) {
+		if hi > sp.End && i+1 < nLines {
 			runOn = t.advance(" ")
 		}
 		t.spanX(shownLine{text: v.shown, span: sp, bidi: t.bidiAt(v.wrapped, i), wrap: v.wrapped, line: i}, lo, hi, runOn, func(a, b float64) { fn(i, a, b) })
@@ -490,7 +490,7 @@ func (t *TextInputWidget) spanX(line shownLine, lo, hi int, runOn float64, fn fu
 // queued into batch glyph by glyph in its piece's colour, or, where it keeps
 // no glyphs, again within where each piece stands. op is reused.
 func (t *TextInputWidget) drawText(batch *text.GlyphBatch, v *inputView, i int, colors []TextColor, op *text.DrawOptions) {
-	s, sp, bl := v.shown, v.wrapped.Spans[i], t.bidiAt(v.wrapped, i)
+	s, sp, bl := v.shown, v.wrapped.Span(i), t.bidiAt(v.wrapped, i)
 	origin := ggui.Pt(v.x0, v.top(i))
 	line := s[sp.Start:sp.End]
 	if len(colors) == 0 {
@@ -562,12 +562,12 @@ func (t *TextInputWidget) drawGlyphs(batch *text.GlyphBatch, dst *ggui.Canvas, g
 // each of t.pieces, within where the piece stands: from glyphs, or shaped
 // as it is drawn when those are nil.
 func (t *TextInputWidget) drawPieces(v *inputView, i int, line string, glyphs []text.LazyGlyph, origin ggui.Point, op *text.DrawOptions) {
-	sp, h := v.wrapped.Spans[i], t.height()
+	sp, h := v.wrapped.Span(i), t.height()
 	var prefix func(int) float64
 	if !t.password && t.multiline {
 		scale := t.measureScale()
-		rawPrefix := t.layout.Prefix(v.wrapped, i)
-		prefix = func(b int) float64 { return rawPrefix(b-sp.Start) / scale }
+		tbl := t.layout.PrefixTable(v.wrapped, i)
+		prefix = func(b int) float64 { return tbl.X(line, b-sp.Start) / scale }
 	} else {
 		prefix = t.prefixWidthsOf(v.shown, sp)
 	}
@@ -637,7 +637,7 @@ func (t *TextInputWidget) wrappedLineWidth(r *editlayout.Wrap, i int, bl *editla
 	if !t.password && t.multiline {
 		return t.layout.Width(r, i) / t.measureScale()
 	}
-	return t.lineWidth(r.Text(), r.Spans[i], nil)
+	return t.lineWidth(r.Text(), r.Span(i), nil)
 }
 
 // lineWidth is how wide the line sp of s is laid out as bl, or as it is

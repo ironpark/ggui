@@ -11,17 +11,138 @@ import (
 // Untrack read affects layout, but never subscribes the enclosing computation.
 type LayoutSource interface{ LayoutVersion() uint64 }
 
-// The running computation, the owner new computations join and the layout
-// recorder a read reports to are the running goroutine's; see scope. This
-// mirrors Svelte's automatic dependency tracking and Solid's ownership
-// tree: nothing is declared, reads and creations are observed.
+// subEntry stores a subscriber and its back-index into sub.sources so
+// unsubscribe is O(1) with swap-remove and zero hash maps.
+type subEntry struct {
+	sub    *Computation
+	srcIdx uint32
+}
 
-// source is anything an effect can subscribe to.
-type source interface {
-	unsubscribe(e *Computation)
-	// producer is the memo Computation that computes this source, or nil for a
-	// plain signal: how Refresh finds the upstream to settle first.
-	producer() *Computation
+// sourceEntry stores an upstream signalCore and the computation's back-index
+// into src.subs (0 when stored inline in src.sub0).
+type sourceEntry struct {
+	src    *signalCore
+	subIdx uint32
+}
+
+// signalCore holds the non-generic reactive dependency edges of a StateValue.
+// Inline sub0 avoids a heap slice allocation for the common single-subscriber
+// case while keeping StateValue[int] within its 72 B size / 32 B ptrdata class.
+type signalCore struct {
+	// memo is the Computation that computes this value, when the signal is a
+	// DerivedValue's cell rather than state someone writes.
+	memo *Computation
+	// Inline single-subscriber slot used whenever len(subs) == 0.
+	sub0 *Computation
+	// Dense subscriber slice used once subscriber count reaches 2 (sub0 is nil
+	// whenever len(subs) > 0). Placed last in the pointer prefix so len/cap sit
+	// outside GC ptrdata.
+	subs []subEntry
+
+	version    uint64
+	sub0SrcIdx uint32
+}
+
+func (c *signalCore) subCount() int {
+	if len(c.subs) > 0 {
+		return len(c.subs)
+	}
+	if c.sub0 != nil {
+		return 1
+	}
+	return 0
+}
+
+func (c *signalCore) hasSubs() bool {
+	return c.sub0 != nil || len(c.subs) > 0
+}
+
+func (c *signalCore) subscribe(e *Computation, srcIdx uint32) uint32 {
+	if len(c.subs) == 0 {
+		if c.sub0 == nil {
+			c.sub0 = e
+			c.sub0SrcIdx = srcIdx
+			return 0
+		}
+		// Promote inline sub0 to slice slot 0 (its subIdx is already 0).
+		c.subs = append(c.subs,
+			subEntry{sub: c.sub0, srcIdx: c.sub0SrcIdx},
+			subEntry{sub: e, srcIdx: srcIdx},
+		)
+		c.sub0 = nil
+		c.sub0SrcIdx = 0
+		return 1
+	}
+	idx := uint32(len(c.subs))
+	c.subs = append(c.subs, subEntry{sub: e, srcIdx: srcIdx})
+	return idx
+}
+
+func (c *signalCore) unsubscribeAt(e *Computation, subIdx uint32) {
+	if len(c.subs) == 0 {
+		if c.sub0 == e {
+			c.sub0 = nil
+			c.sub0SrcIdx = 0
+		}
+	} else {
+		i := int(subIdx)
+		last := len(c.subs) - 1
+		if i >= 0 && i <= last && c.subs[i].sub == e {
+			if i != last {
+				moved := c.subs[last]
+				c.subs[i] = moved
+				moved.sub.sources[moved.srcIdx].subIdx = subIdx
+			}
+			c.subs[last] = subEntry{}
+			c.subs = c.subs[:last]
+		}
+	}
+	if !c.hasSubs() && c.memo != nil && c.memo.cell != nil {
+		sc := pushScope(nil)
+		defer popScope(sc)
+		if sc.drainingDisconnect || (sc.runEffectDepth > 0 && !e.isDisposed()) {
+			sc.pendingDisconnect = append(sc.pendingDisconnect, c.memo)
+			return
+		}
+		base := len(sc.pendingDisconnect)
+		sc.pendingDisconnect = append(sc.pendingDisconnect, c.memo)
+		drainPendingDisconnect(sc, base)
+	}
+}
+
+// markSubsCheck notifies every reader of this memo that it may now be stale.
+// Marking runs no user code and never mutates subs, so iterating directly
+// needs neither a lock nor a scratch copy.
+func (c *signalCore) markSubsCheck() {
+	if len(c.subs) == 0 {
+		if e := c.sub0; e != nil && (!e.isRunning() || e.hasTracked(c)) {
+			markCheck(e)
+		}
+		return
+	}
+	for _, ent := range c.subs {
+		e := ent.sub
+		if e.isRunning() && !e.hasTracked(c) {
+			continue
+		}
+		markCheck(e)
+	}
+}
+
+func (c *signalCore) markSubsDirty() {
+	if len(c.subs) == 0 {
+		if e := c.sub0; e != nil && (!e.isRunning() || e.hasTracked(c)) {
+			markDirty(e)
+		}
+		return
+	}
+	for _, ent := range c.subs {
+		e := ent.sub
+		if e.isRunning() && !e.hasTracked(c) {
+			continue
+		}
+		markDirty(e)
+	}
 }
 
 // downstream is a memo seen from its Computation: carries staleness on to the
@@ -36,8 +157,8 @@ type downstream interface {
 }
 
 // versionKeptBit is set in StateValue.version when DevKeep registers s with
-// devstate, enabling s.mu synchronization for cross-goroutine saveKept reads
-// without adding a field to StateValue.
+// devstate, enabling striped lock synchronization for cross-goroutine saveKept
+// reads without keeping a mutex field on StateValue.
 const versionKeptBit uint64 = 1 << 63
 
 // Format formats like fmt.Sprintf, with each argument that is an AnyReader
@@ -68,20 +189,11 @@ type StateValue[T any] struct {
 
 	// Pointer-bearing fields come before scalar fields so GC ptrdata ends
 	// early for non-pointer T (int, float64, bool, Rect, Size, etc.).
-	// subs is placed last among pointer-bearing fields so its len/cap words
-	// also sit outside ptrdata.
-	eq       func(a, b T) bool
-	subIndex map[*Computation]int
-	// memo is the Computation that computes this value, when the signal is a
-	// DerivedValue's cell rather than state someone writes.
-	memo *Computation
-	// Small subscriber sets use a linear scan. Larger sets keep an index
-	// for constant-time subscription and removal.
-	subs []*Computation
-
-	mu      sync.Mutex
-	version uint64
-	val     T
+	// signalCore places subs last among pointer-bearing fields so its len/cap
+	// words sit outside ptrdata (32 B ptrdata, 72 B total for int).
+	eq func(a, b T) bool
+	signalCore
+	val T
 }
 
 func (s *StateValue[T]) bindingKey() any { return s }
@@ -272,8 +384,6 @@ func safeComparable(t reflect.Type) bool {
 // WithEqual sets the test Set uses to drop redundant writes, and returns s so
 // it can be chained onto State. Passing nil makes every write notify.
 func (s *StateValue[T]) WithEqual(eq func(a, b T) bool) *StateValue[T] {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.eq = eq
 	return s
 }
@@ -283,9 +393,10 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 	s.checkThread("StateValue.Get")
 	if sc == nil {
 		if s.version&versionKeptBit != 0 {
-			s.mu.Lock()
+			mu := keptLock(&s.signalCore)
+			mu.Lock()
 			v := s.val
-			s.mu.Unlock()
+			mu.Unlock()
 			return v
 		}
 		return s.val
@@ -296,39 +407,31 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 	}
 
 	needSub := false
+	core := &s.signalCore
 	if e != nil && !e.isDisposed() {
-		if i := int(e.trackIdx); i < len(e.sources) && e.sources[i] == source(s) {
+		if i := int(e.trackIdx); i < len(e.sources) && e.sources[i].src == core {
 			e.trackIdx = int32(i + 1)
 		} else if len(e.sources) == 0 {
 			needSub = true
-		} else if i == 0 || e.sources[i-1] != source(s) {
-			needSub = !e.trackSourceSlow(s)
+		} else if i == 0 || e.sources[i-1].src != core {
+			needSub = !e.trackSourceSlow(core)
 		}
+	}
+
+	if needSub {
+		srcIdx := e.insertSource(core)
+		subIdx := core.subscribe(e, srcIdx)
+		e.sources[srcIdx].subIdx = subIdx
 	}
 
 	var v T
 	var ver uint64
-	if needSub {
-		s.mu.Lock()
-		if s.subIndex == nil && len(s.subs) == 8 {
-			s.subIndex = make(map[*Computation]int, 16)
-			for i, sub := range s.subs {
-				s.subIndex[sub] = i
-			}
-		}
-		if s.subIndex != nil {
-			s.subIndex[e] = len(s.subs)
-		}
-		s.subs = append(s.subs, e)
+	if s.version&versionKeptBit != 0 {
+		mu := keptLock(core)
+		mu.Lock()
 		v = s.val
 		ver = s.version
-		s.mu.Unlock()
-		e.insertSource(s)
-	} else if s.version&versionKeptBit != 0 {
-		s.mu.Lock()
-		v = s.val
-		ver = s.version
-		s.mu.Unlock()
+		mu.Unlock()
 	} else {
 		v = s.val
 		ver = s.version
@@ -337,73 +440,26 @@ func (s *StateValue[T]) getIn(sc *Scope) T {
 		sc.measuring(s, ver)
 	}
 	if dt := sc.depsTarget; dt != nil {
-		if n := len(*dt); n == 0 || (*dt)[n-1].src != LayoutSource(s) {
-			*dt = append(*dt, depVer{s, ver})
-		}
+		addDepVer(dt, s, ver)
 	}
 	return v
 }
 
-// producer implements source: non-nil only for a memo's cell.
-func (s *StateValue[T]) producer() *Computation { return s.memo }
-
-// markSubsCheck notifies every reader of this memo that it may now be stale.
-// Marking runs no user code and never mutates s.subs, so iterating s.subs
-// directly needs neither a lock nor a scratch copy.
-func (s *StateValue[T]) markSubsCheck() {
-	for _, e := range s.subs {
-		if e.isRunning() && !e.hasTracked(s) {
-			continue
+func addDepVer(dt *[]depVer, src LayoutSource, ver uint64) {
+	deps := *dt
+	n := len(deps)
+	if n > 0 && deps[n-1].src == src {
+		return
+	}
+	// Deduplicate short alternating reads (e.g. a, b, a, b in a loop) in place.
+	if n <= 8 {
+		for i := range n - 1 {
+			if deps[i].src == src {
+				return
+			}
 		}
-		markCheck(e)
 	}
-}
-
-func (s *StateValue[T]) subscriberIndex(e *Computation) int {
-	if s.subIndex == nil {
-		return slices.Index(s.subs, e)
-	}
-	if i, ok := s.subIndex[e]; ok {
-		return i
-	}
-	return -1
-}
-
-func (s *StateValue[T]) hasSubs() bool {
-	s.mu.Lock()
-	n := len(s.subs)
-	s.mu.Unlock()
-	return n > 0
-}
-
-func (s *StateValue[T]) unsubscribe(e *Computation) {
-	s.mu.Lock()
-	if i := s.subscriberIndex(e); i >= 0 {
-		last := len(s.subs) - 1
-		s.subs[i] = s.subs[last]
-		if s.subIndex != nil {
-			s.subIndex[s.subs[i]] = i
-			delete(s.subIndex, e)
-		}
-		s.subs[last] = nil
-		s.subs = s.subs[:last]
-	}
-	empty := len(s.subs) == 0
-	if empty {
-		s.subIndex = nil
-	}
-	s.mu.Unlock()
-	if empty && s.memo != nil && s.memo.cell != nil {
-		sc := pushScope(nil)
-		defer popScope(sc)
-		if sc.drainingDisconnect || (sc.runEffectDepth > 0 && !e.isDisposed()) {
-			sc.pendingDisconnect = append(sc.pendingDisconnect, s.memo)
-			return
-		}
-		base := len(sc.pendingDisconnect)
-		sc.pendingDisconnect = append(sc.pendingDisconnect, s.memo)
-		drainPendingDisconnect(sc, base)
-	}
+	*dt = append(deps, depVer{src, ver})
 }
 
 // Set stores v and invalidates every subscriber. A write equal to the current
@@ -425,9 +481,10 @@ func (s *StateValue[T]) store(sc *Scope, v T, force bool) {
 	if !force && s.eq != nil {
 		var cur T
 		if kept {
-			s.mu.Lock()
+			mu := keptLock(&s.signalCore)
+			mu.Lock()
 			cur = s.val
-			s.mu.Unlock()
+			mu.Unlock()
 		} else {
 			cur = s.val
 		}
@@ -436,10 +493,11 @@ func (s *StateValue[T]) store(sc *Scope, v T, force bool) {
 		}
 	}
 	if kept {
-		s.mu.Lock()
+		mu := keptLock(&s.signalCore)
+		mu.Lock()
 		s.val = v
 		s.version++
-		s.mu.Unlock()
+		mu.Unlock()
 	} else {
 		s.val = v
 		s.version++
@@ -465,12 +523,7 @@ func (s *StateValue[T]) store(sc *Scope, v T, force bool) {
 		}
 	}
 
-	for _, e := range s.subs {
-		if e.isRunning() && !e.hasTracked(s) {
-			continue
-		}
-		markDirty(e)
-	}
+	s.markSubsDirty()
 	if onFree != nil {
 		onFree()
 	}
@@ -485,9 +538,10 @@ func (s *StateValue[T]) store(sc *Scope, v T, force bool) {
 func (s *StateValue[T]) update(fn func(T) T) {
 	var cur T
 	if s.version&versionKeptBit != 0 {
-		s.mu.Lock()
+		mu := keptLock(&s.signalCore)
+		mu.Lock()
 		cur = s.val
-		s.mu.Unlock()
+		mu.Unlock()
 	} else {
 		cur = s.val
 	}

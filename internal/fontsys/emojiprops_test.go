@@ -1,10 +1,24 @@
 package fontsys
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+func inRanges(r rune, ranges [][2]rune) bool {
+	_, ok := slices.BinarySearchFunc(ranges, r, func(p [2]rune, r rune) int {
+		if p[1] < r {
+			return -1
+		}
+		if p[0] > r {
+			return 1
+		}
+		return 0
+	})
+	return ok
+}
 
 // inRangesLinear is the reference for inRanges: a plain scan, which needs
 // neither sorted nor disjoint ranges.

@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"runtime/metrics"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,11 +34,16 @@ type Releaser struct {
 	spare   func() uint64
 	release func()
 
+	// Fast-path lock-free state updated by Drew() on every drawn frame:
+	// deadlineUnix stores the latest quiet deadline in UnixNano, gen counts
+	// Drew/Stop calls, and armed reports whether r.timer is scheduled to fire.
+	deadlineUnix atomic.Int64
+	gen          atomic.Uint64
+	armed        atomic.Bool
+
 	mu       sync.Mutex
 	timer    *time.Timer
-	deadline time.Time
 	stopped  bool
-	gen      uint64
 	inFlight bool
 	done     chan struct{}
 }
@@ -51,24 +57,31 @@ func New(after time.Duration) *Releaser {
 // Drew records that a window drew a frame: the release waits for the
 // windows to go quiet again. It is cheap enough for every frame.
 func (r *Releaser) Drew() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.gen++
-	r.stopped = false
-	r.deadline = time.Now().Add(r.after)
-	if r.timer == nil {
-		r.timer = time.AfterFunc(r.after, r.quiet)
+	r.deadlineUnix.Store(time.Now().Add(r.after).UnixNano())
+	r.gen.Add(1)
+	if r.armed.Load() {
 		return
 	}
-	r.timer.Reset(r.after)
+	r.mu.Lock()
+	r.stopped = false
+	if !r.armed.Load() {
+		r.armed.Store(true)
+		if r.timer == nil {
+			r.timer = time.AfterFunc(r.after, r.quiet)
+		} else {
+			r.timer.Reset(r.after)
+		}
+	}
+	r.mu.Unlock()
 }
 
 // Stop cancels a release not yet run and waits for any in-flight release
 // callback to finish before returning.
 func (r *Releaser) Stop() {
 	r.mu.Lock()
-	r.gen++
+	r.gen.Add(1)
 	r.stopped = true
+	r.armed.Store(false)
 	if r.timer != nil {
 		r.timer.Stop()
 	}
@@ -81,11 +94,23 @@ func (r *Releaser) Stop() {
 
 func (r *Releaser) quiet() {
 	r.mu.Lock()
-	if r.stopped || r.inFlight || time.Now().Before(r.deadline) {
+	if r.stopped || r.inFlight {
+		r.armed.Store(false)
 		r.mu.Unlock()
 		return
 	}
-	gen := r.gen
+	// Clear armed BEFORE reading deadlineUnix/gen so any concurrent Drew()
+	// that skipped locking by observing armed==true is guaranteed (via Go's
+	// sequentially consistent atomics) to have already stored its deadline.
+	r.armed.Store(false)
+	dl := r.deadlineUnix.Load()
+	gen := r.gen.Load()
+	if rem := time.Duration(dl - time.Now().UnixNano()); rem > 0 {
+		r.armed.Store(true)
+		r.timer.Reset(rem)
+		r.mu.Unlock()
+		return
+	}
 	r.inFlight = true
 	done := make(chan struct{})
 	r.done = done
@@ -96,6 +121,13 @@ func (r *Releaser) quiet() {
 		r.inFlight = false
 		r.done = nil
 		close(done)
+		// If Drew arrived while we were releasing and did not arm a timer yet,
+		// ensure a timer is armed for its deadline.
+		if !r.stopped && r.gen.Load() != gen && !r.armed.Load() {
+			r.armed.Store(true)
+			rem := max(time.Duration(r.deadlineUnix.Load()-time.Now().UnixNano()), time.Nanosecond)
+			r.timer.Reset(rem)
+		}
 		r.mu.Unlock()
 	}()
 
@@ -103,7 +135,7 @@ func (r *Releaser) quiet() {
 		return
 	}
 	r.mu.Lock()
-	cancel := r.stopped || r.gen != gen || time.Now().Before(r.deadline)
+	cancel := r.stopped || r.gen.Load() != gen || time.Now().UnixNano() < r.deadlineUnix.Load()
 	r.mu.Unlock()
 	if cancel {
 		return

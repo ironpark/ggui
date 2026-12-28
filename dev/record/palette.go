@@ -355,57 +355,212 @@ func (b *box) mean() [3]float64 {
 // refine moves each center to the mean of the entries nearest it, rounds
 // times: Lloyd's k-means, seeded by the median cut. The first fixed
 // centers stay where they are.
+//
+// Uses an L1-resident 3D Oklab KD-tree paired with Hamerly/Elkan triangle
+// inequality bounds so rounds 2..rounds skip nearest-neighbor queries for
+// the vast majority of entries while producing exact Lloyd assignments.
 func refine(entries []entry, centers [][3]float64, fixed, rounds int) {
-	n := make([]float64, len(centers))
-	sum := make([][3]float64, len(centers))
-	for range rounds {
+	k := len(centers)
+	m := len(entries)
+	if k == 0 || m == 0 || rounds <= 0 {
+		return
+	}
+	if k == 1 {
+		if fixed == 0 {
+			var tot float64
+			var s [3]float64
+			for _, e := range entries {
+				tot += e.n
+				s[0] += e.n * e.c[0]
+				s[1] += e.n * e.c[1]
+				s[2] += e.n * e.c[2]
+			}
+			if tot > 0 {
+				centers[0] = [3]float64{s[0] / tot, s[1] / tot, s[2] / tot}
+			}
+		}
+		return
+	}
+
+	const boundEps = 1e-12
+	n := make([]float64, k)
+	sum := make([][3]float64, k)
+	assign := make([]int32, m)
+	upper := make([]float64, m)
+	lower := make([]float64, m)
+	drift := make([]float64, k)
+	halfMin := make([]float64, k)
+
+	var kd kdTree
+	kd.build(centers)
+
+	// Round 0: exact 2-NN assignment via KD-tree seeds tight upper/lower bounds.
+	for j, e := range entries {
+		var best int
+		if rounds > 1 {
+			var d1, d2 float64
+			best, d1, d2 = kd.nearest2(e.c)
+			assign[j] = int32(best)
+			upper[j] = math.Sqrt(d1)
+			lower[j] = math.Sqrt(d2)
+		} else {
+			best, _ = kd.nearest(e.c)
+		}
+		n[best] += e.n
+		sum[best][0] += e.n * e.c[0]
+		sum[best][1] += e.n * e.c[1]
+		sum[best][2] += e.n * e.c[2]
+	}
+
+	maxDrift1, maxDrift2, maxDriftIdx := updateCenters(centers, n, sum, fixed, drift)
+	if rounds == 1 || maxDrift1 == 0 {
+		return
+	}
+
+	for round := 1; round < rounds; round++ {
 		clear(n)
 		clear(sum)
-		for _, e := range entries {
-			i := nearest(centers, e.c)
-			n[i] += e.n
-			for c := range 3 {
-				sum[i][c] += e.n * e.c[c]
+		computeHalfMin(centers, halfMin)
+		kdBuilt := false
+		lastRound := round == rounds-1
+
+		for j, e := range entries {
+			a := int(assign[j])
+			u := upper[j] + drift[a]
+			maxOther := maxDrift1
+			if a == maxDriftIdx {
+				maxOther = maxDrift2
 			}
+			l := lower[j] - maxOther
+			if l < 0 {
+				l = 0
+			}
+			bound := halfMin[a]
+			if l > bound {
+				bound = l
+			}
+			if u+boundEps >= bound {
+				// Tighten the upper bound cheaply before querying the KD-tree.
+				u = math.Sqrt(dist(centers[a], e.c))
+				if u+boundEps >= bound {
+					if !kdBuilt {
+						kd.build(centers)
+						kdBuilt = true
+					}
+					if lastRound {
+						a, _ = kd.nearest(e.c)
+					} else {
+						var d1, d2 float64
+						a, d1, d2 = kd.nearest2(e.c)
+						u = math.Sqrt(d1)
+						l = math.Sqrt(d2)
+					}
+					assign[j] = int32(a)
+				}
+			}
+			upper[j] = u
+			lower[j] = l
+
+			n[a] += e.n
+			sum[a][0] += e.n * e.c[0]
+			sum[a][1] += e.n * e.c[1]
+			sum[a][2] += e.n * e.c[2]
 		}
-		for i := fixed; i < len(centers); i++ {
-			if n[i] > 0 {
-				centers[i] = [3]float64{sum[i][0] / n[i], sum[i][1] / n[i], sum[i][2] / n[i]}
-			}
+
+		maxDrift1, maxDrift2, maxDriftIdx = updateCenters(centers, n, sum, fixed, drift)
+		if maxDrift1 == 0 {
+			break
 		}
 	}
 }
 
-func nearest(centers [][3]float64, c [3]float64) int {
-	best, bd := 0, -1.0
-	for i, x := range centers {
-		if d := dist(x, c); bd < 0 || d < bd {
-			best, bd = i, d
+func updateCenters(centers [][3]float64, n []float64, sum [][3]float64, fixed int, drift []float64) (max1, max2 float64, maxIdx int) {
+	for i := range fixed {
+		drift[i] = 0
+	}
+	maxIdx = -1
+	for i := fixed; i < len(centers); i++ {
+		if n[i] > 0 {
+			next := [3]float64{sum[i][0] / n[i], sum[i][1] / n[i], sum[i][2] / n[i]}
+			d := labDist(centers[i], next)
+			centers[i] = next
+			drift[i] = d
+			if d > max1 {
+				max2 = max1
+				max1 = d
+				maxIdx = i
+			} else if d > max2 {
+				max2 = d
+			}
+		} else {
+			drift[i] = 0
 		}
 	}
-	return best
+	return max1, max2, maxIdx
 }
 
-// mapper maps colors to the nearest of a palette's, remembering each
-// color it has mapped, and dithers when asked.
+func computeHalfMin(centers [][3]float64, halfMin []float64) {
+	k := len(centers)
+	for i := range k {
+		halfMin[i] = math.Inf(1)
+	}
+	for i := range k {
+		ci := centers[i]
+		mi := halfMin[i]
+		for j := i + 1; j < k; j++ {
+			d := dist(ci, centers[j])
+			if d < mi {
+				mi = d
+			}
+			if d < halfMin[j] {
+				halfMin[j] = d
+			}
+		}
+		halfMin[i] = 0.5 * math.Sqrt(mi)
+	}
+}
+
+const (
+	mapperCacheSize  = 1 << 16
+	mapperCacheMask  = mapperCacheSize - 1
+	mapperCacheValid = uint32(1) << 31
+)
+
+// mapper maps colors to the nearest of a palette's, remembering recently
+// mapped colors in a fixed pointer-free direct-mapped cache, and dithers when
+// asked.
 type mapper struct {
-	pal    [][3]float64 // in Oklab
-	seen   map[uint32]uint8
-	last   uint32 // the color mapped last, +1, and its index: a run of one color looks up once
+	kd     kdTree
+	cache  [mapperCacheSize]uint32 // validBit | (tag8<<8) | idx; 0 = empty
+	last   uint32                  // the color mapped last, +1, and its index: a run of one color looks up once
 	lastI  uint8
 	dither float64 // the amplitude of the ordered dither, in levels of 255
 }
 
-// maxSeen bounds the colors a mapper remembers; past it, it starts over.
-const maxSeen = 1 << 20
-
 func newMapper(p color.Palette, dither float64) *mapper {
-	m := &mapper{seen: map[uint32]uint8{}, dither: dither * 32}
-	for _, c := range p {
-		r, g, b, _ := c.RGBA()
-		m.pal = append(m.pal, oklab(float64(r>>8), float64(g>>8), float64(b>>8)))
+	m := &mapper{dither: dither * 32}
+	var stackPal [256][3]float64
+	var pal [][3]float64
+	if len(p) <= len(stackPal) {
+		pal = stackPal[:len(p)]
+	} else {
+		pal = make([][3]float64, len(p))
 	}
+	for i, c := range p {
+		r, g, b, _ := c.RGBA()
+		pal[i] = oklabU8(uint8(r>>8), uint8(g>>8), uint8(b>>8))
+	}
+	m.kd.build(pal)
 	return m
+}
+
+// mix24 is an invertible 24-bit hash so (mix24(k)&0xffff, mix24(k)>>16)
+// uniquely identifies every 24-bit RGB key with zero false cache hits.
+func mix24(k uint32) uint32 {
+	k ^= k >> 12
+	k = (k * 0x9e3779b1) & 0xffffff
+	k ^= k >> 12
+	return k
 }
 
 // bayer8 is the 8×8 ordered dither matrix.
@@ -432,14 +587,17 @@ func (m *mapper) index(r, g, b uint8, x, y int) uint8 {
 	if key+1 == m.last {
 		return m.lastI
 	}
-	i, ok := m.seen[key]
-	if !ok {
-		if len(m.seen) >= maxSeen {
-			clear(m.seen)
-		}
-		i = uint8(nearest(m.pal, oklab(float64(r), float64(g), float64(b))))
-		m.seen[key] = i
+	h := mix24(key)
+	slot := h & mapperCacheMask
+	tag := mapperCacheValid | ((h >> 16) << 8)
+	if entry := m.cache[slot]; entry&^0xff == tag {
+		i := uint8(entry)
+		m.last, m.lastI = key+1, i
+		return i
 	}
+	idx, _ := m.kd.nearest(oklabU8(r, g, b))
+	i := uint8(idx)
+	m.cache[slot] = tag | uint32(i)
 	m.last, m.lastI = key+1, i
 	return i
 }

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -287,10 +288,36 @@ func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (col *menuColumn) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	y := r.Origin.Y
-	for i, e := range col.entries {
-		dst.Paint(e, ggui.Rct(ggui.Pt(r.Origin.X, y), ggui.Sz(r.Size.W, col.sizes[i].H)))
-		y += col.sizes[i].H
+	n := len(col.entries)
+	if n == 0 {
+		return
+	}
+	visible := dst.Visible(r)
+	if visible.Empty() {
+		if dst != nil && dst.Image != nil {
+			return
+		}
+		// Headless probes may open a popup past the root window edge; keep
+		// emitting semantics when the entire column lies outside the window clip.
+		for i, e := range col.entries {
+			dst.Paint(e, ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+col.tops[i]), ggui.Sz(r.Size.W, col.sizes[i].H)))
+		}
+		return
+	}
+	visTop := visible.Origin.Y - r.Origin.Y
+	visBot := visTop + visible.Size.H
+	first := 0
+	if visTop > 0 {
+		first = sort.Search(n, func(i int) bool {
+			return col.tops[i]+col.sizes[i].H > visTop
+		})
+	}
+	for i := first; i < n; i++ {
+		top := col.tops[i]
+		if top >= visBot {
+			break
+		}
+		dst.Paint(col.entries[i], ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, col.sizes[i].H)))
 	}
 }
 

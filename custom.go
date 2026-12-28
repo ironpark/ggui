@@ -724,10 +724,85 @@ type keepStore struct {
 	entries map[keepKey]any
 }
 
-type parentVisit struct {
-	gen          uint64
-	lastSeq      uint64
-	visitedSlots map[int]uint64
+type parentBucket struct {
+	parent         any
+	slottedHead    *customMount
+	unslottedHead  *customMount
+	slottedCount   int
+	unslottedCount int
+	bySlot         []*customMount // dense O(1) index for slot >= 0, occ == 0, userKey == nil
+	gen            uint64
+	lastSeq        uint64
+	visitedGen     []uint64       // dense generation array for slot in [0, 4096)
+	visitedExtra   map[int]uint64 // overflow for negative or >= 4096 slots
+}
+
+const maxDenseVisitedSlot = 4096
+
+func (b *parentBucket) markVisited(slot int) {
+	if uint(slot) < maxDenseVisitedSlot {
+		if slot >= len(b.visitedGen) {
+			need := slot + 1
+			if cap(b.visitedGen) < need {
+				nextCap := max(cap(b.visitedGen)*2, 16)
+				for nextCap < need {
+					nextCap *= 2
+				}
+				buf := make([]uint64, need, nextCap)
+				copy(buf, b.visitedGen)
+				b.visitedGen = buf
+			} else {
+				b.visitedGen = b.visitedGen[:need]
+			}
+		}
+		b.visitedGen[slot] = b.gen
+		return
+	}
+	if b.visitedExtra == nil {
+		b.visitedExtra = make(map[int]uint64)
+	}
+	b.visitedExtra[slot] = b.gen
+}
+
+func (b *parentBucket) wasVisited(slot int, gen uint64) bool {
+	if uint(slot) < uint(len(b.visitedGen)) {
+		return b.visitedGen[slot] == gen
+	}
+	if b.visitedExtra != nil {
+		return b.visitedExtra[slot] == gen
+	}
+	return false
+}
+
+func (b *parentBucket) setSlotFast(slot int, cm *customMount) {
+	if uint(slot) >= maxDenseVisitedSlot {
+		return
+	}
+	if slot >= len(b.bySlot) {
+		if cm == nil {
+			return
+		}
+		need := slot + 1
+		if cap(b.bySlot) < need {
+			nextCap := max(cap(b.bySlot)*2, 8)
+			for nextCap < need {
+				nextCap *= 2
+			}
+			buf := make([]*customMount, need, nextCap)
+			copy(buf, b.bySlot)
+			b.bySlot = buf
+		} else {
+			b.bySlot = b.bySlot[:need]
+		}
+	}
+	b.bySlot[slot] = cm
+}
+
+func (b *parentBucket) getSlotFast(slot int) *customMount {
+	if uint(slot) < uint(len(b.bySlot)) {
+		return b.bySlot[slot]
+	}
+	return nil
 }
 
 type customMount struct {
@@ -745,6 +820,13 @@ type customMount struct {
 	rtScope    *reactive.Scope
 	dispose    func()
 	cleanups   []func()
+
+	// Intrusive doubly-linked list pointers for O(1) unlink on disposeScope
+	// and EndParentLayoutIn (eliminating O(N^2) sweepParentKeys scans).
+	scopePrev, scopeNext   *customMount
+	parentPrev, parentNext *customMount
+	bucket                 *parentBucket
+	inSlotted              bool
 
 	lastParentGen uint64
 	lastSlot      int
@@ -1285,73 +1367,170 @@ func (ch *customHandler) Adopt(prev any) {
 
 // --- World Mount & Keep Registry ---
 
-type customRegistry struct {
-	mounts            map[mountKey]*customMount
-	byScope           map[*reactive.Computation][]mountKey
-	mountsByParent    map[any][]mountKey
-	unslottedByParent map[any][]mountKey
-	parentVisits      map[any]*parentVisit
-	keeps             map[*reactive.Computation]*keepStore
-	scopeWatched      map[*reactive.Computation]bool
-	lastByBP          map[uint64]*customMount
-	lastBySlot        map[slotBPKey]*customMount
-	layoutOcc         map[any]int
-	paintOcc          map[any]int
-	made              map[*reactive.Computation]*madeNodes // see watchMaker
-	lastParent        any
-	lastParentPV      *parentVisit
-	lastParentValid   bool
+type recentParent struct {
+	parent any
+	bucket *parentBucket
+	valid  bool
 }
 
-func (r *customRegistry) invalidateLastParent() {
-	r.lastParentValid = false
-	r.lastParent = nil
-	r.lastParentPV = nil
+type customRegistry struct {
+	mounts         map[mountKey]*customMount
+	byScope        map[*reactive.Computation]*customMount // intrusive list head per scope owner
+	parents        map[any]*parentBucket
+	slottedParents int // number of parents with slottedCount > 0
+	keeps          map[*reactive.Computation]*keepStore
+	scopeWatched   map[*reactive.Computation]bool
+	lastByBP       map[uint64]*customMount
+	lastBySlot     map[slotBPKey]*customMount
+	layoutOcc      map[any]int
+	paintOcc       map[any]int
+	made           map[*reactive.Computation]*madeNodes // see watchMaker
+	recent         [4]recentParent
+	recentCursor   uint8
+}
+
+func (r *customRegistry) invalidateRecentParents() {
+	r.recent = [4]recentParent{}
+}
+
+func (r *customRegistry) lookupParentBucket(parent any) *parentBucket {
+	for i := range r.recent {
+		if r.recent[i].valid && r.recent[i].parent == parent {
+			return r.recent[i].bucket
+		}
+	}
+	b := r.parents[parent]
+	idx := r.recentCursor & 3
+	r.recentCursor++
+	r.recent[idx] = recentParent{parent: parent, bucket: b, valid: true}
+	return b
+}
+
+func (r *customRegistry) ensureParentBucket(parent any) *parentBucket {
+	if b := r.parents[parent]; b != nil {
+		return b
+	}
+	b := &parentBucket{parent: parent, gen: 1}
+	r.parents[parent] = b
+	r.invalidateRecentParents()
+	return b
 }
 
 func (r *customRegistry) markVisitedSlot(parent any, slot int) {
-	if r.lastParentValid && r.lastParent == parent {
-		if pv := r.lastParentPV; pv != nil {
-			pv.visitedSlots[slot] = pv.gen
+	if b := r.lookupParentBucket(parent); b != nil && b.slottedCount > 0 {
+		b.markVisited(slot)
+	}
+}
+
+func (r *customRegistry) linkMount(cm *customMount, slotted bool) {
+	// Link into scope list.
+	if head := r.byScope[cm.scopeOwner]; head != nil {
+		head.scopePrev = cm
+		cm.scopeNext = head
+	}
+	cm.scopePrev = nil
+	r.byScope[cm.scopeOwner] = cm
+
+	// Link into parent bucket list.
+	b := r.ensureParentBucket(cm.key.parent)
+	cm.bucket = b
+	cm.inSlotted = slotted
+	cm.parentPrev = nil
+	if slotted {
+		if b.slottedCount == 0 {
+			r.slottedParents++
 		}
+		if b.slottedHead != nil {
+			b.slottedHead.parentPrev = cm
+		}
+		cm.parentNext = b.slottedHead
+		b.slottedHead = cm
+		b.slottedCount++
+		if cm.key.occ == 0 && cm.key.userKey == nil && cm.key.slot >= 0 {
+			b.setSlotFast(cm.key.slot, cm)
+		}
+	} else {
+		if b.unslottedHead != nil {
+			b.unslottedHead.parentPrev = cm
+		}
+		cm.parentNext = b.unslottedHead
+		b.unslottedHead = cm
+		b.unslottedCount++
+	}
+}
+
+func (r *customRegistry) unlinkScope(cm *customMount) {
+	if cm.scopePrev != nil {
+		cm.scopePrev.scopeNext = cm.scopeNext
+	} else if r.byScope[cm.scopeOwner] == cm {
+		if cm.scopeNext != nil {
+			r.byScope[cm.scopeOwner] = cm.scopeNext
+		} else {
+			delete(r.byScope, cm.scopeOwner)
+		}
+	}
+	if cm.scopeNext != nil {
+		cm.scopeNext.scopePrev = cm.scopePrev
+	}
+	cm.scopePrev, cm.scopeNext = nil, nil
+}
+
+func (r *customRegistry) unlinkParent(cm *customMount) {
+	b := cm.bucket
+	if b == nil {
 		return
 	}
-	var pv *parentVisit
-	if len(r.mountsByParent[parent]) > 0 {
-		pv = r.parentVisitFor(parent)
-		pv.visitedSlots[slot] = pv.gen
+	if cm.parentPrev != nil {
+		cm.parentPrev.parentNext = cm.parentNext
+	} else if cm.inSlotted {
+		if b.slottedHead == cm {
+			b.slottedHead = cm.parentNext
+		}
+	} else if b.unslottedHead == cm {
+		b.unslottedHead = cm.parentNext
 	}
-	r.lastParent = parent
-	r.lastParentPV = pv
-	r.lastParentValid = true
+	if cm.parentNext != nil {
+		cm.parentNext.parentPrev = cm.parentPrev
+	}
+	if cm.inSlotted {
+		b.slottedCount--
+		if b.slottedCount == 0 {
+			r.slottedParents--
+		}
+		if cm.key.occ == 0 && cm.key.userKey == nil && cm.key.slot >= 0 && b.getSlotFast(cm.key.slot) == cm {
+			b.setSlotFast(cm.key.slot, nil)
+		}
+	} else {
+		b.unslottedCount--
+	}
+	cm.parentPrev, cm.parentNext = nil, nil
+	cm.bucket = nil
+	if b.slottedCount == 0 && b.unslottedCount == 0 {
+		delete(r.parents, b.parent)
+		r.invalidateRecentParents()
+	}
+}
+
+func (r *customRegistry) unlinkMount(cm *customMount) {
+	r.unlinkScope(cm)
+	r.unlinkParent(cm)
 }
 
 func (w *world) ensureCustomReg() *customRegistry {
 	if w.custom == nil {
 		w.custom = &customRegistry{
-			mounts:            make(map[mountKey]*customMount),
-			byScope:           make(map[*reactive.Computation][]mountKey),
-			mountsByParent:    make(map[any][]mountKey),
-			unslottedByParent: make(map[any][]mountKey),
-			parentVisits:      make(map[any]*parentVisit),
-			keeps:             make(map[*reactive.Computation]*keepStore),
-			scopeWatched:      make(map[*reactive.Computation]bool),
-			lastByBP:          make(map[uint64]*customMount),
-			lastBySlot:        make(map[slotBPKey]*customMount),
-			layoutOcc:         make(map[any]int),
-			paintOcc:          make(map[any]int),
+			mounts:       make(map[mountKey]*customMount),
+			byScope:      make(map[*reactive.Computation]*customMount),
+			parents:      make(map[any]*parentBucket),
+			keeps:        make(map[*reactive.Computation]*keepStore),
+			scopeWatched: make(map[*reactive.Computation]bool),
+			lastByBP:     make(map[uint64]*customMount),
+			lastBySlot:   make(map[slotBPKey]*customMount),
+			layoutOcc:    make(map[any]int),
+			paintOcc:     make(map[any]int),
 		}
 	}
 	return w.custom
-}
-
-func (r *customRegistry) parentVisitFor(parent any) *parentVisit {
-	pv := r.parentVisits[parent]
-	if pv == nil {
-		pv = &parentVisit{gen: 1, visitedSlots: make(map[int]uint64)}
-		r.parentVisits[parent] = pv
-	}
-	return pv
 }
 
 func (r *customRegistry) clearLastRefs(cm *customMount) {
@@ -1361,39 +1540,6 @@ func (r *customRegistry) clearLastRefs(cm *customMount) {
 	sk := slotBPKey{parent: cm.key.parent, slot: cm.lastSlot, bpID: cm.bpID, userKey: cm.key.userKey}
 	if r.lastBySlot[sk] == cm {
 		delete(r.lastBySlot, sk)
-	}
-}
-
-func (r *customRegistry) sweepParentKeys(parent any) {
-	if list := r.mountsByParent[parent]; len(list) > 0 {
-		kept := list[:0]
-		for _, k := range list {
-			if _, ok := r.mounts[k]; ok {
-				kept = append(kept, k)
-			}
-		}
-		if len(kept) == 0 {
-			delete(r.mountsByParent, parent)
-			delete(r.parentVisits, parent)
-			r.invalidateLastParent()
-		} else {
-			clear(list[len(kept):])
-			r.mountsByParent[parent] = kept
-		}
-	}
-	if list := r.unslottedByParent[parent]; len(list) > 0 {
-		kept := list[:0]
-		for _, k := range list {
-			if _, ok := r.mounts[k]; ok {
-				kept = append(kept, k)
-			}
-		}
-		if len(kept) == 0 {
-			delete(r.unslottedByParent, parent)
-		} else {
-			clear(list[len(kept):])
-			r.unslottedByParent[parent] = kept
-		}
 	}
 }
 
@@ -1446,7 +1592,7 @@ func EnterLayoutSlotIn(env Env, parent any, slot int) LayoutSlotGuard {
 	} else {
 		w.layoutSlots = append(w.layoutSlots, activeSlot{hash: hash, parent: parent, slot: slot})
 	}
-	if r := w.custom; r != nil && len(r.mountsByParent) > 0 {
+	if r := w.custom; r != nil && r.slottedParents > 0 {
 		r.markVisitedSlot(parent, slot)
 	}
 	return LayoutSlotGuard{w}
@@ -1495,7 +1641,7 @@ func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) La
 			outerCache: outerCache,
 		})
 	}
-	if r := w.custom; r != nil && len(r.mountsByParent) > 0 {
+	if r := w.custom; r != nil && r.slottedParents > 0 {
 		r.markVisitedSlot(id, 0)
 	}
 	return LayoutSlotGuard{w}
@@ -1535,48 +1681,36 @@ func EndParentLayoutIn(env Env, parent any) {
 		w = activeWorld()
 	}
 	r := w.custom
-	if r == nil || len(r.mountsByParent) == 0 {
+	if r == nil || r.slottedParents == 0 {
 		return
 	}
-	if r.lastParentValid && r.lastParent == parent && r.lastParentPV == nil {
+	b := r.lookupParentBucket(parent)
+	if b == nil || b.slottedCount == 0 {
 		return
 	}
-	list := r.mountsByParent[parent]
-	if len(list) == 0 {
-		return
-	}
-	pv := r.parentVisitFor(parent)
-	gen := pv.gen
+	gen := b.gen
 	pass := w.inputsPass
-	lastSeq := pv.lastSeq
+	lastSeq := b.lastSeq
 	var dead []*customMount
-	kept := list[:0]
-	for _, k := range list {
-		cm, ok := r.mounts[k]
-		if !ok {
-			continue
-		}
+	for cm := b.slottedHead; cm != nil; {
+		next := cm.parentNext
 		if cm.lastParentGen == gen {
-			kept = append(kept, k)
+			cm = next
 			continue
 		}
-		if pv.visitedSlots[cm.lastSlot] == gen && cm.ownerCache != nil && cacheHitInPass(cm.ownerCache, pass, lastSeq) {
-			kept = append(kept, k)
+		if b.wasVisited(cm.lastSlot, gen) && cm.ownerCache != nil && cacheHitInPass(cm.ownerCache, pass, lastSeq) {
+			cm = next
 			continue
 		}
-		delete(r.mounts, k)
+		delete(r.mounts, cm.key)
 		r.clearLastRefs(cm)
+		r.unlinkMount(cm)
 		dead = append(dead, cm)
+		cm = next
 	}
-	if len(kept) == 0 {
-		delete(r.mountsByParent, parent)
-		delete(r.parentVisits, parent)
-		r.invalidateLastParent()
-	} else {
-		clear(list[len(kept):])
-		r.mountsByParent[parent] = kept
-		pv.gen = gen + 1
-		pv.lastSeq = inputsPassSeq.Load()
+	if b.slottedCount > 0 {
+		b.gen = gen + 1
+		b.lastSeq = inputsPassSeq.Load()
 	}
 	for _, cm := range dead {
 		cm.destroy()
@@ -1613,7 +1747,7 @@ func (w *world) endLayoutPass() {
 	w.inLayoutPass = false
 	w.lastSlotParents = [2]any{}
 	if w.custom != nil {
-		w.custom.invalidateLastParent()
+		w.custom.invalidateRecentParents()
 	}
 	for len(w.orphanMems) > 0 {
 		batch := w.orphanMems
@@ -1690,36 +1824,22 @@ func (w *world) disposeScope(owner *reactive.Computation) {
 	delete(r.scopeWatched, owner)
 	delete(r.keeps, owner)
 	r.forgetMakers()
-	keys := r.byScope[owner]
+	head := r.byScope[owner]
+	if head == nil {
+		return
+	}
 	delete(r.byScope, owner)
 	var dead []*customMount
-	var hasFirstParent bool
-	var firstParent any
-	var affectedParents map[any]struct{}
-	for _, k := range keys {
-		if cm, ok := r.mounts[k]; ok && cm.scopeOwner == owner {
-			delete(r.mounts, k)
+	for cm := head; cm != nil; {
+		next := cm.scopeNext
+		cm.scopePrev, cm.scopeNext = nil, nil
+		if cur, ok := r.mounts[cm.key]; ok && cur == cm {
+			delete(r.mounts, cm.key)
 			r.clearLastRefs(cm)
-			if !hasFirstParent {
-				firstParent = k.parent
-				hasFirstParent = true
-			} else if affectedParents != nil {
-				affectedParents[k.parent] = struct{}{}
-			} else if k.parent != firstParent {
-				affectedParents = map[any]struct{}{
-					firstParent: {},
-					k.parent:    {},
-				}
-			}
-			dead = append(dead, cm)
 		}
-	}
-	if affectedParents != nil {
-		for p := range affectedParents {
-			r.sweepParentKeys(p)
-		}
-	} else if hasFirstParent {
-		r.sweepParentKeys(firstParent)
+		r.unlinkParent(cm)
+		dead = append(dead, cm)
+		cm = next
 	}
 	for _, cm := range dead {
 		cm.destroy()
@@ -1837,25 +1957,25 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 	}
 
 	bpID := bp.blueprintID()
-	var pv *parentVisit
+	var pb *parentBucket
 	if slotted {
-		pv = r.parentVisitFor(key.parent)
-		pv.visitedSlots[slotIdx] = pv.gen
+		pb = r.ensureParentBucket(key.parent)
+		pb.markVisited(slotIdx)
 	}
 
-	sameScope := false
 	if existing, ok := r.mounts[key]; ok {
 		if existing.bpID == bpID && existing.scopeOwner == scopeOwner {
 			existing.ownerCache = curCache
 			existing.left = false
 			existing.lastSlot = slotIdx
-			if pv != nil {
-				existing.lastParentGen = pv.gen
+			if pb != nil {
+				existing.lastParentGen = pb.gen
 			}
 			return existing
 		}
-		sameScope = existing.scopeOwner == scopeOwner
 		r.clearLastRefs(existing)
+		r.unlinkMount(existing)
+		delete(r.mounts, key)
 		existing.destroy()
 	}
 
@@ -1881,20 +2001,12 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 		lastEnv:    env,
 		hasEnv:     true,
 	}
-	if pv != nil {
-		cm.lastParentGen = pv.gen
-	}
-	_, hadKey := r.mounts[key]
 	r.mounts[key] = cm
 	w.watchScope(scopeOwner)
-	if !sameScope {
-		r.byScope[scopeOwner] = append(r.byScope[scopeOwner], key)
-	}
-	if slotted && !hadKey {
-		r.mountsByParent[key.parent] = append(r.mountsByParent[key.parent], key)
-		r.invalidateLastParent()
-	} else if !slotted && !hadKey {
-		r.unslottedByParent[key.parent] = append(r.unslottedByParent[key.parent], key)
+	r.linkMount(cm, slotted)
+	if slotted && cm.bucket != nil {
+		cm.bucket.markVisited(slotIdx)
+		cm.lastParentGen = cm.bucket.gen
 	}
 	if cw, ok := bp.(CustomWidget); ok && reactive.Debug {
 		w.watchMaker(cw.maker, cm)
@@ -1918,9 +2030,9 @@ func (w *world) resolveCustomMountForPaint(bp customMountable, dst *Canvas, rect
 		if top.isStable && curCache != nil && curCache != top.outerCache {
 			if dst != nil && dst.fs().partial && userKey == nil {
 				winRect := dst.toWindow(rect)
-				for _, k := range r.unslottedByParent[curCache] {
-					if k.scope == top.parent && k.slot == 0 && k.userKey == nil {
-						if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+				if b := r.lookupParentBucket(curCache); b != nil {
+					for cm := b.unslottedHead; cm != nil; cm = cm.parentNext {
+						if cm.key.scope == top.parent && cm.key.slot == 0 && cm.key.userKey == nil && cm.bpID == bpID && cm.lastWinRect == winRect {
 							return cm
 						}
 					}
@@ -1935,9 +2047,12 @@ func (w *world) resolveCustomMountForPaint(bp customMountable, dst *Canvas, rect
 		} else {
 			if dst != nil && dst.fs().partial && userKey == nil {
 				winRect := dst.toWindow(rect)
-				for _, k := range r.mountsByParent[top.parent] {
-					if k.slot == top.slot && k.userKey == nil {
-						if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+				if b := r.lookupParentBucket(top.parent); b != nil {
+					if cm := b.getSlotFast(top.slot); cm != nil && cm.bpID == bpID && cm.lastWinRect == winRect {
+						return cm
+					}
+					for cm := b.slottedHead; cm != nil; cm = cm.parentNext {
+						if cm.key.slot == top.slot && cm.key.userKey == nil && cm.bpID == bpID && cm.lastWinRect == winRect {
 							return cm
 						}
 					}
@@ -1958,16 +2073,14 @@ func (w *world) resolveCustomMountForPaint(bp customMountable, dst *Canvas, rect
 		// would shift occurrence indices; match by window Rect first.
 		if dst != nil && dst.fs().partial && userKey == nil {
 			winRect := dst.toWindow(rect)
-			for _, k := range r.unslottedByParent[p] {
-				if k.scope == nil && k.userKey == nil {
-					if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+			if b := r.lookupParentBucket(p); b != nil {
+				for cm := b.unslottedHead; cm != nil; cm = cm.parentNext {
+					if cm.key.scope == nil && cm.key.userKey == nil && cm.bpID == bpID && cm.lastWinRect == winRect {
 						return cm
 					}
 				}
-			}
-			for _, k := range r.mountsByParent[p] {
-				if k.scope == nil && k.userKey == nil {
-					if cm, ok := r.mounts[k]; ok && cm.bpID == bpID && cm.lastWinRect == winRect {
+				for cm := b.slottedHead; cm != nil; cm = cm.parentNext {
+					if cm.key.scope == nil && cm.key.userKey == nil && cm.bpID == bpID && cm.lastWinRect == winRect {
 						return cm
 					}
 				}

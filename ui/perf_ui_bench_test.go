@@ -328,3 +328,95 @@ func BenchmarkMarkdownTableStream(b *testing.B) {
 		i++
 	}
 }
+
+func BenchmarkTreeToggleExpandCollapse10K(b *testing.B) {
+	roots := makeBenchTree(100, 100) // 10,100 nodes
+	expanded := make(map[int]bool, 100)
+	for _, r := range roots {
+		expanded[r.ID] = true
+	}
+	src := ggui.State(roots)
+	tree := ui.Tree(src,
+		func(n benchTreeNode) int { return n.ID },
+		func(n benchTreeNode) []benchTreeNode { return n.Children },
+		func(r ggui.Readable[benchTreeNode]) ggui.Widget {
+			return widget.TextOf(ggui.Map(r, func(n benchTreeNode) string { return n.Name }))
+		},
+	).Expanded(expanded).Height(400)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return tree }, ggui.Sz(400, 400))
+	defer p.Close()
+	p.Step(0)
+	p.Key("Tab")
+	p.Step(0)
+	b.ReportAllocs()
+	for b.Loop() {
+		p.Key("Left") // collapse Group 0 (100 children)
+		p.Step(0)
+		p.Key("Right") // expand Group 0
+		p.Step(0)
+	}
+}
+
+func BenchmarkDataTableKeystrokeFilterSorted10K(b *testing.B) {
+	data := indexedRows(10_000)
+	src := ggui.State(data)
+	model := ui.NewTableModel(src, func(r indexedRow) int { return r.ID },
+		ui.TextCol("Name", func(r indexedRow) string { return r.Name }).Sortable(func(a, b indexedRow) int {
+			return strings.Compare(a.Name, b.Name)
+		}),
+		ui.TextCol("Copy", func(r indexedRow) string { return r.Name }),
+		ui.TextCol("Upper", func(r indexedRow) string { return r.Name }),
+	)
+	model.ToggleSort("Name")
+	_ = model.Rows()
+	queries := []string{"row 9", "row 99", "row 999", "row 4", "row 42", "row 420"}
+	// Warm up trigram index.
+	model.SetQuery("row 123")
+	_ = model.PageCount()
+	model.SetQuery("row 456")
+	_ = model.PageCount()
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		model.SetQuery(queries[i%len(queries)])
+		_ = model.PageCount()
+		i++
+	}
+}
+
+func BenchmarkCodeBlock2000WrappedLayout(b *testing.B) {
+	var sb strings.Builder
+	sb.Grow(2000 * 60)
+	for i := range 2000 {
+		if i%50 == 0 {
+			fmt.Fprintf(&sb, "func longWrappedLine%04d(alpha, beta, gamma, delta, epsilon int) int { return alpha + beta + gamma + delta + epsilon + %d }\n", i, i)
+		} else {
+			fmt.Fprintf(&sb, "func short%04d(x int) int { return x + %d }\n", i, i)
+		}
+	}
+	code := sb.String()
+	env := theme.Default().Apply(ggui.Env{})
+	cs := ggui.Tight(ggui.Sz(480, 320))
+	b.ReportAllocs()
+	for b.Loop() {
+		cb := ui.CodeBlock(code).LineNumbers(true).Wrap(true).Height(320)
+		cb.Layout(cs, env)
+	}
+}
+
+func BenchmarkMarkdown500BlocksScrolledPaint(b *testing.B) {
+	var sb strings.Builder
+	for i := range 500 {
+		fmt.Fprintf(&sb, "Paragraph number %d with **bold** and `code` text.\n\n", i)
+	}
+	md := ui.Markdown(sb.String())
+	sc := widget.Scroll(md)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return sc }, ggui.Sz(640, 400))
+	defer p.Close()
+	p.Step(0)
+	b.ReportAllocs()
+	for b.Loop() {
+		p.Trackpad(ggui.Pt(320, 200), ggui.Pt(0, -10))
+		p.Step(16 * time.Millisecond)
+	}
+}

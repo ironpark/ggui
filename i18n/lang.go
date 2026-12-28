@@ -17,7 +17,10 @@ func normalize(tag string) string {
 
 // base returns the language subtag of tag, normalized: "pt" of "pt_BR" or "PT-br".
 func base(tag string) string {
-	tag = normalize(tag)
+	return baseNormalized(normalize(tag))
+}
+
+func baseNormalized(tag string) string {
 	if before, _, ok := strings.Cut(tag, "-"); ok {
 		return before
 	}
@@ -99,16 +102,29 @@ var rtl = map[string]bool{
 // and DirLTR for the rest, the empty tag included. Provide and Set set
 // it for the language they follow.
 func Direction(tag string) ggui.TextDirection {
-	t := normalize(tag)
-	for _, sub := range strings.Split(t, "-")[1:] {
-		switch sub {
-		case "arab", "hebr", "thaa", "syrc", "nkoo", "adlm", "rohg", "mand", "samr":
-			return ggui.DirRTL
-		case "latn", "cyrl", "deva", "hans", "hant":
-			return ggui.DirLTR
+	return directionNormalized(normalize(tag))
+}
+
+func directionNormalized(t string) ggui.TextDirection {
+	rest := t
+	first := true
+	for rest != "" {
+		sub, tail, ok := strings.Cut(rest, "-")
+		if !first {
+			switch sub {
+			case "arab", "hebr", "thaa", "syrc", "nkoo", "adlm", "rohg", "mand", "samr":
+				return ggui.DirRTL
+			case "latn", "cyrl", "deva", "hans", "hant":
+				return ggui.DirLTR
+			}
 		}
+		first = false
+		if !ok {
+			break
+		}
+		rest = tail
 	}
-	if rtl[base(t)] {
+	if rtl[baseNormalized(t)] {
 		return ggui.DirRTL
 	}
 	return ggui.DirLTR

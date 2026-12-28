@@ -73,10 +73,9 @@ func (t *TextInputWidget) editingChord(ev ggui.KeyEvent) bool {
 // indexAt returns the byte offset in the text nearest to a logical point.
 func (t *TextInputWidget) indexAt(p ggui.Point) int {
 	r := t.wrap(t.ed.Text)
-	spans := r.Spans
 	li := 0
 	if t.multiline {
-		li = xutil.Clamp(int((p.Y-t.rect.Origin.Y+t.scroll)/t.spacing()), 0, len(spans)-1)
+		li = xutil.Clamp(int((p.Y-t.rect.Origin.Y+t.scroll)/t.spacing()), 0, r.LineCount()-1)
 	}
 	x := p.X - t.rect.Origin.X
 	if t.multiline {
@@ -92,25 +91,16 @@ func (t *TextInputWidget) indexAt(p ggui.Point) int {
 // glyph, so rune boundaries would put the caret inside a joined emoji or
 // modifier.
 func (t *TextInputWidget) indexOnLine(r *editlayout.Wrap, i int, x float64) int {
-	sp := r.Spans[i]
+	sp := r.Span(i)
 	if bl := t.bidiAt(r, i); bl != nil {
 		return sp.Start + bl.At(x*t.measureScale())
 	}
-	best, bestDist := sp.Start, math.Inf(1)
 	if !t.password && t.multiline {
 		scale := t.measureScale()
-		prefix := t.layout.Prefix(r, i)
-		for pos := sp.Start; ; pos = grapheme.Next(t.ed.Text, pos) {
-			d := math.Abs(prefix(pos-sp.Start)/scale - x)
-			if d < bestDist {
-				best, bestDist = pos, d
-			}
-			if pos >= sp.End {
-				break
-			}
-		}
-		return best
+		tbl := t.layout.PrefixTable(r, i)
+		return sp.Start + tbl.OffsetAt(t.ed.Text[sp.Start:sp.End], x*scale)
 	}
+	best, bestDist := sp.Start, math.Inf(1)
 	width := t.prefixWidths(sp)
 	for pos := sp.Start; ; pos = grapheme.Next(t.ed.Text, pos) {
 		d := math.Abs(width(pos) - x)
@@ -128,14 +118,13 @@ func (t *TextInputWidget) indexOnLine(r *editlayout.Wrap, i int, x float64) int 
 // (dir < 0) or below, keeping its x.
 func (t *TextInputWidget) moveLine(dir int, extend bool) {
 	r := t.wrap(t.ed.Text)
-	spans := r.Spans
-	li := textlayout.LineOf(spans, t.ed.Caret)
+	li := r.LineOf(t.ed.Caret)
 	x := t.xAt(r, li, t.ed.Caret)
 	to := li + dir
 	switch {
 	case to < 0:
 		t.ed.MoveTo(0, extend)
-	case to >= len(spans):
+	case to >= r.LineCount():
 		t.ed.MoveTo(len(t.ed.Text), extend)
 	default:
 		t.ed.MoveTo(t.indexOnLine(r, to, x), extend)
@@ -154,8 +143,8 @@ func (t *TextInputWidget) metaLine() (int, int) {
 
 // lineBounds returns the start and end of the line the caret is on.
 func (t *TextInputWidget) lineBounds() (int, int) {
-	spans := t.spans(t.ed.Text)
-	sp := spans[textlayout.LineOf(spans, t.ed.Caret)]
+	r := t.wrap(t.ed.Text)
+	sp := r.Span(r.LineOf(t.ed.Caret))
 	return sp.Start, sp.End
 }
 

@@ -3,10 +3,8 @@ package textlayout
 import (
 	"strings"
 	"sync"
-	"unicode/utf8"
 
-	"github.com/ironpark/ggui/internal/grapheme"
-	"github.com/ironpark/ggui/internal/third_party/typesetting/segmenter"
+	"github.com/ironpark/ggui/internal/unicodeprop"
 )
 
 // lineBreaks returns where p may be broken across lines, by the rules of
@@ -84,10 +82,7 @@ var lineBreakCache struct {
 }
 
 type lineBreakScratch struct {
-	runes   []rune
-	offsets []int
-	breaks  []int
-	seg     segmenter.Segmenter
+	breaks []int
 }
 
 const maxLineBreakScratch = 16384
@@ -354,78 +349,14 @@ func findLineBreaks(p string) []int {
 
 func findLineBreaksUnicode(p string) []int {
 	sc := lineBreakPool.Get().(*lineBreakScratch)
-	defer func() {
-		if cap(sc.runes) > maxLineBreakScratch {
-			sc.runes = nil
-			sc.seg = segmenter.Segmenter{}
-		} else {
-			sc.runes = sc.runes[:0]
-		}
-		if cap(sc.offsets) > maxLineBreakScratch {
-			sc.offsets = nil
-		} else {
-			sc.offsets = sc.offsets[:0]
-		}
-		if cap(sc.breaks) > maxLineBreakScratch {
-			sc.breaks = nil
-		} else {
-			sc.breaks = sc.breaks[:0]
-		}
-		lineBreakPool.Put(sc)
-	}()
-
-	// Decode by hand rather than with InitWithString, so that a byte of
-	// invalid UTF-8 is one rune and every rune has its offset.
-	runes := sc.runes[:0]
-	offsets := sc.offsets[:0]
-	for i := 0; i < len(p); {
-		r, n := utf8.DecodeRuneInString(p[i:])
-		runes = append(runes, r)
-		offsets = append(offsets, i)
-		i += n
-	}
-	offsets = append(offsets, len(p))
-	sc.runes, sc.offsets = runes, offsets
-
-	sc.seg.Init(runes)
-	breaks := sc.breaks[:0]
-	var gbounds []int
-	gi := 0
-	for it := sc.seg.LineIterator(); it.Next(); {
-		l := it.Line()
-		end := l.Offset + len(l.Text)
-		if end < len(runes) && isHangul(runes[end-1]) && isHangul(runes[end]) {
-			continue
-		}
-		// UAX #14 and #29 class some runes apart: an emoji modifier after a
-		// combining mark is a break opportunity, though the two make one
-		// grapheme cluster. A line never breaks a cluster.
-		if b := offsets[end]; b < len(p) {
-			if !(b > 0 && p[b-1] < utf8.RuneSelf && p[b] < utf8.RuneSelf && !(p[b-1] == '\r' && p[b] == '\n')) {
-				if gbounds == nil {
-					gbounds = grapheme.Bounds(p)
-				}
-				for gi < len(gbounds) && gbounds[gi] < b {
-					gi++
-				}
-				if gi >= len(gbounds) || gbounds[gi] != b {
-					continue
-				}
-			}
-		}
-		breaks = append(breaks, offsets[end])
-	}
-	if len(breaks) == 0 || breaks[len(breaks)-1] != len(p) {
-		breaks = append(breaks, len(p))
-	}
-	sc.breaks = breaks
+	breaks := unicodeprop.AppendLineBreaks(sc.breaks[:0], p, true)
 	out := make([]int, len(breaks))
 	copy(out, breaks)
+	if cap(breaks) <= maxLineBreakScratch {
+		sc.breaks = breaks[:0]
+	} else {
+		sc.breaks = nil
+	}
+	lineBreakPool.Put(sc)
 	return out
-}
-
-// isHangul reports whether r is a Hangul syllable or jamo.
-func isHangul(r rune) bool {
-	return r >= 0xAC00 && r <= 0xD7A3 || r >= 0x1100 && r <= 0x11FF || r >= 0x3130 && r <= 0x318F ||
-		r >= 0xA960 && r <= 0xA97F || r >= 0xD7B0 && r <= 0xD7FF
 }

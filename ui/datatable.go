@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
@@ -96,22 +99,431 @@ func withMutedText(child ggui.Widget) ggui.Widget {
 	return ggui.WithEnv(func(e ggui.Env) ggui.Env { return e.WithText(ggui.TextStyle{Color: themeOf(e).MutedFg}) }, child)
 }
 
+const tableTrigramMinRows = 256
+
+var emptyInt32 = []int32{}
+
+// trigramSlot is a pointer-free entry in the open-addressed trigram table.
+// key == 0 marks an empty slot (valid trigrams never contain 0x00 separators).
+type trigramSlot struct {
+	key     uint32
+	off     uint32
+	count   uint32
+	lastRow uint32
+}
+
+// tableTrigramIndex is a compact flat-CSR inverted index mapping 3-byte
+// trigrams to sorted ascending row indices with zero per-trigram heap slices.
+type tableTrigramIndex struct {
+	slots    []trigramSlot
+	mask     uint32
+	postings []uint32
+	built    bool
+}
+
+func trigramHash(key, mask uint32) uint32 {
+	return ((key * 0x9e3779b1) >> 8) & mask
+}
+
+func (ti *tableTrigramIndex) build(arena []byte, rowOff []uint32) {
+	ti.built = true
+	nRows := len(rowOff) - 1
+	if nRows <= 0 || len(arena) < 3 {
+		return
+	}
+	capSlots := uint32(1024)
+	if nRows < 512 {
+		capSlots = 256
+	}
+	slots := make([]trigramSlot, capSlots)
+	mask := capSlots - 1
+	used := uint32(0)
+
+	rehash := func() {
+		newCap := uint32(len(slots)) << 1
+		newMask := newCap - 1
+		next := make([]trigramSlot, newCap)
+		for i := range slots {
+			sl := slots[i]
+			if sl.key == 0 {
+				continue
+			}
+			h := trigramHash(sl.key, newMask)
+			for next[h].key != 0 {
+				h = (h + 1) & newMask
+			}
+			next[h] = sl
+		}
+		slots = next
+		mask = newMask
+	}
+
+	// Pass 1: count distinct (trigram, row) postings.
+	var totalPostings uint64
+	for r := range nRows {
+		start, end := rowOff[r], rowOff[r+1]
+		rowTag := uint32(r) + 1
+		run := 0
+		for p := start; p < end; p++ {
+			if arena[p] == 0 {
+				run = 0
+				continue
+			}
+			run++
+			if run < 3 {
+				continue
+			}
+			tri := uint32(arena[p-2])<<16 | uint32(arena[p-1])<<8 | uint32(arena[p])
+			h := trigramHash(tri, mask)
+			for {
+				sl := &slots[h]
+				if sl.key == tri {
+					if sl.lastRow != rowTag {
+						sl.lastRow = rowTag
+						sl.count++
+						totalPostings++
+					}
+					break
+				}
+				if sl.key == 0 {
+					if (used+1)*10 >= uint32(len(slots))*7 {
+						rehash()
+						h = trigramHash(tri, mask)
+						continue
+					}
+					sl.key = tri
+					sl.lastRow = rowTag
+					sl.count = 1
+					used++
+					totalPostings++
+					break
+				}
+				h = (h + 1) & mask
+			}
+		}
+	}
+	if totalPostings == 0 {
+		return
+	}
+
+	// Prefix sum offsets into a single flat postings slice.
+	var cursor uint32
+	for i := range slots {
+		if slots[i].key != 0 {
+			slots[i].off = cursor
+			slots[i].lastRow = 0
+			cursor += slots[i].count
+		}
+	}
+	postings := make([]uint32, totalPostings)
+
+	// Pass 2: scatter ascending row indices into postings.
+	for r := range nRows {
+		start, end := rowOff[r], rowOff[r+1]
+		rowTag := uint32(r) + 1
+		run := 0
+		for p := start; p < end; p++ {
+			if arena[p] == 0 {
+				run = 0
+				continue
+			}
+			run++
+			if run < 3 {
+				continue
+			}
+			tri := uint32(arena[p-2])<<16 | uint32(arena[p-1])<<8 | uint32(arena[p])
+			h := trigramHash(tri, mask)
+			for slots[h].key != tri {
+				h = (h + 1) & mask
+			}
+			sl := &slots[h]
+			if sl.lastRow != rowTag {
+				sl.lastRow = rowTag
+				postings[sl.off] = uint32(r)
+				sl.off++
+			}
+		}
+	}
+	for i := range slots {
+		if slots[i].key != 0 {
+			slots[i].off -= slots[i].count
+		}
+	}
+	ti.slots = slots
+	ti.mask = mask
+	ti.postings = postings
+}
+
+func (ti *tableTrigramIndex) lookup(tri uint32) []uint32 {
+	if len(ti.slots) == 0 {
+		return nil
+	}
+	h := trigramHash(tri, ti.mask)
+	for {
+		sl := ti.slots[h]
+		if sl.key == tri {
+			return ti.postings[sl.off : sl.off+sl.count]
+		}
+		if sl.key == 0 {
+			return nil
+		}
+		h = (h + 1) & ti.mask
+	}
+}
+
+// shortestTwo returns the two shortest posting lists across all trigrams of q.
+// If any trigram of q is absent from the index, ok is false (zero matches possible).
+func (ti *tableTrigramIndex) shortestTwo(q string) (first, second []uint32, ok bool) {
+	for i := 0; i+2 < len(q); i++ {
+		tri := uint32(q[i])<<16 | uint32(q[i+1])<<8 | uint32(q[i+2])
+		list := ti.lookup(tri)
+		if len(list) == 0 {
+			return nil, nil, false
+		}
+		if first == nil || len(list) < len(first) {
+			second = first
+			first = list
+		} else if second == nil || len(list) < len(second) {
+			second = list
+		}
+	}
+	return first, second, first != nil
+}
+
+type tableSortPerm struct {
+	perm []int32 // sorted row indices into source rows
+	rank []int32 // inverse permutation: rank[rowIdx] = position in perm
+}
+
+// tableSearchIndex stores all searchable cell text for a source snapshot inside
+// a single pointer-free lowercased byte arena with row offsets, per-row ASCII
+// presence masks, a lazy trigram index, prefix-narrowing cache, and cached
+// sorted index permutations.
+type tableSearchIndex struct {
+	arena       []byte
+	rowOff      []uint32
+	rowMasks    []uint64
+	nRows       int
+	nCols       int
+	trigrams    tableTrigramIndex
+	scanCount   int
+	lastQuery   string
+	lastMatches []int32
+	sortCache   map[TableSort]tableSortPerm
+}
+
+func appendLoweredCell(dst []byte, s string, mask uint64) ([]byte, uint64) {
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			mask |= asciiMaskBit[c]
+			dst = append(dst, c)
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		lr := unicode.ToLower(r)
+		dst = utf8.AppendRune(dst, lr)
+		if uint32(lr) < 128 {
+			mask |= asciiMaskBit[lr]
+		}
+		i += sz
+	}
+	return dst, mask
+}
+
+func buildTableSearchIndex[T any](rows []T, searchCols []func(T) string) *tableSearchIndex {
+	nRows := len(rows)
+	nCols := len(searchCols)
+	idx := &tableSearchIndex{
+		nRows: nRows,
+		nCols: nCols,
+	}
+	if nRows == 0 || nCols == 0 {
+		return idx
+	}
+	idx.rowOff = make([]uint32, nRows+1)
+	idx.rowMasks = make([]uint64, nRows)
+	// Pre-size arena conservatively to minimize reallocations.
+	idx.arena = make([]byte, 0, nRows*nCols*12)
+	for i, r := range rows {
+		idx.rowOff[i] = uint32(len(idx.arena))
+		var mask uint64
+		for j, fn := range searchCols {
+			if j > 0 {
+				idx.arena = append(idx.arena, 0)
+			}
+			idx.arena, mask = appendLoweredCell(idx.arena, fn(r), mask)
+		}
+		idx.rowMasks[i] = mask
+	}
+	idx.rowOff[nRows] = uint32(len(idx.arena))
+	return idx
+}
+
+func (idx *tableSearchIndex) filter(q string) []int32 {
+	if idx.nRows == 0 || idx.nCols == 0 {
+		return emptyInt32
+	}
+	if q == idx.lastQuery && idx.lastMatches != nil {
+		return idx.lastMatches
+	}
+
+	qMask := asciiMaskOfString(q)
+	var qStack [64]byte
+	var qBytes []byte
+	if len(q) <= len(qStack) {
+		n := copy(qStack[:], q)
+		qBytes = qStack[:n]
+	} else {
+		qBytes = []byte(q)
+	}
+	arena := idx.arena
+	rowOff := idx.rowOff
+	rowMasks := idx.rowMasks
+
+	// Incremental prefix narrowing: when extending the previous query, filter
+	// only its matching row set (unless an even smaller trigram list exists).
+	hasPrefix := idx.lastQuery != "" && idx.lastMatches != nil && strings.HasPrefix(q, idx.lastQuery)
+	if hasPrefix && len(idx.lastMatches) == 0 {
+		idx.lastQuery = q
+		return emptyInt32
+	}
+
+	var triFirst, triSecond []uint32
+	useTrigrams := false
+	if len(q) >= 3 && idx.nRows >= tableTrigramMinRows {
+		// Build the compact trigram index lazily once a table sees repeated
+		// non-prefix search queries so single-query cold builds pay only the
+		// byte-arena + mask scan cost while interactive search runs in O(postings).
+		if !idx.trigrams.built && idx.scanCount >= 1 && (!hasPrefix || len(idx.lastMatches) > tableTrigramMinRows) {
+			idx.trigrams.build(arena, rowOff)
+		}
+		if idx.trigrams.built {
+			var ok bool
+			triFirst, triSecond, ok = idx.trigrams.shortestTwo(q)
+			if !ok {
+				idx.lastQuery = q
+				idx.lastMatches = emptyInt32
+				return emptyInt32
+			}
+			useTrigrams = !hasPrefix || len(triFirst) < len(idx.lastMatches)
+		}
+	}
+
+	var result []int32
+	switch {
+	case hasPrefix && !useTrigrams:
+		prev := idx.lastMatches
+		result = make([]int32, 0, min(len(prev), 64))
+		for _, r := range prev {
+			if (rowMasks[r] & qMask) != qMask {
+				continue
+			}
+			if bytes.Contains(arena[rowOff[r]:rowOff[r+1]], qBytes) {
+				result = append(result, r)
+			}
+		}
+	case useTrigrams && len(triSecond) > 0 && len(triFirst) > 64 && len(triSecond) < idx.nRows/2:
+		// Intersect the two shortest sorted posting lists before verifying bytes.
+		result = make([]int32, 0, min(len(triFirst), 64))
+		a, b := triFirst, triSecond
+		if len(b) > len(a)*8 {
+			// Galloping binary search when list lengths are heavily skewed.
+			j := 0
+			for _, r := range a {
+				if (rowMasks[r] & qMask) != qMask {
+					continue
+				}
+				// Advance j via binary search in b[j:].
+				lo, hi := j, len(b)
+				for lo < hi {
+					mid := int(uint(lo+hi) >> 1)
+					if b[mid] < r {
+						lo = mid + 1
+					} else {
+						hi = mid
+					}
+				}
+				j = lo
+				if j >= len(b) {
+					break
+				}
+				if b[j] == r && bytes.Contains(arena[rowOff[r]:rowOff[r+1]], qBytes) {
+					result = append(result, int32(r))
+				}
+			}
+		} else {
+			i, j := 0, 0
+			for i < len(a) && j < len(b) {
+				ra, rb := a[i], b[j]
+				switch {
+				case ra < rb:
+					i++
+				case ra > rb:
+					j++
+				default:
+					if (rowMasks[ra]&qMask) == qMask && bytes.Contains(arena[rowOff[ra]:rowOff[ra+1]], qBytes) {
+						result = append(result, int32(ra))
+					}
+					i++
+					j++
+				}
+			}
+		}
+	case useTrigrams:
+		result = make([]int32, 0, min(len(triFirst), 64))
+		for _, r := range triFirst {
+			if (rowMasks[r] & qMask) != qMask {
+				continue
+			}
+			if bytes.Contains(arena[rowOff[r]:rowOff[r+1]], qBytes) {
+				result = append(result, int32(r))
+			}
+		}
+	default:
+		idx.scanCount++
+		result = make([]int32, 0, min(idx.nRows, 64))
+		for r := range idx.nRows {
+			if (rowMasks[r] & qMask) != qMask {
+				continue
+			}
+			if bytes.Contains(arena[rowOff[r]:rowOff[r+1]], qBytes) {
+				result = append(result, int32(r))
+			}
+		}
+	}
+
+	if len(result) == 0 {
+		result = emptyInt32
+	}
+	idx.lastQuery = q
+	idx.lastMatches = result
+	return result
+}
+
 // TableModel owns client-side DataTable operations independently of presentation.
 // Source rows and column IDs must have unique, stable keys. Treat returned slices
 // and maps as immutable. Construct the model once in component setup.
 type TableModel[T any, K comparable] struct {
-	rows                       ggui.Readable[[]T]
-	key                        func(T) K
-	cols                       []TableColumn[T]
-	query                      *ggui.StateValue[string]
-	sort                       *ggui.StateValue[TableSort]
-	page, pageSize             *ggui.StateValue[int]
-	hidden                     *ggui.StateValue[map[string]bool]
-	selected                   *ggui.StateValue[map[K]bool]
-	searchCols                 []func(T) string
-	search                     *ggui.DerivedValue[[]string]
-	filtered, ordered, visible *ggui.DerivedValue[[]T]
-	filteredSelectedCount      *ggui.DerivedValue[int]
+	rows                  ggui.Readable[[]T]
+	key                   func(T) K
+	cols                  []TableColumn[T]
+	query                 *ggui.StateValue[string]
+	sort                  *ggui.StateValue[TableSort]
+	page, pageSize        *ggui.StateValue[int]
+	hidden                *ggui.StateValue[map[string]bool]
+	selected              *ggui.StateValue[map[K]bool]
+	searchCols            []func(T) string
+	searchIdx             *reactive.DerivedValue[*tableSearchIndex]
+	filteredIdx           *reactive.DerivedValue[[]int32] // nil means unfiltered (all rows 0..N-1)
+	sortedPerm            *reactive.DerivedValue[tableSortPerm]
+	orderedIdx            *reactive.DerivedValue[[]int32] // nil means identity order 0..N-1
+	filtered, visible     *ggui.DerivedValue[[]T]
+	filteredSelectedCount *ggui.DerivedValue[int]
 }
 
 // NewTableModel creates a memoized filter → stable sort → page pipeline.
@@ -133,80 +545,163 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 			m.searchCols = append(m.searchCols, c.Search)
 		}
 	}
-	// Search text is lowered once per source change into a flat slab, not per keystroke.
-	m.search = ggui.Derived(func(ggui.Read) []string {
-		rows := reactive.Get(m.rows)
-		nCols := len(m.searchCols)
-		if nCols == 0 || len(rows) == 0 {
+	// Search text is lowered once per source change into a single contiguous
+	// pointer-free byte arena, avoiding N×C string allocations.
+	m.searchIdx = reactive.Derived(func() *tableSearchIndex {
+		return buildTableSearchIndex(reactive.Get(m.rows), m.searchCols)
+	})
+	m.filteredIdx = reactive.Derived(func() []int32 {
+		q := strings.ToLower(strings.TrimSpace(reactive.Get(m.query)))
+		if q == "" {
 			return nil
 		}
-		slab := make([]string, len(rows)*nCols)
-		for i, r := range rows {
-			base := i * nCols
-			for j, fn := range m.searchCols {
-				slab[base+j] = strings.ToLower(fn(r))
-			}
+		if len(m.searchCols) == 0 {
+			return emptyInt32
 		}
-		return slab
-	})
-	m.filtered = ggui.Derived(func(ggui.Read) []T {
-		rows, q := reactive.Get(m.rows), strings.ToLower(strings.TrimSpace(reactive.Get(m.query)))
-		if q == "" {
-			return rows
-		}
-		nCols := len(m.searchCols)
-		if nCols == 0 {
-			return []T{}
-		}
-		slab := reactive.Get(m.search)
-		result := make([]T, 0, len(rows))
-		for i, r := range rows {
-			base := i * nCols
-			for j := range nCols {
-				if strings.Contains(slab[base+j], q) {
-					result = append(result, r)
-					break
+		// Fallback for queries containing literal NUL bytes (which match cell separators).
+		if strings.IndexByte(q, 0) >= 0 {
+			rows := reactive.Get(m.rows)
+			out := make([]int32, 0, min(len(rows), 64))
+			for i, r := range rows {
+				for _, fn := range m.searchCols {
+					if strings.Contains(strings.ToLower(fn(r)), q) {
+						out = append(out, int32(i))
+						break
+					}
 				}
 			}
+			if len(out) == 0 {
+				return emptyInt32
+			}
+			return out
 		}
-		return result
+		idx := reactive.Get(m.searchIdx)
+		return idx.filter(q)
+	})
+	// Cache the sorted []int32 permutation and inverse rank per (column, direction)
+	// on the current source snapshot so filtering never re-runs Compare or swaps T.
+	m.sortedPerm = reactive.Derived(func() tableSortPerm {
+		rows, sort := reactive.Get(m.rows), reactive.Get(m.sort)
+		c := m.sortable(sort.Column)
+		if c == nil || len(rows) == 0 {
+			return tableSortPerm{}
+		}
+		idx := reactive.Get(m.searchIdx)
+		if idx.sortCache != nil {
+			if cached, ok := idx.sortCache[sort]; ok {
+				return cached
+			}
+		} else {
+			idx.sortCache = make(map[TableSort]tableSortPerm, 4)
+		}
+		n := len(rows)
+		perm := make([]int32, n)
+		for i := range n {
+			perm[i] = int32(i)
+		}
+		slices.SortStableFunc(perm, func(a, b int32) int {
+			if sort.Descending {
+				return c.Compare(rows[b], rows[a])
+			}
+			return c.Compare(rows[a], rows[b])
+		})
+		rank := make([]int32, n)
+		for pos, rowIdx := range perm {
+			rank[rowIdx] = int32(pos)
+		}
+		sp := tableSortPerm{perm: perm, rank: rank}
+		idx.sortCache[sort] = sp
+		return sp
+	})
+	m.orderedIdx = reactive.Derived(func() []int32 {
+		fIdx := reactive.Get(m.filteredIdx)
+		sp := reactive.Get(m.sortedPerm)
+		if fIdx == nil {
+			return sp.perm
+		}
+		if len(sp.perm) == 0 || len(fIdx) <= 1 {
+			return fIdx
+		}
+		n, k := len(sp.perm), len(fIdx)
+		if k <= n/16 {
+			out := slices.Clone(fIdx)
+			rank := sp.rank
+			slices.SortFunc(out, func(a, b int32) int {
+				return cmp.Compare(rank[a], rank[b])
+			})
+			return out
+		}
+		bits := make([]uint64, (n+63)/64)
+		for _, r := range fIdx {
+			bits[r>>6] |= 1 << (uint(r) & 63)
+		}
+		out := make([]int32, 0, k)
+		for _, r := range sp.perm {
+			if bits[r>>6]&(1<<(uint(r)&63)) != 0 {
+				out = append(out, r)
+			}
+		}
+		return out
+	})
+	m.filtered = ggui.Derived(func(ggui.Read) []T {
+		rows := reactive.Get(m.rows)
+		fIdx := reactive.Get(m.filteredIdx)
+		if fIdx == nil {
+			return rows
+		}
+		out := make([]T, len(fIdx))
+		for i, r := range fIdx {
+			out[i] = rows[r]
+		}
+		return out
 	})
 	m.filteredSelectedCount = ggui.Derived(func(ggui.Read) int {
 		selected := reactive.Get(m.selected)
 		if len(selected) == 0 {
 			return 0
 		}
-		rows := reactive.Get(m.filtered)
+		rows := reactive.Get(m.rows)
+		fIdx := reactive.Get(m.filteredIdx)
 		n := 0
-		for _, r := range rows {
-			if selected[m.key(r)] {
+		if fIdx == nil {
+			for _, r := range rows {
+				if selected[m.key(r)] {
+					n++
+				}
+			}
+			return n
+		}
+		for _, i := range fIdx {
+			if selected[m.key(rows[i])] {
 				n++
 			}
 		}
 		return n
 	})
-	m.ordered = ggui.Derived(func(ggui.Read) []T {
-		rows, sort := reactive.Get(m.filtered), reactive.Get(m.sort)
-		c := m.sortable(sort.Column)
-		if c == nil {
-			return rows
-		}
-		result := slices.Clone(rows)
-		slices.SortStableFunc(result, func(a, b T) int {
-			if sort.Descending {
-				return c.Compare(b, a)
-			}
-			return c.Compare(a, b)
-		})
-		return result
-	})
 	m.visible = ggui.Derived(func(ggui.Read) []T {
-		rows := reactive.Get(m.ordered)
+		rows := reactive.Get(m.rows)
+		ordIdx := reactive.Get(m.orderedIdx)
 		size := reactive.Get(m.pageSize)
-		start := min((m.Page()-1)*size, len(rows))
-		return rows[start:min(start+size, len(rows))]
+		if ordIdx == nil {
+			start := min((m.Page()-1)*size, len(rows))
+			return rows[start:min(start+size, len(rows))]
+		}
+		start := min((m.Page()-1)*size, len(ordIdx))
+		end := min(start+size, len(ordIdx))
+		out := make([]T, end-start)
+		for i, r := range ordIdx[start:end] {
+			out[i] = rows[r]
+		}
+		return out
 	})
 	return m
+}
+
+func (m *TableModel[T, K]) filteredCount() int {
+	if fIdx := reactive.Get(m.filteredIdx); fIdx != nil {
+		return len(fIdx)
+	}
+	return len(reactive.Get(m.rows))
 }
 
 // sortable returns the column with id when it has a comparator.
@@ -265,7 +760,7 @@ func (m *TableModel[T, K]) ToggleSort(id string) {
 
 // PageCount is at least one, including when there are no matches.
 func (m *TableModel[T, K]) PageCount() int {
-	n := len(reactive.Get(m.filtered))
+	n := m.filteredCount()
 	size := reactive.Get(m.pageSize)
 	return max(1, (n+size-1)/size)
 }
@@ -451,8 +946,7 @@ func dataTableFooter[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	size := widget.Box(sizes).Width(72)
 	sizeLabel := widget.Text("").NoWrap()
 	return localize(widget.Wrap(withMutedText(summary), widget.Row(ggui.WithEnv(tableLabelText, sizeLabel), size).Gap(8).Align(widget.AlignCenter), pageLabel, widget.Row(previous, next).Gap(8)).Gap(12).Align(widget.AlignCenter), func(s *Strings) {
-		rows := reactive.Get(m.filtered)
-		summary.Content(fmt.Sprintf(s.RowsSelectedFormat, reactive.Get(m.filteredSelectedCount), len(rows)))
+		summary.Content(fmt.Sprintf(s.RowsSelectedFormat, reactive.Get(m.filteredSelectedCount), m.filteredCount()))
 		pageLabel.Content(fmt.Sprintf(s.PageOfFormat, m.Page(), m.PageCount()))
 		previous.relabel(s.Previous)
 		next.relabel(s.Next)

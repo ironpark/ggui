@@ -175,6 +175,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 		fs := w.canvas.fs()
 		clear(fs.nativeSlots)
 		fs.nativeSlots = fs.nativeSlots[:0]
+		fs.nativeTileMask = 0
 		w.reconcileNativeViews(fs, w.canvas.Scale(), w.natives.sink)
 		return
 	}
@@ -232,6 +233,7 @@ func (w *Window) drawWhole(screen, target *ggfx.Image, within image.Rectangle, s
 	w.reconcileNativeViews(fs, w.canvas.Scale(), w.natives.sink)
 	clear(fs.nativeSlots)
 	fs.nativeSlots = fs.nativeSlots[:0]
+	fs.nativeTileMask = 0
 	w.noteMotion(target)
 }
 

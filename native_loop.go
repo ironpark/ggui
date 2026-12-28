@@ -57,6 +57,7 @@ func NextNativeLoopID() uint64 { return nextNativeLoopID.Add(1) }
 
 type loopWatch struct {
 	id         uint64
+	tileMask   uint64
 	rect       Rect // clipped visible rect in window logical coordinates
 	ownerScope int  // len(f.scopes) when registered; armed once that scope closes
 	armed      bool // true once the widget that called NativeLoop has finished painting

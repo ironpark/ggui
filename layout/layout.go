@@ -160,10 +160,11 @@ type Result struct {
 // Do not copy a Scratch after first use. Child counts must be nonnegative.
 // It does not cache measurements or retain callbacks or caller objects.
 type Scratch struct {
-	measured   []Measurement
-	rects      []Rect
-	mainBounds [][2]float64 // Flow: each child's main-axis min and max
-	giving     []giving     // Flow: the children that give way, as shrink works them out
+	measured     []Measurement
+	rects        []Rect
+	mainBounds   [][2]float64 // Flow: each child's main-axis min and max
+	giving       []giving     // Flow: the children that give way, as shrink works them out
+	activeShrink []int32      // Flow: compact list of still-unfixed shrinking child indices
 }
 
 // giving is a child that gives way in a Flow: what it asked for, and

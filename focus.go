@@ -20,6 +20,15 @@ func (in *inputState) activeScope() *focusScope {
 
 // hasScope reports whether owner still has at least one painted region this frame.
 func (in *inputState) hasScope(owner any) bool {
+	x := in.index()
+	if !x.scopeOverflow {
+		for i := uint8(0); i < x.scopeCount; i++ {
+			if xutil.Same(x.scopes[i], owner) {
+				return true
+			}
+		}
+		return false
+	}
 	for i := range in.regions {
 		if s := in.regions[i].scope; s != nil && xutil.Same(s.owner, owner) {
 			return true
@@ -242,11 +251,37 @@ func (in *inputState) focus(r *hitRegion, keyboard bool) {
 	in.updateFocusWithin(r)
 }
 
+func (in *inputState) keyRegions() []int32 {
+	x := in.index()
+	if !x.keyRegionsReady {
+		in.keyRegionIdx = in.keyRegionIdx[:0]
+		for i := range in.regions {
+			if in.regions[i].key != nil {
+				in.keyRegionIdx = append(in.keyRegionIdx, int32(i))
+			}
+		}
+		x.keyRegionsReady = true
+	}
+	return in.keyRegionIdx
+}
+
 // reveal asks every Revealer painted to scroll target into view; each
 // decides whether target is inside its content.
 func (in *inputState) reveal(target Rect) {
-	for i := range in.regions {
-		if v, ok := in.regions[i].pointer.(Revealer); ok {
+	x := in.index()
+	if !x.revealersReady {
+		in.revealerIdx = in.revealerIdx[:0]
+		for i := range in.regions {
+			if in.regions[i].pointer != nil {
+				if _, ok := in.regions[i].pointer.(Revealer); ok {
+					in.revealerIdx = append(in.revealerIdx, int32(i))
+				}
+			}
+		}
+		x.revealersReady = true
+	}
+	for _, idx := range in.revealerIdx {
+		if v, ok := in.regions[idx].pointer.(Revealer); ok {
 			v.Reveal(target)
 		}
 	}
@@ -264,9 +299,9 @@ func (in *inputState) moveFocus(dir int) {
 		focused = in.findKeyRegion(in.focused)
 	}
 	var first, last, prev, next, cur *hitRegion
-	for i := range in.regions {
-		r := &in.regions[i]
-		if r.key == nil || !r.inScope(scope) {
+	for _, idx := range in.keyRegions() {
+		r := &in.regions[idx]
+		if !r.inScope(scope) {
 			continue
 		}
 		if r == focused || focused != nil && xutil.Same(r.key, focused.key) {
@@ -346,6 +381,22 @@ func (in *inputState) applyRevealRequests(f *frameState) {
 // dispatch, when it is painted.
 func (in *inputState) applyPendingFocus() { in.applyPendingFocusNow() }
 
+func (in *inputState) findKeyInScope(h KeyHandler, scope *focusScope) *hitRegion {
+	if r := in.regionOf(h, true); r != nil && r.inScope(scope) {
+		return r
+	}
+	if scope == nil {
+		return nil
+	}
+	for _, idx := range in.keyRegions() {
+		r := &in.regions[idx]
+		if xutil.Same(r.key, h) && r.inScope(scope) {
+			return r
+		}
+	}
+	return nil
+}
+
 // applyPendingFocusNow moves focus to the target of a RequestFocus made
 // during dispatch, when it is painted in the active focus scope, and
 // reports whether the target is still to be painted: the request then waits
@@ -356,19 +407,12 @@ func (in *inputState) applyPendingFocusNow() (awaiting bool) {
 	if h == nil {
 		return false
 	}
-	scope := in.activeScope()
-	for i := range in.regions {
-		r := &in.regions[i]
-		if xutil.Same(r.key, h) {
-			if !r.inScope(scope) {
-				continue
-			}
-			in.focus(r, true)
-			if l := runningLoop(); l != nil {
-				l.canvas.fs().focusRequest = nil
-			}
-			return false
+	if r := in.findKeyInScope(h, in.activeScope()); r != nil {
+		in.focus(r, true)
+		if l := runningLoop(); l != nil {
+			l.canvas.fs().focusRequest = nil
 		}
+		return false
 	}
 	return true
 }
@@ -379,15 +423,7 @@ func (in *inputState) applyFocusRequest(f *frameState) {
 	if h == nil {
 		return
 	}
-	scope := in.activeScope()
-	for i := range in.regions {
-		r := &in.regions[i]
-		if xutil.Same(r.key, h) {
-			if !r.inScope(scope) {
-				continue
-			}
-			in.focus(r, true)
-			return
-		}
+	if r := in.findKeyInScope(h, in.activeScope()); r != nil {
+		in.focus(r, true)
 	}
 }

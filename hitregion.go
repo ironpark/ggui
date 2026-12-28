@@ -231,6 +231,31 @@ type regionIndex struct {
 	// Lazy order-preserving BVH built on demand for spatial point queries when
 	// len(regions) >= regionBVHThreshold.
 	bvhReady bool
+	// Distinct focus-scope owners observed in regions (up to 4 inline;
+	// scopeOverflow falls back to scanning regions).
+	scopes        [4]any
+	scopeCount    uint8
+	scopeOverflow bool
+	// Lazy secondary slice indexes built on demand per region generation.
+	revealersReady  bool
+	keyRegionsReady bool
+}
+
+func (x *regionIndex) noteScope(owner any) {
+	if x.scopeOverflow {
+		return
+	}
+	for i := uint8(0); i < x.scopeCount; i++ {
+		if xutil.Same(x.scopes[i], owner) {
+			return
+		}
+	}
+	if int(x.scopeCount) < len(x.scopes) {
+		x.scopes[x.scopeCount] = owner
+		x.scopeCount++
+	} else {
+		x.scopeOverflow = true
+	}
 }
 
 const regionMapThreshold = 32
@@ -266,6 +291,7 @@ func (in *inputState) setRegions(rs []hitRegion, withins []withinEntry, found re
 	in.regions, in.withins, in.ix = rs, withins, found
 	in.ix.made, in.ix.n, in.ix.base = true, len(rs), nil
 	in.ix.keyMapReady, in.ix.ptrMapReady, in.ix.bvhReady = false, false, false
+	in.ix.revealersReady, in.ix.keyRegionsReady = false, false
 	if len(in.regionKeyMap) > 0 {
 		clear(in.regionKeyMap)
 	}
@@ -292,6 +318,7 @@ func (in *inputState) index() *regionIndex {
 		r := &in.regions[i]
 		if r.scope != nil {
 			x.scopeAt = i
+			x.noteScope(r.scope.owner)
 		}
 		if r.shaped {
 			x.cursors = true

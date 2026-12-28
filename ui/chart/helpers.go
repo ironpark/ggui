@@ -2,7 +2,6 @@ package chart
 
 import (
 	"cmp"
-	"fmt"
 	"image/color"
 	"math"
 	"strconv"
@@ -38,10 +37,93 @@ func chartNumber(v float64) string {
 	if v == 0 {
 		return "0" // and not -0
 	}
-	if !math.IsNaN(v) && !math.IsInf(v, 0) {
-		if r, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', 12, 64), 64); err == nil {
+	if math.IsNaN(v) {
+		return "NaN"
+	}
+	if math.IsInf(v, 0) {
+		if v > 0 {
+			return "+Inf"
+		}
+		return "-Inf"
+	}
+	if math.Abs(v) < 1e-307 {
+		// Subnormals have fewer than 15 decimal digits of float64 precision, so
+		// rounding to 12 sig figs and formatting shortest %g can shorten further.
+		var buf [32]byte
+		if r, err := strconv.ParseFloat(string(strconv.AppendFloat(buf[:0], v, 'g', 12, 64)), 64); err == nil {
 			v = r
 		}
+		return strconv.FormatFloat(v, 'g', -1, 64)
 	}
-	return fmt.Sprintf("%g", v)
+	// Format in scientific notation with 12 significant digits onto a stack
+	// buffer, then render using Go's %g exponent thresholds (exp < -4 || exp >= 6)
+	// with zero ParseFloat and zero fmt.Sprintf overhead.
+	var sciBuf [32]byte
+	sci := strconv.AppendFloat(sciBuf[:0], v, 'e', 11, 64)
+	neg := false
+	pos := 0
+	if sci[0] == '-' {
+		neg = true
+		pos = 1
+	}
+	var digits [12]byte
+	digits[0] = sci[pos]
+	copy(digits[1:], sci[pos+2:pos+13])
+	sigLen := 12
+	for sigLen > 1 && digits[sigLen-1] == '0' {
+		sigLen--
+	}
+	expIdx := pos + 14
+	expSign := 1
+	if sci[expIdx] == '-' {
+		expSign = -1
+	}
+	exp := 0
+	for i := expIdx + 1; i < len(sci); i++ {
+		exp = exp*10 + int(sci[i]-'0')
+	}
+	exp *= expSign
+
+	var out [32]byte
+	n := 0
+	if neg {
+		out[n] = '-'
+		n++
+	}
+	if exp < -4 || exp >= 6 {
+		out[n] = digits[0]
+		n++
+		if sigLen > 1 {
+			out[n] = '.'
+			n++
+			n += copy(out[n:], digits[1:sigLen])
+		}
+		n += copy(out[n:], sci[pos+13:])
+		return string(out[:n])
+	}
+	if exp < 0 {
+		out[n] = '0'
+		out[n+1] = '.'
+		n += 2
+		for range -exp - 1 {
+			out[n] = '0'
+			n++
+		}
+		n += copy(out[n:], digits[:sigLen])
+		return string(out[:n])
+	}
+	intDigits := exp + 1
+	if intDigits >= sigLen {
+		n += copy(out[n:], digits[:sigLen])
+		for range intDigits - sigLen {
+			out[n] = '0'
+			n++
+		}
+		return string(out[:n])
+	}
+	n += copy(out[n:], digits[:intDigits])
+	out[n] = '.'
+	n++
+	n += copy(out[n:], digits[intDigits:sigLen])
+	return string(out[:n])
 }

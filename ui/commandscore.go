@@ -1,10 +1,10 @@
 package ui
 
 import (
-	"math"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui/ui/internal/hangul"
 )
@@ -26,6 +26,49 @@ const (
 	// syllable by its keys, not as itself: see hangul.Match.
 	penaltyJamo = .99
 )
+
+// gapBreakBits is a 128-bit ASCII bitset for isGapBreak, avoiding
+// strings.ContainsRune in the DP inner loop.
+var gapBreakBits = func() [2]uint64 {
+	var b [2]uint64
+	for _, r := range `\/_+.#"@[({&` {
+		b[r>>6] |= 1 << (uint(r) & 63)
+	}
+	return b
+}()
+
+// asciiMaskBit maps 64 distinct lowered ASCII characters to a unique bit in a
+// uint64 presence bitmask. Characters outside this set map to 0, so
+// (entryMask & qMask) != qMask rejects impossible matches in one instruction
+// with zero false negatives.
+var asciiMaskBit = func() [128]uint64 {
+	var t [128]uint64
+	const chars = "abcdefghijklmnopqrstuvwxyz0123456789 \\/_+.#\"@[({&:-'],)}!?;=$%^*"
+	for i := 0; i < len(chars); i++ {
+		t[chars[i]] = 1 << uint(i)
+	}
+	return t
+}()
+
+func asciiMaskOfRunes(ls []rune) uint64 {
+	var m uint64
+	for _, r := range ls {
+		if uint32(r) < 128 {
+			m |= asciiMaskBit[r]
+		}
+	}
+	return m
+}
+
+func asciiMaskOfString(s string) uint64 {
+	var m uint64
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 128 {
+			m |= asciiMaskBit[c]
+		}
+	}
+	return m
+}
 
 // commandScore is how well query abbreviates text, from 0 for not at all
 // to 1 for the same text: the letters of query have to appear in text in
@@ -49,25 +92,55 @@ func commandScore(text, query string) float64 {
 	return score
 }
 
-// preparedQuery holds the per-query rune slices computed once in rank() so
-// scoring N entries does not repeat UTF-8 decoding, lowercasing, or Hangul
-// decomposition N times.
+// preparedQuery holds the per-query rune slices and ASCII presence mask
+// computed once in rank() so scoring N entries does not repeat UTF-8 decoding,
+// lowercasing, or Hangul decomposition N times.
 type preparedQuery struct {
-	q    []rune
-	lq   []rune
-	last []rune
+	q         []rune
+	lq        []rune
+	last      []rune
+	asciiMask uint64
 }
 
 func prepareQuery(query string) preparedQuery {
-	q := []rune(query)
-	if len(q) == 0 {
-		return preparedQuery{}
-	}
-	lq := lowerRunes(q)
-	return preparedQuery{q: q, lq: lq, last: hangul.Keys([]rune{}, lq[len(lq)-1])}
+	return prepareQueryInto(query, nil, nil, nil)
 }
 
-func scorePrepared(s, ls []rune, pq *preparedQuery, memo *[]float64) float64 {
+func prepareQueryInto(query string, qBuf, lqBuf, lastBuf []rune) preparedQuery {
+	if query == "" {
+		return preparedQuery{}
+	}
+	q := qBuf[:0]
+	lq := lqBuf[:0]
+	var mask uint64
+	for _, r := range query {
+		q = append(q, r)
+		var lr rune
+		if isSpaceBreak(r) {
+			lr = ' '
+		} else if uint32(r) < 128 {
+			if r >= 'A' && r <= 'Z' {
+				lr = r + ('a' - 'A')
+			} else {
+				lr = r
+			}
+		} else {
+			lr = unicode.ToLower(r)
+		}
+		lq = append(lq, lr)
+		if uint32(lr) < 128 {
+			mask |= asciiMaskBit[lr]
+		}
+	}
+	return preparedQuery{
+		q:         q,
+		lq:        lq,
+		last:      hangul.Keys(lastBuf[:0], lq[len(lq)-1]),
+		asciiMask: mask,
+	}
+}
+
+func scorePrepared(s, ls []rune, pq *preparedQuery, dpBuf *[]float64) float64 {
 	if len(s) == 0 {
 		return 0
 	}
@@ -78,44 +151,208 @@ func scorePrepared(s, ls []rune, pq *preparedQuery, memo *[]float64) float64 {
 	if !m.canMatch() {
 		return 0
 	}
-	need := len(s) * len(pq.q)
-	buf := *memo
-	if cap(buf) < need {
-		buf = make([]float64, need)
-		*memo = buf
+	return m.scoreDP(dpBuf)
+}
+
+// commandEntrySpan is a pointer-free descriptor for one entry inside the flat
+// commandSearchIndex arenas.
+type commandEntrySpan struct {
+	off       uint32 // rune offset in sArena/lsArena, or byte offset in lowerArena
+	length    uint32 // rune length in sArena/lsArena, or byte length in lowerArena
+	asciiMask uint64 // 64-bit ASCII presence bitmask for O(1) rejection
+	groupID   int32  // -1 for ungrouped, >= 0 index into groupNames
+}
+
+// commandSearchIndex packs all entries' pre-decoded search text into flat
+// contiguous pointer-free arenas so GC never scans per-entry rune slices.
+type commandSearchIndex struct {
+	spans      []commandEntrySpan
+	sArena     []rune
+	lsArena    []rune
+	lowerArena string
+	groupNames []string
+	menuRows   bool
+	valid      bool
+}
+
+type commandHit struct {
+	index int
+	score float64
+}
+
+type commandGroupHit struct {
+	index   int32
+	groupID int32
+	score   float64
+}
+
+// commandRankScratch holds reusable buffers for CommandWidget.rankInto so
+// filtering allocates zero maps or per-group slices across keystrokes.
+type commandRankScratch struct {
+	qBuf         []rune
+	lqBuf        []rune
+	lastBuf      []rune
+	qQwBuf       []rune
+	lqQwBuf      []rune
+	lastQwBuf    []rune
+	dp           []float64
+	loose        []commandHit
+	grouped      []commandGroupHit
+	activeGroups []int32
+	groupCount   []int32
+	groupOff     []int32
+	groupBest    []float64
+	buckets      []commandHit
+}
+
+func (idx *commandSearchIndex) rebuild(entries []CommandEntry, menuRows bool) {
+	n := len(entries)
+	if cap(idx.spans) < n {
+		idx.spans = make([]commandEntrySpan, n)
 	} else {
-		buf = buf[:need]
+		idx.spans = idx.spans[:n]
+		clear(idx.spans)
 	}
-	for i := range buf {
-		buf[i] = -1
-	}
-	m.memo = buf
-	return m.from(0, 0)
-}
+	idx.sArena = idx.sArena[:0]
+	idx.lsArena = idx.lsArena[:0]
+	idx.lowerArena = ""
+	idx.groupNames = idx.groupNames[:0]
+	idx.menuRows = menuRows
+	idx.valid = true
 
-// commandSearchEntry caches the pre-decoded search forms of one CommandEntry.
-type commandSearchEntry struct {
-	lowerText string // strings.ToLower(label + " " + keywords) for menuRows substring filter
-	s         []rune // []rune(commandText(label, keywords)) for commandScore
-	ls        []rune // lowerRunes(s)
-}
-
-func makeCommandSearchEntry(e CommandEntry, menuRows bool) commandSearchEntry {
-	if e.line {
-		return commandSearchEntry{}
+	if n == 0 {
+		return
 	}
+
 	if menuRows {
-		if len(e.keywords) == 0 {
-			return commandSearchEntry{lowerText: strings.ToLower(e.label + " ")}
+		var totalBytes int
+		for _, e := range entries {
+			if e.line {
+				continue
+			}
+			totalBytes += len(e.label) + 1
+			for _, kw := range e.keywords {
+				totalBytes += len(kw) + 1
+			}
 		}
-		return commandSearchEntry{lowerText: strings.ToLower(e.label + " " + strings.Join(e.keywords, " "))}
+		var sb strings.Builder
+		sb.Grow(totalBytes)
+		for i, e := range entries {
+			if e.line {
+				idx.spans[i] = commandEntrySpan{groupID: -1}
+				continue
+			}
+			off := uint32(sb.Len())
+			var mask uint64
+			mask = appendLowerBytes(&sb, e.label, mask)
+			sb.WriteByte(' ')
+			mask |= asciiMaskBit[' ']
+			for j, kw := range e.keywords {
+				if j > 0 {
+					sb.WriteByte(' ')
+				}
+				mask = appendLowerBytes(&sb, kw, mask)
+			}
+			idx.spans[i] = commandEntrySpan{
+				off:       off,
+				length:    uint32(sb.Len()) - off,
+				asciiMask: mask,
+				groupID:   -1,
+			}
+		}
+		idx.lowerArena = sb.String()
+		return
 	}
-	text := commandText(e.label, e.keywords)
-	if text == "" {
-		return commandSearchEntry{}
+
+	var totalRunes int
+	var groupMap map[string]int32
+	for _, e := range entries {
+		if e.line {
+			continue
+		}
+		totalRunes += len(e.label)
+		for _, kw := range e.keywords {
+			totalRunes += 1 + len(kw)
+		}
 	}
-	s := []rune(text)
-	return commandSearchEntry{s: s, ls: lowerRunes(s)}
+	if cap(idx.sArena) < totalRunes {
+		idx.sArena = make([]rune, 0, totalRunes)
+		idx.lsArena = make([]rune, 0, totalRunes)
+	}
+	for i, e := range entries {
+		if e.line {
+			idx.spans[i] = commandEntrySpan{groupID: -1}
+			continue
+		}
+		text := commandText(e.label, e.keywords)
+		if text == "" {
+			idx.spans[i] = commandEntrySpan{groupID: -1}
+			continue
+		}
+		gid := int32(-1)
+		if e.group != "" {
+			if groupMap == nil {
+				groupMap = make(map[string]int32, 8)
+			}
+			if existing, ok := groupMap[e.group]; ok {
+				gid = existing
+			} else {
+				gid = int32(len(idx.groupNames))
+				groupMap[e.group] = gid
+				idx.groupNames = append(idx.groupNames, e.group)
+			}
+		}
+		off := uint32(len(idx.sArena))
+		var mask uint64
+		for _, r := range text {
+			idx.sArena = append(idx.sArena, r)
+			var lr rune
+			if isSpaceBreak(r) {
+				lr = ' '
+			} else if uint32(r) < 128 {
+				if r >= 'A' && r <= 'Z' {
+					lr = r + ('a' - 'A')
+				} else {
+					lr = r
+				}
+			} else {
+				lr = unicode.ToLower(r)
+			}
+			idx.lsArena = append(idx.lsArena, lr)
+			if uint32(lr) < 128 {
+				mask |= asciiMaskBit[lr]
+			}
+		}
+		idx.spans[i] = commandEntrySpan{
+			off:       off,
+			length:    uint32(len(idx.sArena)) - off,
+			asciiMask: mask,
+			groupID:   gid,
+		}
+	}
+}
+
+func appendLowerBytes(sb *strings.Builder, s string, mask uint64) uint64 {
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			sb.WriteByte(c)
+			mask |= asciiMaskBit[c]
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		lr := unicode.ToLower(r)
+		sb.WriteRune(lr)
+		if uint32(lr) < 128 {
+			mask |= asciiMaskBit[lr]
+		}
+		i += sz
+	}
+	return mask
 }
 
 // commandScoreOf is commandScore for query as it is.
@@ -130,29 +367,29 @@ func commandScoreOf(text, query string) float64 {
 	if len(s) == 0 {
 		return 0
 	}
+	ls := lowerRunes(s)
 	lq := lowerRunes(q)
+	if qMask := asciiMaskOfRunes(lq); qMask != 0 && (asciiMaskOfRunes(ls)&qMask) != qMask {
+		return 0
+	}
 	last := hangul.Keys([]rune{}, lq[len(lq)-1])
-	m := scorer{s: s, q: q, ls: lowerRunes(s), lq: lq, last: last}
+	m := scorer{s: s, q: q, ls: ls, lq: lq, last: last}
 	if !m.canMatch() {
 		return 0
 	}
-	m.memo = make([]float64, len(s)*len(q))
-	for i := range m.memo {
-		m.memo[i] = -1
-	}
-	return m.from(0, 0)
+	var dpBuf []float64
+	return m.scoreDP(&dpBuf)
 }
 
 // scorer is one text scored against one query.
 type scorer struct {
 	s, q, ls, lq []rune
 	last         []rune // the keys of the query's last rune
-	memo         []float64
 }
 
 // canMatch reports in O(|s|) time whether q can match s under normal,
 // transposed, doubled-letter, or Hangul transitions. It never returns false
-// for a query that from(0, 0) would score > 0.
+// for a query that scoreDP would score > 0.
 func (m *scorer) canMatch() bool {
 	ls, lq := m.ls, m.lq
 	qn := len(lq)
@@ -213,10 +450,21 @@ func commandText(label string, keywords []string) string {
 	if text == "" {
 		return ""
 	}
-	for _, k := range keywords {
-		text += " " + strings.TrimSpace(k)
+	if len(keywords) == 0 {
+		return text
 	}
-	return text
+	var sb strings.Builder
+	extra := len(text)
+	for _, k := range keywords {
+		extra += 1 + len(k)
+	}
+	sb.Grow(extra)
+	sb.WriteString(text)
+	for _, k := range keywords {
+		sb.WriteByte(' ')
+		sb.WriteString(strings.TrimSpace(k))
+	}
+	return sb.String()
 }
 
 // lowerRunes is s in lower case with a hyphen or any space as one space,
@@ -226,6 +474,12 @@ func lowerRunes(s []rune) []rune {
 	for i, r := range s {
 		if isSpaceBreak(r) {
 			out[i] = ' '
+		} else if uint32(r) < 128 {
+			if r >= 'A' && r <= 'Z' {
+				out[i] = r + ('a' - 'A')
+			} else {
+				out[i] = r
+			}
 		} else {
 			out[i] = unicode.ToLower(r)
 		}
@@ -233,111 +487,214 @@ func lowerRunes(s []rune) []rune {
 	return out
 }
 
-func isSpaceBreak(r rune) bool { return r == '-' || unicode.IsSpace(r) }
-
-func isGapBreak(r rune) bool { return strings.ContainsRune(`\/_+.#"@[({&`, r) }
-
-// skipped counts the breaks a jump passes over between the last match and
-// the next: punctuation gaps, and spaces or hyphens.
-type skipped struct{ gaps, spaces int }
-
-func (k *skipped) pass(r rune) {
-	if isGapBreak(r) {
-		k.gaps++
+func isSpaceBreak(r rune) bool {
+	if uint32(r) < 128 {
+		return r == '-' || r == ' ' || (r >= '\t' && r <= '\r')
 	}
-	if isSpaceBreak(r) {
-		k.spaces++
-	}
+	return unicode.IsSpace(r)
 }
 
-// from scores q[qi:] against s[si:].
-func (m *scorer) from(si, qi int) float64 {
+func isGapBreak(r rune) bool {
+	return uint32(r) < 128 && (gapBreakBits[r>>6]&(1<<(uint(r)&63))) != 0
+}
+
+// scoreDP computes the exact command-score in O(|s| · |q|) time using a
+// right-to-left suffix-max bottom-up DP over si for each qi, maintaining
+// four running suffix maxima (bestGap, bestSpace, bestLetter, bestTrans)
+// and folding penaltySkipped incrementally with zero math.Pow calls.
+func (m *scorer) scoreDP(dpBuf *[]float64) float64 {
 	s, q, ls, lq := m.s, m.q, m.ls, m.lq
-	if qi == len(q) {
-		if si == len(s) {
+	sn, qn := len(s), len(q)
+	if qn == 0 {
+		if sn == 0 {
 			return scoreContinue
 		}
 		return penaltyIncomplete
 	}
-	if si >= len(s) {
+	if sn == 0 {
 		return 0
 	}
-	idx := si*len(q) + qi
-	if v := m.memo[idx]; v >= 0 {
-		return v
-	}
-	high := 0.0
-	var k skipped
-	for at := si; at < len(s); at++ {
-		if at >= si+2 {
-			k.pass(s[at-2])
+
+	// Single-rune query fast path: no DP rows and no transposition possible.
+	if qn == 1 {
+		best := 0.0
+		q0, lq0 := q[0], lq[0]
+		for at := range sn {
+			n := m.take(at, 0)
+			if n == 0 {
+				continue
+			}
+			sc := penaltyIncomplete
+			if at+n == sn {
+				sc = scoreContinue
+			}
+			if n > 1 || ls[at] != lq0 {
+				sc *= penaltyJamo
+			}
+			if at > 0 {
+				prev := s[at-1]
+				switch {
+				case isGapBreak(prev):
+					sc *= scoreGapJump
+				case isSpaceBreak(prev):
+					sc *= scoreSpaceJump
+				default:
+					sc *= scoreLetterJump
+				}
+			}
+			if s[at] != q0 {
+				sc *= penaltyCase
+			}
+			if sc > best {
+				best = sc
+			}
 		}
-		n := m.take(at, qi)
+		return best
+	}
+
+	stride := sn + 1
+	need := 3 * stride
+	var buf []float64
+	if dpBuf != nil {
+		buf = *dpBuf
+		if cap(buf) < need {
+			buf = make([]float64, need)
+			*dpBuf = buf
+		} else {
+			buf = buf[:need]
+		}
+	} else {
+		buf = make([]float64, need)
+	}
+
+	// Base row for qi == qn: scoreContinue at end of text, penaltyIncomplete earlier.
+	dpNext := buf[:stride]
+	dpNext2 := buf[stride : 2*stride]
+	dpCur := buf[2*stride : 3*stride]
+	for i := range sn {
+		dpNext[i] = penaltyIncomplete
+	}
+	dpNext[sn] = scoreContinue
+
+	// Fill rows qi = qn-1 down to 1 for si in [1, sn-1].
+	// (si == 0 is only ever evaluated at qi == 0 because every match advances at+n >= 1.)
+	for qi := qn - 1; qi >= 1; qi-- {
+		dpCur[sn] = 0
+		qch, lqch := q[qi], lq[qi]
+		hasNext := qi+1 < qn
+		var lqNext rune
+		if hasNext {
+			lqNext = lq[qi+1]
+		}
+		var bestGap, bestSpace, bestLetter, bestTrans, nextVal float64
+		for si := sn - 1; si >= 1; si-- {
+			if si < sn-1 {
+				ch := s[si]
+				gapCh := isGapBreak(ch)
+				spaceCh := !gapCh && isSpaceBreak(ch)
+				if gapCh {
+					bestGap *= penaltySkipped
+				} else if spaceCh {
+					bestSpace *= penaltySkipped
+				}
+				bestLetter *= penaltySkipped
+				if nextVal > 0 {
+					switch {
+					case gapCh:
+						if v := nextVal * scoreGapJump; v > bestGap {
+							bestGap = v
+						}
+					case spaceCh:
+						if v := nextVal * scoreSpaceJump; v > bestSpace {
+							bestSpace = v
+						}
+					default:
+						if v := nextVal * scoreLetterJump * penaltySkipped; v > bestLetter {
+							bestLetter = v
+						}
+					}
+				}
+			}
+
+			curVal := 0.0
+			if n := m.take(si, qi); n > 0 {
+				base := dpNext[si+n]
+				if n > 1 || ls[si] != lqch {
+					base *= penaltyJamo
+				}
+				curVal = base
+				if s[si] != qch {
+					curVal *= penaltyCase
+				}
+				if hasNext {
+					before := ls[si-1]
+					if before == lqNext || (lqNext == lqch && before != lqch) {
+						if swapped := dpNext2[si+1] * scoreTransposed; swapped > bestTrans {
+							bestTrans = swapped
+						}
+					}
+				}
+			}
+
+			high := curVal
+			if bestGap > high {
+				high = bestGap
+			}
+			if bestSpace > high {
+				high = bestSpace
+			}
+			if bestLetter > high {
+				high = bestLetter
+			}
+			if bestTrans > high {
+				high = bestTrans
+			}
+			dpCur[si] = high
+			nextVal = curVal
+		}
+		dpNext2, dpNext, dpCur = dpNext, dpCur, dpNext2
+	}
+
+	// Final row qi == 0 at si == 0 (no penaltySkipped applies when si == 0).
+	best := 0.0
+	q0, lq0, lq1 := q[0], lq[0], lq[1]
+	for at := range sn {
+		n := m.take(at, 0)
 		if n == 0 {
 			continue
 		}
-		score := m.from(at+n, qi+1)
-		if n > 1 || ls[at] != lq[qi] {
-			score *= penaltyJamo
+		sc := dpNext[at+n]
+		if n > 1 || ls[at] != lq0 {
+			sc *= penaltyJamo
 		}
-		if score > high {
-			score = m.weigh(score, si, at, qi, k)
+		if at > 0 {
+			prev := s[at-1]
+			switch {
+			case isGapBreak(prev):
+				sc *= scoreGapJump
+			case isSpaceBreak(prev):
+				sc *= scoreSpaceJump
+			default:
+				sc *= scoreLetterJump
+			}
 		}
-		high = max(high, m.transposed(score, at, qi))
-	}
-	m.memo[idx] = high
-	return high
-}
-
-// weigh is score for the query's rune qi taken at at, the last match
-// having ended before si: whole where it carries on from there, most where
-// it jumps to the start of a word and little where into one, less for each
-// break or letter it skips and for a letter in the other case.
-func (m *scorer) weigh(score float64, si, at, qi int, k skipped) float64 {
-	s := m.s
-	switch {
-	case at == si:
-		score *= scoreContinue
-	case isGapBreak(s[at-1]):
-		score *= scoreGapJump
-		if k.gaps > 0 && si > 0 {
-			score *= math.Pow(penaltySkipped, float64(k.gaps))
+		if s[at] != q0 {
+			sc *= penaltyCase
 		}
-	case isSpaceBreak(s[at-1]):
-		score *= scoreSpaceJump
-		if k.spaces > 0 && si > 0 {
-			score *= math.Pow(penaltySkipped, float64(k.spaces))
+		before := rune(-1)
+		if at > 0 {
+			before = ls[at-1]
 		}
-	default:
-		score *= scoreLetterJump
-		if si > 0 {
-			score *= math.Pow(penaltySkipped, float64(at-si))
+		if before == lq1 || (lq1 == lq0 && before != lq0) {
+			if swapped := dpNext2[at+1] * scoreTransposed; swapped > sc {
+				sc = swapped
+			}
+		}
+		if sc > best {
+			best = sc
 		}
 	}
-	if s[at] != m.q[qi] {
-		score *= penaltyCase
-	}
-	return score
-}
-
-// transposed is score, or more where the query's rune qi taken at at
-// scores better as the second of two letters the wrong way round, for
-// little, or as a letter the query doubles. before is the letter ahead of
-// this one, none at the start of the text, where cmdk compares an empty
-// string.
-func (m *scorer) transposed(score float64, at, qi int) float64 {
-	ls, lq := m.ls, m.lq
-	before := rune(-1)
-	if at > 0 {
-		before = ls[at-1]
-	}
-	if qi+1 < len(lq) &&
-		(score < scoreTransposed && before == lq[qi+1] || lq[qi+1] == lq[qi] && before != lq[qi]) {
-		if swapped := m.from(at+1, qi+2) * scoreTransposed; swapped > score {
-			return swapped
-		}
-	}
-	return score
+	return best
 }
 
 // rank filters the command's entries by how well query abbreviates each
@@ -346,45 +703,77 @@ func (m *scorer) transposed(score float64, at, qi int) float64 {
 // match first; and inside each of those the best match first. Entries that
 // score the same keep the order they were given in.
 func (c *CommandWidget) rank(query string) []int {
+	return c.rankInto(nil, query)
+}
+
+func (c *CommandWidget) rankInto(dst []int, query string) []int {
 	c.ensureSearchEntries()
-	pq := prepareQuery(query)
+	sc := &c.rankScratch
+	pq := prepareQueryInto(query, sc.qBuf, sc.lqBuf, sc.lastBuf)
+	sc.qBuf, sc.lqBuf, sc.lastBuf = pq.q, pq.lq, pq.last
 	keys, hasQwerty := hangul.Qwerty(query)
 	var pqQwerty preparedQuery
 	if hasQwerty {
-		pqQwerty = prepareQuery(keys)
+		pqQwerty = prepareQueryInto(keys, sc.qQwBuf, sc.lqQwBuf, sc.lastQwBuf)
+		sc.qQwBuf, sc.lqQwBuf, sc.lastQwBuf = pqQwerty.q, pqQwerty.lq, pqQwerty.last
 	}
-	type hit struct {
-		index int
-		score float64
+
+	idx := &c.searchIdx
+	numGroups := len(idx.groupNames)
+	if cap(sc.groupCount) < numGroups {
+		sc.groupCount = make([]int32, numGroups)
+		sc.groupOff = make([]int32, numGroups)
+		sc.groupBest = make([]float64, numGroups)
+	} else {
+		sc.groupCount = sc.groupCount[:numGroups]
+		sc.groupOff = sc.groupOff[:numGroups]
+		sc.groupBest = sc.groupBest[:numGroups]
 	}
-	var loose []hit
-	var names []string
-	groups := map[string][]hit{}
-	for i, e := range c.entries {
-		if e.line {
+	sc.loose = sc.loose[:0]
+	sc.grouped = sc.grouped[:0]
+	sc.activeGroups = sc.activeGroups[:0]
+
+	sArena, lsArena := idx.sArena, idx.lsArena
+	qMask, qwMask := pq.asciiMask, pqQwerty.asciiMask
+	for i := range idx.spans {
+		sp := idx.spans[i]
+		if sp.length == 0 {
 			continue
 		}
-		se := &c.searchEntries[i]
-		if len(se.s) == 0 {
+		matchMain := (sp.asciiMask & qMask) == qMask
+		matchQwerty := hasQwerty && (sp.asciiMask&qwMask) == qwMask
+		if !matchMain && !matchQwerty {
 			continue
 		}
-		score := scorePrepared(se.s, se.ls, &pq, &c.scoreMemo)
-		if hasQwerty {
-			score = max(score, scorePrepared(se.s, se.ls, &pqQwerty, &c.scoreMemo))
+		end := sp.off + sp.length
+		s := sArena[sp.off:end]
+		ls := lsArena[sp.off:end]
+		var score float64
+		if matchMain {
+			score = scorePrepared(s, ls, &pq, &sc.dp)
+		}
+		if matchQwerty {
+			score = max(score, scorePrepared(s, ls, &pqQwerty, &sc.dp))
 		}
 		if score <= 0 {
 			continue
 		}
-		if e.group == "" {
-			loose = append(loose, hit{i, score})
+		gid := sp.groupID
+		if gid < 0 {
+			sc.loose = append(sc.loose, commandHit{index: i, score: score})
 			continue
 		}
-		if _, ok := groups[e.group]; !ok {
-			names = append(names, e.group)
+		if sc.groupCount[gid] == 0 {
+			sc.activeGroups = append(sc.activeGroups, gid)
+			sc.groupBest[gid] = score
+		} else if score > sc.groupBest[gid] {
+			sc.groupBest[gid] = score
 		}
-		groups[e.group] = append(groups[e.group], hit{i, score})
+		sc.groupCount[gid]++
+		sc.grouped = append(sc.grouped, commandGroupHit{index: int32(i), groupID: gid, score: score})
 	}
-	best := func(a, b hit) int {
+
+	best := func(a, b commandHit) int {
 		switch {
 		case a.score > b.score:
 			return -1
@@ -393,19 +782,61 @@ func (c *CommandWidget) rank(query string) []int {
 		}
 		return 0
 	}
-	slices.SortStableFunc(loose, best)
-	for _, hits := range groups {
-		slices.SortStableFunc(hits, best)
+	if len(sc.loose) > 1 {
+		slices.SortStableFunc(sc.loose, best)
 	}
-	slices.SortStableFunc(names, func(a, b string) int { return best(groups[a][0], groups[b][0]) })
-	out := make([]int, 0, len(c.entries))
-	for _, h := range loose {
-		out = append(out, h.index)
+
+	totalHits := len(sc.loose) + len(sc.grouped)
+	if dst == nil {
+		dst = make([]int, 0, totalHits)
+	} else {
+		dst = slices.Grow(dst[:0], totalHits)
 	}
-	for _, name := range names {
-		for _, h := range groups[name] {
-			out = append(out, h.index)
+	for _, h := range sc.loose {
+		dst = append(dst, h.index)
+	}
+
+	if len(sc.grouped) > 0 {
+		off := int32(0)
+		for _, gid := range sc.activeGroups {
+			sc.groupOff[gid] = off
+			off += sc.groupCount[gid]
+		}
+		if cap(sc.buckets) < int(off) {
+			sc.buckets = make([]commandHit, off)
+		} else {
+			sc.buckets = sc.buckets[:off]
+		}
+		for _, h := range sc.grouped {
+			pos := sc.groupOff[h.groupID]
+			sc.buckets[pos] = commandHit{index: int(h.index), score: h.score}
+			sc.groupOff[h.groupID] = pos + 1
+		}
+		if len(sc.activeGroups) > 1 {
+			slices.SortStableFunc(sc.activeGroups, func(a, b int32) int {
+				sa, sb := sc.groupBest[a], sc.groupBest[b]
+				switch {
+				case sa > sb:
+					return -1
+				case sa < sb:
+					return 1
+				}
+				return 0
+			})
+		}
+		for _, gid := range sc.activeGroups {
+			cnt := sc.groupCount[gid]
+			end := sc.groupOff[gid]
+			start := end - cnt
+			hits := sc.buckets[start:end]
+			if len(hits) > 1 {
+				slices.SortStableFunc(hits, best)
+			}
+			for _, h := range hits {
+				dst = append(dst, h.index)
+			}
+			sc.groupCount[gid] = 0
 		}
 	}
-	return out
+	return dst
 }

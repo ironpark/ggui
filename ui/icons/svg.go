@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"math"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/wcache"
 	"github.com/ironpark/svgx"
 )
 
@@ -22,11 +22,15 @@ import (
 // including currentColor strokes and fills. Gradients and multicolor artwork
 // should use widget.Image instead. SVGs are intended to be trusted local assets.
 // A shared SVG retains at most eight device-resolution rasterizations, and
-// every SVG's together at most 32 MB, the least recently drawn let go first.
+// every SVG's together at most 32 MB, evicted via weighted S3-FIFO.
 type SVG struct {
-	doc        *svgx.Document
-	cache      []*raster // under rasters.mu, least recently drawn first
-	cleanupSet bool      // under rasters.mu; runtime.AddCleanup registered
+	doc *svgx.Document
+
+	// Protected by rasters.mu:
+	rasterID  uint64      // unique non-zero owner ID in rasters.cache; assigned lazily on first Draw
+	lastSize  int32       // 1-slot per-SVG hint: last drawn device size (0 = unset)
+	lastImg   *ggfx.Image // valid iff (rasterID, lastSize) is currently live in rasters.cache
+	lastEpoch uint64      // rasters.epoch when lastImg was last touched in rasters.cache
 
 	// Cached CPU alpha-mask sprites for compositor-driven NativeLoops (e.g. Spinner).
 	spriteMu    sync.Mutex
@@ -41,121 +45,88 @@ type spriteMask struct {
 
 var nextIconSpriteID atomic.Uint64
 
-// raster is an SVG drawn at a size, on the GPU. It is on its SVG's cache
-// and on rasters, the list of every SVG's by when each was last drawn.
-type raster struct {
-	size       int
-	image      *ggfx.Image
-	owner      weak.Pointer[SVG] // weak, so the list keeps no SVG alive
-	prev, next *raster
-}
-
 // rasterFormat is a raster's pixel format: an icon is white coverage, so
 // alpha-only, a byte a pixel.
 const rasterFormat = ggfx.PixelFormatAlpha
 
-func (r *raster) bytes() int64 { return ggui.ImageBytes(r.size, r.size, rasterFormat) }
-
 // rasterBudget is the bytes of rasters every SVG together keeps.
 const rasterBudget = 32 << 20
 
-// rasters is every SVG's rasters, by when each was last drawn. Its lock
-// guards the list and every SVG's cache. Draw is on the UI thread only, so
-// it is uncontended.
-var rasters rasterList
+// maxRastersPerSVG is the maximum number of device sizes kept per SVG.
+const maxRastersPerSVG = 8
 
-type rasterList struct {
-	mu         sync.Mutex
-	head, tail *raster // most and least recently drawn
-	bytes      int64
-	budget     int64 // rasterBudget when 0; tests lower it
+func rasterBytes(size int) int64 { return ggui.ImageBytes(size, size, rasterFormat) }
+
+type rasterKey struct {
+	owner uint64
+	size  int32
 }
 
-func (l *rasterList) unlink(r *raster) {
-	if r.prev != nil {
-		r.prev.next = r.next
-	} else {
-		l.head = r.next
-	}
-	if r.next != nil {
-		r.next.prev = r.prev
-	} else {
-		l.tail = r.prev
-	}
-	r.prev, r.next = nil, nil
+type rasterVal struct {
+	img   *ggfx.Image
+	owner weak.Pointer[SVG] // weak so the cache never keeps an unreachable SVG alive
 }
 
-func (l *rasterList) pushFront(r *raster) {
-	r.next = l.head
-	if l.head != nil {
-		l.head.prev = r
-	} else {
-		l.tail = r
-	}
-	l.head = r
+// rasters is the global GPU raster cache shared across all SVGs, backed by
+// weighted S3-FIFO with per-owner capping and O(owned) GC cleanup. Draw is on
+// the UI thread only, so mu is uncontended.
+var rasters rasterStore
+
+type rasterStore struct {
+	mu     sync.Mutex
+	cache  *wcache.Cache[rasterKey, rasterVal]
+	epoch  uint64
+	nextID uint64
 }
 
-// add puts r, new, on the list as drawn now.
-func (l *rasterList) add(r *raster) {
-	l.pushFront(r)
-	n := r.bytes()
-	l.bytes += n
-	ggui.AccountTexture(ggui.TextureIcons, n)
-}
-
-// touch marks r drawn now.
-func (l *rasterList) touch(r *raster) {
-	if l.head != r {
-		l.unlink(r)
-		l.pushFront(r)
-	}
-}
-
-// free takes r off the list and its SVG's cache, and deallocates it.
-func (l *rasterList) free(r *raster) {
-	l.unlink(r)
-	n := r.bytes()
-	l.bytes -= n
-	if s := r.owner.Value(); s != nil {
-		if i := slices.Index(s.cache, r); i >= 0 {
-			s.cache = slices.Delete(s.cache, i, i+1)
-		}
-	}
-	r.image.Deallocate()
-	ggui.AccountTexture(ggui.TextureIcons, -n)
-}
-
-// sweepDead frees every raster whose owning SVG has been garbage collected.
-func (l *rasterList) sweepDead() {
-	for r := l.tail; r != nil; {
-		prev := r.prev
-		if r.owner.Value() == nil {
-			l.free(r)
-		}
-		r = prev
-	}
-}
-
-// trim frees dead owners' rasters first and then the least recently drawn
-// rasters past the budget, sparing the one most recently drawn.
-func (l *rasterList) trim() {
-	budget := l.budget
-	if budget == 0 {
-		budget = rasterBudget
-	}
-	if l.bytes <= budget {
+func (l *rasterStore) ensureInit() {
+	if l.cache != nil {
 		return
 	}
-	for r := l.tail; r != nil && l.bytes > budget; {
-		prev := r.prev
-		if r != l.head && r.owner.Value() == nil {
-			l.free(r)
-		}
-		r = prev
+	l.cache = wcache.New(wcache.Config[rasterKey, rasterVal]{
+		MaxBytes:    rasterBudget,
+		MaxPerOwner: maxRastersPerSVG,
+		OnEvict: func(k rasterKey, v rasterVal) {
+			if s := v.owner.Value(); s != nil && s.lastSize == k.size && s.lastImg == v.img {
+				s.lastSize = 0
+				s.lastImg = nil
+				s.lastEpoch = 0
+			}
+			if v.img != nil {
+				v.img.Deallocate()
+			}
+			ggui.AccountTexture(ggui.TextureIcons, -rasterBytes(int(k.size)))
+		},
+	})
+}
+
+func (l *rasterStore) bytes() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cache == nil {
+		return 0
 	}
-	for l.bytes > budget && l.tail != nil && l.tail != l.head {
-		l.free(l.tail)
+	return l.cache.Bytes()
+}
+
+func (l *rasterStore) setBudget(budget int64) {
+	l.mu.Lock()
+	l.ensureInit()
+	if budget <= 0 {
+		budget = rasterBudget
 	}
+	l.cache.SetMaxBytes(budget)
+	l.epoch++
+	l.mu.Unlock()
+}
+
+func (l *rasterStore) ownerLen(s *SVG) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cache == nil || s == nil || s.rasterID == 0 {
+		return 0
+	}
+	return l.cache.OwnerLen(s.rasterID)
 }
 
 // scratch is the CPU images upload draws into.
@@ -296,9 +267,11 @@ func (s *SVG) SpriteMask(size int) (uint64, *image.RGBA) {
 	}
 	img := s.rasterize(size)
 	if len(s.spriteMasks) >= 4 {
-		s.spriteMasks = s.spriteMasks[1:]
+		copy(s.spriteMasks, s.spriteMasks[1:])
+		s.spriteMasks[len(s.spriteMasks)-1] = spriteMask{size: size, img: img}
+	} else {
+		s.spriteMasks = append(s.spriteMasks, spriteMask{size: size, img: img})
 	}
-	s.spriteMasks = append(s.spriteMasks, spriteMask{size: size, img: img})
 	return s.spriteID, img
 }
 
@@ -316,14 +289,28 @@ func (s *SVG) Draw(dst *ggui.Canvas, r ggui.Rect, col color.Color, rotation floa
 	if size < 1 {
 		return
 	}
+	size32 := int32(size)
 	at := ggui.FitContain.Place(ggui.Sz(1, 1), r)
 	opts := ggui.ImageOptions{Fit: ggui.FitFill, Tint: col, Rotation: rotation}
+
 	rasters.mu.Lock()
-	for i, c := range s.cache {
-		if c.size == size {
-			s.cache = append(slices.Delete(s.cache, i, i+1), c)
-			rasters.touch(c)
-			img := c.image
+	if s.lastSize == size32 && s.lastImg != nil {
+		img := s.lastImg
+		if s.lastEpoch != rasters.epoch {
+			rasters.cache.Touch(rasterKey{owner: s.rasterID, size: size32})
+			s.lastEpoch = rasters.epoch
+		}
+		rasters.mu.Unlock()
+		dst.DrawImage(img, at, opts)
+		runtime.KeepAlive(s)
+		return
+	}
+	if s.rasterID != 0 && rasters.cache != nil {
+		if v, ok := rasters.cache.Get(rasterKey{owner: s.rasterID, size: size32}); ok {
+			s.lastSize = size32
+			s.lastImg = v.img
+			s.lastEpoch = rasters.epoch
+			img := v.img
 			rasters.mu.Unlock()
 			dst.DrawImage(img, at, opts)
 			runtime.KeepAlive(s)
@@ -335,33 +322,40 @@ func (s *SVG) Draw(dst *ggui.Canvas, r ggui.Rect, col color.Color, rotation floa
 	img := s.upload(size)
 
 	rasters.mu.Lock()
-	for i, c := range s.cache {
-		if c.size == size {
-			s.cache = append(slices.Delete(s.cache, i, i+1), c)
-			rasters.touch(c)
-			cached := c.image
-			rasters.mu.Unlock()
-			img.Deallocate()
-			dst.DrawImage(cached, at, opts)
-			runtime.KeepAlive(s)
-			return
-		}
-	}
-	if len(s.cache) == 8 {
-		rasters.free(s.cache[0])
-	}
-	if !s.cleanupSet {
-		s.cleanupSet = true
-		runtime.AddCleanup(s, func(struct{}) {
+	rasters.ensureInit()
+	if s.rasterID == 0 {
+		rasters.nextID++
+		id := rasters.nextID
+		s.rasterID = id
+		runtime.AddCleanup(s, func(owner uint64) {
 			rasters.mu.Lock()
-			rasters.sweepDead()
+			if rasters.cache != nil {
+				if rasters.cache.DeleteOwner(owner, nil) > 0 {
+					rasters.epoch++
+				}
+			}
 			rasters.mu.Unlock()
-		}, struct{}{})
+		}, id)
 	}
-	c := &raster{size: size, image: img, owner: weak.Make(s)}
-	s.cache = append(s.cache, c)
-	rasters.add(c)
-	rasters.trim()
+	key := rasterKey{owner: s.rasterID, size: size32}
+	if v, ok := rasters.cache.Get(key); ok {
+		s.lastSize = size32
+		s.lastImg = v.img
+		s.lastEpoch = rasters.epoch
+		cached := v.img
+		rasters.mu.Unlock()
+		img.Deallocate()
+		dst.DrawImage(cached, at, opts)
+		runtime.KeepAlive(s)
+		return
+	}
+	n := rasterBytes(size)
+	ggui.AccountTexture(ggui.TextureIcons, n)
+	rasters.epoch++
+	rasters.cache.Put(key, rasterVal{img: img, owner: weak.Make(s)}, n, s.rasterID)
+	s.lastSize = size32
+	s.lastImg = img
+	s.lastEpoch = 0
 	rasters.mu.Unlock()
 	dst.DrawImage(img, at, opts)
 	runtime.KeepAlive(s)

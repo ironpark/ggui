@@ -223,3 +223,68 @@ func TestMessageScrollerLeavesOutAnEdgeButton(t *testing.T) {
 		t.Fatal("EndButton(false) left the scroll-to-end button in")
 	}
 }
+
+func TestMessageScrollerIncrementalStreamingAndResize(t *testing.T) {
+	t.Parallel()
+	entries := make([]chat.MessageEntry, 400)
+	for i := range entries {
+		entries[i] = chat.MessageEntry{
+			ID:      fmt.Sprintf("msg-%d", i),
+			Content: widget.Text(fmt.Sprintf("Message %d with enough text to wrap cleanly when resized narrower", i)),
+			Anchor:  i%50 == 0,
+		}
+	}
+	src := ggui.State(entries)
+	sc := chat.MessageScroller(src).Height(200).Gap(8).AutoScroll(true).Animation(0)
+	box := widget.Box(sc).Width(480)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return box }, ggui.Sz(480, 200))
+	defer p.Close()
+	p.Step(0)
+
+	// Tail-replace streaming token on the last message.
+	next := slices.Clone(entries)
+	next[len(next)-1].Content = widget.Text("Updated streaming token " + fmt.Sprintf("%080d", 1))
+	reactive.Set(src, next)
+	p.Step(0)
+	vis := sc.Visibility()
+	if !slices.Contains(vis.VisibleMessageIDs, "msg-399") {
+		t.Fatalf("tail replace lost msg-399 from visible: %v", vis.VisibleMessageIDs)
+	}
+
+	// Tail-append a new anchor message.
+	next = append(slices.Clone(next), chat.MessageEntry{
+		ID:      "msg-400",
+		Content: widget.Text("Brand new turn"),
+		Anchor:  true,
+	})
+	reactive.Set(src, next)
+	p.Step(0)
+	if got := sc.Visibility().CurrentAnchorID; got != "msg-400" {
+		t.Fatalf("tail append anchor = %q, want msg-400", got)
+	}
+
+	// Resize narrower: lazy measureGen re-measures visible rows without NaN/negative position.
+	box.Width(160)
+	p.Step(0)
+	if math.IsNaN(sc.Position()) || sc.Position() < 0 {
+		t.Fatalf("invalid offset after resize: %v", sc.Position())
+	}
+
+	// Pure history prepend preserves reading position when scrolled away from end.
+	sc.ScrollToMessage("msg-100", chat.ScrollAlignStart)
+	p.Step(0)
+	before := sc.Save()
+	if before.MessageID != "msg-100" {
+		t.Fatalf("expected msg-100, got %+v", before)
+	}
+	prepended := append([]chat.MessageEntry{
+		{ID: "older-0", Content: widget.Box(widget.Text("Older 0")).Height(120)},
+		{ID: "older-1", Content: widget.Box(widget.Text("Older 1")).Height(90), Anchor: true},
+	}, next...)
+	reactive.Set(src, prepended)
+	p.Step(0)
+	after := sc.Save()
+	if after.MessageID != "msg-100" || math.Abs(after.Offset-before.Offset) > 1e-6 {
+		t.Fatalf("prepend shifted reading position: before=%+v after=%+v", before, after)
+	}
+}

@@ -2,9 +2,11 @@ package ggui
 
 import (
 	"image"
+	"math"
 	"slices"
 	"sync/atomic"
 
+	"github.com/ironpark/ggui/region"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 )
@@ -63,6 +65,9 @@ type nativeWindowHost struct {
 	lastOpaque      bool
 	opaqueInit      bool
 	lastPassThrough []image.Rectangle
+	passThroughReg  region.IntRegion
+	scratchReg      region.IntRegion
+	scratchBuf      region.IntScratch
 	needsSync       bool
 	forcePTSync     bool
 	wantSyncGen     uint64
@@ -157,6 +162,13 @@ func (h *nativeWindowHost) forget(nh *nativeHost) {
 	}
 }
 
+func (h *nativeWindowHost) pointInPassThrough(pt Point) bool {
+	if h.passThroughReg.Empty() {
+		return false
+	}
+	return h.passThroughReg.ContainsPoint(image.Pt(int(math.Floor(pt.X)), int(math.Floor(pt.Y))))
+}
+
 func (h *nativeWindowHost) shortcutSnapshot() *ShortcutSnapshot {
 	if s := h.shortcuts.Load(); s != nil {
 		return s
@@ -235,6 +247,7 @@ func (h *nativeWindowHost) detachAll(w *Window, sink underlaySink) {
 	h.appliedSyncGen.Store(h.wantSyncGen)
 	if len(h.lastPassThrough) > 0 {
 		h.lastPassThrough = nil
+		h.passThroughReg.Reset()
 		if sink.setPassThrough != nil {
 			sink.setPassThrough(nil)
 		}
@@ -472,19 +485,20 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		// hit-testing routes to its slot (nativeInput.HandlePointer), so the
 		// OS must not route the pointer past ggui there.
 		forwardsPointer := nh.takesPointer()
-		var region []image.Rectangle
+		var regionRects []image.Rectangle
 		if reveal {
-			region = subtractRects(clipRect, occs)
+			regionRects = subtractRectsWith(&w.natives.scratchReg, &w.natives.scratchBuf, clipRect, occs)
 		}
 		if reveal && mode == nativeUnderlay {
 			underlayActive = true
 			if !forwardsPointer {
-				passThrough = append(passThrough, region...)
+				passThrough = append(passThrough, regionRects...)
 			}
 		}
 
+		sameRegion := slices.Equal(prev.region, regionRects)
 		if prev.gen != gen || prev.bounds != fullBounds || prev.clip != clipRect || prev.scale != scale ||
-			prev.visible != reveal || !slices.Equal(prev.region, region) {
+			prev.visible != reveal || !sameRegion {
 			stateChanged = true
 			prev.gen = gen
 			prev.mode = mode
@@ -492,7 +506,13 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 			prev.clip = clipRect
 			prev.scale = scale
 			prev.visible = reveal
-			prev.region = region
+			if !sameRegion {
+				if len(regionRects) == 0 {
+					prev.region = nil
+				} else {
+					prev.region = slices.Clone(regionRects)
+				}
+			}
 		}
 
 		// Always capture the full desired state for idempotent main-thread application.
@@ -502,7 +522,7 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 			p: nativePlacement{
 				bounds:  fullBounds,
 				clip:    clipRect,
-				region:  region,
+				region:  prev.region,
 				scale:   scale,
 				visible: reveal,
 			},
@@ -559,8 +579,10 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		stateChanged = true
 		if len(passThrough) == 0 {
 			w.natives.lastPassThrough = nil
+			w.natives.passThroughReg.Reset()
 		} else {
 			w.natives.lastPassThrough = append(w.natives.lastPassThrough[:0], passThrough...)
+			w.natives.passThroughReg.SetRects(w.natives.lastPassThrough, &w.natives.scratchBuf)
 		}
 	}
 

@@ -1,14 +1,17 @@
 package ui
 
 import (
+	"fmt"
 	"maps"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/sumtree"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -25,6 +28,9 @@ type TreeWidget[T any, K comparable] struct {
 	key           func(T) K
 	children      func(T) []T
 	expanded      *ggui.StateValue[ggui.Binding[map[K]bool]]
+	ownedExpanded bool // true when expanded map is owned internally (O(1) toggle, no map clone)
+	ownedMap      map[K]bool
+	ownedVer      *ggui.StateValue[uint64]
 	collapsed     bool // expanded holds the closed items, and the rest are open
 	onToggle      func(T, bool)
 	selected      ggui.Binding[K]
@@ -37,24 +43,48 @@ type TreeWidget[T any, K comparable] struct {
 	noChevrons    bool
 	height        float64
 
-	index       *reactive.DerivedValue[*treeIndex[T, K]]
-	flat        *ggui.DerivedValue[[]treeEntry[T, K]]
-	lastFlatLen int
-	labelFn     func(ggui.Readable[T]) ggui.Widget
-	vbody       *widget.VirtualListWidget[treeEntry[T, K], K]
-	ebody       *widget.EachWidget[treeEntry[T, K], K]
-	scroll      *widget.ScrollWidget
-	offset      *ggui.StateValue[float64]
-	content     ggui.Widget
-	viewH       float64
-	nav         rovingRows[treeEntry[T, K], K]
+	// Pre-order flat arena rebuilt only when roots changes, plus a sumtree.VisTree
+	// maintaining visible pre-order spans and per-collapsed detached fragments so
+	// Expand/Collapse toggles run in O(log V) without DFS or []treeEntry rebuilds.
+	arenaDerived     *reactive.DerivedValue[*treeArena[T, K]]
+	nextArenaVer     uint64
+	arena            *treeArena[T, K]
+	vis              sumtree.VisTree
+	isOpen           []bool
+	detached         map[int32][]sumtree.Span
+	spanScratch      []sumtree.Span
+	appliedArenaVer  uint64
+	appliedCollapsed bool
+	appliedOwned     bool
+	appliedBinding   ggui.Binding[map[K]bool]
+	appliedOpen      map[K]bool
+	syncedMapVer     uint64
+	hasSyncedMapVer  bool
+
+	labelFn func(ggui.Readable[T]) ggui.Widget
+	body    *treeBody[T, K]
+	scroll  *widget.ScrollWidget
+	offset  *ggui.StateValue[float64]
+	content ggui.Widget
+	viewH   float64
+	nav     rovingRows[treeEntry[T, K], K]
 }
 
-// treeIndex is the flattened visible rows of a tree and where each key sits.
-type treeIndex[T any, K comparable] struct {
-	rows     []treeEntry[T, K]
-	at       map[K]int
-	firstKey K
+// treeArenaNode is one item in the static pre-order flat node arena.
+// Every descendant of node u lies in the contiguous half-open range [u+1, subEnd).
+type treeArenaNode[T any, K comparable] struct {
+	item        T
+	key         K
+	parent      int32 // parent nodeID in arena, or -1 for roots
+	subEnd      int32 // exclusive end of subtree in pre-order
+	depth       int32
+	hasChildren bool
+}
+
+type treeArena[T any, K comparable] struct {
+	nodes     []treeArenaNode[T, K]
+	keyToNode map[K]int32
+	ver       uint64
 }
 
 // treeEntry is one visible row of the flattened tree.
@@ -62,7 +92,14 @@ type treeEntry[T any, K comparable] struct {
 	item        T
 	key         K
 	depth       int
-	parent      int // the parent's index in the flattened tree, or -1
+	parent      int // the parent's arena nodeID, or -1
+	hasChildren bool
+	open        bool
+}
+
+type treeEntryMeta struct {
+	depth       int32
+	parent      int32
 	hasChildren bool
 	open        bool
 }
@@ -79,68 +116,307 @@ type treeEntry[T any, K comparable] struct {
 //		},
 //	).RowName(func(f File) string { return f.Name }).BindSelected(chosen).Height(320)
 func Tree[T any, K comparable](roots ggui.Readable[[]T], key func(T) K, children func(T) []T, label func(ggui.Readable[T]) ggui.Widget) *TreeWidget[T, K] {
-	t := &TreeWidget[T, K]{key: key, children: children, labelFn: label, rowH: 32, indent: 16}
+	t := &TreeWidget[T, K]{
+		key:           key,
+		children:      children,
+		labelFn:       label,
+		rowH:          32,
+		indent:        16,
+		ownedExpanded: true,
+		ownedMap:      map[K]bool{},
+		ownedVer:      ggui.State(uint64(1)),
+	}
 	t.label = func(item T) string { return sprint(key(item)) }
-	t.expanded = ggui.State[ggui.Binding[map[K]bool]](ggui.State(map[K]bool{}))
-	t.index = reactive.Derived(func() *treeIndex[T, K] {
-		return t.flattenIndex(reactive.Get(roots), reactive.Get(reactive.Get(t.expanded)))
-	})
-	t.flat = ggui.Derived(func(ggui.Read) []treeEntry[T, K] {
-		return reactive.Get(t.index).rows
+	t.expanded = ggui.State[ggui.Binding[map[K]bool]](nil)
+	t.arenaDerived = reactive.Derived(func() *treeArena[T, K] {
+		return t.buildArena(reactive.Get(roots))
 	})
 	t.offset = ggui.State(0.0)
-	t.rebuildBody()
+	t.body = newTreeBody(t)
+	t.scroll = widget.Scroll(t.body).BindOffset(t.offset)
+	t.content = t.body
 	return t
 }
 
-func (t *TreeWidget[T, K]) rebuildBody() {
-	keyFn := func(e treeEntry[T, K]) K { return e.key }
-	buildFn := func(_ ggui.Build, k K, row ggui.Source[treeEntry[T, K]]) ggui.Widget {
-		return t.row(k, row, t.labelFn)
+func (t *TreeWidget[T, K]) buildArena(roots []T) *treeArena[T, K] {
+	capHint := len(roots)
+	if t.arena != nil && len(t.arena.nodes) > capHint {
+		capHint = len(t.arena.nodes)
 	}
-	if t.height > 0 {
-		t.vbody = widget.VirtualList(t.flat, keyFn, buildFn).Gap(0).Align(widget.AlignStretch).Unlisted().ItemExtent(t.rowH)
-		t.ebody = nil
-		t.scroll = widget.Scroll(t.vbody).BindOffset(t.offset)
-		t.content = t.scroll
-	} else {
-		t.ebody = widget.EachKeyed(t.flat, keyFn, buildFn).Gap(0).Align(widget.AlignStretch).Unlisted()
-		t.vbody = nil
-		t.scroll = nil
-		t.content = t.ebody
-	}
-}
-
-// flattenIndex lists the visible items depth first and indexes their positions
-// by key in one pass, presizing from the previous length.
-func (t *TreeWidget[T, K]) flattenIndex(roots []T, open map[K]bool) *treeIndex[T, K] {
-	capHint := max(len(roots), t.lastFlatLen)
-	out := make([]treeEntry[T, K], 0, capHint)
-	idx := make(map[K]int, capHint)
-	var walk func(items []T, depth, parent int)
-	walk = func(items []T, depth, parent int) {
+	nodes := make([]treeArenaNode[T, K], 0, capHint)
+	keyToNode := make(map[K]int32, capHint)
+	var walk func(items []T, depth, parent int32)
+	walk = func(items []T, depth, parent int32) {
 		for _, item := range items {
 			kids := t.children(item)
 			k := t.key(item)
-			e := treeEntry[T, K]{item: item, key: k, depth: depth, parent: parent, hasChildren: len(kids) > 0}
-			e.open = e.hasChildren && open[k] != t.collapsed
-			pos := len(out)
-			out = append(out, e)
-			if _, dup := idx[k]; !dup {
-				idx[k] = pos
+			id := int32(len(nodes))
+			nodes = append(nodes, treeArenaNode[T, K]{
+				item:        item,
+				key:         k,
+				parent:      parent,
+				depth:       depth,
+				hasChildren: len(kids) > 0,
+			})
+			if _, dup := keyToNode[k]; !dup {
+				keyToNode[k] = id
 			}
-			if e.open {
-				walk(kids, depth+1, pos)
+			if len(kids) > 0 {
+				walk(kids, depth+1, id)
 			}
+			nodes[id].subEnd = int32(len(nodes))
 		}
 	}
 	walk(roots, 0, -1)
-	t.lastFlatLen = len(out)
-	x := &treeIndex[T, K]{rows: out, at: idx}
-	if len(out) > 0 {
-		x.firstKey = out[0].key
+	t.nextArenaVer++
+	return &treeArena[T, K]{
+		nodes:     nodes,
+		keyToNode: keyToNode,
+		ver:       t.nextArenaVer,
 	}
-	return x
+}
+
+func (t *TreeWidget[T, K]) rebuildBody() {
+	if t.height > 0 {
+		t.content = t.scroll
+	} else {
+		t.content = t.body
+	}
+}
+
+// sync updates the pre-order arena and VisTree to reflect the latest roots and
+// expanded/collapsed state. On single toggles performed by setOpen, Layout hits
+// the O(1) fast path without scanning the map or rebuilding VisTree.
+func (t *TreeWidget[T, K]) sync(tracked bool) {
+	var arena *treeArena[T, K]
+	var b ggui.Binding[map[K]bool]
+	var ownedVer uint64
+	if tracked {
+		arena = reactive.Get(t.arenaDerived)
+		b = reactive.Get(t.expanded)
+		if t.ownedExpanded {
+			ownedVer = reactive.Get(t.ownedVer)
+		}
+	} else {
+		arena = reactive.Peek(t.arenaDerived)
+		b = reactive.Peek(t.expanded)
+		if t.ownedExpanded {
+			ownedVer = reactive.Peek(t.ownedVer)
+		}
+	}
+
+	var curMap map[K]bool
+	var mapVer uint64
+	var hasMapVer bool
+	if t.ownedExpanded {
+		curMap = t.ownedMap
+		mapVer = ownedVer
+		hasMapVer = true
+	} else if b != nil {
+		if tracked {
+			curMap = reactive.Get(b)
+		} else {
+			curMap = reactive.Peek(b)
+		}
+		if ls, ok := b.(reactive.LayoutSource); ok {
+			mapVer = ls.LayoutVersion()
+			hasMapVer = true
+		}
+	}
+
+	arenaChanged := arena.ver != t.appliedArenaVer
+	modeChanged := t.collapsed != t.appliedCollapsed || t.ownedExpanded != t.appliedOwned || (!t.ownedExpanded && !property.Same(b, t.appliedBinding))
+
+	if !arenaChanged && !modeChanged {
+		if hasMapVer && t.hasSyncedMapVer && mapVer == t.syncedMapVer {
+			return
+		}
+		// External map update on the same arena and mode: apply incremental O(log V) toggles.
+		t.diffExternalMap(curMap)
+		t.syncedMapVer = mapVer
+		t.hasSyncedMapVer = hasMapVer
+		return
+	}
+
+	// Arena or expand/collapse mode changed: rebuild isOpen and VisTree once.
+	t.arena = arena
+	t.appliedArenaVer = arena.ver
+	t.appliedCollapsed = t.collapsed
+	t.appliedOwned = t.ownedExpanded
+	t.appliedBinding = b
+	t.syncedMapVer = mapVer
+	t.hasSyncedMapVer = hasMapVer
+
+	if t.detached != nil {
+		clear(t.detached)
+	}
+	n := len(arena.nodes)
+	if cap(t.isOpen) < n {
+		t.isOpen = make([]bool, n)
+	} else {
+		t.isOpen = t.isOpen[:n]
+	}
+	for i := range n {
+		nd := &arena.nodes[i]
+		t.isOpen[i] = nd.hasChildren && (curMap[nd.key] != t.collapsed)
+	}
+	if !t.ownedExpanded {
+		if t.appliedOpen == nil {
+			t.appliedOpen = make(map[K]bool, len(curMap))
+		} else {
+			clear(t.appliedOpen)
+		}
+		for k, v := range curMap {
+			if v {
+				t.appliedOpen[k] = true
+			}
+		}
+	} else if t.appliedOpen != nil {
+		clear(t.appliedOpen)
+	}
+
+	t.rebuildVis()
+	if arenaChanged && t.body != nil {
+		t.body.pruneRemoved(arena.keyToNode)
+	}
+}
+
+func (t *TreeWidget[T, K]) diffExternalMap(curMap map[K]bool) {
+	if t.arena == nil {
+		return
+	}
+	if t.appliedOpen == nil {
+		t.appliedOpen = make(map[K]bool, len(curMap))
+	}
+	// If the map changed broadly relative to the tree size, a single-pass
+	// subEnd-jumping VisTree rebuild is faster than many individual toggles.
+	n := len(t.arena.nodes)
+	if len(curMap)+len(t.appliedOpen) > max(64, n) {
+		clear(t.appliedOpen)
+		for k, v := range curMap {
+			if v {
+				t.appliedOpen[k] = true
+			}
+		}
+		if t.detached != nil {
+			clear(t.detached)
+		}
+		for i := range n {
+			nd := &t.arena.nodes[i]
+			t.isOpen[i] = nd.hasChildren && (curMap[nd.key] != t.collapsed)
+		}
+		t.rebuildVis()
+		return
+	}
+
+	// Apply only the keys whose membership changed via O(log V) toggleNode.
+	for k, v := range curMap {
+		if v && !t.appliedOpen[k] {
+			t.appliedOpen[k] = true
+			t.toggleNode(k, !t.collapsed)
+		}
+	}
+	for k := range t.appliedOpen {
+		if !curMap[k] {
+			delete(t.appliedOpen, k)
+			t.toggleNode(k, t.collapsed)
+		}
+	}
+}
+
+func (t *TreeWidget[T, K]) rebuildVis() {
+	n := int32(len(t.arena.nodes))
+	if n == 0 {
+		t.vis.Reset(0)
+		return
+	}
+	spans := t.collectVisibleSpans(0, n)
+	t.vis.ResetSpans(spans)
+}
+
+func (t *TreeWidget[T, K]) collectVisibleSpans(lo, hi int32) []sumtree.Span {
+	nodes := t.arena.nodes
+	isOpen := t.isOpen
+	t.spanScratch = t.spanScratch[:0]
+	for id := lo; id < hi; {
+		if n := len(t.spanScratch); n > 0 && t.spanScratch[n-1].Hi == id {
+			t.spanScratch[n-1].Hi = id + 1
+		} else {
+			t.spanScratch = append(t.spanScratch, sumtree.Span{Lo: id, Hi: id + 1})
+		}
+		if nodes[id].hasChildren && !isOpen[id] {
+			id = nodes[id].subEnd
+		} else {
+			id++
+		}
+	}
+	return t.spanScratch
+}
+
+func (t *TreeWidget[T, K]) toggleNode(k K, open bool) {
+	arena := t.arena
+	if arena == nil {
+		return
+	}
+	id, ok := arena.keyToNode[k]
+	if !ok {
+		return
+	}
+	nd := &arena.nodes[id]
+	if !nd.hasChildren || t.isOpen[id] == open {
+		return
+	}
+	t.isOpen[id] = open
+	if _, visible := t.vis.RankOf(id); !visible {
+		// Hidden inside a collapsed ancestor: invalidate cached detached spans
+		// on ancestors so expanding any ancestor reflects the updated nested state.
+		delete(t.detached, id)
+		for p := nd.parent; p >= 0; p = arena.nodes[p].parent {
+			delete(t.detached, p)
+		}
+		return
+	}
+	if !open {
+		if det := t.vis.RemoveRange(id+1, nd.subEnd); len(det) > 0 {
+			if t.detached == nil {
+				t.detached = make(map[int32][]sumtree.Span)
+			}
+			t.detached[id] = det
+		}
+		return
+	}
+	if det, ok := t.detached[id]; ok {
+		delete(t.detached, id)
+		t.vis.InsertSpans(det)
+		return
+	}
+	if spans := t.collectVisibleSpans(id+1, nd.subEnd); len(spans) > 0 {
+		t.vis.InsertSpans(spans)
+	}
+}
+
+func (t *TreeWidget[T, K]) isVisibleKey(k K) bool {
+	if t.arena == nil {
+		return false
+	}
+	id, ok := t.arena.keyToNode[k]
+	if !ok {
+		return false
+	}
+	_, vis := t.vis.RankOf(id)
+	return vis
+}
+
+func (t *TreeWidget[T, K]) firstVisibleKey() (K, bool) {
+	var zero K
+	if t.arena == nil || t.vis.VisibleCount() == 0 {
+		return zero, false
+	}
+	id, ok := t.vis.At(0)
+	if !ok {
+		return zero, false
+	}
+	return t.arena.nodes[id].key, true
 }
 
 // BindExpanded binds the set of open items' keys: the chevrons, arrow keys
@@ -164,14 +440,33 @@ func (t *TreeWidget[T, K]) BindCollapsed(b ggui.Binding[map[K]bool]) *TreeWidget
 // Collapsed detaches a closed-set binding and closes the keys in closed,
 // opening every other item, which the tree then keeps as its own state.
 func (t *TreeWidget[T, K]) Collapsed(closed map[K]bool) *TreeWidget[T, K] {
-	return t.BindCollapsed(ggui.State(maps.Clone(closed)))
+	t.setOwnedOpen(closed, true)
+	return t
 }
 
 func (t *TreeWidget[T, K]) bindOpen(b ggui.Binding[map[K]bool], collapsed bool) {
-	if t.collapsed != collapsed || !property.Same(reactive.Peek(t.expanded), b) {
+	if t.ownedExpanded || t.collapsed != collapsed || !property.Same(reactive.Peek(t.expanded), b) {
+		t.ownedExpanded = false
+		t.ownedMap = nil
 		t.collapsed = collapsed
+		t.hasSyncedMapVer = false
 		reactive.Set(t.expanded, b)
+		t.props.Changed()
 	}
+}
+
+func (t *TreeWidget[T, K]) setOwnedOpen(m map[K]bool, collapsed bool) {
+	t.ownedExpanded = true
+	if m == nil {
+		t.ownedMap = map[K]bool{}
+	} else {
+		t.ownedMap = maps.Clone(m)
+	}
+	t.collapsed = collapsed
+	t.hasSyncedMapVer = false
+	reactive.Set(t.expanded, nil)
+	reactive.Set(t.ownedVer, reactive.Peek(t.ownedVer)+1)
+	t.props.Changed()
 }
 
 // OnToggle runs when the user opens or closes an item, with the item and
@@ -185,7 +480,8 @@ func (t *TreeWidget[T, K]) OnToggle(fn func(item T, open bool)) *TreeWidget[T, K
 // Expanded detaches an expanded-set binding and opens the keys in open,
 // which the tree then keeps as its own state.
 func (t *TreeWidget[T, K]) Expanded(open map[K]bool) *TreeWidget[T, K] {
-	return t.BindExpanded(ggui.State(maps.Clone(open)))
+	t.setOwnedOpen(open, false)
+	return t
 }
 
 // BindSelected binds the key of the selected row: a click, Space or Enter
@@ -229,9 +525,6 @@ func (t *TreeWidget[T, K]) Name(name string) *TreeWidget[T, K] {
 func (t *TreeWidget[T, K]) RowHeight(h float64) *TreeWidget[T, K] {
 	defer property.Watch(&t.props, &t.rowH)()
 	t.rowH = max(1, h)
-	if t.vbody != nil {
-		t.vbody.ItemExtent(t.rowH)
-	}
 	return t
 }
 
@@ -293,33 +586,71 @@ func (t *TreeWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleTree, Name: t.name}, func(dst *ggui.Canvas) { dst.Paint(t.content, r) })
 }
 
-// setOpen opens or closes item, keyed k.
+// setOpen opens or closes item, keyed k, updating VisTree in O(log V).
 func (t *TreeWidget[T, K]) setOpen(item T, k K, open bool) {
-	b := reactive.Peek(t.expanded)
-	cur := reactive.Peek(b)
+	t.sync(false)
 	stored := open != t.collapsed
+	if t.ownedExpanded {
+		if t.ownedMap[k] == stored {
+			return
+		}
+		if stored {
+			t.ownedMap[k] = true
+		} else {
+			delete(t.ownedMap, k)
+		}
+		t.toggleNode(k, open)
+		nextVer := reactive.Peek(t.ownedVer) + 1
+		t.syncedMapVer = nextVer
+		t.hasSyncedMapVer = true
+		reactive.Set(t.ownedVer, nextVer)
+		ggui.Relayout(t.body.env)
+		if t.onToggle != nil {
+			t.onToggle(item, open)
+		}
+		return
+	}
+	b := reactive.Peek(t.expanded)
+	if b == nil {
+		return
+	}
+	cur := reactive.Peek(b)
 	if cur[k] == stored {
 		return
 	}
+	t.toggleNode(k, open)
+	if t.appliedOpen == nil {
+		t.appliedOpen = make(map[K]bool, len(cur)+1)
+	}
+	if stored {
+		t.appliedOpen[k] = true
+	} else {
+		delete(t.appliedOpen, k)
+	}
 	reactive.Set(b, controlkit.WithKey(cur, k, stored))
+	if ls, ok := b.(reactive.LayoutSource); ok {
+		t.syncedMapVer = ls.LayoutVersion()
+		t.hasSyncedMapVer = true
+	}
+	ggui.Relayout(t.body.env)
 	if t.onToggle != nil {
 		t.onToggle(item, open)
 	}
 }
 
-// moveTo focuses row i, selects it when selection is bound and scrolls it
-// into view.
-func (t *TreeWidget[T, K]) moveTo(list []treeEntry[T, K], i int) {
-	if i < 0 || i >= len(list) {
+// moveToVis focuses visible row visIdx (holding arena nodeID), selects it when
+// selection is bound, and scrolls it into view.
+func (t *TreeWidget[T, K]) moveToVis(visIdx int, nodeID int32) {
+	if t.arena == nil || int(nodeID) < 0 || int(nodeID) >= len(t.arena.nodes) {
 		return
 	}
-	k := list[i].key
+	k := t.arena.nodes[nodeID].key
 	t.nav.ask(k)
 	if t.selected != nil {
 		reactive.Set(t.selected, k)
 	}
 	if t.height > 0 {
-		revealRow(t.offset, i, t.rowH, t.viewH)
+		revealRow(t.offset, visIdx, t.rowH, t.viewH)
 	}
 	t.props.Changed()
 }
@@ -330,6 +661,363 @@ func (t *TreeWidget[T, K]) activate(item T, k K) {
 	}
 	if t.onSelect != nil {
 		t.onSelect(item)
+	}
+}
+
+// treeMountedRow is one mounted row widget keyed by K with intrusive LRU links
+// for bounded offscreen retention when virtualized.
+type treeMountedRow[T any, K comparable] struct {
+	entry    ggui.StateValue[treeEntry[T, K]]
+	widget   ggui.Widget
+	dispose  func()
+	key      K
+	arenaVer uint64
+	meta     treeEntryMeta
+	seen     uint64
+	lruPrev  *treeMountedRow[T, K]
+	lruNext  *treeMountedRow[T, K]
+	inLRU    bool
+}
+
+// treeBody renders the visible rows of a TreeWidget directly from its
+// sumtree.VisTree and pre-order arena without materializing a flat []treeEntry.
+type treeBody[T any, K comparable] struct {
+	widgetseal.Impl
+	tree       *TreeWidget[T, K]
+	mount      *ggui.ComponentWidget
+	scope      ggui.Scope
+	env        ggui.Env
+	rows       map[K]*treeMountedRow[T, K]
+	lruHead    *treeMountedRow[T, K]
+	lruTail    *treeMountedRow[T, K]
+	frame      uint64
+	seenCount  int
+	retain     int
+	visible    []*treeMountedRow[T, K]
+	rects      []ggui.Rect
+	rowEnv     ggui.InternalViewportFork
+	rowEnvFn   func() (ggui.Env, bool)
+	mountRowFn func(ggui.Build) ggui.Widget
+	mountEntry *treeMountedRow[T, K]
+}
+
+func formatTreeKey[K comparable](k K) string {
+	switch v := any(&k).(type) {
+	case *string:
+		return *v
+	case *int:
+		return strconv.Itoa(*v)
+	case *int64:
+		return strconv.FormatInt(*v, 10)
+	case *uint64:
+		return strconv.FormatUint(*v, 10)
+	case *int32:
+		return strconv.FormatInt(int64(*v), 10)
+	case *uint32:
+		return strconv.FormatUint(uint64(*v), 10)
+	}
+	return fmt.Sprint(k)
+}
+
+func newTreeBody[T any, K comparable](t *TreeWidget[T, K]) *treeBody[T, K] {
+	b := &treeBody[T, K]{
+		tree:   t,
+		rows:   make(map[K]*treeMountedRow[T, K]),
+		retain: widget.DefaultVirtualRetain,
+	}
+	b.rowEnvFn = func() (ggui.Env, bool) { return b.env, true }
+	b.mountRowFn = func(ggui.Build) ggui.Widget {
+		e := b.mountEntry
+		return b.tree.row(e.key, &e.entry, b.tree.labelFn)
+	}
+	b.mount = ggui.Component(func(ggui.Build) ggui.Widget {
+		b.scope = ggui.CurrentScope()
+		reactive.OnCleanup(func() {
+			for _, e := range b.rows {
+				e.dispose()
+			}
+			clear(b.rows)
+			clear(b.visible)
+			b.visible = b.visible[:0]
+			b.rects = b.rects[:0]
+			b.lruHead, b.lruTail = nil, nil
+		})
+		return nil
+	})
+	return b
+}
+
+func (b *treeBody[T, K]) pruneRemoved(keyToNode map[K]int32) {
+	for k, e := range b.rows {
+		if _, ok := keyToNode[k]; !ok {
+			b.lruRemove(e)
+			delete(b.rows, k)
+			e.dispose()
+		}
+	}
+}
+
+func (b *treeBody[T, K]) ensureRow(nd *treeArenaNode[T, K], open bool, arenaVer uint64) *treeMountedRow[T, K] {
+	meta := treeEntryMeta{
+		depth:       nd.depth,
+		parent:      nd.parent,
+		hasChildren: nd.hasChildren,
+		open:        open,
+	}
+	if e := b.rows[nd.key]; e != nil {
+		if e.arenaVer != arenaVer || e.meta != meta {
+			e.arenaVer = arenaVer
+			e.meta = meta
+			reactive.Set(&e.entry, treeEntry[T, K]{
+				item:        nd.item,
+				key:         nd.key,
+				depth:       int(nd.depth),
+				parent:      int(nd.parent),
+				hasChildren: nd.hasChildren,
+				open:        open,
+			})
+		}
+		return e
+	}
+	e := &treeMountedRow[T, K]{
+		key:      nd.key,
+		arenaVer: arenaVer,
+		meta:     meta,
+	}
+	reactive.InitState(&e.entry, treeEntry[T, K]{
+		item:        nd.item,
+		key:         nd.key,
+		depth:       int(nd.depth),
+		parent:      int(nd.parent),
+		hasChildren: nd.hasChildren,
+		open:        open,
+	}, nil)
+	prev := b.mountEntry
+	b.mountEntry = e
+	defer func() { b.mountEntry = prev }()
+	e.widget, e.dispose = b.scope.MountBuildAs(e, formatTreeKey(nd.key), b.rowEnvFn, b.mountRowFn)
+	b.rows[nd.key] = e
+	b.lruPushFront(e)
+	return e
+}
+
+func (b *treeBody[T, K]) markSeen(e *treeMountedRow[T, K]) {
+	if e.seen != b.frame {
+		e.seen = b.frame
+		b.seenCount++
+	}
+	b.lruMoveToFront(e)
+}
+
+func (b *treeBody[T, K]) lruPushFront(e *treeMountedRow[T, K]) {
+	if e.inLRU {
+		b.lruMoveToFront(e)
+		return
+	}
+	e.inLRU = true
+	e.lruPrev = nil
+	e.lruNext = b.lruHead
+	if b.lruHead != nil {
+		b.lruHead.lruPrev = e
+	} else {
+		b.lruTail = e
+	}
+	b.lruHead = e
+}
+
+func (b *treeBody[T, K]) lruRemove(e *treeMountedRow[T, K]) {
+	if !e.inLRU {
+		return
+	}
+	if e.lruPrev != nil {
+		e.lruPrev.lruNext = e.lruNext
+	} else {
+		b.lruHead = e.lruNext
+	}
+	if e.lruNext != nil {
+		e.lruNext.lruPrev = e.lruPrev
+	} else {
+		b.lruTail = e.lruPrev
+	}
+	e.lruPrev, e.lruNext, e.inLRU = nil, nil, false
+}
+
+func (b *treeBody[T, K]) lruMoveToFront(e *treeMountedRow[T, K]) {
+	if b.lruHead == e {
+		return
+	}
+	if e.inLRU {
+		if e.lruPrev != nil {
+			e.lruPrev.lruNext = e.lruNext
+		}
+		if e.lruNext != nil {
+			e.lruNext.lruPrev = e.lruPrev
+		} else {
+			b.lruTail = e.lruPrev
+		}
+	}
+	e.inLRU = true
+	e.lruPrev = nil
+	e.lruNext = b.lruHead
+	if b.lruHead != nil {
+		b.lruHead.lruPrev = e
+	} else {
+		b.lruTail = e
+	}
+	b.lruHead = e
+}
+
+func (b *treeBody[T, K]) evict() {
+	if len(b.rows)-b.seenCount <= b.retain {
+		return
+	}
+	kept := 0
+	evict := b.lruTail
+	for cur := b.lruTail; cur != nil && cur.seen != b.frame; {
+		prev := cur.lruPrev
+		if ggui.GroupBusy(cur) {
+			cur = prev
+			continue
+		}
+		if kept < b.retain {
+			kept++
+			cur = prev
+			continue
+		}
+		for evict != nil && ggui.GroupBusy(evict) {
+			evict = evict.lruPrev
+		}
+		if evict == nil {
+			break
+		}
+		victim := evict
+		evict = victim.lruPrev
+		b.lruRemove(victim)
+		delete(b.rows, victim.key)
+		victim.dispose()
+		cur = prev
+	}
+}
+
+func treeFixedRange(n int, pitch, at, extent float64) (first, last int) {
+	if n <= 0 || math.IsNaN(at) || math.IsNaN(extent) {
+		return 0, 0
+	}
+	if pitch <= 0 || math.IsNaN(pitch) {
+		return 0, n
+	}
+	if math.IsInf(at, 1) {
+		return n, n
+	}
+	if at > 0 {
+		f := math.Floor(at / pitch)
+		if f >= float64(n) {
+			return n, n
+		}
+		first = int(f)
+	}
+	end := at + extent
+	if math.IsInf(end, 1) {
+		return first, n
+	}
+	if end <= 0 {
+		return first, first
+	}
+	l := math.Ceil(end / pitch)
+	if l >= float64(n) {
+		return first, n
+	}
+	last = max(int(l), first)
+	return first, last
+}
+
+func (b *treeBody[T, K]) measureRow(e *treeMountedRow[T, K], c ggui.Constraints, env ggui.Env) ggui.Size {
+	defer ggui.EndParentLayoutIn(env, e)
+	defer ggui.EnterLayoutSlotIn(env, e, 0).Leave()
+	return ggui.MeasureWidget(e.widget, c, env)
+}
+
+func (b *treeBody[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	t := b.tree
+	b.env = env
+	b.mount.Layout(c, env)
+	t.sync(true)
+
+	visCount := t.vis.VisibleCount()
+	if visCount == 0 {
+		clear(b.visible)
+		b.visible = b.visible[:0]
+		b.rects = b.rects[:0]
+		b.frame++
+		b.seenCount = 0
+		b.evict()
+		return c.Constrain(ggui.Size{})
+	}
+
+	pitch := t.rowH
+	totalH := float64(visCount) * pitch
+	first, last := 0, visCount
+	if t.height > 0 {
+		if vp, ok := widget.ScrollViewportOf(env); ok && !vp.Horizontal {
+			first, last = treeFixedRange(visCount, pitch, vp.Offset, vp.Extent)
+		}
+	}
+
+	shown := last - first
+	prevVis := len(b.visible)
+	if cap(b.visible) < shown {
+		b.visible = make([]*treeMountedRow[T, K], shown)
+		b.rects = make([]ggui.Rect, shown)
+	} else {
+		b.visible = b.visible[:shown]
+		b.rects = b.rects[:shown]
+	}
+
+	rowEnv := env
+	if t.height > 0 {
+		rowEnv = b.rowEnv.Env(env, widgetseal.Token{})
+	}
+	rowMinW := c.MinW
+	if c.MaxW < ggui.Unbounded {
+		rowMinW = c.MaxW
+	}
+	rowCS := ggui.Constraints{MinW: rowMinW, MaxW: c.MaxW, MinH: pitch, MaxH: pitch}
+
+	b.frame++
+	b.seenCount = 0
+	nodes := t.arena.nodes
+	isOpen := t.isOpen
+	arenaVer := t.arena.ver
+	maxW := rowMinW
+	for j := range shown {
+		visIdx := first + j
+		nodeID, _ := t.vis.At(visIdx)
+		nd := &nodes[nodeID]
+		e := b.ensureRow(nd, nd.hasChildren && isOpen[nodeID], arenaVer)
+		b.markSeen(e)
+		sz := b.measureRow(e, rowCS, rowEnv)
+		b.visible[j] = e
+		b.rects[j] = ggui.Rct(ggui.Pt(0, float64(visIdx)*pitch), sz)
+		maxW = max(maxW, sz.W)
+	}
+	if shown < prevVis {
+		clear(b.visible[shown:prevVis])
+	}
+	result := c.Constrain(ggui.Sz(maxW, totalH))
+	for j := range shown {
+		b.rects[j].Size.W = result.W
+	}
+	b.evict()
+	return result
+}
+
+func (b *treeBody[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	for j, e := range b.visible {
+		if e == nil {
+			continue
+		}
+		rc := ggui.Rct(r.Origin.Add(b.rects[j].Origin), b.rects[j].Size)
+		dst.Group(e, func() { dst.PaintSlot(e, 0, e.widget, rc) })
 	}
 }
 
@@ -448,12 +1136,21 @@ func (r *treeRow[T, K]) activate() {
 // Tab order.
 func (r *treeRow[T, K]) TabStop() bool {
 	t := r.tree
-	var sel rowCursor[K]
-	if t.selected != nil {
-		sel = at(reactive.Peek(t.selected))
+	t.sync(false)
+	if t.vis.VisibleCount() == 0 {
+		return false
 	}
-	x := reactive.Peek(t.index)
-	return t.nav.isStopIndexed(r.key, x.firstKey, len(x.rows), x.at, sel)
+	if t.nav.active.ok && t.isVisibleKey(t.nav.active.key) {
+		return r.key == t.nav.active.key
+	}
+	if t.selected != nil {
+		sel := reactive.Peek(t.selected)
+		if t.isVisibleKey(sel) {
+			return r.key == sel
+		}
+	}
+	firstKey, ok := t.firstVisibleKey()
+	return ok && r.key == firstKey
 }
 
 // Act implements ggui.Actor: expanding, collapsing and selecting the row.
@@ -497,30 +1194,44 @@ func (r *treeRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 	if !r.ConsumesKey(ev) || ggui.Activates(ev) {
 		return
 	}
-	x := reactive.Peek(t.index)
-	list := x.rows
-	i, ok := x.at[r.key]
-	if !ok || i < 0 || i >= len(list) {
+	t.sync(false)
+	if t.arena == nil {
 		return
 	}
-	e := list[i]
-	if to, ok := navTarget(ev.Key, navVertical, i, len(list)); ok {
-		t.moveTo(list, to)
+	nodeID, ok := t.arena.keyToNode[r.key]
+	if !ok {
+		return
+	}
+	visIdx, vis := t.vis.RankOf(nodeID)
+	visCount := t.vis.VisibleCount()
+	if !vis || visIdx < 0 || visIdx >= visCount {
+		return
+	}
+	nd := &t.arena.nodes[nodeID]
+	open := nd.hasChildren && t.isOpen[nodeID]
+	if to, ok := navTarget(ev.Key, navVertical, visIdx, visCount); ok {
+		if toID, ok := t.vis.At(to); ok {
+			t.moveToVis(to, toID)
+		}
 		return
 	}
 	// Right and Left open and close a branch, or move into and out of it.
 	switch ev.Key {
 	case ggui.KeyArrowRight:
-		if e.hasChildren && !e.open {
+		if nd.hasChildren && !open {
 			r.setOpen(true)
-		} else if e.open {
-			t.moveTo(list, i+1)
+		} else if open && visIdx+1 < visCount {
+			if nextID, ok := t.vis.At(visIdx + 1); ok {
+				t.moveToVis(visIdx+1, nextID)
+			}
 		}
 	case ggui.KeyArrowLeft:
-		if e.open {
+		if open {
 			r.setOpen(false)
-		} else {
-			t.moveTo(list, e.parent)
+		} else if nd.parent >= 0 {
+			if pVis, ok := t.vis.RankOf(nd.parent); ok {
+				t.moveToVis(pVis, nd.parent)
+			}
 		}
 	}
 }

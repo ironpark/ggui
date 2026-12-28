@@ -663,9 +663,6 @@ func (s *SelectWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if s.highlight >= 0 && s.highlight < len(s.items) && !s.enabled(s.highlight) && s.highlight != s.selectedIndex {
 		s.highlight = -1
 	}
-	for i, it := range s.items {
-		it.active = i == s.highlight
-	}
 	dst.Paint(s.popup, r)
 }
 
@@ -785,7 +782,7 @@ func (s *SelectWidget[T]) typeahead(text string) {
 		start = s.highlight
 	}
 	i := s.search.search(text, ggui.Now(), selectTypeaheadReset, start,
-		typeaheadRows{n: len(s.options), label: func(i int) string { return s.label(s.options[i]) }, available: s.enabled})
+		typeaheadRows{n: len(s.options), label: func(i int) string { return s.items[i].SemanticName() }, available: s.enabled})
 	switch {
 	case i < 0:
 	case open:

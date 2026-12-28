@@ -3,6 +3,7 @@ package theme
 import (
 	"image/color"
 	"math"
+	"sync"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -58,7 +59,7 @@ func TestOrStandsInForAColorTheThemeLacks(t *testing.T) {
 	}
 }
 
-func TestFadeNaNAndTwoGenerationCache(t *testing.T) {
+func TestFadeNaNAndInternCache(t *testing.T) {
 	var base color.Color = color.RGBA{R: 100, G: 150, B: 200, A: 255}
 	got := Fade(base, math.NaN())
 	r, g, b, a := got.RGBA()
@@ -66,8 +67,8 @@ func TestFadeNaNAndTwoGenerationCache(t *testing.T) {
 		t.Fatalf("Fade(base, NaN) = (%d,%d,%d,%d), want transparent", r, g, b, a)
 	}
 	static := Fade(base, 0.5)
-	// Churn through more than mostFades unique opacities while keeping static warm.
-	for i := range mostFades * 3 {
+	// Churn through hundreds of opacities while keeping static warm.
+	for i := range 768 {
 		_ = Fade(base, 0.01+float64(i)*0.0001)
 		if i%64 == 0 {
 			_ = Fade(base, 0.5)
@@ -81,4 +82,82 @@ func TestFadeNaNAndTwoGenerationCache(t *testing.T) {
 	}); allocs != 0 {
 		t.Fatalf("warm Fade allocated %v times after opacity churn, want 0", allocs)
 	}
+
+	// Slightly different float alphas quantizing to identical 8-bit RGBA share the same slot (0 allocs).
+	if allocs := testing.AllocsPerRun(20, func() {
+		if Fade(base, 0.500001) != static {
+			t.Fatal("quantized Fade mismatch")
+		}
+	}); allocs != 0 {
+		t.Fatalf("quantized Fade allocated %v times, want 0", allocs)
+	}
+
+	// Mix shares the same intern table and allocates 0 on warm hits.
+	var dst color.Color = color.RGBA{R: 20, G: 40, B: 60, A: 255}
+	mixed := Mix(base, dst, 0.25)
+	if _, ok := mixed.(color.RGBA); !ok {
+		t.Fatalf("Mix returned %T, want color.RGBA", mixed)
+	}
+	if allocs := testing.AllocsPerRun(20, func() {
+		if Mix(base, dst, 0.25) != mixed {
+			t.Fatal("mixed color mismatch")
+		}
+	}); allocs != 0 {
+		t.Fatalf("warm Mix allocated %v times, want 0", allocs)
+	}
+
+	// Concurrent Fade and Mix access must be race-free and exact.
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 200 {
+				alpha := float64((i+id*7)%100) / 100.0
+				c1 := Fade(base, alpha)
+				c2 := Mix(base, dst, alpha)
+				if c1 == nil || c2 == nil {
+					t.Errorf("nil color for alpha=%v", alpha)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func BenchmarkFadeHit(b *testing.B) {
+	var base color.Color = color.RGBA{R: 100, G: 150, B: 200, A: 255}
+	_ = Fade(base, 0.5)
+	b.ReportAllocs()
+	for b.Loop() {
+		if Fade(base, 0.5) == nil {
+			b.Fatal("nil")
+		}
+	}
+}
+
+func BenchmarkMixHit(b *testing.B) {
+	var a color.Color = color.RGBA{R: 100, G: 150, B: 200, A: 255}
+	var c color.Color = color.RGBA{R: 20, G: 40, B: 60, A: 255}
+	_ = Mix(a, c, 0.25)
+	b.ReportAllocs()
+	for b.Loop() {
+		if Mix(a, c, 0.25) == nil {
+			b.Fatal("nil")
+		}
+	}
+}
+
+func BenchmarkFadeParallel(b *testing.B) {
+	var base color.Color = color.RGBA{R: 100, G: 150, B: 200, A: 255}
+	_ = Fade(base, 0.5)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if Fade(base, 0.5) == nil {
+				b.Fatal("nil")
+			}
+		}
+	})
 }

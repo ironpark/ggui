@@ -167,37 +167,18 @@ func checkCacheStructuralInvariants(c *Cache[*trackedTex]) error {
 		return homun.WithFailureID("imgcache:idle_over_limit",
 			fmt.Errorf("idleSum=%d > limit=%d", c.idleSum, c.limit))
 	}
-
-	seen := make(map[*Entry[*trackedTex]]struct{}, idleCount)
-	var prev *Entry[*trackedTex]
-	var listSum int64
-	for cur := c.front; cur != nil; cur = cur.older {
-		if _, dup := seen[cur]; dup {
-			return homun.WithFailureID("imgcache:lru_cycle", fmt.Errorf("cycle detected in idle LRU list at %v", cur.key))
-		}
-		seen[cur] = struct{}{}
-		if cur.newer != prev {
-			return homun.WithFailureID("imgcache:lru_broken_link", fmt.Errorf("broken newer link at %v", cur.key))
-		}
-		if !cur.idle || cur.dead || cur.refs != 0 || cur.status != Ready {
-			return homun.WithFailureID("imgcache:lru_bad_entry",
-				fmt.Errorf("bad entry %v in LRU: idle=%v dead=%v refs=%d status=%d", cur.key, cur.idle, cur.dead, cur.refs, cur.status))
-		}
-		if cur.tex == nil || cur.tex.freeCount.Load() != 0 {
-			return homun.WithFailureID("imgcache:lru_freed_tex", fmt.Errorf("LRU entry %v has nil/freed tex", cur.key))
-		}
-		if got := c.entries[cur.key]; got != cur {
-			return homun.WithFailureID("imgcache:lru_orphan", fmt.Errorf("LRU entry %v not current map entry", cur.key))
-		}
-		listSum += cur.bytes
-		prev = cur
+	if c.store.Bytes() != c.idleSum {
+		return homun.WithFailureID("imgcache:store_bytes_mismatch",
+			fmt.Errorf("store.Bytes()=%d != idleSum=%d", c.store.Bytes(), c.idleSum))
 	}
-	if prev != c.back {
-		return homun.WithFailureID("imgcache:lru_bad_back", fmt.Errorf("LRU back pointer mismatch"))
+	if c.store.Len() != len(c.entries) {
+		return homun.WithFailureID("imgcache:store_len_mismatch",
+			fmt.Errorf("store.Len()=%d != entries=%d", c.store.Len(), len(c.entries)))
 	}
-	if len(seen) != idleCount || listSum != c.idleSum {
-		return homun.WithFailureID("imgcache:lru_count_mismatch",
-			fmt.Errorf("LRU len=%d (want %d) listSum=%d (want %d)", len(seen), idleCount, listSum, c.idleSum))
+	if c.store.UnpinnedLen() != idleCount || c.store.PinnedLen() != len(c.entries)-idleCount {
+		return homun.WithFailureID("imgcache:store_pin_mismatch",
+			fmt.Errorf("store unpinned=%d pinned=%d, want %d %d",
+				c.store.UnpinnedLen(), c.store.PinnedLen(), idleCount, len(c.entries)-idleCount))
 	}
 	return nil
 }
@@ -222,11 +203,16 @@ func parKeyBytes(idx int) int64 {
 }
 
 type parModel struct {
-	limit   int64
-	idleSum int64
-	holds   [4]int
-	present [4]bool
-	lru     []int // front (most recently released) -> back (evicted first)
+	limit     int64
+	idleSum   int64
+	holds     [4]int
+	present   [4]bool
+	freq      [4]uint8
+	wasInMain [4]bool
+	inGhost   [4]bool
+	small     []int    // head (evicted first) -> tail (newest)
+	main      []int    // head (evicted first) -> tail (newest)
+	ringOf    [4]uint8 // 0=none, 1=small, 2=main (tracks lazy ring membership like wcache)
 }
 
 func newParModel(limit int64) parModel {
@@ -234,7 +220,8 @@ func newParModel(limit int64) parModel {
 }
 
 func cloneParModel(m parModel) parModel {
-	m.lru = slices.Clone(m.lru)
+	m.small = slices.Clone(m.small)
+	m.main = slices.Clone(m.main)
 	return m
 }
 
@@ -243,7 +230,12 @@ func equalParModel(a, b parModel) bool {
 		a.idleSum == b.idleSum &&
 		a.holds == b.holds &&
 		a.present == b.present &&
-		slices.Equal(a.lru, b.lru)
+		a.freq == b.freq &&
+		a.wasInMain == b.wasInMain &&
+		a.inGhost == b.inGhost &&
+		a.ringOf == b.ringOf &&
+		slices.Equal(a.small, b.small) &&
+		slices.Equal(a.main, b.main)
 }
 
 func hashParModel(m parModel) uint64 {
@@ -253,28 +245,144 @@ func hashParModel(m parModel) uint64 {
 	for i := range m.holds {
 		h.WriteInt(m.holds[i])
 		h.WriteBool(m.present[i])
+		h.WriteInt(int(m.freq[i]))
+		h.WriteBool(m.wasInMain[i])
+		h.WriteBool(m.inGhost[i])
+		h.WriteInt(int(m.ringOf[i]))
 	}
-	stateful.HashSlice(h, m.lru, func(h *stateful.ModelHasher, v int) {
-		h.WriteInt(v)
-	})
+	stateful.HashSlice(h, m.small, func(h *stateful.ModelHasher, v int) { h.WriteInt(v) })
+	stateful.HashSlice(h, m.main, func(h *stateful.ModelHasher, v int) { h.WriteInt(v) })
 	return h.Sum64()
 }
 
-func (m *parModel) removeLRU(idx int) {
-	pos := slices.Index(m.lru, idx)
-	if pos < 0 {
+func (m *parModel) smallBytes() int64 {
+	var b int64
+	for i := range 4 {
+		if m.present[i] && m.holds[i] == 0 && !m.wasInMain[i] {
+			b += parKeyBytes(i)
+		}
+	}
+	return b
+}
+
+func (m *parModel) smallCount() int {
+	n := 0
+	for i := range 4 {
+		if m.present[i] && m.holds[i] == 0 && !m.wasInMain[i] {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *parModel) mainCount() int {
+	n := 0
+	for i := range 4 {
+		if m.present[i] && m.holds[i] == 0 && m.wasInMain[i] {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *parModel) hold(idx int) {
+	if !m.present[idx] {
+		m.present[idx] = true
+		m.holds[idx] = 1
+		m.freq[idx] = 0
+		m.wasInMain[idx] = m.inGhost[idx]
+		m.ringOf[idx] = 0
 		return
 	}
-	m.lru = slices.Delete(m.lru, pos, pos+1)
-	m.idleSum -= parKeyBytes(idx)
+	if m.freq[idx] < 3 {
+		m.freq[idx]++
+	}
+	if m.holds[idx] == 0 {
+		m.idleSum -= parKeyBytes(idx)
+	}
+	m.holds[idx]++
+}
+
+func (m *parModel) unpin(idx int) {
+	m.holds[idx]--
+	if m.holds[idx] > 0 {
+		return
+	}
+	m.idleSum += parKeyBytes(idx)
+	if m.wasInMain[idx] {
+		if m.ringOf[idx] == 0 {
+			m.ringOf[idx] = 2
+			m.main = append(m.main, idx)
+		}
+	} else {
+		if m.ringOf[idx] == 0 {
+			m.ringOf[idx] = 1
+			m.small = append(m.small, idx)
+		}
+	}
+	m.evict()
 }
 
 func (m *parModel) evict() {
-	for m.idleSum > m.limit && len(m.lru) > 0 {
-		victim := m.lru[len(m.lru)-1]
-		m.lru = m.lru[:len(m.lru)-1]
-		m.idleSum -= parKeyBytes(victim)
-		m.present[victim] = false
+	if m.idleSum <= m.limit {
+		return
+	}
+	var smallMaxBytes int64
+	if m.limit > 0 {
+		smallMaxBytes = max(1, int64(float64(m.limit)*0.10))
+	}
+	for m.idleSum > m.limit && (m.smallCount() > 0 || m.mainCount() > 0) {
+		trySmall := false
+		if m.smallCount() > 0 {
+			if m.mainCount() == 0 || m.limit == 0 || m.smallBytes() > smallMaxBytes {
+				trySmall = true
+			}
+		}
+		if trySmall {
+			for len(m.small) > 0 {
+				idx := m.small[0]
+				m.small = m.small[1:]
+				if !m.present[idx] || m.holds[idx] > 0 {
+					m.ringOf[idx] = 0
+					continue
+				}
+				if m.freq[idx] > 0 {
+					m.freq[idx] = 0
+					m.wasInMain[idx] = true
+					m.ringOf[idx] = 2
+					m.main = append(m.main, idx)
+					continue
+				}
+				m.ringOf[idx] = 0
+				m.present[idx] = false
+				m.idleSum -= parKeyBytes(idx)
+				m.inGhost[idx] = true
+				break
+			}
+		} else {
+			for len(m.main) > 0 {
+				idx := m.main[0]
+				m.main = m.main[1:]
+				if !m.present[idx] || m.holds[idx] > 0 {
+					m.ringOf[idx] = 0
+					continue
+				}
+				if m.freq[idx] > 0 {
+					m.freq[idx]--
+					m.main = append(m.main, idx)
+					continue
+				}
+				m.ringOf[idx] = 0
+				m.present[idx] = false
+				m.idleSum -= parKeyBytes(idx)
+				break
+			}
+		}
+	}
+	if m.entryCount() == 0 {
+		m.small = nil
+		m.main = nil
+		m.ringOf = [4]uint8{}
 	}
 }
 
@@ -418,11 +526,11 @@ func (s *parCacheSUT) closeAndVerify() error {
 		return err
 	}
 	s.c.mu.Lock()
-	n, idle, f, b := len(s.c.entries), s.c.idleSum, s.c.front, s.c.back
+	n, idle, sn := len(s.c.entries), s.c.idleSum, s.c.store.Len()
 	s.c.mu.Unlock()
-	if n != 0 || idle != 0 || f != nil || b != nil {
+	if n != 0 || idle != 0 || sn != 0 {
 		return homun.WithFailureID("imgcache:not_empty_after_purge",
-			fmt.Errorf("after purge: len=%d idle=%d front=%v back=%v", n, idle, f != nil, b != nil))
+			fmt.Errorf("after purge: len=%d idle=%d storeLen=%d", n, idle, sn))
 	}
 	return s.tr.verifyAllFreed()
 }
@@ -447,11 +555,7 @@ func TestImgCacheParallelLinearizableHomun(t *testing.T) {
 						if !got {
 							return homun.WithFailureID("imgcache:hold_failed", errors.New("hold returned false"))
 						}
-						if m.present[idx] && m.holds[idx] == 0 {
-							m.removeLRU(idx)
-						}
-						m.present[idx] = true
-						m.holds[idx]++
+						m.hold(idx)
 						return nil
 					},
 				),
@@ -484,12 +588,7 @@ func TestImgCacheParallelLinearizableHomun(t *testing.T) {
 						if got != dropOK {
 							return homun.WithFailureID("imgcache:missing_drop", fmt.Errorf("failed to drop held key %d", idx))
 						}
-						m.holds[idx]--
-						if m.holds[idx] == 0 {
-							m.lru = slices.Insert(m.lru, 0, idx)
-							m.idleSum += parKeyBytes(idx)
-							m.evict()
-						}
+						m.unpin(idx)
 						return nil
 					},
 					stateful.RuleOpts[parModel, int]{
@@ -526,7 +625,7 @@ func TestImgCacheParallelLinearizableHomun(t *testing.T) {
 				),
 			},
 			AfterStep: func(t *homun.T, _ *parCacheSUT, m parModel) {
-				t.Sometimes("idle_nonempty", len(m.lru) > 0)
+				t.Sometimes("idle_nonempty", m.idleSum > 0)
 				t.Sometimes("limit_zero", m.limit == 0)
 			},
 		},

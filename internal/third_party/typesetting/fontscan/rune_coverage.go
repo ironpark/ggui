@@ -238,6 +238,14 @@ func (rs RuneSet) Contains(r rune) bool {
 	return leaf[(r&0xff)>>5]&(1<<(r&0x1f)) != 0
 }
 
+// ForEachPage calls fn for each 256-codepoint coverage page in ascending order
+// of ref (where each code point in the page is rune(ref)<<8 | rune(off)).
+func (rs RuneSet) ForEachPage(fn func(ref uint16, bits [8]uint32)) {
+	for i := range rs {
+		fn(rs[i].ref, rs[i].set)
+	}
+}
+
 // return true iff a includes b, that is if b is a subset of a, that is if all runes
 // of b are in a
 func (a RuneSet) includes(b RuneSet) bool {

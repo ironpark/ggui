@@ -149,6 +149,7 @@ type route struct {
 	id         int
 	kind       routeKind
 	pattern    []seg    // full effective pattern; for NotFound, its section
+	paramCount int      // number of :param / *catchall segments in pattern
 	layouts    []*route // enclosing layouts, outermost first
 	layout     LayoutFunc
 	page       PageFunc
@@ -165,11 +166,13 @@ type notFoundKey struct {
 }
 
 type compiler struct {
-	r         *Router
-	seen      map[RouteID]bool
-	leaves    map[string]*route      // page and redirect signatures
-	notFounds map[notFoundKey]*route // (section signature, innermost layout ID)
-	count     int
+	r            *Router
+	seen         map[RouteID]bool
+	leaves       map[string]*route      // page and redirect signatures
+	notFounds    map[notFoundKey]*route // (section signature, innermost layout ID)
+	leafList     []*route
+	notFoundList []*route
+	count        int
 }
 
 func (c *compiler) fail(format string, args ...any) {
@@ -178,6 +181,7 @@ func (c *compiler) fail(format string, args ...any) {
 
 func (c *compiler) add(r *route) *route {
 	r.id = c.count
+	r.paramCount = countParams(r.pattern)
 	c.count++
 	return r
 }
@@ -358,7 +362,7 @@ func (c *compiler) registerNotFound(build PageFunc, section []seg, layouts []*ro
 	}
 	rt := c.add(&route{kind: kindNotFound, pattern: section, layouts: layouts, page: build})
 	c.notFounds[key] = rt
-	c.r.notFounds = append(c.r.notFounds, rt)
+	c.notFoundList = append(c.notFoundList, rt)
 }
 
 func (c *compiler) leaf(r *route) *route {
@@ -367,8 +371,9 @@ func (c *compiler) leaf(r *route) *route {
 		c.fail("ambiguous routes %s and %s", patternString(prev.pattern), patternString(r.pattern))
 	}
 	c.leaves[sig] = r
-	c.r.leaves = append(c.r.leaves, r)
-	return c.add(r)
+	rt := c.add(r)
+	c.leafList = append(c.leafList, rt)
+	return rt
 }
 
 // expandRedirect builds the redirected parsedURL by substituting any :param or
@@ -432,11 +437,21 @@ func compile(r *Router, routes []Route) {
 	c.walk(routes, nil, nil)
 	// The screen used when no NotFound applies.
 	r.builtin = c.add(&route{kind: kindNotFound, page: func(*Context) ggui.Widget { return widget.Text("Not found") }})
+	// Build the compiled flat-arena segment radix trie before static redirect validation.
+	trie := newRouteTrie()
+	for _, rt := range c.leafList {
+		trie.insertLeaf(rt)
+	}
+	for _, rt := range c.notFoundList {
+		trie.insertNotFound(rt)
+	}
+	trie.finalize()
+	r.trie = trie
 	// Statically validate redirects whose destination has no :param/*catchall
 	// placeholders. Dynamic redirect chains are validated for parameter names
 	// and catch-all compatibility in walkRedirect and bounded by ErrRedirectLoop
 	// at runtime.
-	for _, rt := range r.leaves {
+	for _, rt := range c.leafList {
 		if rt.kind != kindRedirect || rt.toPattern != nil {
 			continue
 		}
@@ -468,38 +483,31 @@ func compile(r *Router, routes []Route) {
 
 // matchLeaf finds the most specific page or redirect for path.
 func (r *Router) matchLeaf(path []string) (*route, map[string]string) {
-	return bestMatch(r.leaves, path, false)
+	return r.trie.matchLeaf(path)
 }
 
 // matchNotFound finds the NotFound of the most specific section containing
 // path, breaking equal-section ties in favor of deeper layout nesting, or nil
 // for the built-in screen.
 func (r *Router) matchNotFound(path []string) (*route, map[string]string) {
-	var best *route
-	var bestParams map[string]string
-	for _, rt := range r.notFounds {
-		params, ok := matchSegs(rt.pattern, path, true)
-		if !ok {
-			continue
-		}
-		if best == nil || moreSpecific(rt.pattern, best.pattern) ||
-			(!moreSpecific(best.pattern, rt.pattern) && len(rt.layouts) > len(best.layouts)) {
-			best, bestParams = rt, params
-		}
-	}
-	return best, bestParams
+	return r.trie.matchNotFound(path)
 }
 
 func bestMatch(routes []*route, path []string, prefix bool) (*route, map[string]string) {
-	var best *route
-	var bestParams map[string]string
+	trie := newRouteTrie()
 	for _, rt := range routes {
-		params, ok := matchSegs(rt.pattern, path, prefix)
-		if ok && (best == nil || moreSpecific(rt.pattern, best.pattern)) {
-			best, bestParams = rt, params
+		rt.paramCount = countParams(rt.pattern)
+		if prefix {
+			trie.insertNotFound(rt)
+		} else {
+			trie.insertLeaf(rt)
 		}
 	}
-	return best, bestParams
+	trie.finalize()
+	if prefix {
+		return trie.matchNotFound(path)
+	}
+	return trie.matchLeaf(path)
 }
 
 // instance is one level of a matched branch: a layout, page or not-found

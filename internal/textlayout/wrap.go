@@ -56,16 +56,24 @@ func Width(s string, face text.Face) float64 {
 	return width
 }
 
-// PrefixWidths shapes s once and returns the width of s[:b] for any byte
-// offset b on a rune boundary, which measuring each prefix would shape
-// once per offset. An offset inside a glyph cluster, a ligature say, gets
-// the share of the cluster's width that the runes before it have.
-func PrefixWidths(s string, face text.Face) func(b int) float64 {
-	type cluster struct {
-		start, end int
-		x, w       float64 // the width before the cluster, and its own
-	}
-	var cs []cluster
+type prefixCluster struct {
+	start, end int
+	x, w       float64 // width before cluster, and cluster's own advance
+}
+
+// PrefixTable stores the sorted, merged per-cluster cumulative advances of one
+// shaped line so callers can compute both byte-to-X ([PrefixTable.X]) and
+// X-to-grapheme-boundary ([PrefixTable.OffsetAt]) in O(log M) with zero
+// closure allocations.
+type PrefixTable struct {
+	clusters     []prefixCluster
+	total        float64
+	nonMonotonic bool
+}
+
+// NewPrefixTable shapes s once in face and builds a reusable [PrefixTable].
+func NewPrefixTable(s string, face text.Face) PrefixTable {
+	var cs []prefixCluster
 	advP := clusterAdvancePool.Get()
 	advs := (*advP)[:0]
 	defer func() {
@@ -78,13 +86,13 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 	prevStart := 0
 	if plain := fontsys.PlainFace(face, s); plain != nil {
 		advs = text.AppendClusterAdvances(advs, s, plain)
-		cs = make([]cluster, len(advs))
+		cs = make([]prefixCluster, len(advs))
 		for i, g := range advs {
 			if g.StartIndexInBytes < prevStart {
 				sorted = false
 			}
 			prevStart = g.StartIndexInBytes
-			cs[i] = cluster{start: g.StartIndexInBytes, end: g.EndIndexInBytes, w: g.AdvanceX}
+			cs[i] = prefixCluster{start: g.StartIndexInBytes, end: g.EndIndexInBytes, w: g.AdvanceX}
 		}
 	} else {
 		off := 0
@@ -97,7 +105,7 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 					sorted = false
 				}
 				prevStart = st
-				cs = append(cs, cluster{start: st, end: off + g.EndIndexInBytes, w: g.AdvanceX})
+				cs = append(cs, prefixCluster{start: st, end: off + g.EndIndexInBytes, w: g.AdvanceX})
 			}
 			off += len(run)
 		}
@@ -105,10 +113,11 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 	// Glyphs come in visual order and a cluster may have several; put
 	// them in the order of the text, one entry a cluster.
 	if !sorted {
-		slices.SortStableFunc(cs, func(a, b cluster) int { return a.start - b.start })
+		slices.SortStableFunc(cs, func(a, b prefixCluster) int { return a.start - b.start })
 	}
 	merged := cs[:0]
 	x := 0.0
+	nonMonotonic := false
 	for _, c := range cs {
 		if n := len(merged); n > 0 && merged[n-1].start == c.start {
 			merged[n-1].w += c.w
@@ -118,25 +127,136 @@ func PrefixWidths(s string, face text.Face) func(b int) float64 {
 		}
 		x += c.w
 	}
-	return func(b int) float64 {
-		lo, hi := 0, len(merged)
-		for lo < hi {
-			mid := int(uint(lo+hi) >> 1)
-			if merged[mid].end > b {
-				hi = mid
-			} else {
-				lo = mid + 1
+	for _, c := range merged {
+		if c.w < 0 {
+			nonMonotonic = true
+			break
+		}
+	}
+	return PrefixTable{clusters: merged, total: x, nonMonotonic: nonMonotonic}
+}
+
+// Total returns the total advance width of the line.
+func (t PrefixTable) Total() float64 { return t.total }
+
+// X returns the width of s[:b] for byte offset b. An offset inside a glyph
+// cluster (such as a ligature) receives its proportional rune share.
+func (t PrefixTable) X(s string, b int) float64 {
+	lo, hi := 0, len(t.clusters)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if t.clusters[mid].end > b {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	if lo == len(t.clusters) {
+		return t.total
+	}
+	c := t.clusters[lo]
+	if b <= c.start {
+		return c.x
+	}
+	return c.x + c.w*float64(utf8.RuneCountInString(s[c.start:b]))/float64(utf8.RuneCountInString(s[c.start:c.end]))
+}
+
+// OffsetAt returns the grapheme boundary in s whose X(s, pos) is nearest x,
+// breaking equal-distance ties in favor of the earlier boundary. Runs in
+// O(log M) for monotonic advances.
+func (t PrefixTable) OffsetAt(s string, x float64) int {
+	if len(s) == 0 {
+		return 0
+	}
+	if t.nonMonotonic || len(t.clusters) == 0 {
+		best, bestDist := 0, math.Inf(1)
+		for pos := 0; ; pos = grapheme.Next(s, pos) {
+			d := math.Abs(t.X(s, pos) - x)
+			if d < bestDist {
+				best, bestDist = pos, d
+			}
+			if pos >= len(s) {
+				break
 			}
 		}
-		if lo == len(merged) {
-			return x
-		}
-		c := merged[lo]
-		if b <= c.start {
-			return c.x
-		}
-		return c.x + c.w*float64(utf8.RuneCountInString(s[c.start:b]))/float64(utf8.RuneCountInString(s[c.start:c.end]))
+		return best
 	}
+	if x <= 0 {
+		return 0
+	}
+	// Binary search for the first cluster whose right edge reaches x.
+	lo, hi := 0, len(t.clusters)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if t.clusters[mid].x+t.clusters[mid].w >= x {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	var startByte, endByte int
+	if lo >= len(t.clusters) {
+		// x >= t.total: walk back across any trailing zero-width clusters so
+		// ties pick the earliest grapheme boundary with X == t.total.
+		k := len(t.clusters) - 1
+		for k > 0 && t.clusters[k].x == t.total {
+			k--
+		}
+		startByte = t.clusters[k].start
+		endByte = len(s)
+	} else {
+		// Step back over any adjacent zero-width clusters sharing clusters[lo].x.
+		k := lo
+		baseX := t.clusters[lo].x
+		for k > 0 && t.clusters[k-1].x == baseX {
+			k--
+		}
+		startByte = t.clusters[k].start
+		endByte = t.clusters[lo].end
+	}
+	if startByte > len(s) {
+		startByte = len(s)
+	}
+	if endByte > len(s) {
+		endByte = len(s)
+	}
+	// Snap startByte back to a grapheme boundary, and step back over any
+	// preceding grapheme boundary with the exact same X value.
+	pos := startByte
+	if pos > 0 && !isGraphemeBoundary(s, pos) {
+		pos = grapheme.Prev(s, pos)
+	}
+	posX := t.X(s, pos)
+	for pos > 0 {
+		prev := grapheme.Prev(s, pos)
+		if t.X(s, prev) != posX {
+			break
+		}
+		pos = prev
+	}
+	best, bestDist := pos, math.Abs(posX-x)
+	for pos < len(s) {
+		next := grapheme.Next(s, pos)
+		nx := t.X(s, next)
+		d := math.Abs(nx - x)
+		if d < bestDist {
+			best, bestDist = next, d
+		}
+		pos = next
+		if pos >= endByte && nx >= x {
+			break
+		}
+	}
+	return best
+}
+
+// PrefixWidths shapes s once and returns the width of s[:b] for any byte
+// offset b on a rune boundary, which measuring each prefix would shape
+// once per offset. An offset inside a glyph cluster, a ligature say, gets
+// the share of the cluster's width that the runes before it have.
+func PrefixWidths(s string, face text.Face) func(b int) float64 {
+	tbl := NewPrefixTable(s, face)
+	return func(b int) float64 { return tbl.X(s, b) }
 }
 
 // Wrap breaks s into lines no wider than maxW. Hard line breaks are

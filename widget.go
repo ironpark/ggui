@@ -801,7 +801,7 @@ func Insets(sides ...float64) EdgeInsets {
 type CachedWidget struct {
 	widgetseal.Impl
 	slots       slotStates
-	childValues *envNode
+	childValues *envTable
 	outer       *CachedWidget // the nearest Cached above, told when this one is
 	// scopeOwner is the owning reactive computation for custom nodes and
 	// Mount.Keep entries mounted under this cache boundary.
@@ -967,7 +967,7 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	// Keep the private cacheOwner binding beside its one consumer instead.
 	childEnv := env
 	if c.childValues == nil || env.rev != c.rev {
-		childEnv.vals = withEnvValue(env.vals, cacheOwner.id, c)
+		childEnv.vals = withEnvTable(env.vals, cacheOwner.id, cacheOwner.mask, c, false)
 		childEnv.present |= cacheOwner.mask
 		childEnv.rev = nextRev()
 	} else {

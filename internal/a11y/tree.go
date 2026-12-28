@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"iter"
 	"strings"
+	"sync"
 
+	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
@@ -46,10 +48,111 @@ type SemNode struct {
 // one page rather than the whole tree. A shared page is never written
 // again, by either tree.
 type SemTree struct {
-	pages   [][]SemNode
-	n       int
-	roots   []int
-	focused int // index of the node holding keyboard focus, or -1
+	pages       [][]SemNode
+	n           int
+	roots       []int
+	focused     int // index of the node holding keyboard focus, or -1
+	hitOnce     sync.Once
+	hitBVH      bvh.OrderedIndex
+	rectHitOnce sync.Once
+	rectHitBVH  bvh.OrderedIndex
+}
+
+const semTreeBVHThreshold = 32
+
+func rectToBox(r Rect) bvh.Box {
+	if r.Empty() {
+		return bvh.EmptyBox()
+	}
+	return bvh.Box{
+		MinX: r.Origin.X,
+		MinY: r.Origin.Y,
+		MaxX: r.Origin.X + r.Size.W,
+		MaxY: r.Origin.Y + r.Size.H,
+	}
+}
+
+// HitTest returns the deepest (last in pre-order DFS) node whose entire
+// ancestor chain (including itself) is not Offscreen and contains p in Full,
+// or -1 for none. Safe for concurrent reads on a frozen SemTree.
+func (t *SemTree) HitTest(p Point) int {
+	if t == nil || t.n == 0 {
+		return -1
+	}
+	if t.n < semTreeBVHThreshold {
+		found := -1
+		var walk func(i int)
+		walk = func(i int) {
+			n := t.Ref(i)
+			if n.Offscreen || !n.Full.Contains(p) {
+				return
+			}
+			found = i
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		for _, r := range t.roots {
+			walk(r)
+		}
+		return found
+	}
+	t.hitOnce.Do(func() {
+		boxes := t.hitBVH.Prepare(t.n)
+		for i := range t.n {
+			n := t.Ref(i)
+			if n.Offscreen {
+				boxes[i] = bvh.EmptyBox()
+				continue
+			}
+			b := rectToBox(n.Full)
+			if n.Parent >= 0 {
+				b = b.Intersect(boxes[n.Parent])
+			}
+			boxes[i] = b
+		}
+		t.hitBVH.Finish()
+	})
+	found := -1
+	t.hitBVH.QueryPointReverse(p.X, p.Y, 0, func(i int) bool {
+		found = i
+		return false
+	})
+	return found
+}
+
+// HitTestRect returns the last non-Offscreen node whose clipped Rect contains
+// p, or -1 for none. Safe for concurrent reads on a frozen SemTree.
+func (t *SemTree) HitTestRect(p Point) int {
+	if t == nil || t.n == 0 {
+		return -1
+	}
+	if t.n < semTreeBVHThreshold {
+		for i := t.n - 1; i >= 0; i-- {
+			if n := t.Ref(i); !n.Offscreen && n.Rect.Contains(p) {
+				return i
+			}
+		}
+		return -1
+	}
+	t.rectHitOnce.Do(func() {
+		boxes := t.rectHitBVH.Prepare(t.n)
+		for i := range t.n {
+			n := t.Ref(i)
+			if n.Offscreen {
+				boxes[i] = bvh.EmptyBox()
+				continue
+			}
+			boxes[i] = rectToBox(n.Rect)
+		}
+		t.rectHitBVH.Finish()
+	})
+	found := -1
+	t.rectHitBVH.QueryPointReverse(p.X, p.Y, 0, func(i int) bool {
+		found = i
+		return false
+	})
+	return found
 }
 
 // pageSize is how many nodes a page holds: a power of two, so that finding

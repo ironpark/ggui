@@ -351,8 +351,8 @@ func TestSubscriptionsFollowTheLastRun(t *testing.T) {
 	if runs != 0 {
 		t.Fatalf("effect re-ran %d times on a signal it no longer reads", runs)
 	}
-	if len(a.subs) != 0 {
-		t.Fatalf("signal keeps %d stale subscriptions, want 0", len(a.subs))
+	if a.subCount() != 0 {
+		t.Fatalf("signal keeps %d stale subscriptions, want 0", a.subCount())
 	}
 }
 

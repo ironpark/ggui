@@ -13,9 +13,7 @@ import (
 )
 
 func stateSubCount[T any](s *StateValue[T]) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.subs)
+	return s.subCount()
 }
 
 func TestDerivedUnobservedDetachmentAndLazyRecompute(t *testing.T) {

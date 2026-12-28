@@ -164,3 +164,29 @@ func TestIndexFoldSWAREdgeCases(t *testing.T) {
 		}
 	}
 }
+
+// TestFoldMatcherAllToLowerPreimagesExhaustive verifies that for every Unicode
+// code point r in [0, MaxRune], compiling its lowercased rune as a needle finds
+// r in a UTF-8 string identically to indexFoldSlow.
+func TestFoldMatcherAllToLowerPreimagesExhaustive(t *testing.T) {
+	t.Parallel()
+	var buf [utf8.UTFMax]byte
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		l := unicode.ToLower(r)
+		if l == r {
+			continue
+		}
+		n := utf8.EncodeRune(buf[:], r)
+		haystack := "prefix_" + string(buf[:n]) + "_suffix"
+		needle := string(l)
+		m := CompileFold(needle)
+		lo, hi := m.Index(haystack, 0)
+		wlo, whi := indexFoldSlow(haystack, needle, 0)
+		if lo != wlo || hi != whi {
+			t.Fatalf("rune %U (lower %U): FoldMatcher = (%d,%d), want (%d,%d)", r, l, lo, hi, wlo, whi)
+		}
+	}
+}

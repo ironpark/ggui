@@ -108,8 +108,8 @@ func TestASingleLineFieldShowsLineBreaksAsSpaces(t *testing.T) {
 		same := TextInput(ggui.State(line))
 		same.Layout(ggui.Loose(ggui.Sz(300, 100)), ggui.Env{})
 		r, sr := w.wrap(w.ed.Text), same.wrap(same.ed.Text)
-		if len(r.Spans) != 1 || r.Spans[0] != (textlayout.Span{Start: 0, End: len(text)}) {
-			t.Fatalf("%q is laid out as %v, want one line of all of it", text, r.Spans)
+		if r.LineCount() != 1 || r.Span(0) != (textlayout.Span{Start: 0, End: len(text)}) {
+			t.Fatalf("%q is laid out as %v, want one line of all of it", text, r.AllSpans())
 		}
 		for b := 0; ; b = grapheme.Next(text, b) {
 			// Where it stands in the line typed with spaces, and found

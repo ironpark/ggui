@@ -167,7 +167,7 @@ func (w *Window) routeFrameInput(f *frameInput) {
 	// or drag is captured, substitute an off-window sentinel so ggui delivers a
 	// synthetic PointerExit to whichever widget was previously hovered.
 	capturing := w.input.pressed != nil || w.input.drag != nil || len(f.down) > 0
-	if !capturing && w.natives.hadSlots && pointInImageRects(f.pos, w.natives.lastPassThrough) {
+	if !capturing && w.natives.hadSlots && w.natives.pointInPassThrough(f.pos) {
 		f.pos = Pt(-1e6, -1e6)
 	}
 

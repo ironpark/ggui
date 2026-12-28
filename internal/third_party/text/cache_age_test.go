@@ -16,11 +16,11 @@ func TestACacheLetsGoOfWhatItHasNotUsedForLong(t *testing.T) {
 		c.getOrCreate("used", func() (int, bool) { return 3, true })
 	}
 	c.getOrCreate("new", func() (int, bool) { return 4, true })
-	if _, ok := c.values["old"]; ok {
+	if c.has("old") {
 		t.Fatalf("an entry unused for %d ticks is kept", currentTick()-start)
 	}
 	for _, k := range []string{"kept", "used", "new"} {
-		if _, ok := c.values[k]; !ok {
+		if !c.has(k) {
 			t.Fatalf("%q was let go", k)
 		}
 	}
@@ -46,10 +46,10 @@ func TestCacheHardLRUCapAndOnEvict(t *testing.T) {
 		c.getOrCreate(v, func() (int, bool) { return v, true })
 	}
 
-	if len(c.values) > limit {
-		t.Fatalf("cache exceeded hardLimit %d: got %d", limit, len(c.values))
+	if c.len() > limit {
+		t.Fatalf("cache exceeded hardLimit %d: got %d", limit, c.len())
 	}
-	if _, ok := c.values[-1]; !ok {
+	if !c.has(-1) {
 		t.Fatal("non-expirable entry was evicted")
 	}
 	if len(evicted) == 0 {
@@ -57,10 +57,10 @@ func TestCacheHardLRUCapAndOnEvict(t *testing.T) {
 	}
 
 	// Evicted entries must be older ones (e.g. key 0), while the newest must remain.
-	if _, ok := c.values[0]; ok {
+	if c.has(0) {
 		t.Fatal("oldest entry 0 should have been evicted by LRU cap")
 	}
-	if _, ok := c.values[limit+9]; !ok {
+	if !c.has(limit + 9) {
 		t.Fatal("newest entry should remain in cache")
 	}
 }
@@ -82,7 +82,7 @@ func TestCacheSweepsStaleEntriesOnHit(t *testing.T) {
 		c.getOrCreate("hot", func() (int, bool) { t.Fatal("unexpected miss"); return 0, true })
 	}
 
-	if _, ok := c.values["stale"]; ok {
+	if c.has("stale") {
 		t.Fatal("stale entry was not swept during cache hits")
 	}
 	if evictedCount != 1 {
@@ -101,8 +101,8 @@ func TestCacheHardLRUSameTickSkipsRepeatedRescan(t *testing.T) {
 		v := i
 		c.getOrCreate(v, func() (int, bool) { return v, true })
 	}
-	if c.evictExhausted != currentTick() {
-		t.Fatalf("evictExhausted = %d, want current tick %d", c.evictExhausted, currentTick())
+	if !c.store.AgeExhausted() {
+		t.Fatalf("store.AgeExhausted() = false, want true at tick %d", currentTick())
 	}
 
 	// Subsequent misses on the same tick must not allocate candidate slices.
@@ -112,8 +112,6 @@ func TestCacheHardLRUSameTickSkipsRepeatedRescan(t *testing.T) {
 		nextKey++
 		c.getOrCreate(k, func() (int, bool) { return k, true })
 	})
-	// Only the cacheValue struct (and occasional map bucket growth) may allocate;
-	// previously evictLRULocked allocated a full O(len(c.values)) slice every miss.
 	if allocs > 3 {
 		t.Fatalf("same-tick misses past hardLimit allocated %v times/op, want <= 3", allocs)
 	}
@@ -122,7 +120,7 @@ func TestCacheHardLRUSameTickSkipsRepeatedRescan(t *testing.T) {
 	AdvanceTick()
 	AdvanceTick()
 	c.getOrCreate(-99, func() (int, bool) { return -99, true })
-	if len(c.values) > c.softLimit {
-		t.Fatalf("after advancing 2 ticks len(c.values) = %d, want <= %d", len(c.values), c.softLimit)
+	if c.len() > c.softLimit {
+		t.Fatalf("after advancing 2 ticks c.len() = %d, want <= %d", c.len(), c.softLimit)
 	}
 }

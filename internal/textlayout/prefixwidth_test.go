@@ -40,3 +40,57 @@ func TestPrefixWidthsMatchMeasuringEachPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestPrefixTableOffsetAtMatchesLinearScan(t *testing.T) {
+	t.Parallel()
+	emoji := testEmoji(t)
+	face := fontsys.Builtin().Face(20, 0, func() *fontsys.EmojiChoice { return emoji })
+	samples := []string{
+		"",
+		"a",
+		"Hello, world!",
+		"fi fl ffi ffl office",
+		"a  b   c",
+		"안녕하세요 세계",
+		"e\u0301te\u0301",
+		"ok 👍🏽 then 👨‍👩‍👧‍👦! 🇰🇷🇺🇸",
+		"1\ufe0f\u20e32\u200b3",
+		"a\u200d\u200cb",
+	}
+	linearOffsetAt := func(tbl PrefixTable, s string, x float64) int {
+		best, bestDist := 0, math.Inf(1)
+		for pos := 0; ; pos = grapheme.Next(s, pos) {
+			d := math.Abs(tbl.X(s, pos) - x)
+			if d < bestDist {
+				best, bestDist = pos, d
+			}
+			if pos >= len(s) {
+				break
+			}
+		}
+		return best
+	}
+	for _, s := range samples {
+		tbl := NewPrefixTable(s, face)
+		total := tbl.Total()
+		xs := []float64{-10, -0.01, 0, 0.01, total - 0.01, total, total + 10}
+		for b := 0; ; b = grapheme.Next(s, b) {
+			bx := tbl.X(s, b)
+			xs = append(xs, bx-0.1, bx, bx+0.1)
+			if b >= len(s) {
+				break
+			}
+		}
+		for step := 0; step <= 40; step++ {
+			xs = append(xs, total*float64(step)/40.0)
+		}
+		for _, x := range xs {
+			got := tbl.OffsetAt(s, x)
+			want := linearOffsetAt(tbl, s, x)
+			if got != want {
+				t.Errorf("%q OffsetAt(%v) = %d (x=%v), want %d (x=%v)",
+					s, x, got, tbl.X(s, got), want, tbl.X(s, want))
+			}
+		}
+	}
+}

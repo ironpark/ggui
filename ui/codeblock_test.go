@@ -232,3 +232,42 @@ func TestCodeBlockNumbersTheLinesItsTextShows(t *testing.T) {
 		}
 	}
 }
+
+func TestCodeBlockWrappedSparseExtentTreeAlignment(t *testing.T) {
+	t.Parallel()
+	var sb strings.Builder
+	for i := range 200 {
+		if i == 0 || i == 100 || i == 199 {
+			sb.WriteString(strings.Repeat("wrapped long line token ", 8))
+			sb.WriteByte('\n')
+		} else {
+			sb.WriteString("short\n")
+		}
+	}
+	code := sb.String()
+	styles := map[int]ui.CodeLineStyle{1: ui.CodeLineHighlighted, 101: ui.CodeLineAdded, 200: ui.CodeLineRemoved}
+	block := ui.CodeBlock(code).LineNumbers(true).Wrap(true).LineStyles(styles).Height(0)
+	p := ggui.NewProbe(widget.Column(block), ggui.Sz(260, 8000))
+	defer p.Close()
+	sem := p.Semantics()
+	l1 := node(t, sem, ggui.RoleText, "Highlighted line 1").Full
+	l101 := node(t, sem, ggui.RoleText, "Added line 101").Full
+	l200 := node(t, sem, ggui.RoleText, "Removed line 200").Full
+	if l1.Size.H <= 0 || l101.Size.H <= 0 || l200.Size.H <= 0 {
+		t.Fatalf("invalid wrapped line heights: %v %v %v", l1, l101, l200)
+	}
+	if l101.Origin.Y <= l1.Origin.Y+l1.Size.H || l200.Origin.Y <= l101.Origin.Y+l101.Size.H {
+		t.Fatalf("wrapped line offsets not strictly ordered: l1=%v l101=%v l200=%v", l1, l101, l200)
+	}
+	// Verify line 101 clicks to the exact start byte offset of source line 101.
+	text := node(t, sem, ggui.RoleText, code)
+	wantOff := strings.Index(code, "short\n") // line 2 start
+	for range 99 {
+		wantOff += len("short\n")
+	}
+	p.Click(ggui.Pt(text.Full.Origin.X+1, l101.Origin.Y+2))
+	sel := node(t, p.Semantics(), ggui.RoleText, code)
+	if sel.SelStart != wantOff {
+		t.Fatalf("wrapped line 101 click selected byte %d, want %d", sel.SelStart, wantOff)
+	}
+}

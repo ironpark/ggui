@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 // An app's route tree of n sections, each with a list, an item, an item's
@@ -46,4 +47,41 @@ func BenchmarkMatch(b *testing.B) {
 			})
 		}
 	}
+}
+
+func BenchmarkActive(b *testing.B) {
+	r := benchRouter(10)
+	r.History(Memory("/section9/items/42/edit"))
+	p := ggui.NewProbe(r.View(), ggui.Sz(200, 100))
+	defer p.Close()
+	p.Frame()
+
+	exactHit := r.ActiveExact("/section9/items/42/edit")
+	prefixHit := r.ActivePrefix("/section9/items")
+	prefixMiss := r.ActivePrefix("/section3/items")
+
+	b.Run("Exact/hit", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if !reactive.Get(exactHit) {
+				b.Fatal("expected hit")
+			}
+		}
+	})
+	b.Run("Prefix/hit", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if !reactive.Get(prefixHit) {
+				b.Fatal("expected hit")
+			}
+		}
+	})
+	b.Run("Prefix/miss", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if reactive.Get(prefixMiss) {
+				b.Fatal("expected miss")
+			}
+		}
+	})
 }

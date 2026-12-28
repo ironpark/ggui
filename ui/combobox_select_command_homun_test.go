@@ -1870,11 +1870,7 @@ func rawScoreWithoutCanMatch(text, query string) float64 {
 	}
 	lq := lowerRunes(q)
 	m := scorer{s: s, q: q, ls: lowerRunes(s), lq: lq, last: hangul.Keys([]rune{}, lq[len(lq)-1])}
-	m.memo = make([]float64, len(s)*len(q))
-	for i := range m.memo {
-		m.memo[i] = -1
-	}
-	return m.from(0, 0)
+	return m.scoreDP(nil)
 }
 
 var scoreAlphabet = []rune("aAbBcCdDeEfFgG -/_#ㄱㄲㄴㄷㅅ세션설정닫기열기日本語中İK")

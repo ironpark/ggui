@@ -498,6 +498,12 @@ type inputState struct {
 	regionPtrMap map[any]int
 	// Lazy order-preserving 2D BVH over regions when len(regions) >= regionBVHThreshold.
 	regionBVH bvh.OrderedIndex
+	// Lazy secondary indexes over regions, rebuilt at most once per paint.
+	revealerIdx  []int32
+	keyRegionIdx []int32
+	// Generation-stamped epoch array for O(1) offerWithin dedup (replaces O(depth^2) slices.Contains).
+	offeredGen []uint32
+	offerEpoch uint32
 
 	// These are copies: regions is rebuilt every frame in a reused buffer,
 	// so a pointer into it would soon describe a different region.

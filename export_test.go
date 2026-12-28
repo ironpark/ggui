@@ -9,5 +9,5 @@ func CustomRegistryCounts(p *Probe) (mounts, parents, visits int) {
 	if r == nil {
 		return 0, 0, 0
 	}
-	return len(r.mounts), len(r.mountsByParent), len(r.parentVisits)
+	return len(r.mounts), r.slottedParents, len(r.parents)
 }

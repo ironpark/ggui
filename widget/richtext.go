@@ -209,6 +209,7 @@ type RichTextWidget struct {
 	// The selection, for a Selectable paragraph.
 	ed      textedit.Editor
 	focused bool
+	areaIdx int32                // cached index inside area.texts, stamped by SelectionAreaWidget.painted
 	area    *SelectionAreaWidget // the SelectionArea it is in, if any
 	clicks  textedit.Clicks
 	rect    ggui.Rect
@@ -609,8 +610,24 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	scale := sanitizeScale(dst.Scale())
+	firstLine, lastLine := 0, len(p.Lines)
+	if lastLine > 32 {
+		if clip, clipped := dst.ClipBounds(); clipped {
+			pad := p.MaxLineH + 2
+			visTop := clip.Origin.Y - r.Origin.Y - pad
+			visBot := clip.Origin.Y + clip.Size.H - r.Origin.Y + pad
+			firstLine = p.LineAt(visTop)
+			for firstLine > 0 && p.Lines[firstLine-1].Baseline+p.Lines[firstLine-1].Descent >= visTop {
+				firstLine--
+			}
+			lastLine = min(len(p.Lines), p.LineAt(visBot)+1)
+			for lastLine < len(p.Lines) && p.Lines[lastLine].Baseline-p.Lines[lastLine].Ascent <= visBot {
+				lastLine++
+			}
+		}
+	}
 	var batch text.GlyphBatch
-	for i := range p.Lines {
+	for i := firstLine; i < lastLine; i++ {
 		ln := &p.Lines[i]
 		// A line wholly outside the clip is not shaped and drawn to be
 		// clipped, with a line's height to spare for what reaches past it.

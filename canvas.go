@@ -112,9 +112,12 @@ type passState struct {
 	coveredLoops       map[uint64]bool
 	offloads           []offloadGroup
 	loopWatches        []loopWatch
-	loopWatchBase      int // start index in loopWatches active for noteCover in the current damage region
-	unarmedLoops       int // count of loopWatches[loopWatchBase:] with !armed
-	activeLoops        int // count of loopWatches[loopWatchBase:] with armed && !covered
+	loopWatchIdx       map[uint64]int // reusable dedup map for mergeLoopWatches when len > 16
+	loopWatchBase      int            // start index in loopWatches active for noteCover in the current damage region
+	unarmedLoops       int            // count of loopWatches[loopWatchBase:] with !armed
+	activeLoops        int            // count of loopWatches[loopWatchBase:] with armed && !covered
+	loopTileMask       uint64         // 8x8 viewport tile bitmask of armed uncovered loopWatches
+	nativeTileMask     uint64         // 8x8 viewport tile bitmask of nativeSlots clips
 
 	// Native view slots painted in this pass, reconciled after paint.
 	nativeWindow *Window
@@ -335,13 +338,68 @@ type frameBuffers struct {
 	reads []image.Rectangle // what each blur on the screen reads; see damage_reads.go
 }
 
-func (f *frameState) addLoopWatch(lw loopWatch) {
-	f.loopWatches = append(f.loopWatches, lw)
-	if !lw.armed {
-		f.unarmedLoops++
-	} else if !lw.covered {
-		f.activeLoops++
+// tileRowMask[r0][r1] has bit 8*r set for every row r in [r0, r1].
+// Multiplying an 8-bit column mask by tileRowMask[r0][r1] replicates that
+// column mask across rows [r0, r1] in a single integer multiplication.
+var tileRowMask = func() [8][8]uint64 {
+	var t [8][8]uint64
+	for r0 := range 8 {
+		var m uint64
+		for r1 := r0; r1 < 8; r1++ {
+			m |= uint64(1) << (r1 * 8)
+			t[r0][r1] = m
+		}
 	}
+	return t
+}()
+
+// tileMask maps a window-space logical rect to its conservative 8x8 viewport
+// occupancy bitmask. Returns ^uint64(0) when logical size is unset or coords
+// are non-finite so the mask never produces a false negative.
+func (f *frameState) tileMask(r Rect) uint64 {
+	w, h := f.logical.W, f.logical.H
+	if !(w > 0 && h > 0) {
+		return ^uint64(0)
+	}
+	x0, y0 := r.Origin.X, r.Origin.Y
+	x1, y1 := x0+r.Size.W, y0+r.Size.H
+	if !(x0 <= x1 && y0 <= y1) {
+		return ^uint64(0)
+	}
+	if x1 <= 0 || y1 <= 0 || x0 >= w || y0 >= h {
+		return 0
+	}
+	invW := 8.0 / w
+	invH := 8.0 / h
+	c0 := 0
+	if x0 > 0 {
+		c0 = min(int(x0*invW), 7)
+	}
+	c1 := 7
+	if x1 < w {
+		c1 = min(max(int(x1*invW), c0), 7)
+	}
+	r0 := 0
+	if y0 > 0 {
+		r0 = min(int(y0*invH), 7)
+	}
+	r1 := 7
+	if y1 < h {
+		r1 = min(max(int(y1*invH), r0), 7)
+	}
+	colBits := ((uint64(1) << (c1 - c0 + 1)) - 1) << c0
+	return colBits * tileRowMask[r0][r1]
+}
+
+func (f *frameState) addLoopWatch(lw loopWatch) {
+	if lw.armed && !lw.covered {
+		lw.tileMask = f.tileMask(lw.rect)
+		f.loopTileMask |= lw.tileMask
+		f.activeLoops++
+	} else if !lw.armed {
+		f.unarmedLoops++
+	}
+	f.loopWatches = append(f.loopWatches, lw)
 }
 
 // mergeLoopWatches deduplicates watches accumulated across multiple damage
@@ -352,27 +410,50 @@ func (f *frameState) mergeLoopWatches() {
 	f.loopWatchBase = 0
 	f.unarmedLoops = 0
 	f.activeLoops = 0
+	f.loopTileMask = 0
 	if len(f.loopWatches) == 0 {
 		return
 	}
 	out := 0
-	for i := range f.loopWatches {
-		lw := f.loopWatches[i]
-		merged := false
-		if lw.id != 0 {
-			for j := range out {
-				if f.loopWatches[j].id == lw.id {
+	if len(f.loopWatches) > 16 {
+		if f.loopWatchIdx == nil {
+			f.loopWatchIdx = make(map[uint64]int, len(f.loopWatches))
+		} else {
+			clear(f.loopWatchIdx)
+		}
+		for i := range f.loopWatches {
+			lw := f.loopWatches[i]
+			if lw.id != 0 {
+				if j, ok := f.loopWatchIdx[lw.id]; ok {
 					f.loopWatches[j].covered = f.loopWatches[j].covered || lw.covered
 					f.loopWatches[j].accepted = f.loopWatches[j].accepted || lw.accepted
 					f.loopWatches[j].rect = f.loopWatches[j].rect.Union(lw.rect)
-					merged = true
-					break
+					continue
 				}
+				f.loopWatchIdx[lw.id] = out
 			}
-		}
-		if !merged {
 			f.loopWatches[out] = lw
 			out++
+		}
+	} else {
+		for i := range f.loopWatches {
+			lw := f.loopWatches[i]
+			merged := false
+			if lw.id != 0 {
+				for j := range out {
+					if f.loopWatches[j].id == lw.id {
+						f.loopWatches[j].covered = f.loopWatches[j].covered || lw.covered
+						f.loopWatches[j].accepted = f.loopWatches[j].accepted || lw.accepted
+						f.loopWatches[j].rect = f.loopWatches[j].rect.Union(lw.rect)
+						merged = true
+						break
+					}
+				}
+			}
+			if !merged {
+				f.loopWatches[out] = lw
+				out++
+			}
 		}
 	}
 	f.loopWatches = f.loopWatches[:out]
@@ -382,6 +463,8 @@ func (f *frameState) mergeLoopWatches() {
 			f.unarmedLoops++
 		} else if !lw.covered {
 			f.activeLoops++
+			lw.tileMask = f.tileMask(lw.rect)
+			f.loopTileMask |= lw.tileMask
 		}
 	}
 }
@@ -447,8 +530,10 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.loopWatchBase = 0
 	f.unarmedLoops = 0
 	f.activeLoops = 0
+	f.loopTileMask = 0
 	clear(f.nativeSlots)
 	f.nativeSlots = f.nativeSlots[:0]
+	f.nativeTileMask = 0
 	f.focusRequestFromPaint = false
 	f.savedFocusRequest = nil
 	clear(f.consumedFocusRefs)
@@ -485,7 +570,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	clear(f.consumedFocusRefs)
 	f.consumedFocusRefs = f.consumedFocusRefs[:0]
 	f.revealRequests = f.revealRequests[:0]
-	clear(f.retained.keeps)
+	f.retained.resetCurrent()
 	clear(f.overlays)
 	f.overlays = f.overlays[:0]
 	clear(f.offloads)
@@ -494,8 +579,10 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 	f.loopWatchBase = 0
 	f.unarmedLoops = 0
 	f.activeLoops = 0
+	f.loopTileMask = 0
 	clear(f.nativeSlots)
 	f.nativeSlots = f.nativeSlots[:0]
+	f.nativeTileMask = 0
 	f.caretReported = false
 	f.caretOccluded = false
 	f.caretRect = Rect{}
@@ -1796,19 +1883,43 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 	if needCaret && win.Overlaps(f.caretRect) {
 		f.caretOccluded = true
 	}
+	if !needLoops && !needNative {
+		return
+	}
+	dm := f.tileMask(win)
 	if needLoops {
-		for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
-			lw := &f.loopWatches[i]
-			if lw.armed && !lw.covered && win.Overlaps(lw.rect) {
-				lw.covered = true
-				f.activeLoops--
-				if f.activeLoops == 0 {
-					break
+		if f.loopTileMask == 0 {
+			for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
+				lw := &f.loopWatches[i]
+				if lw.armed && !lw.covered {
+					lw.tileMask = f.tileMask(lw.rect)
+					f.loopTileMask |= lw.tileMask
+				}
+			}
+		}
+		if dm&f.loopTileMask != 0 {
+			for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
+				lw := &f.loopWatches[i]
+				if lw.armed && !lw.covered && (lw.tileMask == 0 || dm&lw.tileMask != 0) && win.Overlaps(lw.rect) {
+					lw.covered = true
+					f.activeLoops--
+					if f.activeLoops == 0 {
+						f.loopTileMask = 0
+						break
+					}
 				}
 			}
 		}
 	}
 	if needNative {
+		if f.nativeTileMask == 0 {
+			for i := range f.nativeSlots {
+				f.nativeTileMask |= f.tileMask(f.nativeSlots[i].clip)
+			}
+		}
+		if dm&f.nativeTileMask == 0 {
+			return
+		}
 		var wr image.Rectangle
 		wrReady := false
 		for i := range f.nativeSlots {

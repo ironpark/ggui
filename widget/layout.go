@@ -436,7 +436,7 @@ func paintReachIndexed(dst *ggui.Canvas, parent any, r, reach ggui.Rect, childre
 // child that has a size do, and which of them are empty, for paintReach.
 func (f *flow) noteOrder() {
 	f.ordered, f.empties = false, f.empties[:0]
-	if f.slotOwner != nil || len(f.rects) < mostScannedChildren {
+	if len(f.rects) < mostScannedChildren {
 		return
 	}
 	start, end := math.Inf(-1), math.Inf(-1)
@@ -545,14 +545,6 @@ func measureWidget(w ggui.Widget, c ggui.Constraints, env ggui.Env) layout.Measu
 	return layout.Measurement{Size: size, Absent: ggui.IsVacant(w)}
 }
 
-// measureChildren measures children[i] for a multi-child layout within parent's slot i.
-func measureChildren(parent any, children []ggui.Widget, env ggui.Env) layout.MeasureFunc {
-	return func(i int, c ggui.Constraints) layout.Measurement {
-		defer ggui.EnterLayoutSlotIn(env, parent, i).Leave()
-		return measureWidget(children[i], c, env)
-	}
-}
-
 // Engine results borrow scratch space overwritten by the next layout.
 // The first placement lives in the widget until its cache measures again.
 // Once shared, all new placements go into their measuring cache, leaving
@@ -631,25 +623,69 @@ func (f *flow) reached(r, reach ggui.Rect) (lo, hi int) {
 	return lo, hi
 }
 
+// visitReach calls fn for each child index whose layout-local rect overlaps
+// reach (plus every empty child) in exact paint order, using binary search for
+// monotone flows and a lazily built bvh.OrderedIndex otherwise.
+func (f *flow) visitReach(r, reach ggui.Rect, fn func(i int)) {
+	if f.ordered {
+		lo, hi := f.reached(r, reach)
+		above, _ := slices.BinarySearch(f.empties, lo)
+		below, _ := slices.BinarySearch(f.empties, hi)
+		for _, i := range f.empties[:above] {
+			fn(i)
+		}
+		for i := lo; i < hi; i++ {
+			fn(i)
+		}
+		for _, i := range f.empties[below:] {
+			fn(i)
+		}
+		return
+	}
+	ri := f.spatial
+	if ri == nil {
+		ri = &rectIndex{}
+		f.spatial = ri
+	}
+	if !ri.valid {
+		boxes, masks := ri.tree.PrepareMasked(len(f.rects))
+		for i := range f.rects {
+			rc := &f.rects[i]
+			if rc.Empty() {
+				boxes[i] = bvh.EmptyBox()
+				masks[i] = emptyChildMask
+			} else {
+				boxes[i] = bvh.Box{
+					MinX: rc.Origin.X,
+					MinY: rc.Origin.Y,
+					MaxX: rc.Origin.X + rc.Size.W,
+					MaxY: rc.Origin.Y + rc.Size.H,
+				}
+				masks[i] = 0
+			}
+		}
+		ri.tree.Finish()
+		ri.valid = true
+	}
+	q := bvh.Box{
+		MinX: reach.Origin.X - r.Origin.X,
+		MinY: reach.Origin.Y - r.Origin.Y,
+		MaxX: reach.Origin.X + reach.Size.W - r.Origin.X,
+		MaxY: reach.Origin.Y + reach.Size.H - r.Origin.Y,
+	}
+	ri.tree.QueryBoxOrMask(q, emptyChildMask, func(i int) bool {
+		fn(i)
+		return true
+	})
+}
+
 // paintReach is paint for a frame painted in part, which skips the children
 // that miss reach: it goes through those that may not, and Paint judges
 // each. One of no size is never skipped, wherever it is.
 func (f *flow) paintReach(dst *ggui.Canvas, r, reach ggui.Rect) {
-	paint := func(i int) {
+	f.visitReach(r, reach, func(i int) {
 		dst.PaintSlot(f, i, f.children[i], ggui.Rct(r.Origin.Add(f.rects[i].Origin), f.rects[i].Size))
-	}
-	lo, hi := f.reached(r, reach)
-	above, _ := slices.BinarySearch(f.empties, lo)
-	below, _ := slices.BinarySearch(f.empties, hi)
-	for _, i := range f.empties[:above] {
-		paint(i)
-	}
-	for i := lo; i < hi; i++ {
-		paint(i)
-	}
-	for _, i := range f.empties[below:] {
-		paint(i)
-	}
+	})
 }
 
 func (f *flow) inspectFields() []inspect.Field {
@@ -1000,6 +1036,13 @@ type StackWidget struct {
 	underRects []ggui.Rect
 	overRects  []ggui.Rect
 	spatial    *rectIndex
+	curEnv     ggui.Env
+	measureFn  layout.MeasureFunc
+}
+
+func (st *StackWidget) measureChild(i int, c ggui.Constraints) layout.Measurement {
+	defer ggui.EnterLayoutSlotIn(st.curEnv, st, i).Leave()
+	return measureWidget(st.children[i], c, st.curEnv)
 }
 
 // Stack layers children in order, all anchored at the top-left corner. It is
@@ -1055,7 +1098,12 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if shared {
 		under, over = nil, nil
 	}
-	result := st.engine.Stack(c, st.expand, len(st.children), measureChildren(st, st.children, env))
+	st.curEnv = env
+	if st.measureFn == nil {
+		st.measureFn = st.measureChild
+	}
+	result := st.engine.Stack(c, st.expand, len(st.children), st.measureFn)
+	st.curEnv = ggui.Env{}
 
 	stackSize := result.Size
 	if len(st.under) > 0 {
@@ -1251,6 +1299,13 @@ type AlignWidget struct {
 	child ggui.Widget
 
 	childRect ggui.Rect // where child sits, from the last Layout
+	curEnv    ggui.Env
+	measureFn layout.MeasureFunc
+}
+
+func (a *AlignWidget) measureChild(_ int, c ggui.Constraints) layout.Measurement {
+	defer ggui.EnterLayoutSlotIn(a.curEnv, a, 0).Leave()
+	return measureWidget(a.child, c, a.curEnv)
 }
 
 // Align fills non-hugged available space and places child in it, centered
@@ -1315,10 +1370,12 @@ func (a *AlignWidget) Bottom() *AlignWidget {
 func (a *AlignWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
 	defer ggui.EndParentLayoutIn(env, a)
-	result := layout.Align(c, a.x, a.y, func(_ int, c ggui.Constraints) layout.Measurement {
-		defer ggui.EnterLayoutSlotIn(env, a, 0).Leave()
-		return measureWidget(a.child, c, env)
-	})
+	a.curEnv = env
+	if a.measureFn == nil {
+		a.measureFn = a.measureChild
+	}
+	result := layout.Align(c, a.x, a.y, a.measureFn)
+	a.curEnv = ggui.Env{}
 	if useSlot(env, &a.slotHash, &a.slotMulti) {
 		ggui.StoreSlotStateIn(env, a, result.Child)
 	} else {
@@ -1389,8 +1446,15 @@ type WrapWidget struct {
 	runGap   axisGap // between lines
 	align    CrossAlign
 
-	rects   []ggui.Rect // borrowed from engine
-	spatial *rectIndex
+	rects     []ggui.Rect // borrowed from engine
+	spatial   *rectIndex
+	curEnv    ggui.Env
+	measureFn layout.MeasureFunc
+}
+
+func (w *WrapWidget) measureChild(i int, c ggui.Constraints) layout.Measurement {
+	defer ggui.EnterLayoutSlotIn(w.curEnv, w, i).Leave()
+	return measureWidget(w.children[i], c, w.curEnv)
 }
 
 // Wrap flows children left to right, wrapping onto new lines at the width
@@ -1435,7 +1499,12 @@ func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer w.props.Layout().EndLayout()
 	defer ggui.EndParentLayoutIn(env, w)
 	shared := useRectSlot(env, &w.slotHash, &w.slotMulti, &w.rects)
-	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), measureChildren(w, w.children, env))
+	w.curEnv = env
+	if w.measureFn == nil {
+		w.measureFn = w.measureChild
+	}
+	result := w.engine.Wrap(c, layout.WrapStyle{Gap: w.gap.resolve(env), RunGap: w.runGap.resolve(env), Align: w.align}, len(w.children), w.measureFn)
+	w.curEnv = ggui.Env{}
 	if shared {
 		ggui.StoreSlotStateIn(env, w, slices.Clone(result.Children))
 	} else {
@@ -1482,9 +1551,16 @@ type GridWidget struct {
 	gap      axisGap
 	rowGap   axisGap
 
-	rects   []ggui.Rect // borrowed from engine
-	cellW   float64
-	spatial *rectIndex
+	rects     []ggui.Rect // borrowed from engine
+	cellW     float64
+	spatial   *rectIndex
+	curEnv    ggui.Env
+	measureFn layout.MeasureFunc
+}
+
+func (g *GridWidget) measureChild(i int, c ggui.Constraints) layout.Measurement {
+	defer ggui.EnterLayoutSlotIn(g.curEnv, g, i).Leave()
+	return measureWidget(g.children[i], c, g.curEnv)
 }
 
 // Grid places children in rows of cols cells, left to right then top to
@@ -1524,7 +1600,12 @@ func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
 	defer ggui.EndParentLayoutIn(env, g)
 	shared := useRectSlot(env, &g.slotHash, &g.slotMulti, &g.rects)
-	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), measureChildren(g, g.children, env))
+	g.curEnv = env
+	if g.measureFn == nil {
+		g.measureFn = g.measureChild
+	}
+	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), g.measureFn)
+	g.curEnv = ggui.Env{}
 	g.cellW = result.CellWidth
 	if shared {
 		ggui.StoreSlotStateIn(env, g, slices.Clone(result.Children))

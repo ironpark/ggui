@@ -8,10 +8,10 @@ package virtual
 
 import (
 	"math"
-	"math/bits"
 	"slices"
 
 	"github.com/ironpark/ggui/internal/xutil"
+	"github.com/ironpark/ggui/sumtree"
 )
 
 // Fixed returns the rows [first, last) of n, each pitch apart (a row's
@@ -41,11 +41,6 @@ func clampIndex(v float64, lo, hi int) int {
 	return xutil.Clamp(int(v), lo, hi)
 }
 
-type bitNode struct {
-	sum   float64
-	count int
-}
-
 type pendingMeasure struct {
 	index int
 	size  float64
@@ -56,24 +51,19 @@ type pendingMeasure struct {
 // a window last started on, its anchor, to tell how far that row has moved
 // as the sizes above it came to be known. The zero Estimate is ready to
 // use.
+//
+// Internally, Estimate is backed by a sparse run-length-encoded
+// [sumtree.ExtentTree] so unmeasured rows require sub-kilobyte storage even
+// at 1,000,000+ rows, repeated updates accumulate zero floating-point drift,
+// and dynamic splices run in O(log N).
 type Estimate[K comparable] struct {
 	measured      map[K]float64 // main-axis size, by key
 	measuredSpare map[K]float64 // spare map swapped and reused by KeysChanged
 
-	// Fenwick tree (1-indexed, length n+1) storing prefix sums of measured
-	// row sizes and counts of measured rows. Because estimate and gap are
-	// folded in analytically during queries, Start(i) and RowAt(v) are
-	// O(log N), Total() is O(1), MeasureAt updates are O(log N), and
-	// estimate/gap changes are O(1).
-	tree       []bitNode
-	rowVal     []float64
-	rowHas     []bool
-	n          int
-	placed     bool
-	totalSum   float64
-	totalCount int
-	estimate   float64 // as last placed
-	gap        float64
+	tree     sumtree.ExtentTree
+	placed   bool
+	estimate float64 // as last placed
+	gap      float64
 
 	// measuredIdx maps keys seen during the last Place rebuild (or resolved
 	// incrementally via pendingKeys) to their unique index (-1 if a key
@@ -118,7 +108,7 @@ func (e *Estimate[K]) Measure(k K, size float64) (changed bool) {
 			}
 			return changed
 		}
-		if idx < e.n && (changed || !ok) {
+		if idx < e.tree.Len() && (changed || !ok) {
 			e.pending = append(e.pending, pendingMeasure{index: idx, size: size})
 		}
 		return changed
@@ -144,7 +134,7 @@ func (e *Estimate[K]) MeasureAt(i int, k K, size float64) (changed bool) {
 	if !e.placed || e.dirty {
 		return changed
 	}
-	if i >= 0 && i < e.n {
+	if i >= 0 && i < e.tree.Len() {
 		if changed || !ok {
 			e.pending = append(e.pending, pendingMeasure{index: i, size: size})
 		}
@@ -163,36 +153,30 @@ func (e *Estimate[K]) MeasureAt(i int, k K, size float64) (changed bool) {
 	return changed
 }
 
-// applyIndex updates row i's measured size in the Fenwick tree in O(log N).
-func (e *Estimate[K]) applyIndex(i int, size float64) {
-	var deltaSum float64
-	var deltaCnt int
-	if e.rowHas[i] {
-		deltaSum = size - e.rowVal[i]
-	} else {
-		e.rowHas[i] = true
-		deltaSum = size
-		deltaCnt = 1
-	}
-	e.rowVal[i] = size
-	if deltaSum != 0 || deltaCnt != 0 {
-		e.totalSum += deltaSum
-		e.totalCount += deltaCnt
-		for idx := i + 1; idx <= e.n; idx += idx & -idx {
-			e.tree[idx].sum += deltaSum
-			e.tree[idx].count += deltaCnt
-		}
-	}
-}
-
 // resolvePendingKeys locates keys queued by index-less Measure calls inside
-// keys via an O(visible) cursor/anchor-window scan and updates the Fenwick
-// tree in O(log N) per key. Returns false if any key cannot be resolved
-// locally (or is duplicated), signaling Place to fall back to rebuild.
-func (e *Estimate[K]) resolvePendingKeys(keys []K) bool {
+// keys via an O(visible) cursor/anchor-window scan and updates the ExtentTree
+// in O(log N) per key. Returns false if any key cannot be resolved locally
+// (or is duplicated), signaling Place to fall back to rebuild.
+func (e *Estimate[K]) resolvePendingKeys(keys []K, keyIdx map[K]int) bool {
 	n := len(keys)
 	m := len(e.pendingKeys)
 	if m == 0 {
+		return true
+	}
+	if keyIdx != nil {
+		if e.measuredIdx == nil {
+			e.measuredIdx = make(map[K]int, m)
+		}
+		for _, k := range e.pendingKeys {
+			idx, ok := keyIdx[k]
+			if !ok || idx < 0 || idx >= n {
+				return false
+			}
+			e.measuredIdx[k] = idx
+			e.tree.MeasureAt(idx, e.measured[k])
+		}
+		clear(e.pendingKeys)
+		e.pendingKeys = e.pendingKeys[:0]
 		return true
 	}
 	if n > 256 && m > n/4 {
@@ -208,7 +192,7 @@ func (e *Estimate[K]) resolvePendingKeys(keys []K) bool {
 					return false
 				}
 				if idx < n && keys[idx] == k {
-					e.applyIndex(idx, e.measured[k])
+					e.tree.MeasureAt(idx, e.measured[k])
 					continue
 				}
 			}
@@ -226,7 +210,7 @@ func (e *Estimate[K]) resolvePendingKeys(keys []K) bool {
 				return false
 			}
 			e.measuredIdx[k] = found
-			e.applyIndex(found, e.measured[k])
+			e.tree.MeasureAt(found, e.measured[k])
 		}
 		clear(e.pendingKeys)
 		e.pendingKeys = e.pendingKeys[:0]
@@ -249,7 +233,7 @@ func (e *Estimate[K]) resolvePendingKeys(keys []K) bool {
 				return false
 			}
 			if idx < n && keys[idx] == k {
-				e.applyIndex(idx, e.measured[k])
+				e.tree.MeasureAt(idx, e.measured[k])
 				cursor = idx + 1
 				continue
 			}
@@ -286,7 +270,7 @@ func (e *Estimate[K]) resolvePendingKeys(keys []K) bool {
 			return false
 		}
 		e.measuredIdx[k] = found
-		e.applyIndex(found, e.measured[k])
+		e.tree.MeasureAt(found, e.measured[k])
 		cursor = found + 1
 	}
 	clear(e.pendingKeys)
@@ -300,30 +284,39 @@ func (e *Estimate[K]) resolvePendingKeys(keys []K) bool {
 // rows measured differently since the last Place: a caller whose rows
 // changed calls KeysChanged before placing them.
 func (e *Estimate[K]) Place(keys []K, estimate, gap float64) {
-	if !e.placed || e.dirty || len(keys) != e.n {
-		e.rebuild(keys, estimate, gap)
+	e.PlaceWithIndex(keys, nil, estimate, gap)
+}
+
+// PlaceWithIndex is [Estimate.Place] with an optional O(1) unique key->index
+// map. When keyIdx is non-nil and far fewer rows are measured than len(keys),
+// rebuild populates the sparse ExtentTree in O(measured * log N) instead of
+// scanning all len(keys).
+func (e *Estimate[K]) PlaceWithIndex(keys []K, keyIdx map[K]int, estimate, gap float64) {
+	if !e.placed || e.dirty || len(keys) != e.tree.Len() {
+		e.rebuild(keys, keyIdx, estimate, gap)
 		return
 	}
 	e.estimate = estimate
 	e.gap = gap
+	e.tree.SetEstimateGap(estimate, gap)
 	if len(e.pending) > 0 {
+		n := e.tree.Len()
 		for _, p := range e.pending {
 			i := p.index
-			if i < 0 || i >= e.n {
+			if i < 0 || i >= n {
 				continue
 			}
-			e.applyIndex(i, p.size)
+			e.tree.MeasureAt(i, p.size)
 		}
 		e.pending = e.pending[:0]
 	}
-	if len(e.pendingKeys) > 0 && !e.resolvePendingKeys(keys) {
-		e.rebuild(keys, estimate, gap)
+	if len(e.pendingKeys) > 0 && !e.resolvePendingKeys(keys, keyIdx) {
+		e.rebuild(keys, keyIdx, estimate, gap)
 	}
 }
 
-func (e *Estimate[K]) rebuild(keys []K, estimate, gap float64) {
+func (e *Estimate[K]) rebuild(keys []K, keyIdx map[K]int, estimate, gap float64) {
 	n := len(keys)
-	e.n = n
 	e.placed = true
 	e.dirty = false
 	e.pending = e.pending[:0]
@@ -331,111 +324,167 @@ func (e *Estimate[K]) rebuild(keys []K, estimate, gap float64) {
 	e.pendingKeys = e.pendingKeys[:0]
 	e.estimate = estimate
 	e.gap = gap
-	e.rowVal = slices.Grow(e.rowVal[:0], n)[:n]
-	e.rowHas = slices.Grow(e.rowHas[:0], n)[:n]
-	e.tree = slices.Grow(e.tree[:0], n+1)[:n+1]
-	clear(e.tree)
+	e.tree.Reset(n, estimate, gap)
 	if e.measuredIdx != nil {
 		clear(e.measuredIdx)
 	}
-	var totalSum float64
-	var totalCount int
-	if len(e.measured) > 0 && n > 0 {
-		if e.measuredIdx == nil {
-			e.measuredIdx = make(map[K]int, len(e.measured))
-		}
-		for i, k := range keys {
-			if sz, ok := e.measured[k]; ok {
-				e.rowVal[i] = sz
-				e.rowHas[i] = true
-				e.tree[i+1].sum = sz
-				e.tree[i+1].count = 1
-				totalSum += sz
-				totalCount++
-				if _, dup := e.measuredIdx[k]; dup {
-					e.measuredIdx[k] = -1
-				} else {
-					e.measuredIdx[k] = i
-				}
-			} else {
-				e.rowVal[i] = 0
-				e.rowHas[i] = false
-			}
-		}
-		// Linear-time O(N) Fenwick tree construction.
-		for i := 1; i <= n; i++ {
-			if j := i + (i & -i); j <= n {
-				e.tree[j].sum += e.tree[i].sum
-				e.tree[j].count += e.tree[i].count
-			}
-		}
-	} else {
-		clear(e.rowVal)
-		clear(e.rowHas)
+	if len(e.measured) == 0 || n == 0 {
+		return
 	}
-	e.totalSum = totalSum
-	e.totalCount = totalCount
+	if e.measuredIdx == nil {
+		e.measuredIdx = make(map[K]int, len(e.measured))
+	}
+	if keyIdx != nil && len(e.measured)*4 < n {
+		for k, sz := range e.measured {
+			if i, ok := keyIdx[k]; ok && i >= 0 && i < n {
+				e.tree.MeasureAt(i, sz)
+				e.measuredIdx[k] = i
+			}
+		}
+		return
+	}
+	for i, k := range keys {
+		if sz, ok := e.measured[k]; ok {
+			e.tree.MeasureAt(i, sz)
+			if _, dup := e.measuredIdx[k]; dup {
+				e.measuredIdx[k] = -1
+			} else {
+				e.measuredIdx[k] = i
+			}
+		}
+	}
+}
+
+// Splice updates the underlying ExtentTree by removing delCount rows starting
+// at idx and inserting insCount unmeasured rows in O(log N).
+func (e *Estimate[K]) Splice(idx, delCount, insCount int) {
+	if !e.placed || e.dirty {
+		e.dirty = true
+		return
+	}
+	e.tree.Splice(idx, delCount, insCount)
+	if e.measuredIdx != nil {
+		clear(e.measuredIdx)
+	}
+}
+
+// Append appends k unmeasured rows to the end of the ExtentTree in O(log N).
+func (e *Estimate[K]) Append(k int) {
+	if !e.placed || e.dirty {
+		e.dirty = true
+		return
+	}
+	e.tree.Append(k)
+}
+
+// Prepend prepends k unmeasured rows to the start of the ExtentTree in O(log N).
+func (e *Estimate[K]) Prepend(k int) {
+	if !e.placed || e.dirty {
+		e.dirty = true
+		return
+	}
+	e.tree.Prepend(k)
+	if e.measuredIdx != nil {
+		clear(e.measuredIdx)
+	}
+}
+
+// DropPrefix removes the first k rows from the ExtentTree in O(log N).
+func (e *Estimate[K]) DropPrefix(k int) {
+	if !e.placed || e.dirty {
+		e.dirty = true
+		return
+	}
+	e.tree.DropPrefix(k)
+	if e.measuredIdx != nil {
+		clear(e.measuredIdx)
+	}
+}
+
+// SplicePositional updates a positional (0..N-1) list from oldLen to newLen
+// in O(log N) without rebuilding the ExtentTree or scanning all keys.
+func (e *Estimate[K]) SplicePositional(oldLen, newLen int, dropKey func(int) K) {
+	if newLen < oldLen && len(e.measured) > 0 {
+		if oldLen-newLen <= len(e.measured) {
+			for i := newLen; i < oldLen; i++ {
+				k := dropKey(i)
+				delete(e.measured, k)
+				delete(e.measuredIdx, k)
+			}
+		} else {
+			// Still rare: fallback to dirty prune on next Place if shrinking drastically.
+			for i := newLen; i < oldLen; i++ {
+				k := dropKey(i)
+				delete(e.measured, k)
+				delete(e.measuredIdx, k)
+			}
+		}
+	}
+	if !e.placed || e.dirty || e.tree.Len() != oldLen {
+		e.dirty = true
+		return
+	}
+	if newLen > oldLen {
+		e.tree.Append(newLen - oldLen)
+	} else if newLen < oldLen {
+		e.tree.Splice(newLen, oldLen-newLen, 0)
+	}
+}
+
+// SetMarker sets or clears the boolean marker bit (e.g. sticky header flag) at row i.
+func (e *Estimate[K]) SetMarker(i int, on bool) {
+	if !e.placed || i < 0 || i >= e.tree.Len() {
+		return
+	}
+	e.tree.SetMarker(i, on)
+}
+
+// MarkerBefore returns the greatest row index <= i with its marker bit set, or -1.
+func (e *Estimate[K]) MarkerBefore(i int) int {
+	if !e.placed {
+		return -1
+	}
+	return e.tree.MarkerBefore(i)
+}
+
+// MarkerAfter returns the least row index > i with its marker bit set, or -1.
+func (e *Estimate[K]) MarkerAfter(i int) int {
+	if !e.placed {
+		return -1
+	}
+	return e.tree.MarkerAfter(i)
 }
 
 // Start returns where row i starts as last placed, and, at i equal to the
 // count of rows, the end of the last plus its gap. It is false for an i
 // out of that range.
 func (e *Estimate[K]) Start(i int) (float64, bool) {
-	if !e.placed || i < 0 || i > e.n {
+	if !e.placed {
 		return 0, false
 	}
-	if i == 0 {
-		return 0, true
-	}
-	if i == e.n {
-		return e.totalSum + float64(e.n-e.totalCount)*e.estimate + float64(e.n)*e.gap, true
-	}
-	var sum float64
-	var cnt int
-	for idx := i; idx > 0; idx &= idx - 1 {
-		sum += e.tree[idx].sum
-		cnt += e.tree[idx].count
-	}
-	return sum + float64(i-cnt)*e.estimate + float64(i)*e.gap, true
+	return e.tree.Start(i)
 }
 
 // Total is the length of the rows as last placed, without the gap after
 // the last.
 func (e *Estimate[K]) Total() float64 {
-	if !e.placed || e.n == 0 {
+	if !e.placed {
 		return 0
 	}
-	end := e.totalSum + float64(e.n-e.totalCount)*e.estimate + float64(e.n)*e.gap
-	return max(end-e.gap, 0)
+	return e.tree.Total()
 }
 
 // RowAt returns the row that reaches past v: the first whose end, with the
 // gap after it, is beyond v.
 func (e *Estimate[K]) RowAt(v float64) int {
-	if !e.placed || e.n == 0 {
+	n := e.tree.Len()
+	if !e.placed || n == 0 {
 		return 0
 	}
 	if math.IsNaN(v) {
-		return e.n
+		return n
 	}
-	if v < 0 {
-		return 0
-	}
-	pos := 0
-	var sum float64
-	var cnt int
-	for bit := 1 << (bits.Len(uint(e.n)) - 1); bit > 0; bit >>= 1 {
-		next := pos + bit
-		if next <= e.n {
-			nextSum := sum + e.tree[next].sum
-			nextCnt := cnt + e.tree[next].count
-			if nextSum+float64(next-nextCnt)*e.estimate+float64(next)*e.gap <= v {
-				pos = next
-				sum = nextSum
-				cnt = nextCnt
-			}
-		}
-	}
+	pos := e.tree.RowAt(v)
 	e.lastRowAt = pos
 	return pos
 }
@@ -443,17 +492,28 @@ func (e *Estimate[K]) RowAt(v float64) int {
 // Moved returns how far the anchor has moved since it was set, as keys
 // are placed now: 0 when there is none, or it is no longer among them.
 func (e *Estimate[K]) Moved(keys []K) float64 {
+	return e.MovedWith(keys, nil)
+}
+
+// MovedWith is [Estimate.Moved] using an optional O(1) indexOf lookup before
+// falling back to a linear scan of keys.
+func (e *Estimate[K]) MovedWith(keys []K, indexOf func(K) int) float64 {
 	if !e.anchored || !e.placed {
 		return 0
 	}
 	i := e.anchorI
 	if i < 0 || i >= len(keys) || keys[i] != e.anchor {
-		if i = slices.Index(keys, e.anchor); i < 0 {
+		if indexOf != nil {
+			i = indexOf(e.anchor)
+		} else {
+			i = slices.Index(keys, e.anchor)
+		}
+		if i < 0 {
 			return 0
 		}
 		e.anchorI = i
 	}
-	if i >= e.n {
+	if i >= e.tree.Len() {
 		return 0
 	}
 	at, _ := e.Start(i)
@@ -462,7 +522,12 @@ func (e *Estimate[K]) Moved(keys []K) float64 {
 
 // TakeMoved returns Moved and forgets the anchor.
 func (e *Estimate[K]) TakeMoved(keys []K) float64 {
-	d := e.Moved(keys)
+	return e.TakeMovedWith(keys, nil)
+}
+
+// TakeMovedWith returns MovedWith and forgets the anchor.
+func (e *Estimate[K]) TakeMovedWith(keys []K, indexOf func(K) int) float64 {
+	d := e.MovedWith(keys, indexOf)
 	e.anchored = false
 	return d
 }
@@ -471,7 +536,7 @@ func (e *Estimate[K]) TakeMoved(keys []K) float64 {
 // measures from.
 func (e *Estimate[K]) Anchor(keys []K, v float64) {
 	a := e.RowAt(v)
-	if !e.placed || a >= len(keys) || a >= e.n {
+	if !e.placed || a >= len(keys) || a >= e.tree.Len() {
 		e.anchored = false
 		return
 	}
@@ -483,6 +548,13 @@ func (e *Estimate[K]) Anchor(keys []K, v float64) {
 // works out every row's start afresh, and the sizes of rows no longer
 // among keys are forgotten.
 func (e *Estimate[K]) KeysChanged(keys []K) {
+	e.KeysChangedIndex(keys, nil)
+}
+
+// KeysChangedIndex is [Estimate.KeysChanged] with an optional unique
+// key->index map. When keyIdx is non-nil and len(measured) is smaller than
+// len(keys), stale keys are pruned in O(measured) without scanning len(keys).
+func (e *Estimate[K]) KeysChangedIndex(keys []K, keyIdx map[K]int) {
 	e.dirty = true
 	e.pending = e.pending[:0]
 	clear(e.pendingKeys)
@@ -495,6 +567,14 @@ func (e *Estimate[K]) KeysChanged(keys []K) {
 	}
 	if len(keys) == 0 {
 		clear(e.measured)
+		return
+	}
+	if keyIdx != nil && len(e.measured)*2 < len(keys) {
+		for k := range e.measured {
+			if _, ok := keyIdx[k]; !ok {
+				delete(e.measured, k)
+			}
+		}
 		return
 	}
 	keep := e.measuredSpare

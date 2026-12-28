@@ -772,10 +772,10 @@ func TestTextInputFractionalScaleCaretAndHitTestConsistency(t *testing.T) {
 
 			mface := me.face(scale)
 			w := me.wrap(me.ed.Text)
-			if len(w.Spans) < 2 {
-				t.Fatalf("scale %g size %g: expected multiline wrap, got %d spans", scale, size, len(w.Spans))
+			if w.LineCount() < 2 {
+				t.Fatalf("scale %g size %g: expected multiline wrap, got %d spans", scale, size, w.LineCount())
 			}
-			for i, lineSpan := range w.Spans {
+			for i, lineSpan := range w.AllSpans() {
 				line := me.ed.Text[lineSpan.Start:lineSpan.End]
 				paintedW := textlayout.Width(line, mface) / scale
 				if paintedW > wrapW+1e-9 {
@@ -804,7 +804,7 @@ func TestTextInputFractionalScaleCaretAndHitTestConsistency(t *testing.T) {
 		if bl == nil {
 			t.Fatalf("scale %g: expected bidi layout", scale)
 		}
-		if got, want := be.lineWidth(be.ed.Text, bw.Spans[0], bl), bl.Width()/scale; math.Abs(got-want) > 1e-9 {
+		if got, want := be.lineWidth(be.ed.Text, bw.Span(0), bl), bl.Width()/scale; math.Abs(got-want) > 1e-9 {
 			t.Fatalf("scale %g: bidi lineWidth=%v, want %v", scale, got, want)
 		}
 		// Clicking past the right edge reaches the visual end without out-of-range offsets.
@@ -3098,14 +3098,14 @@ func TestTextInputMultilinePrefixCacheRouting(t *testing.T) {
 	paintFrame(w, ggui.Sz(110, 200))
 
 	r := w.wrap(w.ed.Text)
-	if len(r.Spans) < 4 {
-		t.Fatalf("expected wrapped multiline spans, got %d", len(r.Spans))
+	if r.LineCount() < 4 {
+		t.Fatalf("expected wrapped multiline spans, got %d", r.LineCount())
 	}
 	face := w.face(1)
 	h := w.height()
 	spacing := w.spacing()
 
-	for i, sp := range r.Spans {
+	for i, sp := range r.AllSpans() {
 		// Check xAt and indexOnLine at every valid UTF-8 boundary in the span.
 		for pos := sp.Start; pos <= sp.End; pos++ {
 			if w.ed.Snap(pos) != pos {
@@ -3162,8 +3162,9 @@ func TestTextInputMultilinePrefixCacheRouting(t *testing.T) {
 	paintFrame(pw, ggui.Sz(200, 100))
 	shown, _ := pw.rendered()
 	pr := pw.wrap(shown)
-	wantMask := textlayout.Width(pw.display(shown[pr.Spans[0].Start:pr.Spans[0].End]), pw.face(1))
-	if got := pw.xAt(pr, 0, pr.Spans[0].End); math.Abs(got-wantMask) > 1e-9 {
+	sp0 := pr.Span(0)
+	wantMask := textlayout.Width(pw.display(shown[sp0.Start:sp0.End]), pw.face(1))
+	if got := pw.xAt(pr, 0, sp0.End); math.Abs(got-wantMask) > 1e-9 {
 		t.Fatalf("password xAt = %v, want masked width %v", got, wantMask)
 	}
 }

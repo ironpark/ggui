@@ -4,19 +4,44 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
+type planCatalog struct {
+	cat    *Catalog
+	plural func(uint) category
+}
+
+// langPlan is an immutable, pre-resolved lookup plan for one language tag
+// against a Localizer's immutable catalogs and built-in catalogs.
+type langPlan struct {
+	rawTag       string              // exact unnormalized tag for fast-path equality
+	tag          string              // normalized BCP 47 tag
+	chain        []*Catalog          // fallback catalogs with Messages, most specific first
+	pluralChain  []planCatalog       // fallback catalogs with Plurals and their tag's plural rule
+	plural       func(uint) category // plural rule for tag
+	singlePlural bool                // true when every entry in pluralChain uses plural
+	isKo         bool
+	dir          ggui.TextDirection
+}
+
+const maxCachedPlans = 64
+
 // Localizer translates into the language a reactive value names, from the
 // catalogs it was made with. Provide hands it to a subtree and Set to
 // the application, where the Messages of T and N find it; S and N
 // translate with it directly, for text off the tree.
 type Localizer struct {
-	lang ggui.Readable[string] // nil: the source language
-	cats map[string]*Catalog   // by normalized tag
+	lang   ggui.Readable[string] // nil: the source language
+	cats   map[string]*Catalog   // immutable after New, keyed by normalized tag
+	active atomic.Pointer[langPlan]
+	mu     sync.Mutex
+	plans  map[string]*langPlan // bounded secondary cache keyed by rawTag
 }
 
 // New returns a Localizer translating into the language lang names, a BCP
@@ -70,6 +95,9 @@ func (l *Localizer) Lang() string {
 //
 //	tray.SetTooltip(loc.S("%d sandboxes running", n))
 func (l *Localizer) S(key string, args ...any) string {
+	if len(args) == 0 {
+		return l.plan(l.Lang()).text(key, "")
+	}
 	return l.message(T(key, args...))
 }
 
@@ -99,7 +127,7 @@ func Of(env ggui.Env) *Localizer {
 func with(env ggui.Env, l *Localizer, lang string) ggui.Env {
 	return env.With(localizerKey, l).
 		With(ggui.LanguageKey, lang).
-		With(ggui.DirectionKey, Direction(lang))
+		With(ggui.DirectionKey, l.plan(lang).dir)
 }
 
 // Provide gives the subtree under child the Localizer l: the Messages
@@ -147,90 +175,150 @@ func Watch(l *Localizer, fn func(*Localizer)) (dispose func()) {
 	return reactive.Watch(l.lang, func(string) { fn(l) })
 }
 
-// lookup returns the translation of key with context ctx in the language
-// tag, from l's catalogs and then the built-in ones, and the tag of the
-// language it was found in.
-func (l *Localizer) lookup(tag, key, ctx string) (string, string, bool) {
-	var cats map[string]*Catalog
-	if l != nil {
-		cats = l.cats
+// plan returns the immutable pre-resolved lookup plan for rawTag, fast-pathing
+// the active language with a single atomic load and falling back to a bounded
+// cache for other tags.
+func (l *Localizer) plan(rawTag string) *langPlan {
+	if l == nil {
+		l = source
 	}
-	tags := fallbacks(tag)
-	for _, k := range keys(key, ctx) {
-		for _, t := range tags {
-			if c := cats[t]; c != nil {
-				if s, ok := c.Messages[k]; ok && s != "" {
-					return s, t, true
-				}
+	if p := l.active.Load(); p != nil && p.rawTag == rawTag {
+		return p
+	}
+	l.mu.Lock()
+	if p := l.plans[rawTag]; p != nil {
+		l.mu.Unlock()
+		l.active.Store(p)
+		return p
+	}
+	p := resolvePlan(l.cats, rawTag)
+	if l.plans == nil {
+		l.plans = make(map[string]*langPlan, 4)
+	} else if len(l.plans) >= maxCachedPlans {
+		clear(l.plans)
+	}
+	l.plans[rawTag] = p
+	l.mu.Unlock()
+	l.active.Store(p)
+	return p
+}
+
+func resolvePlan(cats map[string]*Catalog, rawTag string) *langPlan {
+	norm := normalize(rawTag)
+	topRule, topRuleTag := pluralRuleForNormalized(norm)
+	p := &langPlan{
+		rawTag:       rawTag,
+		tag:          norm,
+		plural:       topRule,
+		singlePlural: true,
+		isKo:         baseNormalized(norm) == "ko",
+		dir:          directionNormalized(norm),
+	}
+	t := norm
+	for t != "" {
+		rule, ruleTag := pluralRuleForNormalized(t)
+		if c := cats[t]; c != nil {
+			if len(c.Messages) > 0 {
+				p.chain = append(p.chain, c)
 			}
-			if c := builtin[t]; c != nil {
-				if s, ok := c.Messages[k]; ok && s != "" {
-					return s, t, true
+			if len(c.Plurals) > 0 {
+				p.pluralChain = append(p.pluralChain, planCatalog{cat: c, plural: rule})
+				if ruleTag != topRuleTag {
+					p.singlePlural = false
 				}
 			}
 		}
+		if c := builtin[t]; c != nil {
+			if len(c.Messages) > 0 {
+				p.chain = append(p.chain, c)
+			}
+			if len(c.Plurals) > 0 {
+				p.pluralChain = append(p.pluralChain, planCatalog{cat: c, plural: rule})
+				if ruleTag != topRuleTag {
+					p.singlePlural = false
+				}
+			}
+		}
+		i := strings.LastIndexByte(t, '-')
+		if i < 0 {
+			break
+		}
+		t = t[:i]
 	}
-	return "", "", false
+	return p
 }
 
-// lookupPlural is lookup for a plural message, by its singular key and count.
+// lookup returns the translation of key with context ctx from p's fallback
+// catalog chain without allocating intermediate tag or key slices.
+func (p *langPlan) lookup(key, ctx string) (string, bool) {
+	if len(p.chain) == 0 {
+		return "", false
+	}
+	if ctx != "" {
+		for _, c := range p.chain {
+			if s, ok := c.Messages[key+" ["+ctx+"]"]; ok && s != "" {
+				return s, true
+			}
+		}
+	}
+	for _, c := range p.chain {
+		if s, ok := c.Messages[key]; ok && s != "" {
+			return s, true
+		}
+	}
+	return "", false
+}
+
+// lookupPlural resolves a plural message by its singular key and count.
 // Entries whose selected form and Other fallback are empty are skipped so
 // broader fallback catalogs still apply.
-func (l *Localizer) lookupPlural(tag string, n int, key, ctx string) (string, string, bool) {
-	tags := fallbacks(tag)
-	for _, k := range keys(key, ctx) {
-		for _, t := range tags {
-			if s, ok := l.pluralIn(k, t, pluralOf(t, n)); ok {
-				return s, t, true
+func (p *langPlan) lookupPlural(n int, key, ctx string) (string, bool) {
+	if len(p.pluralChain) == 0 {
+		return "", false
+	}
+	u := absUint(n)
+	if p.singlePlural {
+		cat := p.plural(u)
+		if ctx != "" {
+			for _, pc := range p.pluralChain {
+				if f, ok := pc.cat.Plurals[key+" ["+ctx+"]"]; ok {
+					if s := f.pick(cat); s != "" {
+						return s, true
+					}
+				}
+			}
+		}
+		for _, pc := range p.pluralChain {
+			if f, ok := pc.cat.Plurals[key]; ok {
+				if s := f.pick(cat); s != "" {
+					return s, true
+				}
+			}
+		}
+		return "", false
+	}
+	if ctx != "" {
+		for _, pc := range p.pluralChain {
+			if f, ok := pc.cat.Plurals[key+" ["+ctx+"]"]; ok {
+				if s := f.pick(pc.plural(u)); s != "" {
+					return s, true
+				}
 			}
 		}
 	}
-	return "", "", false
-}
-
-// pluralIn returns the plural message of key in tag t's catalogs, the
-// localizer's then the built-in ones, for category cat.
-func (l *Localizer) pluralIn(key, tag string, cat category) (string, bool) {
-	var cats map[string]*Catalog
-	if l != nil {
-		cats = l.cats
-	}
-	if c := cats[tag]; c != nil {
-		if s, ok := pickPlural(c, key, cat); ok {
-			return s, true
-		}
-	}
-	if c := builtin[tag]; c != nil {
-		if s, ok := pickPlural(c, key, cat); ok {
-			return s, true
+	for _, pc := range p.pluralChain {
+		if f, ok := pc.cat.Plurals[key]; ok {
+			if s := f.pick(pc.plural(u)); s != "" {
+				return s, true
+			}
 		}
 	}
 	return "", false
 }
 
-// pickPlural returns the plural form of key in catalog c for category
-// cat, when the catalog has a non-empty one.
-func pickPlural(c *Catalog, key string, cat category) (string, bool) {
-	if f, ok := c.Plurals[key]; ok {
-		if s := f.pick(cat); s != "" {
-			return s, true
-		}
-	}
-	return "", false
-}
-
-// keys returns the keys a message is looked up under: with its context,
-// then without.
-func keys(key, ctx string) []string {
-	if ctx == "" {
-		return []string{key}
-	}
-	return []string{contextKey(key, ctx), key}
-}
-
-// text returns key with context ctx translated into tag, or key.
-func (l *Localizer) text(tag, key, ctx string) string {
-	if s, _, ok := l.lookup(tag, key, ctx); ok {
+// text returns key with context ctx translated under p, or key.
+func (p *langPlan) text(key, ctx string) string {
+	if s, ok := p.lookup(key, ctx); ok {
 		return s
 	}
 	return key
@@ -267,57 +355,61 @@ func (l *Localizer) messageWith(r ggui.Read, hasRead bool, d msgData) string {
 	tag := l.langIn(r, hasRead)
 	switch d.kind {
 	case kindText:
-		s, found, ok := l.lookup(tag, d.key, d.ctx)
+		p := l.plan(tag)
+		s, ok := p.lookup(d.key, d.ctx)
 		if !ok {
 			s = d.key
 		}
-		return l.format(r, hasRead, found, s, d.arguments())
+		if d.args == nil {
+			return s
+		}
+		return l.format(r, hasRead, ok && p.isKo, s, *d.args)
 	case kindPlural:
-		return l.plural(r, hasRead, tag, d.n, d.key, d.other, d.ctx, d.arguments())
+		return l.plural(r, hasRead, l.plan(tag), d.n, d.key, d.other, d.ctx, d.arguments())
 	case kindPluralOf:
 		args := d.arguments()
 		n := readSource(r, hasRead, args[0].(ggui.Source[int]))
-		return l.plural(r, hasRead, tag, n, d.key, d.other, d.ctx, args[1:])
+		return l.plural(r, hasRead, l.plan(tag), n, d.key, d.other, d.ctx, args[1:])
 	case kindSince:
-		return l.since(tag, d.value().(timeArg).t, hasRead || l != source)
+		return l.sincePlan(l.plan(tag), d.value().(timeArg).t, hasRead || l != source)
 	case kindSinceOf:
 		t := readSource(r, hasRead, d.value().(ggui.Source[time.Time]))
-		return l.since(tag, t, hasRead || l != source)
+		return l.sincePlan(l.plan(tag), t, hasRead || l != source)
 	case kindBytes:
-		return l.bytes(tag, d.value().(int64))
+		return l.bytes(l.plan(tag), d.value().(int64))
 	case kindBytesOf:
-		return l.bytes(tag, readSource(r, hasRead, d.value().(ggui.Source[int64])))
+		return l.bytes(l.plan(tag), readSource(r, hasRead, d.value().(ggui.Source[int64])))
 	case kindNumber:
-		return l.number(tag, d.value())
+		return l.number(l.plan(tag), d.value())
 	case kindNumberOf:
-		return l.number(tag, d.value().(numSource).readNumber(r, hasRead))
+		return l.number(l.plan(tag), d.value().(numSource).readNumber(r, hasRead))
 	case kindDate:
 		da := d.value().(timeArg)
-		return l.date(tag, da.t, da.style)
+		return l.date(l.plan(tag), da.t, da.style)
 	case kindDateOf:
 		da := d.value().(dateSourceArg)
-		return l.date(tag, readSource(r, hasRead, da.t), da.style)
+		return l.date(l.plan(tag), readSource(r, hasRead, da.t), da.style)
 	}
 	return d.key
 }
 
 // plural resolves a plural message: the form of n's category in the matched
 // catalog's language, with n the first argument.
-func (l *Localizer) plural(r ggui.Read, hasRead bool, tag string, n int, singular, plural, ctx string, args []any) string {
+func (l *Localizer) plural(r ggui.Read, hasRead bool, p *langPlan, n int, singular, plural, ctx string, args []any) string {
 	all := append([]any{n}, args...)
-	if f, found, ok := l.lookupPlural(tag, n, singular, ctx); ok {
-		return l.format(r, hasRead, found, f, all)
+	if f, ok := p.lookupPlural(n, singular, ctx); ok {
+		return l.format(r, hasRead, p.isKo, f, all)
 	}
 	if n == 1 || n == -1 {
-		return l.format(r, hasRead, "", singular, all)
+		return l.format(r, hasRead, false, singular, all)
 	}
-	return l.format(r, hasRead, "", plural, all)
+	return l.format(r, hasRead, false, plural, all)
 }
 
-// format formats f, found in the language tag ("" for the source), with
-// args, each Message or reader among them resolved first. A message with
+// format formats f, with isKo indicating whether f came from a Korean catalog,
+// with args, each Message or reader among them resolved first. A message with
 // no arguments is shown as written.
-func (l *Localizer) format(r ggui.Read, hasRead bool, tag, f string, args []any) string {
+func (l *Localizer) format(r ggui.Read, hasRead bool, isKo bool, f string, args []any) string {
 	if len(args) == 0 {
 		return f
 	}
@@ -325,7 +417,7 @@ func (l *Localizer) format(r ggui.Read, hasRead bool, tag, f string, args []any)
 	for i, a := range args {
 		resolved[i] = l.resolve(r, hasRead, a)
 	}
-	if base(tag) == "ko" {
+	if isKo {
 		return sprintfKorean(f, resolved)
 	}
 	s := fmt.Sprintf(f, resolved...)

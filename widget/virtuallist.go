@@ -3,7 +3,6 @@ package widget
 import (
 	"fmt"
 	"math"
-	"slices"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -144,7 +143,7 @@ func (v *VirtualListWidget[T, K]) ScrollToKey(k K) bool {
 	if p == nil {
 		return false
 	}
-	i := slices.Index(v.list.keys, k)
+	i := v.list.indexOfKey(k)
 	if i < 0 {
 		return false
 	}

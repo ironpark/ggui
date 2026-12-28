@@ -5,7 +5,6 @@ package chart
 
 import (
 	"image/color"
-	"maps"
 	"math"
 	"strings"
 	"time"
@@ -187,7 +186,7 @@ type chartCore struct {
 	labelInside                                                    bool
 	inter                                                          ggui.Interactive
 	kind                                                           Kind
-	data                                                           []Datum
+	mat                                                            *chartMatrix
 	config                                                         Config
 	height                                                         float64
 	heightSet                                                      bool
@@ -223,6 +222,7 @@ type chartCore struct {
 	sampleCacheHoriz                                               bool
 	started                                                        time.Time
 	textCache                                                      map[chartTextKey]*chartText
+	textCachePrev                                                  map[chartTextKey]*chartText
 	textLayout                                                     uint64 // counts text-affecting Layouts, so a cached label re-measures only when needed
 	textEnv                                                        chartTextEnvKey
 	textEnvValid                                                   bool
@@ -234,6 +234,11 @@ type chartCore struct {
 	curveSize                                                      ggui.Size
 	curvesValid                                                    bool
 	curvesTraced                                                   bool
+	pieCDFPrefix                                                   []float64
+	pieCDFIndex                                                    []int32
+	pieCDFRev                                                      uint64
+	radarPoints                                                    []ggui.Point
+	scratchPath                                                    ggui.Path
 }
 
 type chartTextEnvKey struct {
@@ -286,6 +291,7 @@ func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
 		cacheRevision:      ^uint64(0),
 		dataCacheRev:       ^uint64(0),
 		sampleCacheRev:     ^uint64(0),
+		pieCDFRev:          ^uint64(0),
 		sampleCacheBuckets: -1,
 	}
 	c.inter.Role = ggui.RoleGroup
@@ -817,79 +823,44 @@ func (c *RadialChartWidget) SetName(s string) { c.core.inter.SetName(s) }
 
 // --- chartCore internal helpers and setters ---
 
-func cloneData(data []Datum) []Datum {
-	out := make([]Datum, len(data))
-	for i, d := range data {
-		out[i] = d
-		out[i].Values = make(map[string]float64, len(d.Values))
-		maps.Copy(out[i].Values, d.Values)
-	}
-	return out
-}
-
-func dataEqual(a, b []Datum) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Label != b[i].Label || a[i].ColorIndex != b[i].ColorIndex || a[i].UseColorIndex != b[i].UseColorIndex || a[i].Icon != b[i].Icon {
-			return false
-		}
-		if !property.Equal(a[i].Color, b[i].Color) {
-			return false
-		}
-		if len(a[i].Values) != len(b[i].Values) {
-			return false
-		}
-		for k, av := range a[i].Values {
-			bv, ok := b[i].Values[k]
-			if !ok {
-				return false
-			}
-			if av != bv && !(math.IsNaN(av) && math.IsNaN(bv)) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 type chartDataSnapshot struct {
-	data []Datum
-	rev  uint64
+	mat *chartMatrix
+	rev uint64
+}
+
+func (c *chartCore) resetTextCache() {
+	c.textCache = nil
+	c.textCachePrev = nil
 }
 
 func (c *chartCore) setData(data []Datum) {
 	c.dataProp.Set(nil)
 	c.dataDerived = nil
 	c.dataSnapRev = 0
-	defer property.Watch(&c.props, &c.active)()
-	defer property.Watch(&c.props, &c.data)()
-	defer property.Watch(&c.props, &c.selected)()
-	defer property.Watch(&c.props, &c.started)()
-	defer property.Watch(&c.props, &c.textCache)()
-	c.data = cloneData(data)
+	c.mat = packMatrix(data, c.config)
 	c.revision++
 	c.started = time.Time{}
 	c.active = -1
 	c.selected = -1
-	c.textCache = nil
+	c.resetTextCache()
+	c.props.Changed()
 }
 
 func (c *chartCore) bindData(src ggui.Source[[]Datum]) {
 	property.Require(src, "BindData")
 	if property.Bind(&c.props, &c.dataProp, src, "BindData") {
-		lastData := c.data
+		lastMat := c.mat
 		var lastRev uint64
+		cfg := c.config
 		c.dataSnapRev = 0
 		c.dataDerived = reactive.Derived(func() chartDataSnapshot {
 			raw := reactive.Get(src)
-			if dataEqual(lastData, raw) {
-				return chartDataSnapshot{data: lastData, rev: lastRev}
+			if matrixEqual(lastMat, raw, cfg) {
+				return chartDataSnapshot{mat: lastMat, rev: lastRev}
 			}
-			lastData = cloneData(raw)
+			lastMat = packMatrix(raw, cfg)
 			lastRev++
-			return chartDataSnapshot{data: lastData, rev: lastRev}
+			return chartDataSnapshot{mat: lastMat, rev: lastRev}
 		})
 		c.applySnapshot(reactive.Peek(c.dataDerived))
 	}
@@ -900,13 +871,14 @@ func (c *chartCore) applySnapshot(snap chartDataSnapshot) {
 		return
 	}
 	c.dataSnapRev = snap.rev
-	c.data = snap.data
+	c.mat = snap.mat
 	c.revision++
-	c.textCache = nil
-	if c.active >= len(c.data) {
+	c.resetTextCache()
+	n := c.dataLen()
+	if c.active >= n {
 		c.active = -1
 	}
-	if c.selected >= len(c.data) {
+	if c.selected >= n {
 		c.selected = -1
 	}
 }
@@ -916,14 +888,15 @@ func (c *chartCore) syncBoundData() {
 		c.applySnapshot(reactive.Get(c.dataDerived))
 	} else if c.dataProp.Bound() {
 		raw := c.dataProp.Get()
-		if !dataEqual(c.data, raw) {
-			c.data = cloneData(raw)
+		if !matrixEqual(c.mat, raw, c.config) {
+			c.mat = packMatrix(raw, c.config)
 			c.revision++
-			c.textCache = nil
-			if c.active >= len(c.data) {
+			c.resetTextCache()
+			n := c.dataLen()
+			if c.active >= n {
 				c.active = -1
 			}
-			if c.selected >= len(c.data) {
+			if c.selected >= n {
 				c.selected = -1
 			}
 		}
@@ -1156,13 +1129,15 @@ func (c *chartCore) syncTextEnv(env ggui.Env, th *theme.Theme, themeID uint64) {
 		c.textLayout++ // cached labels re-measure under env as they are next used
 	}
 }
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func finite(v float64) bool               { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func (c *chartCore) dataLen() int         { return c.mat.len() }
+func (c *chartCore) labelAt(i int) string { return c.mat.labelAt(i) }
+func (c *chartCore) iconAt(i int) icons.Role {
+	return c.mat.iconAt(i)
+}
+func (c *chartCore) datumAt(i int) Datum { return c.mat.datumAt(i, c.config) }
 func (c *chartCore) value(i, j int) (float64, bool) {
-	if i < 0 || i >= len(c.data) || j < 0 || j >= len(c.config) {
-		return 0, false
-	}
-	v, ok := c.data[i].Values[c.config[j].Key]
-	return v, ok && finite(v)
+	return c.mat.value(i, j)
 }
 func (c *chartCore) themeOrDefault() *theme.Theme {
 	return themeOrDefault(c.theme)
@@ -1190,12 +1165,13 @@ func (c *chartCore) chartToken(i int) color.Color {
 	return controlkit.ColorOr(t.Chart[idx], t.Primary)
 }
 func (c *chartCore) pointColor(i, j int) color.Color {
-	d := c.data[i]
-	if d.Color != nil {
-		return d.Color
-	}
-	if d.UseColorIndex || d.ColorIndex != 0 {
-		return c.chartToken(d.ColorIndex)
+	if ov, ok := c.mat.overrideAt(i); ok {
+		if ov.color != nil {
+			return ov.color
+		}
+		if ov.useColorIndex || ov.colorIndex != 0 {
+			return c.chartToken(ov.colorIndex)
+		}
 	}
 	if c.categoryColors {
 		return c.chartToken(i)
@@ -1210,7 +1186,7 @@ func (c *chartCore) seriesOpacity(j int) float64 {
 }
 func (c *chartCore) formatValue(i, j int, v float64) string {
 	if c.tooltip.FormatValue != nil {
-		return c.tooltip.FormatValue(v, c.config[j], c.data[i])
+		return c.tooltip.FormatValue(v, c.config[j], c.datumAt(i))
 	}
 	return chartNumber(v)
 }
@@ -1242,8 +1218,9 @@ func (c *chartCore) Describe() ggui.SemanticsNode {
 	if i < 0 {
 		i = c.selected
 	}
+	n := c.dataLen()
 	var val string
-	if i >= 0 && i < len(c.data) {
+	if i >= 0 && i < n {
 		var b strings.Builder
 		b.WriteString(c.tooltipLabel(i))
 		for j, s := range c.config {
@@ -1256,24 +1233,25 @@ func (c *chartCore) Describe() ggui.SemanticsNode {
 		}
 		val = b.String()
 	}
-	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: val, Description: c.words.OrDefault().ChartHelp, Min: 0, Max: float64(max(0, len(c.data)-1)), Now: float64(max(0, i)), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
+	return ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Value: val, Description: c.words.OrDefault().ChartHelp, Min: 0, Max: float64(max(0, n-1)), Now: float64(max(0, i)), Actions: ggui.ActionFocus | ggui.ActionIncrement | ggui.ActionDecrement | ggui.ActionSetValue}
 }
 
 // Act lets assistive technologies explore chart categories without a pointer.
 func (c *chartCore) Act(a ggui.SemanticsAction) bool {
-	if len(c.data) == 0 {
+	n := c.dataLen()
+	if n == 0 {
 		return false
 	}
 	switch a.Kind {
 	case ggui.ActionIncrement:
-		c.active = controlkit.StepIndex(c.active, 1, len(c.data), nil)
+		c.active = controlkit.StepIndex(c.active, 1, n, nil)
 	case ggui.ActionDecrement:
-		c.active = controlkit.StepIndex(c.active, -1, len(c.data), nil)
+		c.active = controlkit.StepIndex(c.active, -1, n, nil)
 	case ggui.ActionSetValue:
 		if !finite(a.Num) {
 			return false
 		}
-		c.active = int(clamp(a.Num, 0, float64(len(c.data)-1)))
+		c.active = int(clamp(a.Num, 0, float64(n-1)))
 	default:
 		return false
 	}
@@ -1288,18 +1266,19 @@ func (c *chartCore) ConsumesKey(ev ggui.KeyEvent) bool {
 }
 func (c *chartCore) HandleKey(ev ggui.KeyEvent) {
 	c.inter.Keyboard(ev, nil)
-	if ev.Kind != ggui.KeyPress || len(c.data) == 0 {
+	n := c.dataLen()
+	if ev.Kind != ggui.KeyPress || n == 0 {
 		return
 	}
 	switch ev.Key {
 	case ggui.KeyArrowLeft, ggui.KeyArrowDown:
-		c.active = controlkit.StepIndex(c.active, -1, len(c.data), nil)
+		c.active = controlkit.StepIndex(c.active, -1, n, nil)
 	case ggui.KeyArrowRight, ggui.KeyArrowUp:
-		c.active = controlkit.StepIndex(c.active, 1, len(c.data), nil)
+		c.active = controlkit.StepIndex(c.active, 1, n, nil)
 	case ggui.KeyHome:
 		c.active = 0
 	case ggui.KeyEnd:
-		c.active = len(c.data) - 1
+		c.active = n - 1
 	case ggui.KeyEscape:
 		c.active = -1
 	case ggui.KeyEnter:
@@ -1307,10 +1286,10 @@ func (c *chartCore) HandleKey(ev ggui.KeyEvent) {
 	}
 }
 func (c *chartCore) selectActive() {
-	if c.active >= 0 && c.active < len(c.data) {
+	if c.active >= 0 && c.active < c.dataLen() {
 		c.selected = c.active
 		if c.onSelect != nil {
-			c.onSelect(c.active, c.data[c.active])
+			c.onSelect(c.active, c.datumAt(c.active))
 		}
 	}
 }

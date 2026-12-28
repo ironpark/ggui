@@ -71,7 +71,7 @@ func (in *inputState) sameRegion(now, prev *hitRegion, key bool) bool {
 func (in *inputState) sendAt(ev PointerEvent) int32 {
 	watch := (ev.Kind == PointerDown || ev.Kind == PointerScroll) && in.index().within
 	if watch {
-		in.offered = in.offered[:0]
+		in.beginOfferEpoch()
 	}
 	if tree := in.ensureRegionBVH(); tree != nil {
 		mask := regionMaskPointer
@@ -140,16 +140,30 @@ func (in *inputState) withinOf(i int32) any {
 	return nil
 }
 
+func (in *inputState) beginOfferEpoch() {
+	in.offerEpoch++
+	if in.offerEpoch == 0 {
+		clear(in.offeredGen)
+		in.offerEpoch = 1
+	}
+	if len(in.offeredGen) < len(in.regions) {
+		in.offeredGen = slices.Grow(in.offeredGen, len(in.regions)-len(in.offeredGen))[:len(in.regions)]
+	}
+}
+
 // offerWithin offers ev to the within handlers of the region at i and of
 // the regions it is inside that have not been offered it, the outermost
 // first, and reports whether one took it, and which region's. A region
 // offered the event has had its whole chain offered it, so the walk up
 // stops at the first already offered.
 func (in *inputState) offerWithin(i int32, ev PointerEvent) (int32, bool) {
-	if slices.Contains(in.offered, i) {
+	if int(i) < len(in.offeredGen) && in.offeredGen[i] == in.offerEpoch {
 		return -1, false
 	}
-	in.offered = append(in.offered, i)
+	if int(i) >= len(in.offeredGen) {
+		in.offeredGen = slices.Grow(in.offeredGen, int(i)+1-len(in.offeredGen))[:int(i)+1]
+	}
+	in.offeredGen[i] = in.offerEpoch
 	r := &in.regions[i]
 	if r.parent != 0 {
 		if w, took := in.offerWithin(r.parent-1, ev); took {

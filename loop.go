@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/reactive"
@@ -207,6 +208,11 @@ type frameLoop struct {
 	paintDeps            []paintDep
 	paintedDeps          int // len(paintDeps) as of the last whole paint
 	paintDepIdx          map[paintDepKey]int
+	paintDepBVH          bvh.OrderedIndex
+	paintDepBVHValid     bool
+	paintDepBVHWindow    Rect
+	paintDepCandidates   []int
+	paintSrcVerCache     map[reactive.LayoutSource]uint64
 	paintDamageSeen      map[rectKey]struct{}
 	paintDepUpdates      []paintDepUpdate
 	paintDepUpdatesValid bool
@@ -879,6 +885,7 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 		bounds = Rect{}
 	}
 	l.paintDepUpdatesValid = false
+	l.paintDepBVHValid = false
 	if _, ok := src.(reactive.AnyReader); !ok {
 		l.hasCustomPaintDep = true
 	}
@@ -948,12 +955,50 @@ func (l *frameLoop) commitPaintDepVersions() {
 	l.laidStateGenValid = true
 }
 
+const paintDepBVHThreshold = 32
+
+func (l *frameLoop) ensurePaintDepBVH(window Rect) bool {
+	n := len(l.paintDeps)
+	if n < paintDepBVHThreshold {
+		return false
+	}
+	if l.paintDepBVHValid && l.paintDepBVH.Len() == n && l.paintDepBVHWindow == window {
+		return true
+	}
+	boxes := l.paintDepBVH.Prepare(n)
+	for i := range n {
+		dep := &l.paintDeps[i]
+		if !dep.pure || dep.bounds.Empty() {
+			boxes[i] = bvh.EmptyBox()
+			continue
+		}
+		shows := dep.bounds.Intersect(window)
+		if shows.Empty() {
+			// Off-window pure dep still needs collapse on first forgetPaintDeps.
+			return false
+		}
+		boxes[i] = bvh.Box{
+			MinX: shows.Origin.X,
+			MinY: shows.Origin.Y,
+			MaxX: shows.Origin.X + shows.Size.W,
+			MaxY: shows.Origin.Y + shows.Size.H,
+		}
+	}
+	l.paintDepBVH.Finish()
+	l.paintDepBVHWindow = window
+	l.paintDepBVHValid = true
+	return true
+}
+
 // forgetPaintDeps drops the Paint-channel reads whose visible portion inside
 // window is held by regions: the frame about to paint there notes anew each
 // that is still made. Off-window pure paint reads are collapsed to empty bounds
 // (deduplicated per source) rather than evicted, so later writes to them remain
 // paint-only without dirtying any region or accumulating per animated step.
 func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
+	if len(l.paintDeps) == 0 {
+		return
+	}
 	hasIdx := len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps)
 	dropAt := func(i int) {
 		dep := l.paintDeps[i]
@@ -970,6 +1015,46 @@ func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
 		}
 		l.paintDeps[last] = paintDep{}
 		l.paintDeps = l.paintDeps[:last]
+	}
+	if l.ensurePaintDepBVH(window) {
+		cands := l.paintDepCandidates[:0]
+		for _, r := range regions {
+			if r.Empty() {
+				continue
+			}
+			q := bvh.Box{
+				MinX: r.Origin.X,
+				MinY: r.Origin.Y,
+				MaxX: r.Origin.X + r.Size.W,
+				MaxY: r.Origin.Y + r.Size.H,
+			}
+			l.paintDepBVH.QueryBox(q, 0, func(i int) bool {
+				dep := &l.paintDeps[i]
+				shows := dep.bounds.Intersect(window)
+				if !shows.Empty() && heldBy(regions, shows) {
+					cands = append(cands, i)
+				}
+				return true
+			})
+		}
+		l.paintDepCandidates = cands[:0]
+		if len(cands) == 0 {
+			return
+		}
+		// Sort descending and dedupe so swap-remove indices stay valid.
+		slices.Sort(cands)
+		prev := -1
+		for k := len(cands) - 1; k >= 0; k-- {
+			idx := cands[k]
+			if idx == prev {
+				continue
+			}
+			prev = idx
+			dropAt(idx)
+		}
+		l.paintDepUpdatesValid = false
+		l.paintDepBVHValid = false
+		return
 	}
 	changed := false
 	for i := 0; i < len(l.paintDeps); {
@@ -1013,6 +1098,7 @@ func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
 	}
 	if changed {
 		l.paintDepUpdatesValid = false
+		l.paintDepBVHValid = false
 	}
 }
 
@@ -1031,9 +1117,36 @@ func (l *frameLoop) checkPaintDeps() bool {
 	var seen map[rectKey]struct{}
 	l.paintDepUpdates = l.paintDepUpdates[:0]
 	l.paintDepUpdatesValid = false
+	var prevSrc reactive.LayoutSource
+	var prevVer uint64
+	var verCache map[reactive.LayoutSource]uint64
+	if len(l.paintDeps) >= paintDepBVHThreshold {
+		if l.paintSrcVerCache == nil {
+			l.paintSrcVerCache = make(map[reactive.LayoutSource]uint64, 16)
+		} else {
+			clear(l.paintSrcVerCache)
+		}
+		verCache = l.paintSrcVerCache
+		defer clear(verCache)
+	}
 	for i := range l.paintDeps {
 		dep := &l.paintDeps[i]
-		if ver := dep.src.LayoutVersion(); ver != dep.version {
+		var ver uint64
+		if dep.src == prevSrc {
+			ver = prevVer
+		} else if verCache != nil {
+			if cached, ok := verCache[dep.src]; ok {
+				ver = cached
+			} else {
+				ver = dep.src.LayoutVersion()
+				verCache[dep.src] = ver
+			}
+			prevSrc, prevVer = dep.src, ver
+		} else {
+			ver = dep.src.LayoutVersion()
+			prevSrc, prevVer = dep.src, ver
+		}
+		if ver != dep.version {
 			if !dep.pure {
 				if seen != nil {
 					clear(seen)
@@ -1164,6 +1277,7 @@ func (l *frameLoop) paintTree(c *Canvas) {
 		clear(l.paintDepIdx)
 		l.paintDepUpdates = l.paintDepUpdates[:0]
 		l.paintDepUpdatesValid = false
+		l.paintDepBVHValid = false
 		l.hasCustomPaintDep = false
 		c.fs().transforms = c.fs().transforms[:0]
 		c.fs().activeTransformsValid = false
@@ -1435,6 +1549,10 @@ type world struct {
 	envMemo envMemo
 	envAt   Env  // see CurrentEnv: the Env of the innermost EnvWidget laying out or painting
 	envSet  bool // whether envAt is set
+	// Per-goroutine non-Env-sensitive Derived evaluation context stack (avoids
+	// per-Derived mutex locks and closure captures in derivedHost.GetIn).
+	derivedParents     []*readFrame
+	derivedDetectedEnv bool
 
 	font        *Font                // see SetDefaultFont; nil inherits
 	mono        *Font                // see SetDefaultMonoFont; nil inherits

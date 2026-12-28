@@ -620,7 +620,7 @@ func (t *TextInputWidget) wrapStyle() editlayout.Style {
 // spans wraps s at the editor's width, or leaves it one line. The result
 // is shared, and lasts until two other texts are wrapped, which reuse its
 // memory: callers must not change it or keep it.
-func (t *TextInputWidget) spans(s string) []textlayout.Span { return t.wrap(s).Spans }
+func (t *TextInputWidget) spans(s string) []textlayout.Span { return t.wrap(s).AllSpans() }
 
 // wrap returns s wrapped as spans does, with what is known of each line.
 func (t *TextInputWidget) wrap(s string) *editlayout.Wrap {
@@ -640,7 +640,7 @@ func (t *TextInputWidget) bidiAt(r *editlayout.Wrap, i int) *editlayout.Line {
 
 // xAt is where the caret at offset b of r's text stands on its line i.
 func (t *TextInputWidget) xAt(r *editlayout.Wrap, i, b int) float64 {
-	sp := r.Spans[i]
+	sp := r.Span(i)
 	if bl := t.bidiAt(r, i); bl != nil {
 		return bl.X(b-sp.Start) / t.measureScale()
 	}
@@ -648,7 +648,8 @@ func (t *TextInputWidget) xAt(r *editlayout.Wrap, i, b int) float64 {
 		return 0
 	}
 	if !t.password && t.multiline && b <= sp.End {
-		return t.layout.Prefix(r, i)(b-sp.Start) / t.measureScale()
+		tbl := t.layout.PrefixTable(r, i)
+		return tbl.X(r.Text()[sp.Start:sp.End], b-sp.Start) / t.measureScale()
 	}
 	if sp.Start == 0 {
 		return t.advanceTo(r.Text(), b)
@@ -701,7 +702,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// height without the line table, which paint makes if it draws.
 		n = textlayout.LineCount(shown)
 	} else {
-		n = len(t.spans(shown))
+		n = t.wrap(shown).LineCount()
 	}
 	n = max(n, t.minLines)
 	return c.Constrain(ggui.Sz(t.width, t.linesHeight(n)))

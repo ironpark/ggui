@@ -19,7 +19,8 @@ import "io"
 // little. The third trades exactness for longer strings, as gifsicle's
 // --lossy does.
 type lzwEncoder struct {
-	table [lzwTableSize]uint32
+	table [lzwTableSize]uint64 // gen<<32 | key<<12 | code
+	gen   uint32
 	w     io.ByteWriter
 	bits  uint32
 	nBits uint
@@ -34,7 +35,6 @@ const (
 	lzwMaxCode   = 1<<12 - 1
 	lzwTableSize = 4 * 1 << 12
 	lzwTableMask = lzwTableSize - 1
-	lzwInvalid   = 1<<32 - 1
 )
 
 // frameCodes is what a frame must show and what it may show it with.
@@ -139,8 +139,10 @@ func (e *lzwEncoder) reset() {
 	e.width = e.lit + 1
 	e.hi = 1<<e.lit + 1
 	e.over = 1 << (e.lit + 1)
-	for i := range e.table {
-		e.table[i] = lzwInvalid
+	e.gen++
+	if e.gen == 0 {
+		clear(e.table[:])
+		e.gen = 1
 	}
 }
 
@@ -148,22 +150,28 @@ func (e *lzwEncoder) reset() {
 // one.
 func (e *lzwEncoder) find(code uint32, b byte) (uint32, bool) {
 	key := code<<8 | uint32(b)
+	gen := uint64(e.gen)
+	want := gen<<32 | uint64(key)<<12
 	h := (key>>12 ^ key) & lzwTableMask
-	for t := e.table[h]; t != lzwInvalid; t = e.table[h] {
-		if key == t>>12 {
-			return t & lzwMaxCode, true
+	for {
+		t := e.table[h]
+		if t&^uint64(lzwMaxCode) == want {
+			return uint32(t & lzwMaxCode), true
+		}
+		if t>>32 != gen {
+			return 0, false
 		}
 		h = (h + 1) & lzwTableMask
 	}
-	return 0, false
 }
 
 func (e *lzwEncoder) insert(key uint32) {
+	gen := uint64(e.gen)
 	h := (key>>12 ^ key) & lzwTableMask
-	for e.table[h] != lzwInvalid {
+	for e.table[h]>>32 == gen {
 		h = (h + 1) & lzwTableMask
 	}
-	e.table[h] = key<<12 | e.hi
+	e.table[h] = gen<<32 | uint64(key)<<12 | uint64(e.hi)
 }
 
 // incHi counts the code the string just written made, and reports

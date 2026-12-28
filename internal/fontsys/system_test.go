@@ -262,4 +262,95 @@ func TestSystemFallbackHandlesNonUprightAndVariantWeightFootprints(t *testing.T)
 	if fBold == fReg || fBold.weight != Weight(gofont.WeightBold) {
 		t.Fatalf("selectFallback(rBoldOnly) returned weight %d (same as reg=%v), want bold cut", fBold.weight, fBold == fReg)
 	}
+
+	// Verify buildFallbackTable matches selectFallback identically on all synthetic cases.
+	tbl := buildFallbackTable(fps, order)
+	tblChoices := &fallbackChoices{
+		families: map[familyStyleKey]cachedFallbackFamily{},
+		files:    map[fontFile]*Font{},
+		runes:    map[rune]*Font{},
+	}
+	for _, tc := range []struct {
+		r    rune
+		want *Font
+	}{
+		{rItalicOnly, fItalicOnly},
+		{rUprightMixed, fUp},
+		{rItalicMixed, fIt},
+		{rRegularOnly, fReg},
+		{rBoldOnly, fBold},
+		{0xE199, nil},
+		{-1, nil},
+		{0x110000, nil},
+	} {
+		got := tbl.resolve(tblChoices, tc.r)
+		if (got == nil) != (tc.want == nil) {
+			t.Fatalf("fallbackTable.resolve(%U) = %v, want %v", tc.r, got, tc.want)
+		}
+		if got != nil && got.weight != tc.want.weight {
+			t.Fatalf("fallbackTable.resolve(%U) weight = %d, want %d", tc.r, got.weight, tc.want.weight)
+		}
+	}
+}
+
+// TestFallbackTableMatchesSelectFallback verifies the two-stage priority-merged
+// coverage winner table resolves the exact same fallback font as selectFallback
+// across a broad set of Unicode code points on the live system font index.
+func TestFallbackTableMatchesSelectFallback(t *testing.T) {
+	t.Parallel()
+	fps := systemIndex()
+	if len(fps) == 0 {
+		t.Skip("no system font index")
+	}
+	order := systemFallbackOrder()
+	tbl := buildFallbackTable(fps, order)
+	if tbl.overflow {
+		t.Fatalf("unexpected fallbackTable overflow on system index (%d footprints)", len(fps))
+	}
+	refChoices := &fallbackChoices{
+		families: map[familyStyleKey]cachedFallbackFamily{},
+		files:    map[fontFile]*Font{},
+		runes:    map[rune]*Font{},
+	}
+	tblChoices := &fallbackChoices{
+		families: map[familyStyleKey]cachedFallbackFamily{},
+		files:    map[fontFile]*Font{},
+		runes:    map[rune]*Font{},
+	}
+	// Sweep all BMP code points (step 7) plus SMP/SIP/boundary runes.
+	for r := rune(0); r <= 0xFFFF; r += 7 {
+		got := tbl.resolve(tblChoices, r)
+		want := selectFallback(fps, order, refChoices, r)
+		if (got == nil) != (want == nil) {
+			t.Fatalf("rune %U: table=%v selectFallback=%v", r, got, want)
+		}
+		if got != nil && (got.weight != want.weight || len(got.weights) != len(want.weights)) {
+			t.Fatalf("rune %U: table=(w=%d,nw=%d) selectFallback=(w=%d,nw=%d)",
+				r, got.weight, len(got.weights), want.weight, len(want.weights))
+		}
+	}
+	for _, r := range []rune{
+		'A', 'é', 'Ω', 'Д', 'ש', 'م', 'अ', 'ก', '한', '中', 'あ', 'ア',
+		'ა', 'ሀ', 'Ꭰ', 'ᚠ', '𓀀', '❯', '→', '∑', 0x1F600, 0x20000, 0x10FFFD, -1, 0x110000,
+	} {
+		got := SystemFallback(r)
+		want := selectFallback(fps, order, refChoices, r)
+		if (got == nil) != (want == nil) {
+			t.Fatalf("SystemFallback(%U) = %v, selectFallback = %v", r, got, want)
+		}
+	}
+}
+
+func TestSystemFallbackZeroAllocs(t *testing.T) {
+	if len(systemIndex()) == 0 {
+		t.Skip("no system font index")
+	}
+	_ = SystemFallback('한')
+	_ = SystemFallback(0x10FFFD)
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = SystemFallback('한')
+		_ = SystemFallback(0x10FFFD)
+	}); allocs != 0 {
+		t.Fatalf("warm SystemFallback allocated %v times/op, want 0", allocs)
+	}
 }

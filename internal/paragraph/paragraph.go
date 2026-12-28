@@ -21,14 +21,15 @@ type Paragraph struct {
 	// the first line's ascent and ends at the last one's descent.
 	LineBox bool
 
-	Text  string
-	Runs  []Run
-	Base  Style   // what an empty paragraph is measured in
-	Scale float64 // display scale measured at (<= 0 defaults to 1); outputs remain logical pixels
-	RTL   bool    // the paragraph's base direction is right to left
-	Lang  string
-	Lines []Line
-	Size  layout.Size
+	Text     string
+	Runs     []Run
+	Base     Style   // what an empty paragraph is measured in
+	Scale    float64 // display scale measured at (<= 0 defaults to 1); outputs remain logical pixels
+	RTL      bool    // the paragraph's base direction is right to left
+	Lang     string
+	Lines    []Line
+	MaxLineH float64
+	Size     layout.Size
 }
 
 // Run is one style's stretch of the text. Span is the caller's index for
@@ -395,9 +396,10 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 	// Baselines: a line's ascent below the previous one's descent, with
 	// the larger of the two lines' leading between, so that one style
 	// spaces its lines exactly as Text does.
-	w, y := 0.0, 0.0
+	w, y, maxH := 0.0, 0.0, 0.0
 	for i := range p.Lines {
 		ln := &p.Lines[i]
+		maxH = max(maxH, ln.Ascent+ln.Descent)
 		above, _ := p.reach(ln)
 		if i == 0 {
 			y = ln.Ascent
@@ -441,6 +443,7 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 			}
 		}
 	}
+	p.MaxLineH = maxH
 	p.Size = layout.Sz(w, h)
 }
 

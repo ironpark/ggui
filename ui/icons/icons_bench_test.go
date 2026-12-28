@@ -20,6 +20,17 @@ func BenchmarkIconsResolve(b *testing.B) {
 	}
 }
 
+func BenchmarkLucideSetResolveDirect(b *testing.B) {
+	set := lucideset.Set()
+	_ = set.Resolve(icons.Check)
+	b.ReportAllocs()
+	for b.Loop() {
+		if svg := set.Resolve(icons.Check); svg == nil {
+			b.Fatal("nil icon")
+		}
+	}
+}
+
 func BenchmarkIconsWidgetLayout(b *testing.B) {
 	env := theme.Default().Apply(ggui.Env{})
 	w := icons.Placeholder(icons.Check).Fallback(lucideset.Set())

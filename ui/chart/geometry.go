@@ -2,6 +2,7 @@ package chart
 
 import (
 	"math"
+	"sort"
 
 	"github.com/ironpark/ggui"
 )
@@ -25,12 +26,16 @@ const (
 )
 
 type chartSeriesGeometry struct {
-	top, base []ggui.Point
-	baseY     float64 // normalized baseline Y when base is omitted (unstacked charts)
-	valid     []bool
-	barFlags  []uint8 // precomputed for stacked bar charts
-	indices   []int
-	sampled   bool // false when identity indices 0..len(top)-1 apply without downsampling
+	top, base     []ggui.Point
+	baseY         float64 // normalized baseline Y when base is omitted (unstacked charts)
+	valid         []bool
+	barFlags      []uint8 // precomputed for stacked bar charts
+	indices       []int
+	sampled       bool // false when identity indices 0..len(top)-1 apply without downsampling
+	topTree       m4Tree
+	baseTree      m4Tree
+	topTreeBuilt  bool
+	baseTreeBuilt bool
 }
 
 func (s *chartSeriesGeometry) baseYAt(i int) float64 {
@@ -114,9 +119,17 @@ func (c *chartCore) geometryFor(size ggui.Size) {
 			continue
 		}
 		s.sampled = true
-		s.indices = chartSamplesInto(s.indices[:0], s.top, s.valid, buckets)
+		if !s.topTreeBuilt {
+			s.topTree.build(s.top, s.valid)
+			s.topTreeBuilt = true
+		}
+		s.indices = s.topTree.samplesInto(s.indices[:0], s.top, s.valid, buckets)
 		if c.stack != StackUnstacked {
-			c.geometry.baseSamples = chartSamplesInto(c.geometry.baseSamples[:0], s.base, s.valid, buckets)
+			if !s.baseTreeBuilt {
+				s.baseTree.build(s.base, s.valid)
+				s.baseTreeBuilt = true
+			}
+			c.geometry.baseSamples = s.baseTree.samplesInto(c.geometry.baseSamples[:0], s.base, s.valid, buckets)
 			merged := mergeChartSamplesInto(c.geometry.mergedSamples[:0], s.indices, c.geometry.baseSamples)
 			c.geometry.mergedSamples = s.indices
 			s.indices = merged
@@ -132,7 +145,7 @@ func resizeSlice[T any](s []T, n int) []T {
 }
 
 func (c *chartCore) buildDataGeometry() {
-	n := len(c.data)
+	n := c.dataLen()
 	nSeries := len(c.config)
 	g := &c.geometry
 	g.lo, g.hi = 0, 0
@@ -210,10 +223,19 @@ func (c *chartCore) buildDataGeometry() {
 // sumMagnitudes adds each category's total magnitude across the series to
 // sums, which an expanded stack divides its values by.
 func (c *chartCore) sumMagnitudes(sums []float64) {
-	for i := range c.data {
-		for j := range c.config {
-			if v, ok := c.value(i, j); ok {
-				sums[i] += math.Abs(v)
+	m := c.mat
+	if m == nil || m.n == 0 || m.nSeries == 0 {
+		return
+	}
+	n := m.n
+	values := m.values
+	bits := m.validBits
+	for j := range m.nSeries {
+		off := j * n
+		for i := range n {
+			idx := off + i
+			if bits[idx>>6]&(1<<(uint(idx)&63)) != 0 {
+				sums[i] += math.Abs(values[idx])
 			}
 		}
 	}
@@ -222,9 +244,11 @@ func (c *chartCore) sumMagnitudes(sums []float64) {
 // seriesGeometry places series j's values on their categories, stacked on
 // levels, and widens g's lo and hi to cover them.
 func (c *chartCore) seriesGeometry(j int, s *chartSeriesGeometry, levels stackLevels, g *chartGeometry, needBarFlags bool, firstPos, lastPos, firstNeg, lastNeg []int) {
-	n := len(c.data)
+	n := c.dataLen()
 	s.top = resizeSlice(s.top, n)
 	s.valid = resizeSlice(s.valid, n)
+	s.topTreeBuilt = false
+	s.baseTreeBuilt = false
 	stacked := c.stack != StackUnstacked
 	if stacked {
 		s.base = resizeSlice(s.base, n)
@@ -237,8 +261,22 @@ func (c *chartCore) seriesGeometry(j int, s *chartSeriesGeometry, levels stackLe
 	} else {
 		s.barFlags = nil
 	}
-	for i := range c.data {
-		v, ok := c.value(i, j)
+	if n == 0 {
+		return
+	}
+	m := c.mat
+	off := j * n
+	values := m.values
+	bits := m.validBits
+	isBar := c.kind == KindBar
+	invBarN := 1.0 / float64(n)
+	var invSpan float64
+	if n > 1 {
+		invSpan = 1.0 / float64(n-1)
+	}
+	for i := range n {
+		idx := off + i
+		ok := bits[idx>>6]&(1<<(uint(idx)&63)) != 0
 		s.valid[i] = ok
 		if !ok {
 			s.top[i] = ggui.Point{}
@@ -247,6 +285,7 @@ func (c *chartCore) seriesGeometry(j int, s *chartSeriesGeometry, levels stackLe
 			}
 			continue
 		}
+		v := values[idx]
 		if needBarFlags {
 			if v > 0 {
 				if firstPos[i] < 0 {
@@ -270,7 +309,14 @@ func (c *chartCore) seriesGeometry(j int, s *chartSeriesGeometry, levels stackLe
 		}
 		g.lo = min(g.lo, base, base+v)
 		g.hi = max(g.hi, base, base+v)
-		x := c.categoryFraction(i)
+		var x float64
+		if isBar {
+			x = (float64(i) + .5) * invBarN
+		} else if n > 1 {
+			x = float64(i) * invSpan
+		} else {
+			x = .5
+		}
 		s.top[i] = ggui.Pt(x, base+v)
 		if stacked {
 			s.base[i] = ggui.Pt(x, base)
@@ -461,11 +507,11 @@ func polarPoint(center ggui.Point, radius, angle float64) ggui.Point {
 	return center.Add(ggui.Pt(radius*math.Cos(a), -radius*math.Sin(a)))
 }
 
-// circlePoints samples a full circle as a closed polyline. The radial grid and
-// the radar rings share it so both draw at one resolution.
-func circlePoints(center ggui.Point, radius float64) []ggui.Point {
+// circlePointsInto samples a full circle as a closed polyline into dst.
+// The radial grid and the radar rings share it so both draw at one resolution.
+func circlePointsInto(dst []ggui.Point, center ggui.Point, radius float64) []ggui.Point {
 	const steps = 96
-	points := make([]ggui.Point, steps+1)
+	points := resizeSlice(dst, steps+1)
 	for i := range points {
 		points[i] = polarPoint(center, radius, float64(i)*360/steps)
 	}
@@ -476,23 +522,48 @@ func circlePoints(center ggui.Point, radius float64) []ggui.Point {
 // straight up and the rest run clockwise. hitIndex inverts it.
 func radarAngle(i, n int) float64 { return 90 - float64(i)*360/float64(n) }
 
-// positiveTotal sums the positive values of one series. Pie and radial share it
-// with the hit test, so painting and hovering agree on what counts.
+// positiveTotal returns the cached sum of positive finite values of series j.
+// Pie and radial share it with the hit test, so painting and hovering agree.
 func (c *chartCore) positiveTotal(j int) float64 {
-	total := 0.
-	for i := range c.data {
-		if v, ok := c.value(i, j); ok && v > 0 {
-			total += v
-		}
+	return c.mat.positiveTotal(j)
+}
+
+// ensurePieCDF builds the prefix-sum CDF for series 0 once per data revision,
+// reusing backing slices across revisions.
+func (c *chartCore) ensurePieCDF() {
+	if c.pieCDFRev == c.revision {
+		return
 	}
-	return total
+	c.pieCDFRev = c.revision
+	c.pieCDFPrefix = c.pieCDFPrefix[:0]
+	c.pieCDFIndex = c.pieCDFIndex[:0]
+	m := c.mat
+	if m == nil || m.n == 0 || m.nSeries == 0 {
+		return
+	}
+	n := m.n
+	values := m.values
+	bits := m.validBits
+	sum := 0.
+	for i := range n {
+		if bits[i>>6]&(1<<(uint(i)&63)) == 0 {
+			continue
+		}
+		v := values[i]
+		if v <= 0 {
+			continue
+		}
+		sum += v
+		c.pieCDFPrefix = append(c.pieCDFPrefix, sum)
+		c.pieCDFIndex = append(c.pieCDFIndex, int32(i))
+	}
 }
 
 // categoryFraction maps a category index to its 0..1 position across the plot.
 // Bars sit at the center of their band; every other kind sits on the gridline.
 // categoryIndex inverts it, so geometry, axis ticks and hit-testing cannot drift.
 func (c *chartCore) categoryFraction(i int) float64 {
-	n := len(c.data)
+	n := c.dataLen()
 	if c.kind == KindBar {
 		return (float64(i) + .5) / float64(n)
 	}
@@ -503,7 +574,7 @@ func (c *chartCore) categoryFraction(i int) float64 {
 }
 
 func (c *chartCore) categoryIndex(f float64) int {
-	n := len(c.data)
+	n := c.dataLen()
 	i := int(math.Round(f * float64(n-1)))
 	if c.kind == KindBar {
 		i = int(f * float64(n))
@@ -526,7 +597,7 @@ func (c *chartCore) polarFrame() polarFrame {
 	return polarFrame{center: center, radius: radius, inner: radius * c.inner}
 }
 func (c *chartCore) hitIndex(p ggui.Point) int {
-	if !c.plot.Contains(p) || len(c.data) == 0 || len(c.config) == 0 {
+	if !c.plot.Contains(p) || c.dataLen() == 0 || len(c.config) == 0 {
 		return -1
 	}
 	if c.kind.polar() {
@@ -542,7 +613,7 @@ func (c *chartCore) hitIndex(p ggui.Point) int {
 // polarHitIndex is the category under p on a polar chart: a radar's nearest
 // spoke, or the slice or band p falls in, or -1 outside them.
 func (c *chartCore) polarHitIndex(p ggui.Point) int {
-	n := len(c.data)
+	n := c.dataLen()
 	frame := c.polarFrame()
 	if frame.radius <= 0 {
 		return -1
@@ -582,21 +653,27 @@ func (c *chartCore) polarHitIndex(p ggui.Point) int {
 }
 
 // sliceAt is the category whose slice of the first series covers the share f
-// of the series' positive total, or -1.
+// of the series' positive total, or -1. Runs in O(log N) with zero allocations
+// using the precomputed prefix-sum CDF.
 func (c *chartCore) sliceAt(f float64) int {
-	target := f * c.positiveTotal(0)
-	sum := 0.
-	for i := range c.data {
-		v, ok := c.value(i, 0)
-		if !ok || v <= 0 {
-			continue
-		}
-		sum += v
-		if target < sum {
-			return i
-		}
+	total := c.positiveTotal(0)
+	if total <= 0 {
+		return -1
 	}
-	return -1
+	c.ensurePieCDF()
+	prefix := c.pieCDFPrefix
+	if len(prefix) == 0 {
+		return -1
+	}
+	target := f * total
+	k := sort.SearchFloat64s(prefix, target)
+	for k < len(prefix) && !(target < prefix[k]) {
+		k++
+	}
+	if k >= len(prefix) {
+		return -1
+	}
+	return int(c.pieCDFIndex[k])
 }
 
 func mergeChartSamplesInto(out, a, b []int) []int {

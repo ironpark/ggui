@@ -50,16 +50,16 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	// state with the live chart, and a new chartCore field cannot silently
 	// join the copy.
 	c := w.chart.chartCore()
-	data := c.data
+	mat := c.mat
 	if c.dataDerived != nil {
-		data = reactive.Get(c.dataDerived).data
+		mat = reactive.Get(c.dataDerived).mat
 	} else if c.dataProp.Bound() {
-		data = c.dataProp.Get()
+		mat = packMatrix(c.dataProp.Get(), c.config)
 	}
 	th := themeOf(env)
 	w.context = chartCore{
 		kind:           c.kind,
-		data:           data,
+		mat:            mat,
 		config:         c.config,
 		tooltip:        c.tooltip,
 		categoryColors: c.categoryColors,
@@ -69,10 +69,11 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		theme:          th,
 		// The labels measured at the last layout carry over, to re-measure
 		// only when env's theme/text/font/scale changed.
-		textCache:    w.context.textCache,
-		textLayout:   w.context.textLayout,
-		textEnv:      w.context.textEnv,
-		textEnvValid: w.context.textEnvValid,
+		textCache:     w.context.textCache,
+		textCachePrev: w.context.textCachePrev,
+		textLayout:    w.context.textLayout,
+		textEnv:       w.context.textEnv,
+		textEnvValid:  w.context.textEnvValid,
 	}
 	w.context.syncTextEnv(env, th, th.ID())
 	if w.legend {
@@ -108,9 +109,10 @@ type chartContentRow struct {
 func (c *chartCore) legendRows() []chartContentRow {
 	rows := make([]chartContentRow, 0, len(c.config))
 	if c.categoryLegend() {
-		for i, d := range c.data {
-			if len(c.config) > 0 {
-				rows = append(rows, chartContentRow{label: d.Label, col: c.pointColor(i, 0), icon: d.Icon})
+		if len(c.config) > 0 {
+			n := c.dataLen()
+			for i := range n {
+				rows = append(rows, chartContentRow{label: c.labelAt(i), col: c.pointColor(i, 0), icon: c.iconAt(i)})
 			}
 		}
 	} else {
@@ -189,11 +191,20 @@ func (c *chartCore) paintLegend(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 func (c *chartCore) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
-	if index < 0 || index >= len(c.data) {
+	if index < 0 || index >= c.dataLen() {
 		return nil, ggui.Size{}
 	}
 	rows := make([]chartContentRow, 0, len(c.config))
 	width := chartTipMinW
+	var datum Datum
+	datumBuilt := false
+	getDatum := func() Datum {
+		if !datumBuilt {
+			datum = c.datumAt(index)
+			datumBuilt = true
+		}
+		return datum
+	}
 	for j, s := range c.config {
 		v, ok := c.value(index, j)
 		if !ok {
@@ -202,13 +213,18 @@ func (c *chartCore) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
 		label := seriesLabel(s)
 		icon := s.Icon
 		if c.categoryLegend() {
-			label = c.data[index].Label
-			icon = c.data[index].Icon
+			label = c.labelAt(index)
+			icon = c.iconAt(index)
 		}
 		if c.tooltip.FormatName != nil {
-			label = c.tooltip.FormatName(s, c.data[index])
+			label = c.tooltip.FormatName(s, getDatum())
 		}
-		value := c.formatValue(index, j, v)
+		var value string
+		if c.tooltip.FormatValue != nil {
+			value = c.tooltip.FormatValue(v, s, getDatum())
+		} else {
+			value = chartNumber(v)
+		}
 		rows = append(rows, chartContentRow{label, value, c.pointColor(index, j), icon})
 		w := c.measuredText(label, 12, c.theme.MutedFg).size.W + 2*c.theme.Space + c.measuredFace(value, 12, c.theme.Fg, chartMono).size.W
 		if !c.tooltip.HideIndicator {
@@ -229,7 +245,7 @@ func (c *chartCore) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
 	return rows, ggui.Sz(width, height)
 }
 func (c *chartCore) tooltipLabel(index int) string {
-	label := c.data[index].Label
+	label := c.labelAt(index)
 	if c.tooltip.Label != "" {
 		label = c.tooltip.Label
 	}
@@ -320,7 +336,7 @@ func (c *chartCore) paintTooltip(dst *ggui.Canvas, r ggui.Rect) {
 	rows, size := c.tooltipRows(index)
 	var custom ggui.Widget
 	if c.tooltip.Content != nil {
-		custom = c.tooltip.Content(TooltipPayload{index, c.data[index], append(Config(nil), c.config...)})
+		custom = c.tooltip.Content(TooltipPayload{index, c.datumAt(index), append(Config(nil), c.config...)})
 		if custom != nil {
 			size = ggui.MeasureWidget(custom, ggui.Loose(dst.Size()), c.env)
 		}

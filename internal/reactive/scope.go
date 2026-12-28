@@ -117,9 +117,46 @@ func (s *Scope) WatchWrites(fn func()) (prev func()) {
 // all attachments clear, the entry is deleted immediately.
 const maxFreeScopes = 64
 
+type gidSlot struct {
+	gid int64
+	sc  *Scope
+}
+
+// gidTable is an immutable flat open-addressed lookup table for lock-free
+// multi-goroutine peekScope reads, published atomically on rare attach/evict.
+type gidTable struct {
+	slots []gidSlot
+	mask  uint64
+}
+
+func (t *gidTable) lookup(gid int64) *Scope {
+	if t == nil || len(t.slots) == 0 {
+		return nil
+	}
+	idx := (uint64(gid) * 0x9e3779b97f4a7c15) >> 40 & t.mask
+	for {
+		s := t.slots[idx]
+		if s.gid == 0 {
+			return nil
+		}
+		if s.gid == gid {
+			return s.sc
+		}
+		idx = (idx + 1) & t.mask
+	}
+}
+
+// Inline lock-free active scope slots avoid heap allocations when 2..64
+// goroutines hold active scopes concurrently (multi-window or parallel tests);
+// larger concurrencies overflow into the CoW activeTable.
+const activeInlineSlots = 64
+
 var (
 	activeMu             sync.Mutex
 	activeByGID          = map[int64]*Scope{}
+	activeSlots          [activeInlineSlots]atomic.Pointer[Scope]
+	activeSlotsHigh      atomic.Int32
+	activeTable          atomic.Pointer[gidTable]
 	activeCount          atomic.Int32
 	measuringCount       atomic.Int32
 	layoutMeasuringCount atomic.Int32
@@ -142,24 +179,130 @@ func CurrentScope() *Scope {
 	return peekCurrent()
 }
 
-func syncSingleActiveLocked() {
+func addActiveScopeLocked(gid int64, s *Scope) {
+	activeByGID[gid] = s
+	activeCount.Store(int32(len(activeByGID)))
+	// Try to place into an inline lock-free slot (0 allocs).
+	placed := false
+	for i := range activeInlineSlots {
+		if activeSlots[i].Load() == nil {
+			activeSlots[i].Store(s)
+			if int32(i+1) > activeSlotsHigh.Load() {
+				activeSlotsHigh.Store(int32(i + 1))
+			}
+			placed = true
+			break
+		}
+	}
 	if len(activeByGID) == 1 {
-		for _, s := range activeByGID {
-			singleActive.Store(s)
+		singleActive.Store(s)
+		activeTable.Store(nil)
+		return
+	}
+	if !placed || activeTable.Load() != nil {
+		rebuildActiveTableLocked()
+	}
+	singleActive.Store(nil)
+}
+
+func removeActiveScopeLocked(gid int64, s *Scope) {
+	delete(activeByGID, gid)
+	activeCount.Store(int32(len(activeByGID)))
+	for i := range activeInlineSlots {
+		if activeSlots[i].Load() == s {
+			activeSlots[i].Store(nil)
+			break
+		}
+	}
+	hi := activeInlineSlots
+	for hi > 0 && activeSlots[hi-1].Load() == nil {
+		hi--
+	}
+	activeSlotsHigh.Store(int32(hi))
+	if len(activeByGID) == 0 {
+		singleActive.Store(nil)
+		activeTable.Store(nil)
+		return
+	}
+	if len(activeByGID) == 1 {
+		for _, rem := range activeByGID {
+			singleActive.Store(rem)
+			activeTable.Store(nil)
 			return
 		}
 	}
-	singleActive.Store(nil)
+	if activeTable.Load() != nil {
+		if len(activeByGID) <= activeInlineSlots {
+			// Ensure every remaining active scope sits in activeSlots before clearing overflow table.
+			allInline := true
+			for _, rem := range activeByGID {
+				found := false
+				for i := range activeInlineSlots {
+					if activeSlots[i].Load() == rem {
+						found = true
+						break
+					}
+				}
+				if !found {
+					placed := false
+					for i := range activeInlineSlots {
+						if activeSlots[i].Load() == nil {
+							activeSlots[i].Store(rem)
+							if int32(i+1) > activeSlotsHigh.Load() {
+								activeSlotsHigh.Store(int32(i + 1))
+							}
+							placed = true
+							break
+						}
+					}
+					if !placed {
+						allInline = false
+						break
+					}
+				}
+			}
+			if allInline {
+				activeTable.Store(nil)
+				return
+			}
+		}
+		rebuildActiveTableLocked()
+	}
+}
+
+func rebuildActiveTableLocked() {
+	n := len(activeByGID)
+	size := 8
+	for size < n*2 {
+		size *= 2
+	}
+	slots := make([]gidSlot, size)
+	mask := uint64(size - 1)
+	for gid, s := range activeByGID {
+		idx := (uint64(gid) * 0x9e3779b97f4a7c15) >> 40 & mask
+		for slots[idx].gid != 0 {
+			idx = (idx + 1) & mask
+		}
+		slots[idx] = gidSlot{gid: gid, sc: s}
+	}
+	activeTable.Store(&gidTable{slots: slots, mask: mask})
 }
 
 func peekScope(gid int64) *Scope {
 	if s := singleActive.Load(); s != nil && s.gid.Load() == gid {
 		return s
 	}
-	activeMu.Lock()
-	s := activeByGID[gid]
-	activeMu.Unlock()
-	return s
+	if hi := int(activeSlotsHigh.Load()); hi > 0 {
+		for i := range hi {
+			if s := activeSlots[i].Load(); s != nil && s.gid.Load() == gid {
+				return s
+			}
+		}
+	}
+	if tbl := activeTable.Load(); tbl != nil {
+		return tbl.lookup(gid)
+	}
+	return nil
 }
 
 func peekCurrent() *Scope {
@@ -192,9 +335,7 @@ func getOrCreateScope(gid int64, rt *Runtime) *Scope {
 		}
 		s.stateGen, s.layoutGen, s.freeGen = genCacheGet(gid)
 		s.gid.Store(gid)
-		activeByGID[gid] = s
-		activeCount.Store(int32(len(activeByGID)))
-		syncSingleActiveLocked()
+		addActiveScopeLocked(gid, s)
 	}
 	activeMu.Unlock()
 	return s
@@ -247,9 +388,7 @@ func maybeEvictScope(s *Scope) {
 	genCacheSet(gid, s.stateGen, s.layoutGen, s.freeGen)
 	activeMu.Lock()
 	if activeByGID[gid] == s {
-		delete(activeByGID, gid)
-		activeCount.Store(int32(len(activeByGID)))
-		syncSingleActiveLocked()
+		removeActiveScopeLocked(gid, s)
 		s.stateGen, s.layoutGen, s.freeGen = 0, 0, 0
 		s.depth = 0
 		s.gid.Store(0)

@@ -763,22 +763,7 @@ func axRange(n a11y.Node) (lo, hi float64, ok bool) {
 //
 // An offscreen node is never hit: it is not where it says it is.
 func axHitTest(t *a11y.SemTree, p a11y.Point) int {
-	found := -1
-	var walk func(i int)
-	walk = func(i int) {
-		n := t.Ref(i)
-		if n.Offscreen || !n.Full.Contains(p) {
-			return
-		}
-		found = i
-		for _, c := range n.Children {
-			walk(c)
-		}
-	}
-	for _, r := range t.Roots() {
-		walk(r)
-	}
-	return found
+	return t.HitTest(p)
 }
 
 // axNotice is the kind of thing that happened, which the platform turns

@@ -30,6 +30,123 @@ type Outline struct {
 	bounds      Rect
 	stale       bool
 	boundsStale bool
+
+	// Lazy Y-slab CSR edge index built on first Contains when edge count >= 64.
+	slabs      outlineSlabs
+	slabsBuilt bool
+}
+
+type flatEdge struct {
+	ax, ay float64
+	bx, by float64
+}
+
+type outlineSlabs struct {
+	edges    []flatEdge
+	slabOff  []int32
+	slabEdge []int32
+	minY     float64
+	invH     float64
+	count    int
+}
+
+const outlineSlabThreshold = 64
+
+func (o *Outline) buildSlabs(polys [][]Point, b Rect) bool {
+	total := 0
+	for _, poly := range polys {
+		total += len(poly)
+	}
+	if total < outlineSlabThreshold || !(b.Size.H > 0) {
+		return false
+	}
+	edges := o.slabs.edges[:0]
+	for _, poly := range polys {
+		n := len(poly)
+		if n < 2 {
+			continue
+		}
+		a := poly[n-1]
+		for _, pt := range poly {
+			if a.Y != pt.Y {
+				edges = append(edges, flatEdge{ax: a.X, ay: a.Y, bx: pt.X, by: pt.Y})
+			}
+			a = pt
+		}
+	}
+	if len(edges) < outlineSlabThreshold {
+		return false
+	}
+	k := min(max(len(edges)/8, 8), 64)
+	minY := b.Origin.Y
+	invH := float64(k) / b.Size.H
+	off := slices.Grow(o.slabs.slabOff[:0], k+1)[:k+1]
+	clear(off)
+	// Pass 1: count edges per slab.
+	for i := range edges {
+		e := &edges[i]
+		y0, y1 := e.ay, e.by
+		if y0 > y1 {
+			y0, y1 = y1, y0
+		}
+		s0 := min(max(int((y0-minY)*invH), 0), k-1)
+		s1 := min(max(int((y1-minY)*invH), s0), k-1)
+		for s := s0; s <= s1; s++ {
+			off[s+1]++
+		}
+	}
+	// Prefix sum.
+	for s := 1; s <= k; s++ {
+		off[s] += off[s-1]
+	}
+	totalRefs := int(off[k])
+	slabEdge := slices.Grow(o.slabs.slabEdge[:0], totalRefs)[:totalRefs]
+	var cur [64]int32
+	copy(cur[:k], off[:k])
+	// Pass 2: scatter edge indices into CSR.
+	for i := range edges {
+		e := &edges[i]
+		y0, y1 := e.ay, e.by
+		if y0 > y1 {
+			y0, y1 = y1, y0
+		}
+		s0 := min(max(int((y0-minY)*invH), 0), k-1)
+		s1 := min(max(int((y1-minY)*invH), s0), k-1)
+		for s := s0; s <= s1; s++ {
+			slabEdge[cur[s]] = int32(i)
+			cur[s]++
+		}
+	}
+	o.slabs = outlineSlabs{
+		edges:    edges,
+		slabOff:  off,
+		slabEdge: slabEdge,
+		minY:     minY,
+		invH:     invH,
+		count:    k,
+	}
+	return true
+}
+
+func (s *outlineSlabs) contains(pt Point) bool {
+	px, py := pt.X, pt.Y
+	idx := min(max(int((py-s.minY)*s.invH), 0), s.count-1)
+	lo, hi := s.slabOff[idx], s.slabOff[idx+1]
+	winding := 0
+	edges := s.edges
+	for _, ei := range s.slabEdge[lo:hi] {
+		e := edges[ei]
+		if e.ay <= py {
+			if e.by > py && (e.bx-e.ax)*(py-e.ay)-(px-e.ax)*(e.by-e.ay) > 0 {
+				winding++
+			}
+		} else {
+			if e.by <= py && (e.bx-e.ax)*(py-e.ay)-(px-e.ax)*(e.by-e.ay) < 0 {
+				winding--
+			}
+		}
+	}
+	return winding != 0
 }
 
 // outlineOp is one step of an Outline as it was given.
@@ -54,6 +171,7 @@ func (o *Outline) add(kind opKind, pts ...Point) {
 	o.ops = append(o.ops, op)
 	o.stale = true
 	o.boundsStale = true
+	o.slabsBuilt = false
 }
 
 // MoveTo starts a subpath at p.
@@ -230,7 +348,7 @@ func (o *Outline) Polygons() [][]Point {
 	} else {
 		o.bounds = Rect{}
 	}
-	o.flat, o.stale, o.boundsStale = out, false, false
+	o.flat, o.stale, o.boundsStale, o.slabsBuilt = out, false, false, false
 	return out
 }
 
@@ -248,6 +366,15 @@ func (o *Outline) Contains(pt Point) bool {
 	polys := o.Polygons()
 	if len(polys) == 0 {
 		return false
+	}
+	if !o.slabsBuilt {
+		o.slabsBuilt = true
+		if !o.buildSlabs(polys, b) {
+			o.slabs.count = 0
+		}
+	}
+	if o.slabs.count > 0 {
+		return o.slabs.contains(pt)
 	}
 	return PolygonsContain(polys, pt)
 }

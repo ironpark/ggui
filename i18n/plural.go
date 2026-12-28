@@ -1,5 +1,7 @@
 package i18n
 
+import "strings"
+
 // category is a CLDR plural category.
 type category uint8
 
@@ -225,20 +227,33 @@ func welsh(n uint) category {
 	return other
 }
 
+func absUint(n int) uint {
+	if n < 0 {
+		return uint(-(n + 1)) + 1
+	}
+	return uint(n)
+}
+
+// pluralRuleForNormalized returns the CLDR plural rule for an already-normalized
+// tag (checking fallback subtags without allocation) and the matched tag.
+func pluralRuleForNormalized(tag string) (func(uint) category, string) {
+	for tag != "" {
+		if rule, ok := pluralRules[tag]; ok {
+			return rule, tag
+		}
+		i := strings.LastIndexByte(tag, '-')
+		if i < 0 {
+			break
+		}
+		tag = tag[:i]
+	}
+	return none, ""
+}
+
 // pluralOf returns the category of n in the language tag: by the rule of
 // the most specific of its fallbacks that has one, and Other in a language
 // with none.
 func pluralOf(tag string, n int) category {
-	var u uint
-	if n < 0 {
-		u = uint(-(n + 1)) + 1
-	} else {
-		u = uint(n)
-	}
-	for _, t := range fallbacks(tag) {
-		if rule, ok := pluralRules[t]; ok {
-			return rule(u)
-		}
-	}
-	return other
+	rule, _ := pluralRuleForNormalized(normalize(tag))
+	return rule(absUint(n))
 }

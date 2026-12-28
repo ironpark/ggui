@@ -150,43 +150,82 @@ func pairUp(rs []Rect, slack float64, scratch *pairScratch) []Rect {
 	n := len(rs)
 	boxes, best, used, prefMaxX := scratch.prepare(n)
 	if slack >= 0 && n > sweepThreshold {
-		// Sort by X (if not already sorted by absorbSweep) so each region's
-		// nearest partner can be found with horizontal lower-bound pruning.
-		if !sortedByX(rs) {
-			slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.X, b.Origin.X) })
-		}
-		maxX := rs[0].Origin.X + rs[0].Size.W
-		for i, r := range rs {
-			b := makeBox(r)
-			boxes[i] = b
-			if b.x1 > maxX {
-				maxX = b.x1
+		if preferYSweep(rs) {
+			if !sortedByY(rs) {
+				slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.Y, b.Origin.Y) })
 			}
-			prefMaxX[i] = maxX
-			best[i] = regionPair{i: i, j: -1}
-		}
-		for i := 0; i < n; i++ {
-			bi := boxes[i]
-			bh := bi.y1 - bi.y0
-			bestJ, bestA := -1, 0.0
-			for j := i + 1; j < n; j++ {
-				bj := boxes[j]
-				if bestJ >= 0 && bj.x0 > bi.x1 && (bj.x0-bi.x1)*bh >= bestA {
-					break
+			maxY := rs[0].Origin.Y + rs[0].Size.H
+			for i, r := range rs {
+				b := makeBox(r)
+				boxes[i] = b
+				if b.y1 > maxY {
+					maxY = b.y1
 				}
-				if a := addedBoxDisjoint(bi, bj); bestJ < 0 || a < bestA {
-					bestJ, bestA = j, a
-				}
+				prefMaxX[i] = maxY
+				best[i] = regionPair{i: i, j: -1}
 			}
-			for j := i - 1; j >= 0; j-- {
-				if bestJ >= 0 && bi.x0 > prefMaxX[j] && (bi.x0-prefMaxX[j])*bh >= bestA {
-					break
+			for i := 0; i < n; i++ {
+				bi := boxes[i]
+				bw := bi.x1 - bi.x0
+				bestJ, bestA := -1, 0.0
+				for j := i + 1; j < n; j++ {
+					bj := boxes[j]
+					if bestJ >= 0 && bj.y0 > bi.y1 && (bj.y0-bi.y1)*bw >= bestA {
+						break
+					}
+					if a := addedBoxDisjoint(bi, bj); bestJ < 0 || a < bestA {
+						bestJ, bestA = j, a
+					}
 				}
-				if a := addedBoxDisjoint(bi, boxes[j]); bestJ < 0 || a < bestA {
-					bestJ, bestA = j, a
+				for j := i - 1; j >= 0; j-- {
+					if bestJ >= 0 && bi.y0 > prefMaxX[j] && (bi.y0-prefMaxX[j])*bw >= bestA {
+						break
+					}
+					if a := addedBoxDisjoint(bi, boxes[j]); bestJ < 0 || a < bestA {
+						bestJ, bestA = j, a
+					}
 				}
+				best[i] = regionPair{i: i, j: bestJ, added: bestA}
 			}
-			best[i] = regionPair{i: i, j: bestJ, added: bestA}
+		} else {
+			// Sort by X (if not already sorted by absorbSweep) so each region's
+			// nearest partner can be found with horizontal lower-bound pruning.
+			if !sortedByX(rs) {
+				slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.X, b.Origin.X) })
+			}
+			maxX := rs[0].Origin.X + rs[0].Size.W
+			for i, r := range rs {
+				b := makeBox(r)
+				boxes[i] = b
+				if b.x1 > maxX {
+					maxX = b.x1
+				}
+				prefMaxX[i] = maxX
+				best[i] = regionPair{i: i, j: -1}
+			}
+			for i := 0; i < n; i++ {
+				bi := boxes[i]
+				bh := bi.y1 - bi.y0
+				bestJ, bestA := -1, 0.0
+				for j := i + 1; j < n; j++ {
+					bj := boxes[j]
+					if bestJ >= 0 && bj.x0 > bi.x1 && (bj.x0-bi.x1)*bh >= bestA {
+						break
+					}
+					if a := addedBoxDisjoint(bi, bj); bestJ < 0 || a < bestA {
+						bestJ, bestA = j, a
+					}
+				}
+				for j := i - 1; j >= 0; j-- {
+					if bestJ >= 0 && bi.x0 > prefMaxX[j] && (bi.x0-prefMaxX[j])*bh >= bestA {
+						break
+					}
+					if a := addedBoxDisjoint(bi, boxes[j]); bestJ < 0 || a < bestA {
+						bestJ, bestA = j, a
+					}
+				}
+				best[i] = regionPair{i: i, j: bestJ, added: bestA}
+			}
 		}
 	} else {
 		for i, r := range rs {
@@ -315,11 +354,129 @@ func sortedByX(rs []Rect) bool {
 	return true
 }
 
+// preferYSweep reports whether rs has wider spread / lower overlap along Y
+// than along X (e.g. stacked list/table/log rows sharing full width X=[0,W]),
+// so sorting and sweeping along Y prunes cleanly instead of degrading to O(N^2).
+func preferYSweep(rs []Rect) bool {
+	if len(rs) < 2 {
+		return false
+	}
+	minX, maxX := rs[0].Origin.X, rs[0].Origin.X
+	minY, maxY := rs[0].Origin.Y, rs[0].Origin.Y
+	var sumW, sumH float64
+	for i := range rs {
+		r := &rs[i]
+		if r.Origin.X < minX {
+			minX = r.Origin.X
+		}
+		if r.Origin.X > maxX {
+			maxX = r.Origin.X
+		}
+		if r.Origin.Y < minY {
+			minY = r.Origin.Y
+		}
+		if r.Origin.Y > maxY {
+			maxY = r.Origin.Y
+		}
+		sumW += r.Size.W
+		sumH += r.Size.H
+	}
+	spanX := maxX - minX
+	spanY := maxY - minY
+	// Compare average normalized gap ratio: spanY / sumH > spanX / sumW
+	// <=> spanY * sumW > spanX * sumH.
+	return spanY*sumW > spanX*sumH
+}
+
+func sortedByY(rs []Rect) bool {
+	for i := 1; i < len(rs); i++ {
+		if rs[i].Origin.Y < rs[i-1].Origin.Y {
+			return false
+		}
+	}
+	return true
+}
+
+// absorbSweepY is absorbSweep along the Y axis for vertical UI layouts.
+func absorbSweepY(rs []Rect, slack float64) []Rect {
+	if !sortedByY(rs) {
+		slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.Y, b.Origin.Y) })
+	}
+	for {
+		anyMerged := false
+		n := len(rs)
+		for i := 0; i < n; i++ {
+			if rs[i].Size.W <= 0 {
+				continue
+			}
+			ax0 := rs[i].Origin.X
+			ay0 := rs[i].Origin.Y
+			ax1 := ax0 + rs[i].Size.W
+			ay1 := ay0 + rs[i].Size.H
+			rx0 := ax0 - slack
+			rx1 := ax1 + slack
+			ry1 := ay1 + slack
+			for j := i + 1; j < n; j++ {
+				oy0 := rs[j].Origin.Y
+				if oy0 >= ry1 {
+					break
+				}
+				ow := rs[j].Size.W
+				if ow <= 0 {
+					continue
+				}
+				ox0 := rs[j].Origin.X
+				ox1 := ox0 + ow
+				if !(rx0 < ox1 && ox0 < rx1) {
+					continue
+				}
+				oy1 := oy0 + rs[j].Size.H
+				if oy1 > ay1 {
+					ay1 = oy1
+					ry1 = ay1 + slack
+				}
+				if ox0 < ax0 {
+					ax0 = ox0
+					rx0 = ax0 - slack
+				}
+				if ox1 > ax1 {
+					ax1 = ox1
+					rx1 = ax1 + slack
+				}
+				rs[j].Size.W = 0
+				anyMerged = true
+			}
+			rs[i].Origin.X = ax0
+			rs[i].Size.W = ax1 - ax0
+			rs[i].Size.H = ay1 - ay0
+		}
+		if !anyMerged {
+			return rs
+		}
+		k := 0
+		for i := 0; i < n; i++ {
+			if rs[i].Size.W > 0 {
+				rs[k] = rs[i]
+				k++
+			}
+		}
+		rs = rs[:k]
+		if len(rs) <= sweepThreshold {
+			return absorbFrom(rs, 0, slack)
+		}
+	}
+}
+
 // absorbSweep merges every pair of rects in rs within slack using an in-place
-// sort-and-sweep along X, repeating while any bounding box grows. Requires
-// slack >= 0 and non-empty rects.
+// sort-and-sweep along the better-separated axis (X or Y), repeating while any
+// bounding box grows. Requires slack >= 0 and non-empty rects.
 func absorbSweep(rs []Rect, slack float64) []Rect {
-	slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.X, b.Origin.X) })
+	if preferYSweep(rs) {
+		return absorbSweepY(rs, slack)
+	}
+	if !sortedByX(rs) {
+		slices.SortFunc(rs, func(a, b Rect) int { return cmp.Compare(a.Origin.X, b.Origin.X) })
+	}
 	for {
 		anyMerged := false
 		n := len(rs)

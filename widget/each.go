@@ -44,11 +44,13 @@ type EachWidget[T any, K comparable] struct {
 	items        []T
 	keys         []K
 	spareKeys    []K // double-buffered keys slice so removeGone still sees previous keys
-	seen         map[K]bool
+	keyIdx       map[K]int
 	entries      map[K]*eachEntry[T, K]
 	lruHead      *eachEntry[T, K] // most recently seen entry
 	lruTail      *eachEntry[T, K] // least recently seen entry, evicted first
+	positional   bool             // true for Each/Lines where key(i, _) == i (unique, monotone)
 	stale        bool             // items changed since children was last filled
+	estDirty     bool             // items/keys changed since f.est was last synced
 	itemsGen     uint64           // counts the changes to items, for what is worked out from them
 	env          ggui.Env         // the last layout's, which a change of the items asks to lay out again under
 	extent       float64          // fixed main-axis size per item; 0 lays every child out
@@ -175,9 +177,11 @@ func Each[T any](items ggui.Readable[[]T], build func(index int, item EachItem[T
 	if build == nil {
 		panic("widget: Each requires non-nil build")
 	}
-	return each(items, func(index int, _ T) int { return index }, func(_ ggui.Build, k int, item *ggui.StateValue[T], pos *ggui.StateValue[int]) ggui.Widget {
+	f := each(items, func(index int, _ T) int { return index }, func(_ ggui.Build, k int, item *ggui.StateValue[T], pos *ggui.StateValue[int]) ggui.Widget {
 		return build(k, EachItem[T]{Value: item, Index: pos})
 	})
+	f.positional = true
+	return f
 }
 
 func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, build func(ggui.Build, K, *ggui.StateValue[T], *ggui.StateValue[int]) ggui.Widget) *EachWidget[T, K] {
@@ -228,6 +232,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 			clear(f.visible)
 			f.visible = f.visible[:0]
 			f.stale = true // put up again, it has rows to build whatever its keys
+			f.estDirty = true
 			f.lruHead, f.lruTail = nil, nil
 			f.leaving = nil
 			f.leaveKeys = nil
@@ -240,12 +245,36 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 	return f
 }
 
+// indexOfKey returns the index of k in f.keys in O(1) via positional arithmetic
+// or f.keyIdx, falling back to slices.Index only before keyIdx is populated.
+func (f *EachWidget[T, K]) indexOfKey(k K) int {
+	if f.positional {
+		if p, ok := any(&k).(*int); ok {
+			if i := *p; i >= 0 && i < len(f.items) {
+				return i
+			}
+			return -1
+		}
+	}
+	if f.keyIdx != nil {
+		if i, ok := f.keyIdx[k]; ok {
+			return i
+		}
+		return -1
+	}
+	return slices.Index(f.keys, k)
+}
+
 // setItems takes the list the items now are: rows whose keys are gone are
 // removed, rows on their way out whose keys came back return, every row
 // is told its item and place, and the empty branch follows the list.
 // Duplicate keys are deterministically isolated (first occurrence wins) and
 // reported via ggui.ReportDiagnostic without panicking.
 func (f *EachWidget[T, K]) setItems(list []T) {
+	if f.positional {
+		f.setItemsPositional(list)
+		return
+	}
 	if f.sameKeys(list) {
 		// No row comes, goes or moves: only those built, which the LRU
 		// list holds, are told of their items. Rows on their way out are
@@ -258,17 +287,17 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 		ggui.Relayout(f.env)
 		return
 	}
-	if f.seen == nil {
-		f.seen = make(map[K]bool, len(list))
+	if f.keyIdx == nil {
+		f.keyIdx = make(map[K]int, len(list))
 	} else {
-		clear(f.seen)
+		clear(f.keyIdx)
 	}
-	seen := f.seen
-	items, keys := f.keysOf(list, seen)
-	f.removeGone(seen)
-	f.returnLeaving(seen)
-	for i, k := range keys {
-		if e := f.entries[k]; e != nil {
+	keyIdx := f.keyIdx
+	items, keys := f.keysOf(list, keyIdx)
+	f.removeGone(keyIdx)
+	f.returnLeaving(keyIdx)
+	for k, e := range f.entries {
+		if i, ok := keyIdx[k]; ok {
 			reactive.Set(&e.item, items[i])
 			reactive.Set(&e.position, i)
 		}
@@ -282,10 +311,117 @@ func (f *EachWidget[T, K]) setItems(list []T) {
 	}
 	clear(f.keys)
 	f.spareKeys = f.keys[:0]
-	f.items, f.keys, f.stale = items, keys, true
+	f.items, f.keys, f.stale, f.estDirty = items, keys, true, true
 	f.itemsGen++
 	// A whole layout, not one the Scroll around holds: Invalidate
 	// would have that Scroll check its size by it.
+	ggui.Relayout(f.env)
+}
+
+// setItemsPositional reconciles a positional list (Each/Lines, key(i, _) == i)
+// in O(mounted + |delta| + log N) without allocating or hashing a key map.
+func (f *EachWidget[T, K]) setItemsPositional(list []T) {
+	oldN, newN := len(f.items), len(list)
+	if oldN == newN && newN > 0 {
+		for e := f.lruTail; e != nil; e = e.lruPrev {
+			reactive.Set(&e.item, list[reactive.Peek(&e.position)])
+		}
+		f.items = list
+		f.itemsGen++
+		ggui.Relayout(f.env)
+		return
+	}
+	if newN > oldN {
+		f.keys = slices.Grow(f.keys, newN-oldN)
+		for i := oldN; i < newN; i++ {
+			f.keys = append(f.keys, f.key(i, list[i]))
+		}
+	} else if newN < oldN {
+		// Remove entries at indices [newN, oldN).
+		if len(f.entries) > 0 {
+			if f.transition == nil || f.virtual() || f.reduced {
+				for k, e := range f.entries {
+					if reactive.Peek(&e.position) >= newN {
+						delete(f.entries, k)
+						f.lruRemove(e)
+						e.dispose()
+					}
+				}
+			} else {
+				prevLeaving := len(f.leaving)
+				var now time.Time
+				hasNow := false
+				for i := newN; i < oldN; i++ {
+					k := f.keys[i]
+					e := f.entries[k]
+					if e == nil {
+						continue
+					}
+					delete(f.entries, k)
+					f.lruRemove(e)
+					if e.transition() == nil {
+						e.dispose()
+						continue
+					}
+					if !hasNow {
+						now = ggui.Now()
+						hasNow = true
+					}
+					e.index = i
+					e.since = now
+					e.leaving = true
+					f.leaving = append(f.leaving, e)
+					f.leaveKeys = append(f.leaveKeys, k)
+				}
+				if prevLeaving > 0 && len(f.leaving) > prevLeaving && f.leaving[prevLeaving-1].index > f.leaving[prevLeaving].index {
+					f.mergeLeaving(prevLeaving)
+				}
+			}
+		}
+		clear(f.keys[newN:])
+		f.keys = f.keys[:newN]
+	}
+	if len(f.leaving) > 0 {
+		kept := 0
+		for i, e := range f.leaving {
+			k := f.leaveKeys[i]
+			if e.index >= 0 && e.index < newN {
+				e.leaving = false
+				f.entries[k] = e
+				f.lruPushFront(e)
+				e.transition().drive(1, false)
+				continue
+			}
+			f.leaving[kept], f.leaveKeys[kept] = e, k
+			kept++
+		}
+		clear(f.leaving[kept:])
+		clear(f.leaveKeys[kept:])
+		f.leaving, f.leaveKeys = f.leaving[:kept], f.leaveKeys[:kept]
+	}
+	for e := f.lruTail; e != nil; e = e.lruPrev {
+		pos := reactive.Peek(&e.position)
+		if pos >= 0 && pos < newN {
+			reactive.Set(&e.item, list[pos])
+		}
+	}
+	if newN != 0 && f.emptyDispose != nil {
+		f.emptyDispose()
+		f.emptyDispose, f.empty = nil, nil
+	}
+	if newN == 0 && f.emptyBuild != nil && f.emptyDispose == nil {
+		f.empty, f.emptyDispose = f.scope.Mount(f.emptyBuild)
+	}
+	if f.estimated() {
+		f.est.SplicePositional(oldN, newN, func(i int) K {
+			var zero T
+			return f.key(i, zero)
+		})
+	} else {
+		f.estDirty = true
+	}
+	f.items, f.stale = list, true
+	f.itemsGen++
 	ggui.Relayout(f.env)
 }
 
@@ -304,16 +440,16 @@ func (f *EachWidget[T, K]) sameKeys(list []T) bool {
 	return true
 }
 
-// keysOf returns the deduplicated items and keys of list, adding each unique
-// key to seen. If a key repeats, the first occurrence is kept at its index,
-// subsequent duplicates are skipped, and a structured "duplicate-key"
-// diagnostic is reported instead of panicking.
-func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) ([]T, []K) {
+// keysOf returns the deduplicated items and keys of list, recording each unique
+// key's final index in keyIdx. If a key repeats, the first occurrence is kept
+// at its index, subsequent duplicates are skipped, and a structured
+// "duplicate-key" diagnostic is reported instead of panicking.
+func (f *EachWidget[T, K]) keysOf(list []T, keyIdx map[K]int) ([]T, []K) {
 	keys := slices.Grow(f.spareKeys[:0], len(list))[:0]
 	var uniqueItems []T
 	for i, value := range list {
 		k := f.key(i, value)
-		if seen[k] {
+		if _, dup := keyIdx[k]; dup {
 			if uniqueItems == nil {
 				uniqueItems = make([]T, 0, len(list)-1)
 				uniqueItems = append(uniqueItems, list[:i]...)
@@ -325,7 +461,7 @@ func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) ([]T, []K) {
 			})
 			continue
 		}
-		seen[k] = true
+		keyIdx[k] = len(keys)
 		keys = append(keys, k)
 		if uniqueItems != nil {
 			uniqueItems = append(uniqueItems, value)
@@ -337,18 +473,18 @@ func (f *EachWidget[T, K]) keysOf(list []T, seen map[K]bool) ([]T, []K) {
 	return list, keys
 }
 
-// removeGone removes the rows whose keys are not in seen. When leaving
+// removeGone removes the rows whose keys are not in keyIdx. When leaving
 // transitions are active, walking f.keys directly finds each removed row at
 // its exact previous index in ascending order, avoiding both an auxiliary
 // index map and post-hoc sorting except when interleaving with rows that were
 // already leaving.
-func (f *EachWidget[T, K]) removeGone(seen map[K]bool) {
+func (f *EachWidget[T, K]) removeGone(keyIdx map[K]int) {
 	if len(f.entries) == 0 {
 		return
 	}
 	if f.transition == nil || f.virtual() || f.reduced {
 		for k, e := range f.entries {
-			if seen[k] {
+			if _, ok := keyIdx[k]; ok {
 				continue
 			}
 			delete(f.entries, k)
@@ -361,7 +497,7 @@ func (f *EachWidget[T, K]) removeGone(seen map[K]bool) {
 	var now time.Time
 	hasNow := false
 	for i, k := range f.keys {
-		if seen[k] {
+		if _, ok := keyIdx[k]; ok {
 			continue
 		}
 		e := f.entries[k]
@@ -390,12 +526,12 @@ func (f *EachWidget[T, K]) removeGone(seen map[K]bool) {
 }
 
 // returnLeaving brings back the rows on their way out whose keys are in
-// seen again, in one pass over the rows leaving.
-func (f *EachWidget[T, K]) returnLeaving(seen map[K]bool) {
+// keyIdx again, in one pass over the rows leaving.
+func (f *EachWidget[T, K]) returnLeaving(keyIdx map[K]int) {
 	kept := 0
 	for i, e := range f.leaving {
 		k := f.leaveKeys[i]
-		if seen[k] {
+		if _, ok := keyIdx[k]; ok {
 			e.leaving = false
 			f.entries[k] = e
 			f.lruPushFront(e)
@@ -889,20 +1025,30 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}()
 		if !f.virtual() {
 			rects := slotRects(dst, &f.flow, f.slotMulti, f.rects)
-			for i, e := range f.childEntries {
+			paintAt := func(i int) {
+				e := f.childEntries[i]
 				if e == pinned {
-					continue
+					return
 				}
 				rc := ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size)
 				if e.leaving {
 					dst.Group(e, func() { dst.PaintSlot(e, 0, e.widget, rc) })
-					continue
+					return
 				}
 				itemIdx := i
 				if i < len(f.childItem) {
 					itemIdx = f.childItem[i]
 				}
 				dst.Group(e, func() { f.paintRow(dst, e, rc, itemIdx, n) })
+			}
+			if !f.slotMulti && len(f.childEntries) >= mostScannedChildren && len(rects) == len(f.childEntries) {
+				if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
+					f.visitReach(r, reach, paintAt)
+					return
+				}
+			}
+			for i := range f.childEntries {
+				paintAt(i)
 			}
 			return
 		}
@@ -966,13 +1112,14 @@ func (f *EachWidget[T, K]) virtual() bool { return f.extent > 0 || f.estimate > 
 // its own size, and places the rest from their sizes as last known.
 func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggui.Size {
 	est := &f.est
-	if f.stale {
-		est.KeysChanged(f.keys)
-		f.stale = false
+	if f.estDirty {
+		est.KeysChangedIndex(f.keys, f.keyIdx)
+		f.estDirty = false
 	}
+	f.stale = false
 	n := len(f.items)
 	gap := f.gapFor(env)
-	est.Place(f.keys, f.estimate, gap)
+	est.PlaceWithIndex(f.keys, f.keyIdx, f.estimate, gap)
 
 	vp, ok := viewportAlong(env, f.horizontal)
 	port := scrollPortAlong(env, f.horizontal)
@@ -982,7 +1129,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	// Scroll keeps the rows in view in place; and as far again either side,
 	// so that a wheel's step finds its rows laid out, as does a window a
 	// frame off where the list starts in it.
-	lo := vp.Offset - f.lead + est.Moved(f.keys)
+	lo := vp.Offset - f.lead + est.MovedWith(f.keys, f.indexOfKey)
 	reach := vp.Extent / 2
 	// The Scroll moves only as far as its content reaches: a window that
 	// would pass either end of it stops short of lo, at the list's start
@@ -1020,7 +1167,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 	f.rects = f.virtualRects
 	f.last = i
 	if resized {
-		est.Place(f.keys, f.estimate, gap)
+		est.PlaceWithIndex(f.keys, f.keyIdx, f.estimate, gap)
 	}
 
 	total := est.Total()
@@ -1034,7 +1181,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 		}
 	}
 
-	d := est.TakeMoved(f.keys)
+	d := est.TakeMovedWith(f.keys, f.indexOfKey)
 	if !windowed || port == nil {
 		return result
 	}

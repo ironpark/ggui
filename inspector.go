@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"cmp"
 	"reflect"
 	"slices"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ironpark/ggui/inspect"
+	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
@@ -178,10 +180,11 @@ func (s inspectSource) region(w Widget, out []inspect.Field) []inspect.Field {
 
 // withinOf is the within handler of the region at i of the frame's.
 func (s inspectSource) withinOf(i int) any {
-	for _, e := range s.f.withins {
-		if int(e.at) == i {
-			return e.h
-		}
+	ws := s.f.withins
+	if j, ok := slices.BinarySearchFunc(ws, int32(i), func(e withinEntry, idx int32) int {
+		return cmp.Compare(e.at, idx)
+	}); ok {
+		return ws[j].h
 	}
 	return nil
 }
@@ -237,6 +240,11 @@ func (s inspectSource) Semantic(i int) int {
 		return s.semanticUnder(e.Rect)
 	}
 	sem := s.f.sem
+	if k := a11y.Key(w); k != nil {
+		if idx := s.f.semIndex[k]; idx > 0 && idx <= len(sem) && xutil.Same(sem[idx-1].handler, w) {
+			return idx - 1
+		}
+	}
 	for j := range sem {
 		if xutil.Same(sem[j].handler, w) {
 			return j
@@ -301,6 +309,8 @@ func inspectLabel(w Widget) string {
 type inspectSemTree struct{ tree *SemTree }
 
 func (s inspectSemTree) Len() int { return s.tree.Len() }
+
+func (s inspectSemTree) HitTestRect(p inspect.Point) int { return s.tree.HitTestRect(p) }
 
 func (s inspectSemTree) SemanticNode(i int) inspect.SemanticNode {
 	sn := s.tree.Ref(i)
@@ -410,11 +420,13 @@ func (f *frameState) traceEnter(c *Canvas, w Widget, r Rect) (parent int) {
 	} else {
 		f.traceRoots++
 	}
-	f.trace = append(f.trace, inspect.Node{
+	node := inspect.Node{
 		Rect: r, Depth: f.depth, Name: widgetName(w), Kind: inspectKind(w),
 		ID: inspectComparable(idOf(w)), Instance: inspectComparable(w),
 		Path: path, Clip: c.clip, Clipped: c.clipped,
-	})
+	}
+	node.SetParent(parent - 1)
+	f.trace = append(f.trace, node)
 	f.traceWidgets = append(f.traceWidgets, w)
 	f.traceParent = len(f.trace)
 	f.depth++

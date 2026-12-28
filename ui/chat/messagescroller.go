@@ -4,13 +4,13 @@ import (
 	"image/color"
 	"math"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/sumtree"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
@@ -54,11 +54,15 @@ type TranscriptVisibility struct {
 	CanScrollStart, CanScrollEnd bool
 }
 
-type transcriptIndex struct {
-	rows    []MessageEntry
-	idToIdx map[string]int
-	anchors []int
+type scrollerMeasureKey struct {
+	width            float64
+	scale, textScale float64
+	fontGen          uint64
+	theme            *theme.Theme
+	envText          ggui.TextStyle
 }
+
+const defaultMessageEstimate = 64.0
 
 // MessageScrollerWidget owns viewport behavior, never message storage or I/O.
 // Keep it alive across transcript updates. AutoScroll defaults to false; the
@@ -69,11 +73,18 @@ type MessageScrollerWidget struct {
 	inter                                                         ggui.Interactive
 	words                                                         *ui.Strings // the Strings of the last layout
 	source                                                        ggui.Readable[[]MessageEntry]
-	idx                                                           *reactive.DerivedValue[*transcriptIndex]
-	curIdx                                                        *transcriptIndex
+	lastSrcVer                                                    uint64
+	hasSrcVer                                                     bool
 	rows                                                          []MessageEntry
-	starts                                                        []float64
-	sizes                                                         []ggui.Size
+	idToIdx                                                       map[string]int
+	extents                                                       sumtree.ExtentTree
+	rowMeasGen                                                    []uint32
+	rowH                                                          []float64 // -1 when unmeasured; mirrors extents measured sizes for O(1) reads
+	measureGen                                                    uint32
+	measureKey                                                    scrollerMeasureKey
+	estHeight                                                     float64
+	laidGap                                                       float64
+	laidWidth                                                     float64
 	offset, total, viewport, height, gap, margin, peek, threshold float64
 	opening                                                       ScrollPosition
 	opened, auto, following                                       bool
@@ -116,28 +127,17 @@ type MessageScrollerWidget struct {
 // eases in at an edge the reader has scrolled away from and scrolls back to it.
 func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget {
 	property.Require(items, "chat.MessageScroller")
-	s := &MessageScrollerWidget{source: items, height: 320, gap: -1, peek: 64, threshold: 8, opening: ScrollEnd, duration: 200 * time.Millisecond}
-	s.idx = reactive.Derived(func() *transcriptIndex {
-		rows := slices.Clone(reactive.Get(items))
-		idToIdx := make(map[string]int, len(rows))
-		var anchors []int
-		for i, row := range rows {
-			if row.ID == "" {
-				panic("chat.MessageScroller: message IDs must be nonempty and unique")
-			}
-			if _, dup := idToIdx[row.ID]; dup {
-				panic("chat.MessageScroller: message IDs must be nonempty and unique")
-			}
-			if row.Content == nil {
-				panic("chat.MessageScroller: nil content")
-			}
-			idToIdx[row.ID] = i
-			if row.Anchor {
-				anchors = append(anchors, i)
-			}
-		}
-		return &transcriptIndex{rows: rows, idToIdx: idToIdx, anchors: anchors}
-	})
+	s := &MessageScrollerWidget{
+		source:    items,
+		idToIdx:   map[string]int{},
+		estHeight: defaultMessageEstimate,
+		height:    320,
+		gap:       -1,
+		peek:      64,
+		threshold: 8,
+		opening:   ScrollEnd,
+		duration:  200 * time.Millisecond,
+	}
 	s.inter.Role = ggui.RoleGroup
 	s.inter.AutoKey()
 	s.pause = s.Pause
@@ -276,12 +276,39 @@ func (s *MessageScrollerWidget) Visibility() TranscriptVisibility {
 }
 func (s *MessageScrollerWidget) limit() float64 { return max(0, s.total-s.viewport) }
 func (s *MessageScrollerWidget) index(id string) int {
-	if s.curIdx != nil {
-		if i, ok := s.curIdx.idToIdx[id]; ok {
-			return i
-		}
+	if i, ok := s.idToIdx[id]; ok {
+		return i
 	}
 	return -1
+}
+
+func (s *MessageScrollerWidget) rowStart(i int) float64 {
+	st, _ := s.extents.Start(i)
+	return st
+}
+
+func (s *MessageScrollerWidget) rowSize(i int) float64 {
+	if i >= 0 && i < len(s.rowH) && s.rowH[i] >= 0 {
+		return s.rowH[i]
+	}
+	return s.estHeight
+}
+
+// rowAtOffset returns the first row whose bottom (excluding its trailing gap)
+// exceeds off, or len(s.rows) if none.
+func (s *MessageScrollerWidget) rowAtOffset(off float64) int {
+	n := len(s.rows)
+	if n == 0 {
+		return 0
+	}
+	i := s.extents.RowAt(off)
+	if i < n {
+		st, _ := s.extents.Start(i)
+		if st+s.rowSize(i) <= off {
+			i++
+		}
+	}
+	return i
 }
 
 // clearTargets drops every queued scroll destination; the caller sets its own.
@@ -333,11 +360,9 @@ func (s *MessageScrollerWidget) Save() TranscriptPosition {
 	if n == 0 {
 		return TranscriptPosition{Following: s.following}
 	}
-	i := sort.Search(n, func(i int) bool {
-		return s.starts[i]+s.sizes[i].H > s.offset
-	})
+	i := s.rowAtOffset(s.offset)
 	if i < n {
-		return TranscriptPosition{s.rows[i].ID, s.offset - s.starts[i], s.following}
+		return TranscriptPosition{s.rows[i].ID, s.offset - s.rowStart(i), s.following}
 	}
 	return TranscriptPosition{Following: s.following}
 }
@@ -348,7 +373,8 @@ func (s *MessageScrollerWidget) Restore(p TranscriptPosition) {
 	ggui.Invalidate(s.env)
 }
 func (s *MessageScrollerWidget) target(i int, align ScrollAlignment) float64 {
-	start, end := s.starts[i], s.starts[i]+s.sizes[i].H
+	start := s.rowStart(i)
+	end := start + s.rowSize(i)
 	switch align {
 	case ScrollAlignCenter:
 		return (start + end - s.viewport) / 2
@@ -365,10 +391,324 @@ func (s *MessageScrollerWidget) target(i int, align ScrollAlignment) float64 {
 	}
 	return start - s.margin
 }
+
+func validateMessageEntry(row MessageEntry) {
+	if row.ID == "" {
+		panic("chat.MessageScroller: message IDs must be nonempty and unique")
+	}
+	if row.Content == nil {
+		panic("chat.MessageScroller: nil content")
+	}
+}
+
+// syncRows incrementally reconciles s.rows, s.idToIdx, s.extents, and
+// s.rowMeasGen with the reactive source. Common streaming tail-replace and
+// tail-append updates preserve existing measurements and update idToIdx and
+// anchor markers in O(1) without rebuilding the full index map.
+func (s *MessageScrollerWidget) syncRows(gap float64) {
+	items := reactive.Get(s.source)
+	var srcVer uint64
+	var hasVer bool
+	if ls, ok := s.source.(reactive.LayoutSource); ok {
+		srcVer = ls.LayoutVersion()
+		hasVer = true
+		if s.hasSrcVer && srcVer == s.lastSrcVer && len(items) == len(s.rows) {
+			return
+		}
+	}
+	s.lastSrcVer, s.hasSrcVer = srcVer, hasVer
+
+	old := s.rows
+	m, n := len(old), len(items)
+	if n == 0 {
+		clear(s.rows)
+		s.rows = s.rows[:0]
+		clear(s.idToIdx)
+		s.rowMeasGen = s.rowMeasGen[:0]
+		s.rowH = s.rowH[:0]
+		s.extents.Reset(0, s.estHeight, gap)
+		return
+	}
+
+	// Fast path 1: same prefix IDs (covers streaming tail-replace and tail-append).
+	if m > 0 && n >= m {
+		prefixSame := true
+		for i := range m {
+			if old[i].ID != items[i].ID {
+				prefixSame = false
+				break
+			}
+		}
+		if prefixSame {
+			// Validate new suffix and check for duplicate IDs before mutating.
+			var seenNew map[string]struct{}
+			if n-m > 1 {
+				seenNew = make(map[string]struct{}, n-m)
+			}
+			for i := m; i < n; i++ {
+				row := items[i]
+				validateMessageEntry(row)
+				if _, dup := s.idToIdx[row.ID]; dup {
+					panic("chat.MessageScroller: message IDs must be nonempty and unique")
+				}
+				if seenNew != nil {
+					if _, dup := seenNew[row.ID]; dup {
+						panic("chat.MessageScroller: message IDs must be nonempty and unique")
+					}
+					seenNew[row.ID] = struct{}{}
+				}
+			}
+			for i := range m {
+				row := items[i]
+				if row.Content == nil {
+					panic("chat.MessageScroller: nil content")
+				}
+				if !property.Same(old[i].Content, row.Content) {
+					s.rows[i].Content = row.Content
+					s.rowMeasGen[i] = 0
+				}
+				if old[i].Anchor != row.Anchor {
+					s.rows[i].Anchor = row.Anchor
+					s.extents.SetMarker(i, row.Anchor)
+				}
+			}
+			if n > m {
+				s.rows = append(s.rows, items[m:n]...)
+				s.rowMeasGen = slices.Grow(s.rowMeasGen, n-m)
+				s.rowH = slices.Grow(s.rowH, n-m)
+				for range n - m {
+					s.rowMeasGen = append(s.rowMeasGen, 0)
+					s.rowH = append(s.rowH, -1)
+				}
+				s.extents.Append(n - m)
+				for i := m; i < n; i++ {
+					s.idToIdx[s.rows[i].ID] = i
+					if s.rows[i].Anchor {
+						s.extents.SetMarker(i, true)
+					}
+				}
+			}
+			return
+		}
+	}
+
+	// Fast path 2: pure history prepend (old[0..m-1] matches items[k..n-1]).
+	if m > 0 && n > m {
+		k := n - m
+		suffixSame := true
+		for i := range m {
+			if old[i].ID != items[k+i].ID {
+				suffixSame = false
+				break
+			}
+		}
+		if suffixSame {
+			var seenPre map[string]struct{}
+			if k > 1 {
+				seenPre = make(map[string]struct{}, k)
+			}
+			for i := range k {
+				row := items[i]
+				validateMessageEntry(row)
+				if _, dup := s.idToIdx[row.ID]; dup {
+					panic("chat.MessageScroller: message IDs must be nonempty and unique")
+				}
+				if seenPre != nil {
+					if _, dup := seenPre[row.ID]; dup {
+						panic("chat.MessageScroller: message IDs must be nonempty and unique")
+					}
+					seenPre[row.ID] = struct{}{}
+				}
+			}
+			for i := k; i < n; i++ {
+				if items[i].Content == nil {
+					panic("chat.MessageScroller: nil content")
+				}
+			}
+			s.extents.Prepend(k)
+			s.rows = slices.Grow(s.rows, k)[:n]
+			copy(s.rows[k:], s.rows[:m])
+			copy(s.rows[:k], items[:k])
+			s.rowMeasGen = slices.Grow(s.rowMeasGen, k)[:n]
+			copy(s.rowMeasGen[k:], s.rowMeasGen[:m])
+			clear(s.rowMeasGen[:k])
+			s.rowH = slices.Grow(s.rowH, k)[:n]
+			copy(s.rowH[k:], s.rowH[:m])
+			for i := range k {
+				s.rowH[i] = -1
+			}
+			for id, idx := range s.idToIdx {
+				s.idToIdx[id] = idx + k
+			}
+			for i := range k {
+				s.idToIdx[s.rows[i].ID] = i
+				if s.rows[i].Anchor {
+					s.extents.SetMarker(i, true)
+				}
+			}
+			for i := k; i < n; i++ {
+				if !property.Same(s.rows[i].Content, items[i].Content) {
+					s.rows[i].Content = items[i].Content
+					s.rowMeasGen[i] = 0
+				}
+				if s.rows[i].Anchor != items[i].Anchor {
+					s.rows[i].Anchor = items[i].Anchor
+					s.extents.SetMarker(i, items[i].Anchor)
+				}
+			}
+			return
+		}
+	}
+
+	// General path: first load or arbitrary splice/reorder/deletion.
+	if s.idToIdx == nil {
+		s.idToIdx = make(map[string]int, n)
+	} else {
+		clear(s.idToIdx)
+	}
+	for i, row := range items {
+		validateMessageEntry(row)
+		if _, dup := s.idToIdx[row.ID]; dup {
+			panic("chat.MessageScroller: message IDs must be nonempty and unique")
+		}
+		s.idToIdx[row.ID] = i
+	}
+	if cap(s.rows) < n {
+		s.rows = make([]MessageEntry, n)
+	} else {
+		if n < len(s.rows) {
+			clear(s.rows[n:])
+		}
+		s.rows = s.rows[:n]
+	}
+	copy(s.rows, items)
+	if cap(s.rowMeasGen) < n {
+		s.rowMeasGen = make([]uint32, n)
+		s.rowH = make([]float64, n)
+	} else {
+		s.rowMeasGen = s.rowMeasGen[:n]
+		clear(s.rowMeasGen)
+		s.rowH = s.rowH[:n]
+	}
+	for i := range n {
+		s.rowH[i] = -1
+	}
+	s.extents.Reset(n, s.estHeight, gap)
+	for i, row := range s.rows {
+		if row.Anchor {
+			s.extents.SetMarker(i, true)
+		}
+	}
+}
+
+func (s *MessageScrollerWidget) overscan() float64 {
+	return max(s.viewport*0.5, 200.0)
+}
+
+func (s *MessageScrollerWidget) measureRow(i int, width float64, env ggui.Env, force bool) float64 {
+	if !force && s.rowMeasGen[i] == s.measureGen {
+		return s.rowSize(i)
+	}
+	sz := ggui.MeasureWidget(s.rows[i].Content, ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
+	if s.extents.MeasuredCount() == 0 && sz.H > 0 {
+		s.estHeight = clamp(sz.H, 16, 400)
+		s.extents.SetEstimateGap(s.estHeight, s.laidGap)
+	}
+	s.extents.MeasureAt(i, sz.H)
+	s.rowH[i] = sz.H
+	s.rowMeasGen[i] = s.measureGen
+	return sz.H
+}
+
+func (s *MessageScrollerWidget) measureWindowAroundOffset(offset, width float64, env ggui.Env) {
+	n := len(s.rows)
+	if n == 0 {
+		s.total = 0
+		return
+	}
+	over := s.overscan()
+	startIdx := s.extents.RowAt(max(0, offset-over))
+	if startIdx >= n {
+		startIdx = n - 1
+	}
+	pos := s.rowStart(startIdx)
+	visBot := offset + s.viewport
+	scanBot := visBot + over
+	gap := s.laidGap
+	for i := startIdx; i < n && pos < scanBot; i++ {
+		estH := s.rowSize(i)
+		inView := pos+estH > offset && pos < visBot
+		h := s.measureRow(i, width, env, inView)
+		pos += h + gap
+	}
+	s.total = s.extents.Total()
+}
+
+func (s *MessageScrollerWidget) measureBottom(width float64, env ggui.Env) {
+	n := len(s.rows)
+	if n == 0 {
+		s.total = 0
+		return
+	}
+	limitH := s.viewport + s.overscan()
+	gap := s.laidGap
+	acc := 0.0
+	for i := n - 1; i >= 0 && acc < limitH; i-- {
+		inView := acc < s.viewport
+		h := s.measureRow(i, width, env, inView)
+		acc += h
+		if i > 0 {
+			acc += gap
+		}
+	}
+	s.total = s.extents.Total()
+}
+
+// measureAroundRow measures anchorIdx and enough neighbors above and below to
+// cover the viewport plus overscan when offset = start(anchorIdx) + anchorRel,
+// returning the updated start(anchorIdx).
+func (s *MessageScrollerWidget) measureAroundRow(anchorIdx int, anchorRel, width float64, env ggui.Env) float64 {
+	n := len(s.rows)
+	if anchorIdx < 0 || anchorIdx >= n {
+		s.total = s.extents.Total()
+		return 0
+	}
+	over := s.overscan()
+	gap := s.laidGap
+	ah := s.measureRow(anchorIdx, width, env, true)
+
+	// Measure rows below anchorIdx covering viewport + overscan.
+	needBelow := max(0.0, anchorRel+s.viewport+over-ah)
+	visBelow := max(0.0, anchorRel+s.viewport-ah)
+	acc := 0.0
+	for i := anchorIdx + 1; i < n && acc < needBelow; i++ {
+		if i > anchorIdx+1 || ah > 0 {
+			acc += gap
+		}
+		h := s.measureRow(i, width, env, acc < visBelow)
+		acc += h
+	}
+
+	// Measure rows above anchorIdx covering any visible lead + overscan.
+	needAbove := max(0.0, -anchorRel+over)
+	visAbove := max(0.0, -anchorRel)
+	acc = 0.0
+	for i := anchorIdx - 1; i >= 0 && acc < needAbove; i-- {
+		h := s.measureRow(i, width, env, acc < visAbove)
+		acc += h + gap
+	}
+
+	s.total = s.extents.Total()
+	return s.rowStart(anchorIdx)
+}
+
 func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
 	saved := s.Save()
-	oldRows := s.rows
+	lastOldID := ""
+	if len(s.rows) > 0 {
+		lastOldID = s.rows[len(s.rows)-1].ID
+	}
 	s.theme, s.env, s.reduced = themeOf(env), env, env.ReducedMotion()
 	s.words = ui.StringsOf(env)
 	s.startButton.Name(s.words.ScrollToStart)
@@ -378,18 +718,45 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	s.buttonIn, s.buttonOut = env.Motion(t.MotionSlow), env.Motion(2*t.MotionSlow)
 	size := c.Constrain(ggui.Sz(bounded(c.MaxW, 400), min(c.MaxH, s.height)))
 	s.viewport = size.H
-	cur := reactive.Get(s.idx)
-	s.curIdx = cur
-	rows := cur.rows
-	s.rows = rows
-	s.measureRows(rows, size.W, env)
-	if len(rows) > 0 && !s.opened {
-		s.open(rows)
-	} else if len(rows) > 0 {
-		s.keepPosition(saved, rows, oldRows)
+	s.laidWidth = size.W
+
+	gap := s.gap
+	if gap < 0 {
+		gap = 3 * s.theme.Space
+	}
+	if gap != s.laidGap {
+		s.laidGap = gap
+		s.extents.SetEstimateGap(s.estHeight, gap)
+	}
+
+	envText := env.Text()
+	envText.Color = nil
+	mk := scrollerMeasureKey{
+		width:     size.W,
+		scale:     ggui.CurrentScale(),
+		textScale: env.TextScale(),
+		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+		theme:     s.theme,
+		envText:   envText,
+	}
+	if s.measureGen == 0 || mk != s.measureKey {
+		s.measureGen++
+		s.measureKey = mk
+	}
+
+	s.syncRows(gap)
+	n := len(s.rows)
+	if n == 0 {
+		s.total = 0
+		s.offset = 0
+	} else if !s.opened {
+		s.open(size.W, env)
+	} else {
+		s.keepPosition(saved, lastOldID, size.W, env)
 	}
 	if i := s.index(s.anchor); s.anchor != "" && i >= 0 {
-		start := max(0, s.starts[i]-s.margin-s.peek)
+		s.measureRow(i, size.W, env, false)
+		start := max(0, s.rowStart(i)-s.margin-s.peek)
 		s.total = max(s.total, start+s.viewport)
 		if s.following {
 			s.offset = max(start, s.limit())
@@ -401,70 +768,76 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	return size
 }
 
-// measureRows lays rows out at width, a gap apart, and records where each
-// starts and the transcript's total height.
-func (s *MessageScrollerWidget) measureRows(rows []MessageEntry, width float64, env ggui.Env) {
-	gap := s.gap
-	if gap < 0 {
-		gap = 3 * s.theme.Space
-	}
-	if cap(s.starts) < len(rows) {
-		s.starts = make([]float64, 0, len(rows))
-		s.sizes = make([]ggui.Size, 0, len(rows))
-	} else {
-		s.starts, s.sizes = s.starts[:0], s.sizes[:0]
-	}
-	s.total = 0
-	for i, row := range rows {
-		if i > 0 {
-			s.total += gap
-		}
-		s.starts = append(s.starts, s.total)
-		sz := ggui.MeasureWidget(row.Content, ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
-		s.sizes = append(s.sizes, sz)
-		s.total += sz.H
-	}
-}
-
 // open places the first nonempty transcript at the edge or the last anchor
 // Opening names, and follows the end if it opened there.
-func (s *MessageScrollerWidget) open(rows []MessageEntry) {
+func (s *MessageScrollerWidget) open(width float64, env ggui.Env) {
 	s.opened = true
-	s.offset = s.limit()
-	if s.opening == ScrollStart {
+	n := len(s.rows)
+	switch s.opening {
+	case ScrollStart:
+		s.measureAroundRow(0, 0, width, env)
 		s.offset = 0
-	}
-	if s.opening == ScrollLastAnchor && s.curIdx != nil && len(s.curIdx.anchors) > 0 {
-		last := s.curIdx.anchors[len(s.curIdx.anchors)-1]
-		s.offset = min(s.starts[last]-s.margin, s.limit())
+	case ScrollLastAnchor:
+		if last := s.extents.MarkerBefore(n - 1); last >= 0 {
+			st := s.measureAroundRow(last, -s.margin, width, env)
+			s.offset = min(st-s.margin, s.limit())
+		} else {
+			s.measureBottom(width, env)
+			s.offset = s.limit()
+		}
+	default:
+		s.measureBottom(width, env)
+		s.offset = s.limit()
 	}
 	s.following = s.auto && s.limit()-s.offset <= s.threshold
 }
 
 // keepPosition holds the reader's place as the rows change: at the end
 // while following it, else on the row saved names. An anchor among the rows
-// added after the last of oldRows takes the place, a peek below the margin.
-func (s *MessageScrollerWidget) keepPosition(saved TranscriptPosition, rows, oldRows []MessageEntry) {
-	if s.following && s.auto {
-		s.offset = s.limit()
-	} else if i := s.index(saved.MessageID); i >= 0 {
-		s.offset = s.starts[i] + saved.Offset
-	}
-	if len(oldRows) == 0 {
-		return
-	}
-	lastOld := s.index(oldRows[len(oldRows)-1].ID)
-	if lastOld < 0 {
-		return
-	}
-	for i := lastOld + 1; i < len(rows); i++ {
-		if rows[i].Anchor {
-			s.anchor = rows[i].ID
-			s.offset = max(0, s.starts[i]-s.margin-s.peek)
-			s.following = s.auto
+// added after lastOldID takes the place, a peek below the margin.
+func (s *MessageScrollerWidget) keepPosition(saved TranscriptPosition, lastOldID string, width float64, env ggui.Env) {
+	newAnchor := -1
+	if lastOldID != "" {
+		if lastOld := s.index(lastOldID); lastOld >= 0 {
+			if a := s.extents.MarkerBefore(len(s.rows) - 1); a > lastOld {
+				newAnchor = a
+			}
 		}
 	}
+	if newAnchor >= 0 {
+		s.anchor = s.rows[newAnchor].ID
+		st := s.measureAroundRow(newAnchor, -(s.margin + s.peek), width, env)
+		s.offset = max(0, st-s.margin-s.peek)
+		s.following = s.auto
+		return
+	}
+	if s.following && s.auto {
+		s.measureBottom(width, env)
+		s.offset = s.limit()
+		return
+	}
+	if s.restore != nil {
+		if ri := s.index(s.restore.MessageID); ri >= 0 {
+			s.measureAroundRow(ri, s.restore.Offset, width, env)
+			return
+		}
+	}
+	if s.pendingID != "" {
+		if pi := s.index(s.pendingID); pi >= 0 {
+			s.measureRow(pi, width, env, true)
+			off := s.target(pi, s.pendingAlign)
+			s.measureAroundRow(pi, off-s.rowStart(pi), width, env)
+			return
+		}
+	}
+	if i := s.index(saved.MessageID); i >= 0 {
+		st := s.measureAroundRow(i, saved.Offset, width, env)
+		s.offset = st + saved.Offset
+		return
+	}
+	s.measureWindowAroundOffset(s.offset, width, env)
 }
+
 func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s.rect = r
 	dst.HitPointer(r, s)
@@ -472,13 +845,17 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.ObserveInput(r, s.pause)
 	if s.restore != nil {
 		if i := s.index(s.restore.MessageID); i >= 0 {
-			s.jump(s.starts[i]+s.restore.Offset, false)
+			st := s.measureAroundRow(i, s.restore.Offset, s.laidWidth, s.env)
+			s.jump(st+s.restore.Offset, false)
 			s.following = s.restore.Following && s.auto
 			s.restore = nil
 		}
 	}
 	if s.pendingID != "" {
 		if i := s.index(s.pendingID); i >= 0 {
+			s.measureRow(i, s.laidWidth, s.env, true)
+			off := s.target(i, s.pendingAlign)
+			s.measureAroundRow(i, off-s.rowStart(i), s.laidWidth, s.env)
 			s.jump(s.target(i, s.pendingAlign), true)
 			s.pendingID = ""
 		}
@@ -530,38 +907,59 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 	if n == 0 {
 		return
 	}
-	if s.curIdx != nil && len(s.curIdx.anchors) > 0 {
+	if s.extents.MarkerCount() > 0 {
 		threshold := s.offset + s.margin + s.peek
-		pos := sort.Search(len(s.curIdx.anchors), func(k int) bool {
-			return s.starts[s.curIdx.anchors[k]] > threshold
-		})
-		if pos > 0 {
-			v.CurrentAnchorID = s.rows[s.curIdx.anchors[pos-1]].ID
+		if threshold >= 0 {
+			lastEligible := min(s.extents.RowAt(threshold), n-1)
+			for lastEligible >= 0 && s.rowStart(lastEligible) > threshold {
+				lastEligible--
+			}
+			if lastEligible >= 0 {
+				if a := s.extents.MarkerBefore(lastEligible); a >= 0 {
+					v.CurrentAnchorID = s.rows[a].ID
+				}
+			}
 		}
 	}
-	first := sort.Search(n, func(i int) bool {
-		return s.starts[i]+s.sizes[i].H > s.offset
-	})
+	first := s.rowAtOffset(s.offset)
+	gap := s.laidGap
 	if dst != nil && dst.Image != nil {
+		if first >= n {
+			return
+		}
+		pos := s.rowStart(first)
 		for i := first; i < n; i++ {
-			y := s.starts[i] - s.offset
+			if s.rowMeasGen[i] != s.measureGen && s.laidWidth > 0 {
+				s.measureRow(i, s.laidWidth, s.env, false)
+				s.total = s.extents.Total()
+			}
+			h := s.rowSize(i)
+			y := pos - s.offset
 			if y >= r.Size.H {
 				break
 			}
 			row := s.rows[i]
 			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
-			dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, s.sizes[i].H)))
+			dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
+			pos += h + gap
 		}
 		return
 	}
 	// Headless paints (dst == nil || dst.Image == nil) keep emitting offscreen
 	// semantics for ActionScrollIntoView.
+	pos := 0.0
 	for i, row := range s.rows {
-		y := s.starts[i] - s.offset
+		if s.rowMeasGen[i] != s.measureGen && s.laidWidth > 0 {
+			s.measureRow(i, s.laidWidth, s.env, false)
+			s.total = s.extents.Total()
+		}
+		h := s.rowSize(i)
+		y := pos - s.offset
 		if i >= first && y < r.Size.H {
 			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
 		}
-		dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, s.sizes[i].H)))
+		dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
+		pos += h + gap
 	}
 }
 

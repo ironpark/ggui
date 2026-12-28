@@ -223,11 +223,11 @@ func (f *EachWidget[T, K]) placeKey(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		start := xutil.Pick(f.horizontal, r.Origin.X, r.Origin.Y)
 		if f.extent > 0 {
-			i := slices.Index(f.keys, key)
+			i := f.indexOfKey(key)
 			return start + float64(i)*f.pin.pitch, true, i >= 0
 		}
 		if f.estimated() {
-			i := slices.Index(f.keys, key)
+			i := f.indexOfKey(key)
 			at, ok := f.est.Start(i)
 			if !ok {
 				return 0, false, false

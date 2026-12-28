@@ -177,3 +177,29 @@ func TestMarkdownSettersReplaceTheSource(t *testing.T) {
 	md.Selectable(false).Size(20)
 	node(t, p.Semantics(), ggui.RoleText, "literal")
 }
+
+func TestMarkdownTableCacheInvalidatesOnResizeAndSizeChange(t *testing.T) {
+	t.Parallel()
+	src := "| Column One | Column Two |\n| --- | --- |\n| alpha beta gamma delta | epsilon zeta eta theta |\n"
+	md := ui.Markdown(src)
+	p := ggui.NewProbe(widget.Column(md).Stretch(), ggui.Sz(500, 400))
+	defer p.Close()
+	wideCell := node(t, p.Semantics(), ggui.RoleCell, "alpha beta gamma delta")
+	// Resize narrow: column widths must shrink and cells must wrap taller.
+	p.Resize(ggui.Sz(140, 400))
+	p.Frame()
+	narrowCell := node(t, p.Semantics(), ggui.RoleCell, "alpha beta gamma delta")
+	if narrowCell.Rect.Size.H <= wideCell.Rect.Size.H {
+		t.Fatalf("narrow table cell did not wrap: wide=%v narrow=%v", wideCell.Rect, narrowCell.Rect)
+	}
+	// Resize back wide and increase font size: natural width cache must invalidate.
+	p.Resize(ggui.Sz(500, 400))
+	p.Frame()
+	baseCell := node(t, p.Semantics(), ggui.RoleCell, "alpha beta gamma delta")
+	md.Size(24)
+	p.Frame()
+	bigCell := node(t, p.Semantics(), ggui.RoleCell, "alpha beta gamma delta")
+	if bigCell.Rect.Size.H <= baseCell.Rect.Size.H {
+		t.Fatalf("larger font size did not grow table cell: base=%v big=%v", baseCell.Rect, bigCell.Rect)
+	}
+}

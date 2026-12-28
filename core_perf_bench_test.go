@@ -348,14 +348,12 @@ func BenchmarkCustomDisposeScope(b *testing.B) {
 		w := worldOf(rt)
 		r := w.ensureCustomReg()
 		owner := &reactive.Computation{}
-		keys := make([]mountKey, n)
 		for i := range n {
 			k := mountKey{parent: parent, slot: i}
-			keys[i] = k
-			r.mounts[k] = &customMount{world: w, key: k, scopeOwner: owner}
-			r.mountsByParent[parent] = append(r.mountsByParent[parent], k)
+			cm := &customMount{world: w, key: k, scopeOwner: owner}
+			r.mounts[k] = cm
+			r.linkMount(cm, true)
 		}
-		r.byScope[owner] = keys
 		w.disposeScope(owner)
 	}
 }
@@ -379,14 +377,16 @@ func BenchmarkCustomResolvePartialPaint(b *testing.B) {
 	for i := range 500 {
 		other := new(int)
 		k := mountKey{parent: other, slot: 0, occ: i}
-		r.mounts[k] = &customMount{world: w, key: k, bpID: uint64(1000 + i)}
-		r.mountsByParent[other] = append(r.mountsByParent[other], k)
+		cm := &customMount{world: w, key: k, bpID: uint64(1000 + i)}
+		r.mounts[k] = cm
+		r.linkMount(cm, true)
 	}
 	targetParent := &CachedWidget{}
 	targetRect := Rct(Pt(40, 50), Sz(100, 30))
 	tk := mountKey{parent: targetParent, slot: 0, occ: 0}
-	r.mounts[tk] = &customMount{world: w, key: tk, bpID: 42, lastWinRect: targetRect}
-	r.registerUnslottedForBench(tk)
+	tcm := &customMount{world: w, key: tk, bpID: 42, lastWinRect: targetRect}
+	r.mounts[tk] = tcm
+	r.linkMount(tcm, false)
 
 	c := &Canvas{}
 	c.fs().partial = true
@@ -463,9 +463,6 @@ func (l *frameLoop) resetPaintDepIndex() {
 }
 func (f *frameState) setDamageForBench(d Rect) {
 	f.setDamage(d)
-}
-func (r *customRegistry) registerUnslottedForBench(k mountKey) {
-	r.unslottedByParent[k.parent] = append(r.unslottedByParent[k.parent], k)
 }
 
 // --- 10. New microbenchmarks for Stage 1 core/render optimizations ---

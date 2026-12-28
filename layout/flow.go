@@ -311,9 +311,18 @@ func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowB
 	// A child's size is taken as told when it is within this of it.
 	const slack = 1e-3
 	s.giving = slices.Grow(s.giving[:0], len(items))[:len(items)]
+	active := s.activeShrink[:0]
 	for i, item := range items {
 		asked := sanitizeNonNegFinite(f.main(s.measured[i].Size))
-		s.giving[i] = giving{asked: asked, fixed: !item.shrinks() || s.measured[i].Absent || asked <= 0}
+		fixed := !item.shrinks() || s.measured[i].Absent || asked <= 0
+		s.giving[i] = giving{asked: asked, fixed: fixed}
+		if !fixed {
+			active = append(active, int32(i))
+		}
+	}
+	defer func() { s.activeShrink = active[:0] }()
+	if len(active) == 0 {
+		return 0
 	}
 	at := func(i int, target float64) float64 {
 		s.mainBounds[i] = [2]float64{0, target}
@@ -321,9 +330,8 @@ func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowB
 		return sanitizeNonNegFinite(f.main(s.measured[i].Size))
 	}
 	gave := 0.0
-	// Each round settles a child or is the last, so there are no more
-	// rounds than children.
-	for range items {
+	// Each round settles at least one active child or is the last.
+	for len(active) > 0 {
 		left := excess - gave
 		if left <= 0 {
 			break
@@ -331,22 +339,30 @@ func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowB
 		// Those whose part is all they have give it, and the rest share
 		// what is left again.
 		scaled := 0.0
-		for {
+		for len(active) > 0 {
 			scaled = 0
-			for i, item := range items {
-				if !s.giving[i].fixed {
-					scaled += s.giving[i].asked * item.shrinkFactor()
-				}
+			for _, idx := range active {
+				scaled += s.giving[idx].asked * items[idx].shrinkFactor()
+			}
+			if scaled <= 0 || math.IsInf(scaled, 1) {
+				break
 			}
 			spent := 0.0
 			fixedAny := false
-			for i, item := range items {
-				if g := &s.giving[i]; !g.fixed && scaled > 0 && !math.IsInf(scaled, 1) && left*item.shrinkFactor()/scaled >= 1 {
+			w := 0
+			for _, idx := range active {
+				i := int(idx)
+				g := &s.giving[i]
+				if left*items[i].shrinkFactor()/scaled >= 1 {
 					g.fixed = true
 					fixedAny = true
 					spent += g.asked - at(i, 0)
+					continue
 				}
+				active[w] = idx
+				w++
 			}
+			active = active[:w]
 			if !fixedAny {
 				break
 			}
@@ -356,16 +372,15 @@ func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowB
 				break
 			}
 		}
-		if scaled <= 0 || math.IsInf(scaled, 1) || left <= 0 {
+		if scaled <= 0 || math.IsInf(scaled, 1) || left <= 0 || len(active) == 0 {
 			break
 		}
 		round, held := 0.0, false
-		for i, item := range items {
+		w := 0
+		for _, idx := range active {
+			i := int(idx)
 			g := &s.giving[i]
-			if g.fixed {
-				continue
-			}
-			target := sanitizeNonNegFinite(g.asked - left*(g.asked*item.shrinkFactor()/scaled))
+			target := sanitizeNonNegFinite(g.asked - left*(g.asked*items[i].shrinkFactor()/scaled))
 			got := at(i, target)
 			if got > target+slack {
 				// It has a least size: what it gave is all it gives.
@@ -374,7 +389,10 @@ func (s *Scratch) shrink(f FlowStyle, items []Item, measure MeasureFunc, b flowB
 				continue
 			}
 			round += g.asked - got
+			active[w] = idx
+			w++
 		}
+		active = active[:w]
 		if !held {
 			gave += round
 			break

@@ -66,9 +66,13 @@ func (w *Window) cutsRead(target *ggfx.Image, r image.Rectangle) bool {
 // it for one that moves, and the overlays whose widgets they then paint.
 func (w *Window) withReads(now []Rect, window Rect) []Rect {
 	reads := w.canvas.fs().reads
+	if len(reads) == 0 {
+		return now
+	}
 	bounds := image.Rectangle{Max: w.motionSize}
+	var moreBuf [16]Rect
 	for range len(reads) { // each round holds one more
-		var more []Rect
+		more := moreBuf[:0]
 		for _, read := range reads {
 			if slices.ContainsFunc(now, func(r Rect) bool { return cuts(w.canvas.physical(r), read, bounds) }) {
 				more = append(more, w.canvas.logicalOf(read).Grow(motionSlack))
@@ -77,7 +81,10 @@ func (w *Window) withReads(now []Rect, window Rect) []Rect {
 		if len(more) == 0 {
 			return now
 		}
-		now = w.withOverlays(shape.MergeRegions(append(more, now...), window, 0, mostMotionRegions), window)
+		w.damageMergeBuf = append(w.damageMergeBuf[:0], more...)
+		w.damageMergeBuf = append(w.damageMergeBuf, now...)
+		w.damageRegionsBuf = shape.MergeRegionsInto(w.damageRegionsBuf, w.damageMergeBuf, window, 0, mostMotionRegions)
+		now = w.withOverlays(w.damageRegionsBuf, window)
 	}
 	return now
 }

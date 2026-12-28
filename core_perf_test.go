@@ -540,13 +540,9 @@ func TestCustomDisposeScopeMultiParentPreservesOtherScopes(t *testing.T) {
 
 	add := func(parent any, slot int, owner *reactive.Computation, slotted bool) mountKey {
 		k := mountKey{parent: parent, slot: slot}
-		r.mounts[k] = &customMount{world: w, key: k, scopeOwner: owner}
-		r.byScope[owner] = append(r.byScope[owner], k)
-		if slotted {
-			r.mountsByParent[parent] = append(r.mountsByParent[parent], k)
-		} else {
-			r.unslottedByParent[parent] = append(r.unslottedByParent[parent], k)
-		}
+		cm := &customMount{world: w, key: k, scopeOwner: owner}
+		r.mounts[k] = cm
+		r.linkMount(cm, slotted)
 		return k
 	}
 
@@ -560,11 +556,11 @@ func TestCustomDisposeScopeMultiParentPreservesOtherScopes(t *testing.T) {
 	if len(r.mounts) != 1 || r.mounts[keepK] == nil {
 		t.Fatalf("expected only ownerB's mount to remain, got %d mounts", len(r.mounts))
 	}
-	if len(r.mountsByParent[p1]) != 1 || r.mountsByParent[p1][0] != keepK {
-		t.Fatalf("unexpected mountsByParent[p1]: %+v", r.mountsByParent[p1])
+	if b := r.parents[p1]; b == nil || b.slottedCount != 1 || b.slottedHead.key != keepK {
+		t.Fatalf("unexpected parent bucket for p1: %+v", b)
 	}
-	if _, ok := r.unslottedByParent[p2]; ok {
-		t.Fatal("expected unslottedByParent[p2] to be deleted after scope disposal")
+	if _, ok := r.parents[p2]; ok {
+		t.Fatal("expected parent bucket for p2 to be deleted after scope disposal")
 	}
 }
 
@@ -1372,7 +1368,7 @@ func TestCoreStructSizesAndPtrData(t *testing.T) {
 		maxSize    uintptr
 		maxPtrData uintptr
 	}{
-		{"envNode", reflect.TypeFor[envNode](), 32, 32},
+		{"envTable", reflect.TypeFor[envTable](), 48, 16},
 		{"TextStyle", reflect.TypeFor[TextStyle](), 64, 24},
 		{"Env", reflect.TypeFor[Env](), 104, 48},
 		{"Canvas", reflect.TypeFor[Canvas](), 200, 80},

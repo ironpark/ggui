@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -463,6 +464,37 @@ func (s *mdStack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (s *mdStack) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	n := len(s.views)
+	if n == 0 || len(s.rects) < n {
+		return
+	}
+	// Whole frames collect semantics and hit regions across the full document
+	// (e.g. Semantics().Find, Reveal, and SelectionArea.Find on offscreen blocks);
+	// cull strictly by binary search on partial-damage repaints where input and
+	// semantics are not collected.
+	if dst != nil && !dst.TakesInput() {
+		visible := dst.Visible(r)
+		if visible.Empty() {
+			return
+		}
+		visTop := visible.Origin.Y - r.Origin.Y
+		visBot := visTop + visible.Size.H
+		first := 0
+		if visTop > 0 {
+			first = sort.Search(n, func(i int) bool {
+				rc := s.rects[i]
+				return rc.Origin.Y+rc.Size.H > visTop
+			})
+		}
+		for i := first; i < n; i++ {
+			rc := s.rects[i]
+			if rc.Origin.Y >= visBot {
+				break
+			}
+			dst.Paint(s.views[i].cache, ggui.Rct(r.Origin.Add(rc.Origin), rc.Size))
+		}
+		return
+	}
 	for i := range s.views {
 		rc := s.rects[i]
 		dst.Paint(s.views[i].cache, ggui.Rct(r.Origin.Add(rc.Origin), rc.Size))
@@ -765,23 +797,44 @@ func (l *mdList) paintMark(dst *ggui.Canvas, r ggui.Rect, it *mdItem) {
 // label weight, every other row on the muted surface. Columns are as
 // wide as their widest cell when they fit; otherwise the wider ones give
 // up width and their cells wrap.
+type mdTableNatKey struct {
+	envText          ggui.TextStyle
+	base             float64
+	mono             *ggui.Font
+	scale, textScale float64
+	fontGen          uint64
+	dir              ggui.TextDirection
+	lang             string
+}
+
 type mdTable struct {
 	widgetseal.Impl
-	m     *MarkdownWidget
-	props property.Owner
-	align []markdown.Align
-	cells [][]*widget.RichTextWidget // the heading row first
-	names [][]string
-	raw   [][]markdown.Cell // last parsed cell inlines, to skip unchanged cells during streaming
-	theme *theme.Theme
-	colW  []float64
-	rowH  []float64
-	need  []float64
-	floor []float64
-	padX  float64
-	padY  float64
-	width float64
-	rtl   bool
+	m              *MarkdownWidget
+	props          property.Owner
+	align          []markdown.Align
+	cells          [][]*widget.RichTextWidget // the heading row first
+	names          [][]string
+	raw            [][]markdown.Cell // last parsed cell inlines, to skip unchanged cells during streaming
+	natW           [][]float64       // cached natural unwrapped widths (-1 when dirty) so pass 1 never thrashes RichTextWidget.laid
+	cellH          [][]float64       // cached pass-2 wrapped heights per cell
+	cellDirty      [][]bool          // true when a cell needs pass-2 relayout
+	natKey         mdTableNatKey
+	laidColW       []float64
+	laidPadX       float64
+	laidTheme      *theme.Theme
+	laidColor      color.Color
+	laidSel        color.Color
+	laidSelectable bool
+	laidValid      bool
+	theme          *theme.Theme
+	colW           []float64
+	rowH           []float64
+	need           []float64
+	floor          []float64
+	padX           float64
+	padY           float64
+	width          float64
+	rtl            bool
 }
 
 func mdInlinesEqual(a, b []markdown.Inline) bool {
@@ -819,6 +872,17 @@ func (t *mdTable) update(b markdown.Block) bool {
 			t.cells = append(t.cells, t.newRow(r, b.Align))
 			t.names = append(t.names, make([]string, len(b.Align)))
 			t.raw = append(t.raw, make([]markdown.Cell, len(b.Align)))
+			nat := make([]float64, len(b.Align))
+			for i := range nat {
+				nat[i] = -1
+			}
+			t.natW = append(t.natW, nat)
+			t.cellH = append(t.cellH, make([]float64, len(b.Align)))
+			dirty := make([]bool, len(b.Align))
+			for i := range dirty {
+				dirty[i] = true
+			}
+			t.cellDirty = append(t.cellDirty, dirty)
 		}
 		for c, cell := range row {
 			if !newRow && mdInlinesEqual(t.raw[r][c], cell) {
@@ -827,14 +891,20 @@ func (t *mdTable) update(b markdown.Block) bool {
 			t.raw[r][c] = cell
 			t.cells[r][c].Spans(t.m.spans(cell, t.m.style.base)...)
 			t.names[r][c] = markdown.PlainText(cell)
+			t.natW[r][c] = -1
+			t.cellDirty[r][c] = true
 		}
 	}
 	if totalRows < len(t.cells) {
 		clear(t.cells[totalRows:])
 		clear(t.names[totalRows:])
 		clear(t.raw[totalRows:])
+		clear(t.natW[totalRows:])
+		clear(t.cellH[totalRows:])
+		clear(t.cellDirty[totalRows:])
 	}
 	t.cells, t.names, t.raw = t.cells[:totalRows], t.names[:totalRows], t.raw[:totalRows]
+	t.natW, t.cellH, t.cellDirty = t.natW[:totalRows], t.cellH[:totalRows], t.cellDirty[:totalRows]
 	return true
 }
 
@@ -874,10 +944,44 @@ func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.need = resized(t.need, n)
 	clear(t.need)
 	need := t.need
+
+	envText := env.Text()
+	envColor := envText.Color
+	envText.Color = nil
+	nk := mdTableNatKey{
+		envText:   envText,
+		base:      base,
+		mono:      t.m.style.mono,
+		scale:     ggui.CurrentScale(),
+		textScale: env.TextScale(),
+		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+		dir:       env.Direction(),
+		lang:      env.Language(),
+	}
+	natChanged := !t.laidValid || nk != t.natKey
+	if natChanged {
+		t.natKey = nk
+		for r := range t.natW {
+			for i := range t.natW[r] {
+				t.natW[r][i] = -1
+				t.cellDirty[r][i] = true
+			}
+		}
+	}
+
 	loose := ggui.Loose(ggui.Sz(ggui.Unbounded, ggui.Unbounded))
-	for _, row := range t.cells {
+	for r, row := range t.cells {
+		natRow := t.natW[r]
+		dRow := t.cellDirty[r]
 		for i, cell := range row {
-			need[i] = max(need[i], cell.Layout(loose, env).W)
+			w := natRow[i]
+			if w < 0 {
+				w = cell.Layout(loose, env).W
+				natRow[i] = w
+				// Pass 1 measured this cell at +Inf, so pass 2 must lay it out at colW[i].
+				dRow[i] = true
+			}
+			need[i] = max(need[i], w)
 		}
 	}
 	total := 0.0
@@ -901,15 +1005,36 @@ func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	for _, w := range t.colW {
 		t.width += w
 	}
+
+	selColor := env.EditorStyle().Selection
+	envChanged := natChanged || t.laidTheme != th || !property.Same(t.laidColor, envColor) ||
+		!property.Same(t.laidSel, selColor) || t.laidSelectable != t.m.style.selectable ||
+		t.laidPadX != t.padX || len(t.laidColW) != n
+
 	t.rowH = resized(t.rowH, len(t.cells))
 	for r, row := range t.cells {
 		h := 0.0
+		hRow := t.cellH[r]
+		dRow := t.cellDirty[r]
 		for i, cell := range row {
-			w := max(0, t.colW[i]-2*t.padX)
-			h = max(h, cell.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H)
+			if dRow[i] || envChanged || t.laidColW[i] != t.colW[i] {
+				w := max(0, t.colW[i]-2*t.padX)
+				hRow[i] = cell.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env).H
+				dRow[i] = false
+			}
+			h = max(h, hRow[i])
 		}
 		t.rowH[r] = h + 2*t.padY
 	}
+	t.laidColW = resized(t.laidColW, n)
+	copy(t.laidColW, t.colW)
+	t.laidPadX = t.padX
+	t.laidTheme = th
+	t.laidColor = envColor
+	t.laidSel = selColor
+	t.laidSelectable = t.m.style.selectable
+	t.laidValid = true
+
 	h := 0.0
 	for _, rh := range t.rowH {
 		h += rh

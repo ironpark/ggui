@@ -3,6 +3,7 @@ package ui
 import (
 	"math"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/ironpark/ggui"
@@ -91,9 +92,8 @@ type CommandWidget struct {
 	props              property.Owner
 	query              ggui.Binding[string]
 	entries            []CommandEntry
-	searchEntries      []commandSearchEntry
-	searchMenuRows     bool
-	scoreMemo          []float64
+	searchIdx          commandSearchIndex
+	rankScratch        commandRankScratch
 	items              []*menuItemWidget
 	field              *TextFieldWidget
 	results            *commandResults
@@ -172,8 +172,7 @@ func Command(query ggui.Binding[string], entries ...CommandEntry) *CommandWidget
 // Combobox uses it when its options change; callers arrange a fresh layout.
 func (c *CommandWidget) setEntries(entries []CommandEntry) {
 	c.entries = append([]CommandEntry(nil), entries...)
-	c.searchEntries = make([]commandSearchEntry, len(entries))
-	c.searchMenuRows = c.menuRows
+	c.searchIdx.valid = false
 	c.items = make([]*menuItemWidget, 0, len(entries))
 	c.matched = c.matched[:0]
 	c.highlight = -1
@@ -194,7 +193,6 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 		}
 	}
 	for i, e := range entries {
-		c.searchEntries[i] = makeCommandSearchEntry(e, c.menuRows)
 		item := newMenuItem(e.label, func(ggui.UI) { c.choose(i) }).Disabled(e.disabled)
 		item.style = commandStyle
 		item.Key(item)
@@ -356,24 +354,20 @@ func (c *CommandWidget) Height(h float64) *CommandWidget {
 	return c
 }
 
-// ensureSearchEntries refreshes cached search forms if menuRows changed after
-// setEntries was called.
+// ensureSearchEntries refreshes cached flat search arenas lazily when entries
+// or menuRows changed.
 func (c *CommandWidget) ensureSearchEntries() {
-	if len(c.searchEntries) == len(c.entries) && c.searchMenuRows == c.menuRows {
+	if c.searchIdx.valid && c.searchIdx.menuRows == c.menuRows && len(c.searchIdx.spans) == len(c.entries) {
 		return
 	}
-	c.searchEntries = make([]commandSearchEntry, len(c.entries))
-	c.searchMenuRows = c.menuRows
-	for i, e := range c.entries {
-		c.searchEntries[i] = makeCommandSearchEntry(e, c.menuRows)
-	}
+	c.searchIdx.rebuild(c.entries, c.menuRows)
 }
 
-// updateEntrySearch refreshes the cached search form for entry i after an
-// in-place label update (e.g. ComboboxWidget.Format).
+// updateEntrySearch marks the cached search arenas dirty after an in-place
+// label update (e.g. ComboboxWidget.Format).
 func (c *CommandWidget) updateEntrySearch(i int) {
-	if i >= 0 && i < len(c.searchEntries) {
-		c.searchEntries[i] = makeCommandSearchEntry(c.entries[i], c.searchMenuRows)
+	if i >= 0 && i < len(c.entries) {
+		c.searchIdx.valid = false
 	}
 }
 
@@ -400,7 +394,7 @@ func (c *CommandWidget) filter() {
 	if !c.menuRows {
 		// A palette finds what the query abbreviates, best match first; a
 		// combobox's list, below, keeps what contains it, in its order.
-		c.matched = append(c.matched, c.rank(rawQuery)...)
+		c.matched = c.rankInto(c.matched[:0], rawQuery)
 		for _, i := range c.matched {
 			if !c.entries[i].disabled {
 				c.highlight = i
@@ -411,13 +405,15 @@ func (c *CommandWidget) filter() {
 		return
 	}
 	c.ensureSearchEntries()
-	for i, e := range c.entries {
-		if e.line {
+	qMask := asciiMaskOfString(query)
+	arena := c.searchIdx.lowerArena
+	for i, sp := range c.searchIdx.spans {
+		if sp.length == 0 || (sp.asciiMask&qMask) != qMask {
 			continue
 		}
-		if strings.Contains(c.searchEntries[i].lowerText, query) {
+		if strings.Contains(arena[sp.off:sp.off+sp.length], query) {
 			c.matched = append(c.matched, i)
-			if c.highlight < 0 && !e.disabled {
+			if c.highlight < 0 && !c.entries[i].disabled {
 				c.highlight = i
 			}
 		}
@@ -626,6 +622,7 @@ type commandResults struct {
 	widgetseal.Impl
 	owner     *CommandWidget
 	rows      []commandRow
+	tops      []float64                    // top Y of each row (before its gap) relative to results origin
 	headings  map[string]*widget.BoxWidget // each group's heading, kept across layouts
 	empty     *widget.TextWidget
 	emptySize ggui.Size
@@ -649,6 +646,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := r.owner
 	t := themeOf(env)
 	r.rows = r.rows[:0]
+	r.tops = r.tops[:0]
 	actions := 0
 	for _, i := range c.matched {
 		if !c.entries[i].line {
@@ -663,6 +661,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	var w, h float64
 	previous, afterLine := "", false
 	for j, i := range c.matched {
+		r.tops = append(r.tops, h)
 		if c.entries[i].line {
 			row := commandRow{gap: pick(j > 0 && !afterLine, t.PanelPad.Bottom, 0), size: ggui.Sz(0, t.BorderWidth)}
 			r.rows = append(r.rows, row)
@@ -723,17 +722,47 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		dst.Paint(r.empty, ggui.Rct(ggui.Pt(rect.Origin.X+(rect.Size.W-s.W)/2, rect.Origin.Y+(rect.Size.H-s.H)/2), s))
 		return
 	}
+	if c.revealPending {
+		c.revealPending = false
+		if j := slices.Index(c.matched, c.highlight); j >= 0 && j < len(r.rows) {
+			row := r.rows[j]
+			y := rect.Origin.Y + r.tops[j] + row.gap + row.headingSize.H
+			at := ggui.Rct(ggui.Pt(rect.Origin.X, y), ggui.Sz(rect.Size.W, row.size.H))
+			c.rects[c.highlight] = at
+			dst.RequestReveal(at)
+		}
+	}
+	visible := dst.Visible(rect)
+	n := len(r.rows)
+	first := 0
+	visBot := math.Inf(1)
+	if visible.Empty() {
+		if dst != nil && dst.Image != nil {
+			return
+		}
+	} else {
+		visTop := visible.Origin.Y - rect.Origin.Y
+		visBot = visTop + visible.Size.H
+		if visTop > 0 {
+			first = sort.Search(n, func(j int) bool {
+				row := r.rows[j]
+				return r.tops[j]+row.gap+row.headingSize.H+row.size.H > visTop
+			})
+		}
+	}
 	t := themeOrDefault(c.theme)
-	y := rect.Origin.Y
-	for j, i := range c.matched {
+	for j := first; j < n; j++ {
+		if r.tops[j] >= visBot {
+			break
+		}
+		i := c.matched[j]
 		row := r.rows[j]
-		y += row.gap
+		y := rect.Origin.Y + r.tops[j] + row.gap
 		if c.entries[i].line {
 			// Across the list's own padding, to the panel's edges.
 			bleed := t.PanelPad.Left + t.PanelPad.Right
 			dst.Leaf(ggui.Rct(ggui.Pt(rect.Origin.X, y), ggui.Sz(rect.Size.W, row.size.H)), ggui.SemanticsNode{Role: ggui.RoleSeparator})
 			dst.FillRect(ggui.Rct(ggui.Pt(rect.Origin.X-bleed, y), ggui.Sz(rect.Size.W+2*bleed, row.size.H)), t.Border)
-			y += row.size.H
 			continue
 		}
 		if row.heading != nil {
@@ -742,15 +771,9 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		}
 		at := ggui.Rct(ggui.Pt(rect.Origin.X, y), ggui.Sz(rect.Size.W, row.size.H))
 		c.rects[i] = at
-		if c.revealPending && i == c.highlight {
-			c.revealPending = false
-			dst.RequestReveal(at)
-		}
 		c.items[i].active = i == c.highlight
 		dst.Paint(c.items[i], at)
-		y += row.size.H
 	}
-	c.revealPending = false
 }
 
 // commandSearchRow is what the search pill holds: the search icon, drawn

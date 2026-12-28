@@ -26,13 +26,17 @@ func TestBundledSVGsAndRoles(t *testing.T) {
 		}
 	}
 	for _, role := range icons.Roles() {
-		if Set().Resolve(role) == nil {
+		got := Set().Resolve(role)
+		if got == nil {
 			t.Fatalf("missing role %s", role)
 		}
-	}
-	for role := range roles {
-		if Set().Resolve(role) == nil {
-			t.Fatalf("missing role %s", role)
+		idx := roleIndex(role)
+		if idx < 0 || idx >= numRoles {
+			t.Fatalf("role %s has invalid index %d", role, idx)
+		}
+		asset, err := Asset(roleNames[idx])
+		if err != nil || got != asset {
+			t.Fatalf("role %s resolved to %p, want Asset(%q)=%p (err=%v)", role, got, roleNames[idx], asset, err)
 		}
 	}
 	if Set().Resolve(icons.Role("unknown")) != nil {

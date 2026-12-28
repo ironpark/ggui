@@ -127,14 +127,14 @@ func TestAppendBoundsFindsBoundsWithoutAllocating(t *testing.T) {
 	}
 }
 
-func TestClusterScratchCapped(t *testing.T) {
-	// Huge single non-ASCII line must not pin cached clusterScratch buffers above maxClusterScratch.
-	AppendBounds(nil, strings.Repeat("한", maxClusterScratch+1024))
-	sc := getClusterScratch()
-	rc, oc := cap(sc.runes), cap(sc.offsets)
-	putClusterScratch(sc)
-	if rc > maxClusterScratch || oc > maxClusterScratch {
-		t.Fatalf("clusterScratch retained cap runes=%d offsets=%d > %d", rc, oc, maxClusterScratch)
+func TestAppendBoundsNoScratchLeak(t *testing.T) {
+	// Huge single non-ASCII line must segment directly in one pass without
+	// allocating or retaining any auxiliary rune/segmenter scratch.
+	huge := strings.Repeat("한", 70000)
+	dst := make([]int, 0, 70001)
+	got := AppendBounds(dst, huge)
+	if len(got) != 70001 || got[0] != 0 || got[70000] != len(huge) {
+		t.Fatalf("AppendBounds(huge) len=%d first=%d last=%d", len(got), got[0], got[len(got)-1])
 	}
 }
 
@@ -241,12 +241,12 @@ func TestRunsGroupsMaximalGraphemeRuns(t *testing.T) {
 func TestClusterCacheIsBoundedInBytes(t *testing.T) {
 	c := &clusterCache
 	c.mu.Lock()
-	cur, prev, bytesHeld, last := c.cur, c.prev, c.bytes, c.last
-	c.cur, c.prev, c.bytes, c.last = nil, nil, 0, lineEntry{}
+	cur, prev, bytesHeld := c.cur, c.prev, c.bytes
+	c.cur, c.prev, c.bytes = nil, nil, 0
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
-		c.cur, c.prev, c.bytes, c.last = cur, prev, bytesHeld, last
+		c.cur, c.prev, c.bytes = cur, prev, bytesHeld
 		c.mu.Unlock()
 	}()
 

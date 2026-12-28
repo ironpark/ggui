@@ -53,6 +53,7 @@ const (
 	flagNamedPlace  // place() received a non-empty elem, stored in path until materialized
 	flagPathReady   // path has been materialized into its full "/..." form
 	flagHasCleanups // at least one cleanup was registered since the last reset
+	flagHasTicket   // at least one OnCleanupTicket was registered (requires cleanupsMu)
 )
 
 type Computation struct {
@@ -86,7 +87,7 @@ type Computation struct {
 	owner                    *Computation
 	firstChild, lastChild    *Computation
 	prevSibling, nextSibling *Computation
-	sourceIndex              map[source]int
+	sourceIndex              map[*signalCore]int
 
 	// Identity for what is constructed under this Computation: keyRoot is the
 	// identity of the mounted component or block this Computation is the root
@@ -109,8 +110,8 @@ type Computation struct {
 	// Computation in the 240 B size class and DerivedValue[int/string] in 416 B.
 	// sources is placed last in the pointer prefix so its len/cap words sit
 	// outside GC ptrdata.
-	sourcesBuf [1]source
-	sources    []source
+	sourcesBuf [1]sourceEntry
+	sources    []sourceEntry
 
 	// Pure scalar (pointer-free) fields: excluded from GC scanning.
 	// order is the computation's place in its runtime's creation order,
@@ -316,10 +317,20 @@ func runCleanupSafely(fn func(), firstPanic *any, hasPanic *bool) {
 }
 
 func (e *Computation) disposeChildren(firstPanic *any, hasPanic *bool) {
+	if e.isDisposed() {
+		for e.firstChild != nil {
+			child := e.firstChild
+			disposeChildSafely(child, firstPanic, hasPanic)
+			if e.firstChild == child {
+				break
+			}
+		}
+		return
+	}
 	var stackKids [8]*Computation
 	children := stackKids[:0]
 	for child := e.firstChild; child != nil; child = child.nextSibling {
-		if e.isDisposed() || !child.isPersistent() {
+		if !child.isPersistent() {
 			children = append(children, child)
 		}
 	}
@@ -328,14 +339,14 @@ func (e *Computation) disposeChildren(firstPanic *any, hasPanic *bool) {
 	}
 }
 
-func unsubscribeSafely(s source, e *Computation, firstPanic *any, hasPanic *bool) {
+func unsubscribeSafely(ent sourceEntry, e *Computation, firstPanic *any, hasPanic *bool) {
 	defer func() {
 		if r := recover(); r != nil && !*hasPanic {
 			*firstPanic = r
 			*hasPanic = true
 		}
 	}()
-	s.unsubscribe(e)
+	ent.src.unsubscribeAt(e, ent.subIdx)
 }
 
 // reset undoes what the last run set up: child effects, cleanups, and
@@ -345,14 +356,15 @@ func (e *Computation) reset(clearSubs bool) {
 	var cleanups []cleanupEntry
 	var firstPanic any
 	var hasPanic bool
+	hasTicket := e.flags&flagHasTicket != 0
 	defer func() {
 		var unsubPanic any
 		var hasUnsubPanic bool
 		disposed := e.isDisposed()
 		if (clearSubs || disposed) && len(e.sources) > 0 {
-			for i, s := range e.sources {
-				e.sources[i] = nil
-				unsubscribeSafely(s, e, &unsubPanic, &hasUnsubPanic)
+			for i, ent := range e.sources {
+				e.sources[i] = sourceEntry{}
+				unsubscribeSafely(ent, e, &unsubPanic, &hasUnsubPanic)
 			}
 			e.trackIdx = 0
 			e.sourceIndex = nil
@@ -360,13 +372,18 @@ func (e *Computation) reset(clearSubs bool) {
 		if len(cleanups) > 0 {
 			clear(cleanups)
 		}
-		e.cleanupsMu.Lock()
+		needLock := hasTicket || e.flags&flagHasTicket != 0
+		if needLock {
+			e.cleanupsMu.Lock()
+		}
 		if disposed {
 			clear(e.sourcesBuf[:])
 			e.sources = nil
 			clear(e.cleanups)
 			e.cleanups = nil
-			e.cleanupsMu.Unlock()
+			if needLock {
+				e.cleanupsMu.Unlock()
+			}
 			if hasUnsubPanic && !hasPanic {
 				panic(unsubPanic)
 			}
@@ -375,7 +392,9 @@ func (e *Computation) reset(clearSubs bool) {
 		if e.cleanups == nil && cleanups != nil {
 			e.cleanups = cleanups[:0]
 		}
-		e.cleanupsMu.Unlock()
+		if needLock {
+			e.cleanupsMu.Unlock()
+		}
 		if clearSubs {
 			e.sources = e.sources[:0]
 		}
@@ -393,11 +412,19 @@ func (e *Computation) reset(clearSubs bool) {
 	// it reads: every re-run used to grow both afresh. The cleanups are
 	// taken first, so that one which somehow registers another sees an
 	// empty list rather than the one being run.
-	e.cleanupsMu.Lock()
-	cleanups = e.cleanups
-	e.cleanups = nil
-	e.cleanupsMu.Unlock()
-	e.flags &^= flagHasCleanups
+	if e.flags&(flagHasCleanups|flagHasTicket) != 0 {
+		if hasTicket || e.flags&flagHasTicket != 0 {
+			hasTicket = true
+			e.cleanupsMu.Lock()
+			cleanups = e.cleanups
+			e.cleanups = nil
+			e.cleanupsMu.Unlock()
+		} else {
+			cleanups = e.cleanups
+			e.cleanups = nil
+		}
+		e.flags &^= flagHasCleanups
+	}
 	if len(cleanups) > 0 {
 		WithOwner(nil, func() {
 			for _, entry := range slices.Backward(cleanups) {
@@ -413,20 +440,31 @@ func (e *Computation) reset(clearSubs bool) {
 	}
 }
 
+func (e *Computation) patchSourceBackIdx(pos int) {
+	ent := e.sources[pos]
+	if len(ent.src.subs) == 0 {
+		ent.src.sub0SrcIdx = uint32(pos)
+	} else {
+		ent.src.subs[ent.subIdx].srcIdx = uint32(pos)
+	}
+}
+
 // trackSourceSlow handles non-fast-path source tracking: duplicate reads of
 // earlier sources, reordered reads from e.sources[trackIdx+1:], and lazy map
 // indexing when len(e.sources) > 16. Returns true if e is already subscribed.
-func (e *Computation) trackSourceSlow(s source) bool {
+func (e *Computation) trackSourceSlow(s *signalCore) bool {
 	ti := int(e.trackIdx)
 	if e.sourceIndex == nil && len(e.sources) <= 16 {
 		for i := 0; i < ti-1; i++ {
-			if e.sources[i] == s {
+			if e.sources[i].src == s {
 				return true
 			}
 		}
 		for j := ti + 1; j < len(e.sources); j++ {
-			if e.sources[j] == s {
+			if e.sources[j].src == s {
 				e.sources[ti], e.sources[j] = e.sources[j], e.sources[ti]
+				e.patchSourceBackIdx(ti)
+				e.patchSourceBackIdx(j)
 				e.trackIdx++
 				return true
 			}
@@ -434,9 +472,9 @@ func (e *Computation) trackSourceSlow(s source) bool {
 		return false
 	}
 	if e.sourceIndex == nil {
-		e.sourceIndex = make(map[source]int, len(e.sources)*2)
-		for i, src := range e.sources {
-			e.sourceIndex[src] = i
+		e.sourceIndex = make(map[*signalCore]int, len(e.sources)*2)
+		for i, ent := range e.sources {
+			e.sourceIndex[ent.src] = i
 		}
 	}
 	if idx, ok := e.sourceIndex[s]; ok {
@@ -444,10 +482,12 @@ func (e *Computation) trackSourceSlow(s source) bool {
 			return true
 		}
 		other := e.sources[ti]
-		e.sources[ti] = s
+		e.sources[ti] = e.sources[idx]
 		e.sources[idx] = other
+		e.patchSourceBackIdx(ti)
+		e.patchSourceBackIdx(idx)
 		e.sourceIndex[s] = ti
-		e.sourceIndex[other] = idx
+		e.sourceIndex[other.src] = idx
 		e.trackIdx++
 		return true
 	}
@@ -456,15 +496,15 @@ func (e *Computation) trackSourceSlow(s source) bool {
 
 // insertSource records a newly subscribed source s at e.trackIdx, displacing
 // any unseen source at that slot to the end so remaining tail elements stay
-// aligned for subsequent reads.
-func (e *Computation) insertSource(s source) {
+// aligned for subsequent reads, and returns its slot index in e.sources.
+func (e *Computation) insertSource(s *signalCore) uint32 {
 	if e.sources == nil {
 		e.sources = e.sourcesBuf[:0]
 	}
 	spilling := len(e.sources) == len(e.sourcesBuf) && &e.sources[0] == &e.sourcesBuf[0]
 	ti := int(e.trackIdx)
 	if ti == len(e.sources) {
-		e.sources = append(e.sources, s)
+		e.sources = append(e.sources, sourceEntry{src: s})
 		if spilling {
 			clear(e.sourcesBuf[:])
 		}
@@ -472,32 +512,35 @@ func (e *Computation) insertSource(s source) {
 			e.sourceIndex[s] = ti
 		}
 		e.trackIdx++
-		return
+		return uint32(ti)
 	}
 	displaced := e.sources[ti]
 	e.sources = append(e.sources, displaced)
 	if spilling {
 		clear(e.sourcesBuf[:])
 	}
-	e.sources[ti] = s
+	newPos := len(e.sources) - 1
+	e.patchSourceBackIdx(newPos)
+	e.sources[ti] = sourceEntry{src: s}
 	if e.sourceIndex != nil {
-		e.sourceIndex[displaced] = len(e.sources) - 1
+		e.sourceIndex[displaced.src] = newPos
 		e.sourceIndex[s] = ti
 	}
 	e.trackIdx++
+	return uint32(ti)
 }
 
 // hasTracked reports whether s has already been read in the current run of e
 // (i.e. sits in e.sources[:e.trackIdx]). Used while e.running is true so
 // writes to stale tail sources do not spuriously mark e dirty/check.
-func (e *Computation) hasTracked(s source) bool {
+func (e *Computation) hasTracked(s *signalCore) bool {
 	ti := int(e.trackIdx)
 	if e.sourceIndex != nil {
 		idx, ok := e.sourceIndex[s]
 		return ok && idx < ti
 	}
 	for i := 0; i < ti; i++ {
-		if e.sources[i] == s {
+		if e.sources[i].src == s {
 			return true
 		}
 	}
@@ -516,12 +559,12 @@ func (e *Computation) trimSources() {
 	var firstPanic any
 	var hasPanic bool
 	for i := start; i < n; i++ {
-		s := e.sources[i]
-		e.sources[i] = nil
+		ent := e.sources[i]
+		e.sources[i] = sourceEntry{}
 		if e.sourceIndex != nil && !dropIndex {
-			delete(e.sourceIndex, s)
+			delete(e.sourceIndex, ent.src)
 		}
-		unsubscribeSafely(s, e, &firstPanic, &hasPanic)
+		unsubscribeSafely(ent, e, &firstPanic, &hasPanic)
 	}
 	e.sources = e.sources[:start]
 	if dropIndex {
@@ -542,9 +585,9 @@ func (e *Computation) clearSources() {
 	}
 	var firstPanic any
 	var hasPanic bool
-	for i, s := range e.sources {
-		e.sources[i] = nil
-		unsubscribeSafely(s, e, &firstPanic, &hasPanic)
+	for i, ent := range e.sources {
+		e.sources[i] = sourceEntry{}
+		unsubscribeSafely(ent, e, &firstPanic, &hasPanic)
 	}
 	e.sources = e.sources[:0]
 	e.trackIdx = 0
@@ -807,9 +850,13 @@ func OnCleanup(fn func()) {
 		WithOwner(nil, fn)
 		return
 	}
-	o.cleanupsMu.Lock()
-	o.cleanups = append(o.cleanups, cleanupEntry{fn: fn})
-	o.cleanupsMu.Unlock()
+	if o.flags&flagHasTicket != 0 {
+		o.cleanupsMu.Lock()
+		o.cleanups = append(o.cleanups, cleanupEntry{fn: fn})
+		o.cleanupsMu.Unlock()
+	} else {
+		o.cleanups = append(o.cleanups, cleanupEntry{fn: fn})
+	}
 	o.flags |= flagHasCleanups
 }
 
@@ -831,9 +878,9 @@ func OnCleanupTicket(fn func()) (unregister func()) {
 	}
 	t := &cleanupTicket{}
 	o.cleanupsMu.Lock()
+	o.flags |= flagHasCleanups | flagHasTicket
 	o.cleanups = append(o.cleanups, cleanupEntry{fn: fn, ticket: t})
 	o.cleanupsMu.Unlock()
-	o.flags |= flagHasCleanups
 	return func() {
 		if !t.removed.CompareAndSwap(false, true) {
 			return

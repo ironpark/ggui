@@ -17,6 +17,7 @@ import (
 	"weak"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/wcache"
 	"github.com/ironpark/svgx"
 )
 
@@ -108,13 +109,13 @@ type svgOffloadAsset struct {
 	rasterBytes   int64 // logical pixel bytes used for per-SVG budget accounting
 
 	// Guarded by svgOffloadCache.mu:
-	sprite     *image.RGBA
-	frames     []*image.RGBA
-	pixBytes   int64 // CPU pixel bytes currently retained in Go heap (0 once released)
-	refs       int   // active metadata holders (prevents cache entry eviction)
-	pixelRefs  int   // active CPU pixel holders (prevents CPU pixel release)
-	inCache    bool
-	prev, next *svgOffloadAsset
+	sprite       *image.RGBA
+	frames       []*image.RGBA
+	pixBytes     int64 // CPU pixel bytes currently retained in Go heap (0 once released)
+	refs         int   // active metadata holders (prevents cache entry eviction)
+	pixelRefs    int   // active CPU pixel holders (prevents CPU pixel release)
+	inCache      bool
+	wcachePinned bool
 }
 
 func (e *svgOffloadAsset) hasPixelsLocked() bool {
@@ -168,15 +169,16 @@ type svgOffloadCacheStats struct {
 }
 
 type svgOffloadCache struct {
-	mu          sync.Mutex
-	head, tail  *svgOffloadAsset // most and least recently used
-	bytes       int64
-	count       int
-	budget      int64 // svgOffloadCacheBudget when <= 0; tests may lower it
-	maxEntries  int   // svgOffloadCacheMaxEntries when <= 0; tests may lower it
-	buckets     map[svgOffloadAssetKey][]*svgOffloadAsset
-	byDoc       map[weak.Pointer[svgx.Document]][]*svgOffloadAsset
-	docCleanups map[weak.Pointer[svgx.Document]]struct{}
+	mu                sync.Mutex
+	cache             *wcache.Cache[*svgOffloadAsset, struct{}]
+	budget            int64 // svgOffloadCacheBudget when <= 0; tests may lower it
+	maxEntries        int   // svgOffloadCacheMaxEntries when <= 0; tests may lower it
+	appliedBudget     int64
+	appliedMaxEntries int
+	nextDocID         uint64
+	buckets           map[svgOffloadAssetKey][]*svgOffloadAsset
+	docIDs            map[weak.Pointer[svgx.Document]]uint64
+	docCleanups       map[weak.Pointer[svgx.Document]]struct{}
 
 	hits    uint64
 	misses  uint64
@@ -184,34 +186,94 @@ type svgOffloadCache struct {
 	evicts  uint64
 }
 
-func (c *svgOffloadCache) unlinkLocked(e *svgOffloadAsset) {
-	if e.prev != nil {
-		e.prev.next = e.next
-	} else {
-		c.head = e.next
+func (c *svgOffloadCache) effectiveLimitsLocked() (int64, int) {
+	budget := c.budget
+	if budget <= 0 {
+		budget = svgOffloadCacheBudget
 	}
-	if e.next != nil {
-		e.next.prev = e.prev
-	} else {
-		c.tail = e.prev
+	maxEntries := c.maxEntries
+	if maxEntries <= 0 {
+		maxEntries = svgOffloadCacheMaxEntries
 	}
-	e.prev, e.next = nil, nil
+	return budget, maxEntries
 }
 
-func (c *svgOffloadCache) pushFrontLocked(e *svgOffloadAsset) {
-	e.next = c.head
-	if c.head != nil {
-		c.head.prev = e
-	} else {
-		c.tail = e
+func (c *svgOffloadCache) ensureLocked() {
+	budget, maxEntries := c.effectiveLimitsLocked()
+	if c.cache == nil {
+		c.appliedBudget = budget
+		c.appliedMaxEntries = maxEntries
+		c.cache = wcache.New(wcache.Config[*svgOffloadAsset, struct{}]{
+			MaxBytes:            budget,
+			MaxEntries:          maxEntries,
+			CountPinnedInBudget: true,
+			OnEvict: func(e *svgOffloadAsset, _ struct{}) {
+				c.onEvictLocked(e)
+			},
+		})
+		return
 	}
-	c.head = e
+	if c.appliedBudget != budget {
+		c.appliedBudget = budget
+		c.cache.SetMaxBytes(budget)
+	}
+	if c.appliedMaxEntries != maxEntries {
+		c.appliedMaxEntries = maxEntries
+		c.cache.SetMaxEntries(maxEntries)
+	}
+}
+
+func (c *svgOffloadCache) docOwnerIDLocked(doc *svgx.Document, wp weak.Pointer[svgx.Document]) uint64 {
+	if c.docIDs == nil {
+		c.docIDs = make(map[weak.Pointer[svgx.Document]]uint64)
+		c.docCleanups = make(map[weak.Pointer[svgx.Document]]struct{})
+	}
+	id, ok := c.docIDs[wp]
+	if !ok {
+		c.nextDocID++
+		id = c.nextDocID
+		c.docIDs[wp] = id
+	}
+	if _, has := c.docCleanups[wp]; !has {
+		c.docCleanups[wp] = struct{}{}
+		runtime.AddCleanup(doc, func(dead weak.Pointer[svgx.Document]) {
+			c.sweepDoc(dead)
+		}, wp)
+	}
+	return id
+}
+
+func (c *svgOffloadCache) forEachDocAssetLocked(wp weak.Pointer[svgx.Document], fn func(*svgOffloadAsset)) {
+	if c.cache == nil || c.docIDs == nil {
+		return
+	}
+	id, ok := c.docIDs[wp]
+	if !ok {
+		return
+	}
+	c.cache.ForEachOwner(id, func(e *svgOffloadAsset, _ struct{}) bool {
+		fn(e)
+		return true
+	})
 }
 
 func (c *svgOffloadCache) touchLocked(e *svgOffloadAsset) {
-	if e.inCache && c.head != e {
-		c.unlinkLocked(e)
-		c.pushFrontLocked(e)
+	if e.inCache && c.cache != nil {
+		c.cache.Touch(e)
+	}
+}
+
+func (c *svgOffloadCache) syncPinLocked(e *svgOffloadAsset) {
+	if !e.inCache || c.cache == nil {
+		return
+	}
+	wantPinned := e.refs > 0 || e.pixelRefs > 0
+	if wantPinned && !e.wcachePinned {
+		c.cache.Pin(e)
+		e.wcachePinned = true
+	} else if !wantPinned && e.wcachePinned {
+		e.wcachePinned = false
+		c.cache.Unpin(e)
 	}
 }
 
@@ -228,23 +290,21 @@ func (c *svgOffloadCache) dropPixelsLocked(e *svgOffloadAsset) {
 	if e == nil || e.pixelRefs != 0 {
 		return
 	}
-	if e.pixBytes > 0 && e.inCache {
-		c.bytes -= e.pixBytes
-	}
 	e.pixBytes = 0
 	e.sprite = nil
 	e.frames = nil
+	if e.inCache && c.cache != nil {
+		c.cache.UpdateWeight(e, 0)
+	}
 }
 
-func (c *svgOffloadCache) evictLocked(e *svgOffloadAsset) {
-	if !e.inCache || e.refs != 0 || e.pixelRefs != 0 {
+func (c *svgOffloadCache) onEvictLocked(e *svgOffloadAsset) {
+	if !e.inCache {
 		return
 	}
 	e.inCache = false
-	c.unlinkLocked(e)
-	c.bytes -= e.pixBytes
+	e.wcachePinned = false
 	e.pixBytes = 0
-	c.count--
 	c.evicts++
 	if bucket := c.buckets[e.key]; len(bucket) > 0 {
 		if i := slices.Index(bucket, e); i >= 0 {
@@ -256,65 +316,32 @@ func (c *svgOffloadCache) evictLocked(e *svgOffloadAsset) {
 			c.buckets[e.key] = bucket
 		}
 	}
-	if list := c.byDoc[e.key.doc]; len(list) > 0 {
-		if i := slices.Index(list, e); i >= 0 {
-			list = slices.Delete(list, i, i+1)
-		}
-		if len(list) == 0 {
-			delete(c.byDoc, e.key.doc)
-		} else {
-			c.byDoc[e.key.doc] = list
-		}
-	}
 	e.sprite = nil
 	e.frames = nil
 	e.shows = nil
 	e.overrides = nil
 }
 
-func (c *svgOffloadCache) trimLocked(keep *svgOffloadAsset) {
-	budget := c.budget
-	if budget <= 0 {
-		budget = svgOffloadCacheBudget
-	}
-	maxEntries := c.maxEntries
-	if maxEntries <= 0 {
-		maxEntries = svgOffloadCacheMaxEntries
-	}
-	if c.bytes <= budget && c.count <= maxEntries {
+func (c *svgOffloadCache) trimLocked(_ *svgOffloadAsset) {
+	if c.cache == nil {
 		return
 	}
-	// Pass 1: evict unpinned entries whose svgx.Document has been collected.
-	for e := c.tail; e != nil && (c.bytes > budget || c.count > maxEntries); {
-		prev := e.prev
-		if e != keep && e.refs == 0 && e.pixelRefs == 0 && e.key.doc.Value() == nil {
-			c.evictLocked(e)
-		}
-		e = prev
-	}
-	// Pass 2: evict least-recently-used unpinned entries until within caps.
-	for e := c.tail; e != nil && (c.bytes > budget || c.count > maxEntries); {
-		prev := e.prev
-		if e != keep && e.refs == 0 && e.pixelRefs == 0 {
-			c.evictLocked(e)
-		}
-		e = prev
-	}
+	c.ensureLocked()
+	c.cache.Trim()
 }
 
 func (c *svgOffloadCache) sweepDoc(wp weak.Pointer[svgx.Document]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.docCleanups, wp)
-	for i := 0; ; {
-		list := c.byDoc[wp]
-		if i >= len(list) {
-			break
-		}
-		if list[i].refs == 0 && list[i].pixelRefs == 0 {
-			c.evictLocked(list[i])
+	if id, ok := c.docIDs[wp]; ok {
+		if c.cache != nil {
+			c.cache.DeleteUnpinnedOwner(id, nil)
+			if c.cache.OwnerLen(id) == 0 {
+				delete(c.docIDs, wp)
+			}
 		} else {
-			i++
+			delete(c.docIDs, wp)
 		}
 	}
 }
@@ -344,6 +371,7 @@ func (c *svgOffloadCache) getOrBuild(
 		}
 		// Hold a metadata pin while checking surface residency outside c.mu.
 		e.refs++
+		c.syncPinLocked(e)
 		id, ver := e.spriteID, e.spriteVersion
 		c.mu.Unlock()
 
@@ -399,11 +427,13 @@ func (c *svgOffloadCache) getOrBuild(
 			*budget = rem
 			e.sprite = built.sprite
 			e.frames = built.frames
-			if e.inCache {
-				e.pixBytes = built.bytes
-				c.bytes += e.pixBytes
-			}
 			e.pixelRefs++
+			c.syncPinLocked(e)
+			if e.inCache && c.cache != nil {
+				e.pixBytes = built.bytes
+				c.ensureLocked()
+				c.cache.UpdateWeight(e, e.pixBytes)
+			}
 			c.touchLocked(e)
 			sp, fr := e.sprite, e.frames
 			c.trimLocked(e)
@@ -439,6 +469,7 @@ func (c *svgOffloadCache) insertBuilt(
 	*budget = rem
 
 	c.mu.Lock()
+	c.ensureLocked()
 	c.rasters++
 	if existing := c.lookupLocked(key, ov); existing != nil {
 		if existing.kind == ggui.MotionNone {
@@ -453,12 +484,13 @@ func (c *svgOffloadCache) insertBuilt(
 			existing.frames = built.frames
 			if existing.inCache {
 				existing.pixBytes = built.bytes
-				c.bytes += existing.pixBytes
+				c.cache.UpdateWeight(existing, existing.pixBytes)
 			}
 		}
 		if existing.hasPixelsLocked() {
 			existing.refs++
 			existing.pixelRefs++
+			c.syncPinLocked(existing)
 			sp, fr := existing.sprite, existing.frames
 			c.touchLocked(existing)
 			c.trimLocked(existing)
@@ -469,15 +501,8 @@ func (c *svgOffloadCache) insertBuilt(
 	}
 	if c.buckets == nil {
 		c.buckets = make(map[svgOffloadAssetKey][]*svgOffloadAsset)
-		c.byDoc = make(map[weak.Pointer[svgx.Document]][]*svgOffloadAsset)
-		c.docCleanups = make(map[weak.Pointer[svgx.Document]]struct{})
 	}
-	if _, has := c.docCleanups[key.doc]; !has {
-		c.docCleanups[key.doc] = struct{}{}
-		runtime.AddCleanup(doc, func(dead weak.Pointer[svgx.Document]) {
-			c.sweepDoc(dead)
-		}, key.doc)
-	}
+	docID := c.docOwnerIDLocked(doc, key.doc)
 	var spriteID, spriteVersion uint64
 	refs, pixelRefs := 0, 0
 	pinnedPixel := false
@@ -511,11 +536,12 @@ func (c *svgOffloadCache) insertBuilt(
 		inCache:       true,
 	}
 	c.buckets[key] = append(c.buckets[key], e)
-	c.byDoc[key.doc] = append(c.byDoc[key.doc], e)
-	c.pushFrontLocked(e)
-	c.bytes += e.pixBytes
-	c.count++
-	c.trimLocked(e)
+	if refs > 0 || pixelRefs > 0 {
+		e.wcachePinned = true
+		c.cache.PutPinned(e, struct{}{}, e.pixBytes, docID)
+	} else {
+		c.cache.Put(e, struct{}{}, e.pixBytes, docID)
+	}
 	sp, fr := e.sprite, e.frames
 	c.mu.Unlock()
 	runtime.KeepAlive(doc)
@@ -564,11 +590,12 @@ func (c *svgOffloadCache) pinBindings(
 	}
 	for i := range found {
 		e := found[i].asset
-		c.touchLocked(e)
 		e.refs++
 		if found[i].pinnedPixel {
 			e.pixelRefs++
 		}
+		c.syncPinLocked(e)
+		c.touchLocked(e)
 		c.hits++
 	}
 	return found, true
@@ -580,18 +607,24 @@ func (c *svgOffloadCache) releaseAssets(assets, pixelAssets []*svgOffloadAsset, 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.ensureLocked()
 	for _, e := range pixelAssets {
 		if e != nil && e.pixelRefs > 0 {
 			e.pixelRefs--
 		}
 	}
 	for _, e := range assets {
-		c.unpinLocked(e)
+		if e != nil && e.refs > 0 {
+			e.refs--
+		}
 	}
 	for _, e := range pixelAssets {
 		if e != nil && e.pixelRefs == 0 && (e.refs > 0 || dropUnpinned) {
 			c.dropPixelsLocked(e)
 		}
+	}
+	for _, e := range assets {
+		c.finishUnpinLocked(e)
 	}
 	c.trimLocked(nil)
 }
@@ -629,6 +662,7 @@ func (c *svgOffloadCache) releaseHold(h *svgOffloadHold) {
 	if h.released {
 		return
 	}
+	c.ensureLocked()
 	h.released = true
 	pixelAssets := h.pixelAssets
 	h.pixelAssets = nil
@@ -638,12 +672,17 @@ func (c *svgOffloadCache) releaseHold(h *svgOffloadHold) {
 		}
 	}
 	for _, e := range h.assets {
-		c.unpinLocked(e)
+		if e != nil && e.refs > 0 {
+			e.refs--
+		}
 	}
 	for _, e := range pixelAssets {
 		if e != nil && e.pixelRefs == 0 && (e.refs > 0 || h.resident) {
 			c.dropPixelsLocked(e)
 		}
+	}
+	for _, e := range h.assets {
+		c.finishUnpinLocked(e)
 	}
 	clear(pixelAssets)
 	clear(h.assets)
@@ -658,23 +697,33 @@ func (c *svgOffloadCache) unpinLocked(e *svgOffloadAsset) {
 	if e.refs > 0 {
 		e.refs--
 	}
-	if e.refs == 0 && e.pixelRefs == 0 && e.inCache && e.key.doc.Value() == nil {
-		c.evictLocked(e)
+	c.finishUnpinLocked(e)
+}
+
+func (c *svgOffloadCache) finishUnpinLocked(e *svgOffloadAsset) {
+	if e == nil || !e.inCache || c.cache == nil {
+		return
 	}
+	if e.refs == 0 && e.pixelRefs == 0 && e.key.doc.Value() == nil {
+		c.cache.Delete(e)
+		return
+	}
+	c.syncPinLocked(e)
 }
 
 func (c *svgOffloadCache) stats() svgOffloadCacheStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	pinned := 0
-	for e := c.head; e != nil; e = e.next {
-		if e.refs > 0 {
-			pinned++
-		}
+	var bytes int64
+	var count, pinned int
+	if c.cache != nil {
+		bytes = c.cache.LiveBytes()
+		count = c.cache.Len()
+		pinned = c.cache.PinnedLen()
 	}
 	return svgOffloadCacheStats{
-		bytes:   c.bytes,
-		count:   c.count,
+		bytes:   bytes,
+		count:   count,
 		pinned:  pinned,
 		hits:    c.hits,
 		misses:  c.misses,
@@ -688,12 +737,8 @@ func (c *svgOffloadCache) stats() svgOffloadCacheStats {
 func (c *svgOffloadCache) drain() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for e := c.tail; e != nil; {
-		prev := e.prev
-		if e.refs == 0 && e.pixelRefs == 0 {
-			c.evictLocked(e)
-		}
-		e = prev
+	if c.cache != nil {
+		c.cache.TrimTo(0, 0)
 	}
 	c.hits, c.misses, c.rasters, c.evicts = 0, 0, 0, 0
 }

@@ -10,11 +10,13 @@ import (
 	"sync"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/shape"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
+	"github.com/ironpark/ggui/region"
 )
 
 // A frame that only time asks for, because a widget read the clock, eased
@@ -188,6 +190,9 @@ func (f *frameState) closeScope(w Widget, marks uint64) {
 				f.unarmedLoops--
 				if !f.loopWatches[i].covered {
 					f.activeLoops++
+					tm := f.tileMask(f.loopWatches[i].rect)
+					f.loopWatches[i].tileMask = tm
+					f.loopTileMask |= tm
 				}
 				if f.unarmedLoops == 0 {
 					break
@@ -323,10 +328,12 @@ func (f *frameState) notePointer(s *paintScope, w Widget) {
 		for i := range f.pointerAt {
 			if f.pointerAt[i].at == at && xutil.Same(f.pointerAt[i].w, w) {
 				f.pointerAt[i].use, f.pointerAt[i].w = s.pointer, w
+				f.pointerBVHValid = false
 				return
 			}
 		}
 	}
+	f.pointerBVHValid = false
 	if len(f.pointerAt) >= mostPointerReaders {
 		// Past so many, as one that moves is painted in part again and
 		// again, the nearest are merged, and each that is counts as
@@ -366,10 +373,8 @@ func (f *frameState) spill(bounds Rect) {
 	if bounds.Empty() {
 		return
 	}
-	for _, d := range f.regions {
-		if bounds.Intersect(d) == bounds {
-			return
-		}
+	if heldBy(f.regions, bounds) {
+		return
 	}
 	f.spilled = true
 }
@@ -403,8 +408,16 @@ func (c *Canvas) InternalPartialReach(widgetseal.Token) (Rect, bool) {
 		return Rect{}, false
 	}
 	f := c.fs()
-	if !f.partial || c.space != nil || len(f.transforms) != 0 || inspectorEnabled.Load() && f.tracing {
+	if !f.partial || c.space != nil || inspectorEnabled.Load() && f.tracing {
 		return Rect{}, false
+	}
+	if len(f.transforms) != 0 {
+		if !f.activeTransformsValid || f.activeTransformDamage != f.damage {
+			f.setDamage(f.damage)
+		}
+		if len(f.activeTransforms) != 0 {
+			return Rect{}, false
+		}
 	}
 	// A pixel more than skips grows a Rect by, for the sums that round.
 	return f.damage.Grow(damageReach + 1), true
@@ -860,6 +873,7 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 		f.loopWatchBase = len(f.loopWatches)
 		f.unarmedLoops = 0
 		f.activeLoops = 0
+		f.loopTileMask = 0
 		f.setDamage(d)
 		at := w.canvas.clipDamage(d)
 		at.Image.Fill(background)
@@ -1032,9 +1046,35 @@ func (w *Window) withOverlays(now []Rect, window Rect) []Rect {
 	return now
 }
 
-// heldBy reports whether r lies within one of regions.
+// heldBy reports whether r lies within the union of regions. Fast-paths single-
+// rect containment and falls back to canonical Y-X banded region union only
+// when multiple regions overlap r.
 func heldBy(regions []Rect, r Rect) bool {
-	return slices.ContainsFunc(regions, func(d Rect) bool { return holds(d, r) })
+	if r.Empty() {
+		return true
+	}
+	overlaps := 0
+	for _, d := range regions {
+		if holds(d, r) {
+			return true
+		}
+		if d.Overlaps(r) {
+			overlaps++
+		}
+	}
+	if overlaps < 2 {
+		return false
+	}
+	var boxes [mostMotionRegions]region.Box
+	bs := boxes[:0]
+	for _, d := range regions {
+		if d.Overlaps(r) {
+			bs = append(bs, region.FromXYWH(d.Origin.X, d.Origin.Y, d.Size.W, d.Size.H))
+		}
+	}
+	var reg region.Region
+	reg.SetRects(bs, nil)
+	return reg.ContainsRect(region.FromXYWH(r.Origin.X, r.Origin.Y, r.Size.W, r.Size.H))
 }
 
 // anchorPainted reports whether painting damage paints again the widget
@@ -1345,6 +1385,53 @@ func (w *Window) addRepaintLocked(r Rect, by uintptr) {
 	}
 }
 
+const pointerBVHThreshold = 32
+
+func pointerTestWindowBox(t pointerTest) bvh.Box {
+	r := t.r
+	if t.space != nil {
+		// Inflate slightly to avoid FP rounding false negatives under rotation.
+		r = t.space.window(r, true).Grow(1e-3)
+	}
+	if r.Empty() {
+		return bvh.EmptyBox()
+	}
+	return bvh.Box{
+		MinX: r.Origin.X,
+		MinY: r.Origin.Y,
+		MaxX: r.Origin.X + r.Size.W,
+		MaxY: r.Origin.Y + r.Size.H,
+	}
+}
+
+func (f *frameState) ensurePointerBVH() bool {
+	n := len(f.pointerAt)
+	if n < pointerBVHThreshold {
+		return false
+	}
+	if f.pointerBVHValid && f.pointerBVH.Len() == n {
+		return true
+	}
+	f.pointerAnyIdx = f.pointerAnyIdx[:0]
+	boxes := f.pointerBVH.Prepare(n)
+	for i := range n {
+		u := &f.pointerAt[i].use
+		if u.any {
+			boxes[i] = bvh.EmptyBox()
+			f.pointerAnyIdx = append(f.pointerAnyIdx, int32(i))
+			continue
+		}
+		b := bvh.EmptyBox()
+		for j := uint8(0); j < u.n; j++ {
+			b = b.Union(pointerTestWindowBox(u.in[j]))
+		}
+		boxes[i] = b
+	}
+	f.pointerBVH.Finish()
+	f.pointerBVHValid = true
+	return true
+}
+
 // pointerMoved asks for the widgets that read the pointer, which f, the
 // frame state, noted as they painted, to be painted again in the frame
 // being run, for the pointer moved from was (if it was known) to now: each
@@ -1360,11 +1447,43 @@ func (w *Window) pointerMoved(f *frameState, was Point, known bool, now Point) {
 	}
 	w.repaintMu.Lock()
 	defer w.repaintMu.Unlock()
-	for _, r := range f.pointerAt {
+	if !f.ensurePointerBVH() {
+		for _, r := range f.pointerAt {
+			if r.use.changed(was, known, now) {
+				w.addRepaintLocked(r.at, paintSite(r.w))
+				w.pointerAsked = true
+			}
+		}
+		return
+	}
+	for _, idx := range f.pointerAnyIdx {
+		r := &f.pointerAt[idx]
+		w.addRepaintLocked(r.at, paintSite(r.w))
+		w.pointerAsked = true
+	}
+	var seenInline [16]int
+	seen := seenInline[:0]
+	f.pointerBVH.QueryPoint(now.X, now.Y, 0, func(i int) bool {
+		r := &f.pointerAt[i]
 		if r.use.changed(was, known, now) {
+			seen = append(seen, i)
 			w.addRepaintLocked(r.at, paintSite(r.w))
 			w.pointerAsked = true
 		}
+		return true
+	})
+	if known {
+		f.pointerBVH.QueryPoint(was.X, was.Y, 0, func(i int) bool {
+			if slices.Contains(seen, i) {
+				return true
+			}
+			r := &f.pointerAt[i]
+			if r.use.changed(was, known, now) {
+				w.addRepaintLocked(r.at, paintSite(r.w))
+				w.pointerAsked = true
+			}
+			return true
+		})
 	}
 }
 
@@ -1413,7 +1532,7 @@ const mostRepaints = 32
 // mostPointerReaders is how many widgets that read the pointer a window
 // keeps apart, each with what it read: a window shows a tooltip on each of
 // many buttons.
-const mostPointerReaders = 512
+const mostPointerReaders = 8192
 
 // fewerRegions merges the nearest of rs, more than mostRepaints of them,
 // into half as many, reusing rs.

@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -43,11 +44,77 @@ type typeaheadRows struct {
 	available func(int) bool
 }
 
+// lowerQuery lowercases s without allocating when s is already lowercase ASCII.
+func lowerQuery(s string) string {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= utf8.RuneSelf || (c >= 'A' && c <= 'Z') {
+			return strings.ToLower(s)
+		}
+	}
+	return s
+}
+
+// hasFoldedPrefix reports whether strings.HasPrefix(strings.ToLower(s), lowerPrefix)
+// without allocating. lowerPrefix must already be lowercased.
+func hasFoldedPrefix(s, lowerPrefix string) bool {
+	i, j := 0, 0
+	for j < len(lowerPrefix) {
+		if i >= len(s) {
+			return false
+		}
+		cs, cp := s[i], lowerPrefix[j]
+		if cs < utf8.RuneSelf && cp < utf8.RuneSelf {
+			if cs >= 'A' && cs <= 'Z' {
+				cs += 'a' - 'A'
+			}
+			if cs != cp {
+				return false
+			}
+			i++
+			j++
+			continue
+		}
+		rs, ns := utf8.DecodeRuneInString(s[i:])
+		rp, np := utf8.DecodeRuneInString(lowerPrefix[j:])
+		if unicode.ToLower(rs) != rp {
+			return false
+		}
+		i += ns
+		j += np
+	}
+	return true
+}
+
+// hasDoubledInitial reports whether strings.ToLower(s) starts with the same
+// rune twice, without allocating.
+func hasDoubledInitial(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	if s[0] < utf8.RuneSelf && s[1] < utf8.RuneSelf {
+		a, b := s[0], s[1]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		return a == b
+	}
+	a, size := utf8.DecodeRuneInString(s)
+	if size == 0 || size >= len(s) {
+		return false
+	}
+	b, _ := utf8.DecodeRuneInString(s[size:])
+	return unicode.ToLower(a) == unicode.ToLower(b)
+}
+
 // search adds text to the session and returns the row it finds among
 // rows, or -1. start is the row a new session begins after, -1 for none.
 func (t *typeahead) search(text string, now time.Time, reset time.Duration, start int, rows typeaheadRows) int {
 	n := rows.n
-	text = strings.ToLower(text)
+	text = lowerQuery(text)
 	if text == "" || n == 0 {
 		return -1
 	}
@@ -67,7 +134,7 @@ func (t *typeahead) search(text string, now time.Time, reset time.Duration, star
 	from := ((t.prev+1)%n + n) % n
 	for k := range n {
 		i := (from + k) % n
-		if rows.available(i) && strings.HasPrefix(strings.ToLower(rows.label(i)), t.typed) {
+		if rows.available(i) && hasFoldedPrefix(rows.label(i), t.typed) {
 			t.match = i
 			return i
 		}
@@ -85,12 +152,7 @@ func (rows typeaheadRows) doubledInitial() bool {
 		if !rows.available(i) {
 			continue
 		}
-		s := strings.ToLower(rows.label(i))
-		a, size := utf8.DecodeRuneInString(s)
-		if size == 0 || size == len(s) {
-			continue
-		}
-		if b, _ := utf8.DecodeRuneInString(s[size:]); a == b {
+		if hasDoubledInitial(rows.label(i)) {
 			return true
 		}
 	}

@@ -52,24 +52,253 @@ func untrackedReadEnv() (Env, bool) { return reactive.Untrack(currentEnv), true 
 // Derived returns a memo of fn, recomputed when what it reads changes.
 // If fn never calls r.Env(), it uses a single memo with zero Env overhead.
 // If fn calls r.Env(), evaluations are isolated per subtree Env revision so
-type derivedEnvSource struct {
-	envFn  func() (Env, bool)
-	env    Env
-	hasEnv bool
+// derivedHost implements reactive.ContextHooks[T] without allocating per-Derived
+// closures or Env routing tables until fn actually calls r.Env().
+type derivedHost[T any] struct {
+	primary *DerivedValue[T]
+	fn      func(Read) T
+	savedEq func(T, T) bool
+	router  atomic.Pointer[derivedEnvRouter[T]]
+	// Primary computations cannot overlap. Keeping readEnv/gotEnv on the host
+	// avoids escaping local variables on every recomputation (0 allocs/turn).
+	gotEnv  Env
+	readEnv bool
 }
 
-func (s derivedEnvSource) peek() Env {
+type derivedEnvRouter[T any] struct {
+	mu             sync.Mutex
+	primaryEnvSet  bool
+	primaryEnv     Env
+	envMemos       map[uint64]*DerivedValue[T]
+	untrackedMemos map[uint64]*DerivedValue[T]
+}
+
+func peekActiveParentEnv() (Env, bool) {
+	w := activeWorld()
+	n := len(w.derivedParents)
+	if n == 0 {
+		return currentEnv(), true
+	}
+	rf := w.derivedParents[n-1]
+	w.derivedParents = w.derivedParents[:n-1]
+	defer func() { w.derivedParents = append(w.derivedParents, rf) }()
+	if rf == nil {
+		return currentEnv(), true
+	}
 	return reactive.Untrack(func() Env {
-		if s.envFn != nil {
-			if live, ok := s.envFn(); ok {
+		if rf.envFn != nil {
+			if live, ok := rf.envFn(); ok {
 				return live
 			}
 		}
-		if s.hasEnv {
-			return s.env
+		if rf.hasEnv {
+			return rf.env
 		}
 		return currentEnv()
+	}), true
+}
+
+func (h *derivedHost[T]) ensureRouter() *derivedEnvRouter[T] {
+	if r := h.router.Load(); r != nil {
+		return r
+	}
+	nr := &derivedEnvRouter[T]{}
+	if h.router.CompareAndSwap(nil, nr) {
+		return nr
+	}
+	return h.router.Load()
+}
+
+func (h *derivedHost[T]) computePrimary() T {
+	if rt := h.router.Load(); rt != nil {
+		rt.mu.Lock()
+		pinned := rt.primaryEnvSet
+		pEnv := rt.primaryEnv
+		rt.mu.Unlock()
+		if pinned {
+			return withRead(pEnv, true, h.fn)
+		}
+	}
+	w := activeWorld()
+	envFn := untrackedReadEnv
+	if n := len(w.derivedParents); n > 0 && w.derivedParents[n-1] != nil {
+		envFn = peekActiveParentEnv
+	}
+	h.readEnv, h.gotEnv = false, Env{}
+	v := withReadOpts(Env{}, false, envFn, &h.readEnv, &h.gotEnv, h.fn)
+	if h.readEnv {
+		rt := h.ensureRouter()
+		rt.mu.Lock()
+		if !rt.primaryEnvSet {
+			rt.primaryEnv = h.gotEnv
+			rt.primaryEnvSet = true
+		}
+		rt.mu.Unlock()
+		w.derivedDetectedEnv = true
+	}
+	return v
+}
+
+func (h *derivedHost[T]) makeEnvMemo(rt *derivedEnvRouter[T], env Env, tracked bool) *DerivedValue[T] {
+	rev := env.rev
+	sub := reactive.Derived(func() T {
+		return withRead(env, true, h.fn)
 	})
+	if h.savedEq != nil {
+		sub.WithEqual(h.savedEq)
+	}
+	if tracked {
+		reactive.SetOnDisconnect(sub, func() {
+			rt.mu.Lock()
+			if rt.envMemos[rev] == sub {
+				delete(rt.envMemos, rev)
+			}
+			rt.mu.Unlock()
+		})
+	}
+	return sub
+}
+
+func (h *derivedHost[T]) GetIn(ctx any) T {
+	if h.primary.Disposed() {
+		return reactive.GetPrimary(h.primary)
+	}
+	rt := h.router.Load()
+	if rt == nil {
+		if h.primary.IsClean() {
+			return reactive.GetPrimary(h.primary)
+		}
+		var parentFrame *readFrame
+		if rf, ok := ctx.(*readFrame); ok {
+			parentFrame = rf
+		} else if r, ok := ctx.(Read); ok {
+			parentFrame = r.frame
+		}
+		w := activeWorld()
+		prevDetected := w.derivedDetectedEnv
+		w.derivedParents = append(w.derivedParents, parentFrame)
+		w.derivedDetectedEnv = false
+		done := false
+		defer func() {
+			if !done {
+				w.derivedParents[len(w.derivedParents)-1] = nil
+				w.derivedParents = w.derivedParents[:len(w.derivedParents)-1]
+				w.derivedDetectedEnv = prevDetected
+			}
+		}()
+		val := reactive.GetPrimary(h.primary)
+		detected := w.derivedDetectedEnv
+		w.derivedParents[len(w.derivedParents)-1] = nil
+		w.derivedParents = w.derivedParents[:len(w.derivedParents)-1]
+		w.derivedDetectedEnv = prevDetected
+		done = true
+		if detected {
+			if parentFrame != nil {
+				_ = parentFrame.readEnv()
+			} else {
+				_ = currentEnv()
+			}
+		}
+		return val
+	}
+
+	var env Env
+	if rf, ok := ctx.(*readFrame); ok && rf != nil {
+		env = rf.readEnv()
+	} else if r, ok := ctx.(Read); ok {
+		env = r.Env()
+	} else {
+		env = currentEnv()
+	}
+	rev := env.rev
+
+	rt.mu.Lock()
+	if rt.primaryEnvSet && rev == rt.primaryEnv.rev {
+		rt.mu.Unlock()
+		return reactive.GetPrimary(h.primary)
+	}
+	tracked := reactive.HasListener()
+	var sub *DerivedValue[T]
+	if tracked {
+		sub = rt.envMemos[rev]
+		if sub == nil {
+			if u := rt.untrackedMemos[rev]; u != nil {
+				delete(rt.untrackedMemos, rev)
+				sub = u
+				reactive.SetOnDisconnect(sub, func() {
+					rt.mu.Lock()
+					if rt.envMemos[rev] == sub {
+						delete(rt.envMemos, rev)
+					}
+					rt.mu.Unlock()
+				})
+			} else {
+				sub = h.makeEnvMemo(rt, env, true)
+			}
+			if rt.envMemos == nil {
+				rt.envMemos = make(map[uint64]*DerivedValue[T])
+			}
+			rt.envMemos[rev] = sub
+		}
+	} else {
+		if s := rt.envMemos[rev]; s != nil {
+			sub = s
+		} else if u := rt.untrackedMemos[rev]; u != nil {
+			sub = u
+		} else {
+			sub = h.makeEnvMemo(rt, env, false)
+			if rt.untrackedMemos == nil {
+				rt.untrackedMemos = make(map[uint64]*DerivedValue[T])
+			}
+			if len(rt.untrackedMemos) >= maxUntrackedEnvMemos {
+				clear(rt.untrackedMemos)
+			}
+			rt.untrackedMemos[rev] = sub
+		}
+	}
+	rt.mu.Unlock()
+	return reactive.Get(sub)
+}
+
+func (h *derivedHost[T]) OnWithEqual(eq func(T, T) bool) {
+	h.savedEq = eq
+	rt := h.router.Load()
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	var subs []*DerivedValue[T]
+	for _, s := range rt.envMemos {
+		subs = append(subs, s)
+	}
+	for _, s := range rt.untrackedMemos {
+		subs = append(subs, s)
+	}
+	rt.mu.Unlock()
+	for _, s := range subs {
+		s.WithEqual(eq)
+	}
+}
+
+func (h *derivedHost[T]) OnDispose() {
+	rt := h.router.Load()
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	var subs []*DerivedValue[T]
+	for _, s := range rt.envMemos {
+		subs = append(subs, s)
+	}
+	for _, s := range rt.untrackedMemos {
+		subs = append(subs, s)
+	}
+	clear(rt.envMemos)
+	clear(rt.untrackedMemos)
+	rt.mu.Unlock()
+	for _, s := range subs {
+		s.Dispose()
+	}
 }
 
 // reading the same Derived under sibling Provide subtrees never pollutes the
@@ -79,230 +308,10 @@ func Derived[T any](fn func(r Read) T) *DerivedValue[T] {
 	if fn == nil {
 		panic("ggui: Derived requires a non-nil callback")
 	}
-	var (
-		mu              sync.Mutex
-		envSensitive    atomic.Bool
-		primaryEnvSet   bool
-		primaryEnv      Env
-		activeEnv       derivedEnvSource
-		hasActiveParent bool
-		justDetected    bool
-		savedEq         func(T, T) bool
-		envMemos        map[uint64]*DerivedValue[T]
-		untrackedMemos  map[uint64]*DerivedValue[T]
-	)
-
-	makeEnvMemo := func(env Env, tracked bool) *DerivedValue[T] {
-		rev := env.rev
-		sub := reactive.Derived(func() T {
-			return withRead(env, true, fn)
-		})
-		if savedEq != nil {
-			sub.WithEqual(savedEq)
-		}
-		if tracked {
-			reactive.SetOnDisconnect(sub, func() {
-				mu.Lock()
-				if envMemos[rev] == sub {
-					delete(envMemos, rev)
-				}
-				mu.Unlock()
-			})
-		}
-		return sub
-	}
-
-	// Primary computations cannot overlap. An escaped Read expires before
-	// the next run, so its environment tracking storage can be reused.
-	var readEnv bool
-	var gotEnv Env
-	var pEnvSrc derivedEnvSource
-	peekParentEnv := func() (Env, bool) { return pEnvSrc.peek(), true }
-	primary := reactive.Derived(func() T {
-		mu.Lock()
-		pinned := primaryEnvSet
-		pEnv := primaryEnv
-		hasActive := hasActiveParent
-		if hasActive {
-			pEnvSrc = activeEnv
-		}
-		mu.Unlock()
-		if pinned {
-			return withRead(pEnv, true, fn)
-		}
-		readEnv, gotEnv = false, Env{}
-		envFn := untrackedReadEnv
-		if hasActive {
-			envFn = peekParentEnv
-		}
-		v := withReadOpts(Env{}, false, envFn, &readEnv, &gotEnv, fn)
-		if readEnv {
-			mu.Lock()
-			if !primaryEnvSet {
-				primaryEnv = gotEnv
-				primaryEnvSet = true
-			}
-			if !envSensitive.Load() {
-				envSensitive.Store(true)
-				justDetected = true
-			}
-			mu.Unlock()
-		}
-		return v
-	})
-
-	getNonSensitive := func(parentFrame *readFrame) T {
-		hasParent := parentFrame != nil
-		var parentSrc derivedEnvSource
-		if hasParent {
-			parentSrc = derivedEnvSource{envFn: parentFrame.envFn, env: parentFrame.env, hasEnv: parentFrame.hasEnv}
-		}
-		mu.Lock()
-		prevEnv, prevHasParent := activeEnv, hasActiveParent
-		prevDetected := justDetected
-		activeEnv, hasActiveParent = parentSrc, hasParent
-		justDetected = false
-		mu.Unlock()
-
-		done := false
-		defer func() {
-			if !done {
-				mu.Lock()
-				activeEnv, hasActiveParent = prevEnv, prevHasParent
-				justDetected = prevDetected
-				mu.Unlock()
-			}
-		}()
-
-		val := reactive.GetPrimary(primary)
-
-		mu.Lock()
-		detected := justDetected
-		activeEnv, hasActiveParent = prevEnv, prevHasParent
-		justDetected = prevDetected
-		done = true
-		mu.Unlock()
-
-		if detected {
-			if hasParent {
-				_ = parentFrame.readEnv()
-			} else {
-				_ = currentEnv()
-			}
-		}
-		return val
-	}
-
-	getIn := func(ctx any) T {
-		if primary.Disposed() {
-			return reactive.GetPrimary(primary)
-		}
-		if !envSensitive.Load() {
-			if primary.IsClean() {
-				return reactive.GetPrimary(primary)
-			}
-			var parentFrame *readFrame
-			if rf, ok := ctx.(*readFrame); ok {
-				parentFrame = rf
-			} else if r, ok := ctx.(Read); ok {
-				parentFrame = r.frame
-			}
-			return getNonSensitive(parentFrame)
-		}
-
-		var env Env
-		if rf, ok := ctx.(*readFrame); ok && rf != nil {
-			env = rf.readEnv()
-		} else if r, ok := ctx.(Read); ok {
-			env = r.Env()
-		} else {
-			env = currentEnv()
-		}
-		rev := env.rev
-
-		mu.Lock()
-		if primaryEnvSet && rev == primaryEnv.rev {
-			mu.Unlock()
-			return reactive.GetPrimary(primary)
-		}
-		tracked := reactive.HasListener()
-		var sub *DerivedValue[T]
-		if tracked {
-			sub = envMemos[rev]
-			if sub == nil {
-				if u := untrackedMemos[rev]; u != nil {
-					delete(untrackedMemos, rev)
-					sub = u
-					reactive.SetOnDisconnect(sub, func() {
-						mu.Lock()
-						if envMemos[rev] == sub {
-							delete(envMemos, rev)
-						}
-						mu.Unlock()
-					})
-				} else {
-					sub = makeEnvMemo(env, true)
-				}
-				if envMemos == nil {
-					envMemos = make(map[uint64]*DerivedValue[T])
-				}
-				envMemos[rev] = sub
-			}
-		} else {
-			if s := envMemos[rev]; s != nil {
-				sub = s
-			} else if u := untrackedMemos[rev]; u != nil {
-				sub = u
-			} else {
-				sub = makeEnvMemo(env, false)
-				if untrackedMemos == nil {
-					untrackedMemos = make(map[uint64]*DerivedValue[T])
-				}
-				if len(untrackedMemos) >= maxUntrackedEnvMemos {
-					clear(untrackedMemos)
-				}
-				untrackedMemos[rev] = sub
-			}
-		}
-		mu.Unlock()
-		return reactive.Get(sub)
-	}
-
-	onWithEqual := func(eq func(T, T) bool) {
-		mu.Lock()
-		savedEq = eq
-		var subs []*DerivedValue[T]
-		for _, s := range envMemos {
-			subs = append(subs, s)
-		}
-		for _, s := range untrackedMemos {
-			subs = append(subs, s)
-		}
-		mu.Unlock()
-		for _, s := range subs {
-			s.WithEqual(eq)
-		}
-	}
-
-	onDispose := func() {
-		mu.Lock()
-		var subs []*DerivedValue[T]
-		for _, s := range envMemos {
-			subs = append(subs, s)
-		}
-		for _, s := range untrackedMemos {
-			subs = append(subs, s)
-		}
-		clear(envMemos)
-		clear(untrackedMemos)
-		mu.Unlock()
-		for _, s := range subs {
-			s.Dispose()
-		}
-	}
-
-	reactive.SetContextHooks(primary, getIn, onWithEqual, onDispose)
-	return primary
+	h := &derivedHost[T]{fn: fn}
+	h.primary = reactive.Derived(h.computePrimary)
+	reactive.SetContextHooks[T](h.primary, h)
+	return h.primary
 }
 
 type unformattableHandle interface{ isUnformattableHandle() }
@@ -708,14 +717,28 @@ type memoKey struct {
 type memoEntry struct {
 	value   any
 	dispose func()
-	holders map[*boundary]uint64 // live boundaries holding this entry → boundary.gen last asked
+	holder0 *boundary // inline single-holder fast path (avoids map alloc)
+	gen0    uint64
+	holders map[*boundary]uint64 // overflow when >1 live boundary holds this entry
 }
 
 // hold records that b asked for e during b.gen, reporting whether this is the
 // first time b asked in this build.
 func (e *memoEntry) hold(b *boundary) bool {
 	if e.holders == nil {
-		e.holders = map[*boundary]uint64{b: b.gen}
+		if e.holder0 == nil || e.holder0.disposed {
+			e.holder0, e.gen0 = b, b.gen
+			return true
+		}
+		if e.holder0 == b {
+			if e.gen0 == b.gen {
+				return false
+			}
+			e.gen0 = b.gen
+			return true
+		}
+		e.holders = map[*boundary]uint64{e.holder0: e.gen0, b: b.gen}
+		e.holder0, e.gen0 = nil, 0
 		return true
 	}
 	if seen, ok := e.holders[b]; ok && seen == b.gen {
@@ -728,6 +751,12 @@ func (e *memoEntry) hold(b *boundary) bool {
 // release drops b's hold when b did not re-ask for e in gen, and reports
 // whether no live holders remain.
 func (e *memoEntry) release(b *boundary, gen uint64) bool {
+	if e.holders == nil {
+		if e.holder0 == b && e.gen0 != gen {
+			e.holder0, e.gen0 = nil, 0
+		}
+		return e.holder0 == nil || e.holder0.disposed
+	}
 	if seen, ok := e.holders[b]; ok && seen != gen {
 		delete(e.holders, b)
 	}
@@ -736,6 +765,12 @@ func (e *memoEntry) release(b *boundary, gen uint64) bool {
 
 // pruneDisposed removes disposed holders and reports whether none remain.
 func (e *memoEntry) pruneDisposed() bool {
+	if e.holders == nil {
+		if e.holder0 != nil && e.holder0.disposed {
+			e.holder0, e.gen0 = nil, 0
+		}
+		return e.holder0 == nil
+	}
 	for h := range e.holders {
 		if h.disposed {
 			delete(e.holders, h)
@@ -752,6 +787,7 @@ type boundary struct {
 	own       memory    // the memory, when this builder owns it
 	gen       uint64    // its builds so far
 	asked     []memoKey // what its last build asked for
+	prevAsked []memoKey // double-buffered slice reused across builds
 	disposed  bool
 	unmounted bool
 }
@@ -806,11 +842,16 @@ func (b *boundary) build(fn func() Widget) Widget {
 	}
 	b.gen++
 	last := b.asked
-	b.asked = nil
+	b.asked = b.prevAsked[:0]
+	b.prevAsked = last
 	prev := reactive.SwapMemory(b)
 	defer func() {
 		reactive.SwapMemory(prev)
-		b.mem.drop(last, func(e *memoEntry) bool { return e.release(b, b.gen) })
+		if len(last) > 0 {
+			b.mem.drop(last, func(e *memoEntry) bool { return e.release(b, b.gen) })
+			clear(last)
+			b.prevAsked = last[:0]
+		}
 		if b.mem.pending == 0 && len(b.mem.orphans) > 0 {
 			b.mem.sweepOrphans()
 		}

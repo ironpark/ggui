@@ -135,9 +135,6 @@ func TestSWARIsASCIIAndAppendASCIIBounds(t *testing.T) {
 			base[i] = byte('a' + (i % 26))
 		}
 		s := string(base)
-		if got, want := isASCII(s), isASCIIScalar(s); got != want {
-			t.Fatalf("isASCII(len=%d) = %v, want %v", n, got, want)
-		}
 		// Check AppendBounds on pure ASCII and with \r\n at every boundary.
 		got := AppendBounds(nil, s)
 		if len(got) != n+1 {
@@ -186,8 +183,13 @@ func TestSWARIsASCIIAndAppendASCIIBounds(t *testing.T) {
 				}
 				b[pos] = bv
 				s := string(b)
-				if got, want := isASCII(s), isASCIIScalar(s); got != want {
-					t.Fatalf("isASCII(len=%d pos=%d byte=%#02x) = %v, want %v", n, pos, bv, got, want)
+				got := AppendBounds(nil, s)
+				if isASCIIScalar(s) {
+					if len(got) != n+1 {
+						t.Fatalf("AppendBounds(ASCII len=%d pos=%d byte=%#02x) len=%d, want %d", n, pos, bv, len(got), n+1)
+					}
+				} else if got[0] != 0 || got[len(got)-1] != n {
+					t.Fatalf("AppendBounds(len=%d pos=%d byte=%#02x) endpoints=%d..%d, want 0..%d", n, pos, bv, got[0], got[len(got)-1], n)
 				}
 			}
 		}

@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 	"runtime"
-	"slices"
 	"sync"
 	"time"
 	"weak"
@@ -12,6 +11,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/xutil"
+	"github.com/ironpark/ggui/wcache"
 	"github.com/ironpark/svgx"
 )
 
@@ -73,134 +73,93 @@ type staticKey struct {
 	color uint32
 }
 
-// svgLRUEntry is one GPU texture tracked under the unified svgTextures budget,
-// either a shared static raster or a private dynamic surface's texture.
-type svgLRUEntry struct {
-	isStatic   bool
-	sKey       staticKey
-	owner      *svgSurfaceHandle
-	img        *ggfx.Image
-	bytes      int64
-	prev, next *svgLRUEntry
+// svgPoolKey unifies shared static SVG rasters and per-widget dynamic surfaces
+// inside one wcache instance under the unified VRAM budget.
+type svgPoolKey struct {
+	static staticKey
+	owner  *svgSurfaceHandle // non-nil for dynamic surfaces; nil for static rasters
 }
 
-// svgTextures is the process-wide LRU registry tracking all widget.SVG GPU
+type svgPoolVal struct {
+	img   *ggfx.Image
+	bytes int64
+}
+
+// svgTextures is the process-wide S3-FIFO registry tracking all widget.SVG GPU
 // textures (shared static + per-widget dynamic) under a unified 64 MiB budget.
 var svgTextures svgTexturePool
 
 type svgTexturePool struct {
-	mu          sync.Mutex
-	head, tail  *svgLRUEntry // most and least recently used
-	bytes       int64
-	budget      int64 // svgCacheBudget when <= 0; tests may lower it
-	statics     map[staticKey]*svgLRUEntry
-	byDoc       map[weak.Pointer[svgx.Document]][]*svgLRUEntry
-	docCleanups map[weak.Pointer[svgx.Document]]struct{}
+	mu            sync.Mutex
+	cache         *wcache.Cache[svgPoolKey, svgPoolVal]
+	budget        int64 // svgCacheBudget when <= 0; tests may lower it
+	appliedBudget int64
+	nextDocID     uint64
+	docIDs        map[weak.Pointer[svgx.Document]]uint64
+	docCleanups   map[weak.Pointer[svgx.Document]]struct{}
 }
 
-func (p *svgTexturePool) unlinkLocked(e *svgLRUEntry) {
-	if e.prev != nil {
-		e.prev.next = e.next
-	} else {
-		p.head = e.next
+func (p *svgTexturePool) effectiveBudgetLocked() int64 {
+	if p.budget > 0 {
+		return p.budget
 	}
-	if e.next != nil {
-		e.next.prev = e.prev
-	} else {
-		p.tail = e.prev
-	}
-	e.prev, e.next = nil, nil
+	return svgCacheBudget
 }
 
-func (p *svgTexturePool) pushFrontLocked(e *svgLRUEntry) {
-	e.next = p.head
-	if p.head != nil {
-		p.head.prev = e
-	} else {
-		p.tail = e
-	}
-	p.head = e
-}
-
-func (p *svgTexturePool) touchLocked(e *svgLRUEntry) {
-	if p.head != e {
-		p.unlinkLocked(e)
-		p.pushFrontLocked(e)
-	}
-	if e.isStatic {
-		if list := p.byDoc[e.sKey.doc]; len(list) > 1 {
-			if i := slices.Index(list, e); i >= 0 && i < len(list)-1 {
-				p.byDoc[e.sKey.doc] = append(slices.Delete(list, i, i+1), e)
-			}
-		}
-	}
-}
-
-func (p *svgTexturePool) addLocked(e *svgLRUEntry) {
-	p.pushFrontLocked(e)
-	p.bytes += e.bytes
-	ggui.AccountTexture(ggui.TextureImages, e.bytes)
-}
-
-func (p *svgTexturePool) freeLocked(e *svgLRUEntry) {
-	p.unlinkLocked(e)
-	p.bytes -= e.bytes
-	if e.isStatic {
-		delete(p.statics, e.sKey)
-		if list := p.byDoc[e.sKey.doc]; len(list) > 0 {
-			if i := slices.Index(list, e); i >= 0 {
-				list = slices.Delete(list, i, i+1)
-			}
-			if len(list) == 0 {
-				delete(p.byDoc, e.sKey.doc)
-			} else {
-				p.byDoc[e.sKey.doc] = list
-			}
-		}
-	} else if e.owner != nil && e.owner.entry == e {
-		e.owner.entry = nil
-		e.owner.hasKey = false
-	}
-	if e.img != nil {
-		e.img.Deallocate()
-		e.img = nil
-	}
-	ggui.AccountTexture(ggui.TextureImages, -e.bytes)
-}
-
-func (p *svgTexturePool) trimLocked(keep *svgLRUEntry) {
-	budget := p.budget
-	if budget <= 0 {
-		budget = svgCacheBudget
-	}
-	if p.bytes <= budget {
+func (p *svgTexturePool) ensureLocked() {
+	b := p.effectiveBudgetLocked()
+	if p.cache == nil {
+		p.appliedBudget = b
+		p.cache = wcache.New(wcache.Config[svgPoolKey, svgPoolVal]{
+			MaxBytes:    b,
+			MaxPerOwner: svgMaxDocVariants,
+			OnEvict: func(k svgPoolKey, v svgPoolVal) {
+				if k.owner != nil {
+					k.owner.hasTex = false
+					k.owner.hasKey = false
+				}
+				if v.img != nil {
+					v.img.Deallocate()
+				}
+				ggui.AccountTexture(ggui.TextureImages, -v.bytes)
+			},
+		})
 		return
 	}
-	// Evict dead static documents first.
-	for e := p.tail; e != nil && p.bytes > budget; {
-		prev := e.prev
-		if e != keep && e.isStatic && e.sKey.doc.Value() == nil {
-			p.freeLocked(e)
-		}
-		e = prev
+	if p.appliedBudget != b {
+		p.appliedBudget = b
+		p.cache.SetMaxBytes(b)
 	}
-	// Evict least-recently-used entries until within budget, sparing keep.
-	for e := p.tail; e != nil && p.bytes > budget; {
-		prev := e.prev
-		if e != keep {
-			p.freeLocked(e)
-		}
-		e = prev
+}
+
+func (p *svgTexturePool) docOwnerIDLocked(doc *svgx.Document, wp weak.Pointer[svgx.Document]) uint64 {
+	if p.docIDs == nil {
+		p.docIDs = make(map[weak.Pointer[svgx.Document]]uint64)
+		p.docCleanups = make(map[weak.Pointer[svgx.Document]]struct{})
 	}
+	id, ok := p.docIDs[wp]
+	if !ok {
+		p.nextDocID++
+		id = p.nextDocID
+		p.docIDs[wp] = id
+	}
+	if _, has := p.docCleanups[wp]; !has {
+		p.docCleanups[wp] = struct{}{}
+		runtime.AddCleanup(doc, func(dead weak.Pointer[svgx.Document]) {
+			svgTextures.sweepDoc(dead)
+		}, wp)
+	}
+	return id
 }
 
 func (p *svgTexturePool) sweepDoc(wp weak.Pointer[svgx.Document]) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	list := p.byDoc[wp]
-	for len(list) > 0 {
-		p.freeLocked(list[0])
-		list = p.byDoc[wp]
+	if id, ok := p.docIDs[wp]; ok {
+		if p.cache != nil {
+			p.cache.DeleteOwner(id, nil)
+		}
+		delete(p.docIDs, wp)
 	}
 	delete(p.docCleanups, wp)
 }
@@ -209,26 +168,25 @@ func (p *svgTexturePool) sweepDoc(wp weak.Pointer[svgx.Document]) {
 func (p *svgTexturePool) drain() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for p.tail != nil {
-		p.freeLocked(p.tail)
+	if p.cache != nil {
+		p.cache.Clear()
 	}
-	clear(p.statics)
-	clear(p.byDoc)
+	clear(p.docIDs)
 }
 
 // getStatic returns a cached GPU texture for a static SVG render, rasterizing
 // and inserting it on a miss. The bool reports whether it was a cache hit.
 func (p *svgTexturePool) getStatic(doc *svgx.Document, w, h int, colKey uint32, col color.Color, m svgx.Matrix) (*ggfx.Image, bool) {
 	wp := weak.Make(doc)
-	sk := staticKey{doc: wp, w: int32(w), h: int32(h), color: colKey}
+	pk := svgPoolKey{static: staticKey{doc: wp, w: int32(w), h: int32(h), color: colKey}}
 
 	p.mu.Lock()
-	if e := p.statics[sk]; e != nil {
-		p.touchLocked(e)
-		img := e.img
-		p.mu.Unlock()
-		runtime.KeepAlive(doc)
-		return img, true
+	if p.cache != nil {
+		if v, ok := p.cache.Get(pk); ok {
+			p.mu.Unlock()
+			runtime.KeepAlive(doc)
+			return v.img, true
+		}
 	}
 	p.mu.Unlock()
 
@@ -236,40 +194,19 @@ func (p *svgTexturePool) getStatic(doc *svgx.Document, w, h int, colKey uint32, 
 	defer releaseSVGScratch(buf)
 	_ = doc.Draw(buf, m, &svgx.DrawOptions{Static: true, CurrentColor: col})
 	img := ggui.UploadTexture(buf, ggfx.PixelFormatRGBA)
+	bytes := ggui.ImageBytes(w, h, ggfx.PixelFormatRGBA)
 
 	p.mu.Lock()
-	if e := p.statics[sk]; e != nil {
-		p.touchLocked(e)
-		cached := e.img
+	p.ensureLocked()
+	if v, ok := p.cache.Get(pk); ok {
 		p.mu.Unlock()
 		img.Deallocate()
 		runtime.KeepAlive(doc)
-		return cached, true
+		return v.img, true
 	}
-	if p.statics == nil {
-		p.statics = make(map[staticKey]*svgLRUEntry)
-		p.byDoc = make(map[weak.Pointer[svgx.Document]][]*svgLRUEntry)
-		p.docCleanups = make(map[weak.Pointer[svgx.Document]]struct{})
-	}
-	for list := p.byDoc[wp]; len(list) >= svgMaxDocVariants; list = p.byDoc[wp] {
-		p.freeLocked(list[0])
-	}
-	if _, has := p.docCleanups[wp]; !has {
-		p.docCleanups[wp] = struct{}{}
-		runtime.AddCleanup(doc, func(dead weak.Pointer[svgx.Document]) {
-			svgTextures.sweepDoc(dead)
-		}, wp)
-	}
-	e := &svgLRUEntry{
-		isStatic: true,
-		sKey:     sk,
-		img:      img,
-		bytes:    ggui.ImageBytes(w, h, ggfx.PixelFormatRGBA),
-	}
-	p.statics[sk] = e
-	p.byDoc[wp] = append(p.byDoc[wp], e)
-	p.addLocked(e)
-	p.trimLocked(e)
+	ownerID := p.docOwnerIDLocked(doc, wp)
+	ggui.AccountTexture(ggui.TextureImages, bytes)
+	p.cache.Put(pk, svgPoolVal{img: img, bytes: bytes}, bytes, ownerID)
 	p.mu.Unlock()
 	runtime.KeepAlive(doc)
 	return img, false
@@ -281,9 +218,9 @@ func (p *svgTexturePool) getStatic(doc *svgx.Document, w, h int, colKey uint32, 
 type svgSurfaceHandle struct {
 	doc      *svgx.Document
 	renderer *svgx.Renderer
-	entry    *svgLRUEntry
 	w, h     int32
 	key      svgKey
+	hasTex   bool
 	hasKey   bool
 	released bool
 }
@@ -295,8 +232,8 @@ func (h *svgSurfaceHandle) release() {
 		return
 	}
 	h.released = true
-	if h.entry != nil {
-		svgTextures.freeLocked(h.entry)
+	if h.hasTex && svgTextures.cache != nil {
+		svgTextures.cache.Delete(svgPoolKey{owner: h})
 	}
 	r := h.renderer
 	h.renderer = nil
@@ -308,8 +245,8 @@ func (h *svgSurfaceHandle) release() {
 
 func (h *svgSurfaceHandle) releaseTexture() {
 	svgTextures.mu.Lock()
-	if h.entry != nil {
-		svgTextures.freeLocked(h.entry)
+	if h.hasTex && svgTextures.cache != nil {
+		svgTextures.cache.Delete(svgPoolKey{owner: h})
 	}
 	h.hasKey = false
 	svgTextures.mu.Unlock()
@@ -343,16 +280,19 @@ func (s *svgSurface) releaseTexture() {
 }
 
 // render returns the surface's GPU image for key, re-rasterizing and uploading
-// pixels only on a key mismatch or after an LRU eviction.
+// pixels only on a key mismatch or after an eviction.
 func (s *svgSurface) render(key svgKey, m svgx.Matrix, opts *svgx.DrawOptions) *ggfx.Image {
 	h := s.h
+	pk := svgPoolKey{owner: h}
 	svgTextures.mu.Lock()
-	if !h.released && h.entry != nil && h.hasKey && h.key == key {
-		svgTextures.touchLocked(h.entry)
-		img := h.entry.img
-		svgTextures.mu.Unlock()
-		runtime.KeepAlive(s)
-		return img
+	if !h.released && h.hasTex && h.hasKey && h.key == key && svgTextures.cache != nil {
+		if v, ok := svgTextures.cache.Get(pk); ok {
+			svgTextures.mu.Unlock()
+			runtime.KeepAlive(s)
+			return v.img
+		}
+		h.hasTex = false
+		h.hasKey = false
 	}
 	svgTextures.mu.Unlock()
 
@@ -366,18 +306,20 @@ func (s *svgSurface) render(key svgKey, m svgx.Matrix, opts *svgx.DrawOptions) *
 	}
 
 	svgTextures.mu.Lock()
-	if h.entry != nil && h.w == key.w && h.h == key.h {
-		img := h.entry.img
-		img.WritePixels(buf.Pix)
-		svgTextures.touchLocked(h.entry)
-		h.key = key
-		h.hasKey = true
-		svgTextures.mu.Unlock()
-		runtime.KeepAlive(s)
-		return img
+	svgTextures.ensureLocked()
+	if h.hasTex && h.w == key.w && h.h == key.h {
+		if v, ok := svgTextures.cache.Get(pk); ok {
+			v.img.WritePixels(buf.Pix)
+			h.key = key
+			h.hasKey = true
+			svgTextures.mu.Unlock()
+			runtime.KeepAlive(s)
+			return v.img
+		}
+		h.hasTex = false
 	}
-	if h.entry != nil {
-		svgTextures.freeLocked(h.entry)
+	if h.hasTex {
+		svgTextures.cache.Delete(pk)
 	}
 	// Mutable animated textures are unmanaged to avoid atlas churn on WritePixels.
 	img := ggfx.NewImageWithOptions(image.Rect(0, 0, w, ht), &ggfx.NewImageOptions{
@@ -385,17 +327,13 @@ func (s *svgSurface) render(key svgKey, m svgx.Matrix, opts *svgx.DrawOptions) *
 		Format:    ggfx.PixelFormatRGBA,
 	})
 	img.WritePixels(buf.Pix)
-	e := &svgLRUEntry{
-		owner: h,
-		img:   img,
-		bytes: ggui.ImageBytes(w, ht, ggfx.PixelFormatRGBA),
-	}
-	h.entry = e
+	bytes := ggui.ImageBytes(w, ht, ggfx.PixelFormatRGBA)
+	ggui.AccountTexture(ggui.TextureImages, bytes)
+	svgTextures.cache.Put(pk, svgPoolVal{img: img, bytes: bytes}, bytes, 0)
 	h.w, h.h = key.w, key.h
 	h.key = key
+	h.hasTex = true
 	h.hasKey = true
-	svgTextures.addLocked(e)
-	svgTextures.trimLocked(e)
 	svgTextures.mu.Unlock()
 	runtime.KeepAlive(s)
 	return img

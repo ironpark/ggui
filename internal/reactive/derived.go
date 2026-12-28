@@ -15,14 +15,20 @@ type depVer struct {
 	ver uint64
 }
 
+// ContextHooks routes context-aware reads and propagates WithEqual/Dispose to
+// per-Env memo variants without allocating three closure fields per Derived.
+type ContextHooks[T any] interface {
+	GetIn(ctx any) T
+	OnWithEqual(eq func(T, T) bool)
+	OnDispose()
+}
+
 // DerivedValue is a lazy, ownerless derived value: it recomputes only when
 // read and an input changed, and detaches upstream subscriptions whenever it
 // has zero active subscribers.
 type DerivedValue[T any] struct {
 	fn           func() T
-	route        func(ctx any) T
-	onWithEqual  func(func(T, T) bool)
-	onDispose    func()
+	hooks        ContextHooks[T]
 	onDisconnect func()
 	depsBuf      [1]depVer
 	deps         []depVer
@@ -49,14 +55,8 @@ func HasListener() bool {
 }
 
 // SetContextHooks attaches optional context-aware routing hooks to m.
-func SetContextHooks[T any](m *DerivedValue[T],
-	getIn func(ctx any) T,
-	onWithEqual func(func(T, T) bool),
-	onDispose func(),
-) {
-	m.route = getIn
-	m.onWithEqual = onWithEqual
-	m.onDispose = onDispose
+func SetContextHooks[T any](m *DerivedValue[T], h ContextHooks[T]) {
+	m.hooks = h
 }
 
 // SetOnDisconnect registers fn to run whenever m detaches on 0 subscribers.
@@ -241,8 +241,8 @@ func (m *DerivedValue[T]) disconnect() {
 // WithEqual controls whether a newly computed value notifies readers.
 func (m *DerivedValue[T]) WithEqual(eq func(T, T) bool) *DerivedValue[T] {
 	m.sig.WithEqual(eq)
-	if m.onWithEqual != nil {
-		m.onWithEqual(eq)
+	if m.hooks != nil {
+		m.hooks.OnWithEqual(eq)
 	}
 	return m
 }
@@ -269,14 +269,14 @@ func (m *DerivedValue[T]) primary(sc *Scope) T {
 	return v
 }
 func (m *DerivedValue[T]) getIn(sc *Scope) T {
-	if m.route != nil {
-		return m.route(nil)
+	if m.hooks != nil {
+		return m.hooks.GetIn(nil)
 	}
 	return m.primary(sc)
 }
 func (m *DerivedValue[T]) readContext(ctx any) T {
-	if m.route != nil {
-		return m.route(ctx)
+	if m.hooks != nil {
+		return m.hooks.GetIn(ctx)
 	}
 	return m.primary(peekCurrent())
 }
@@ -293,8 +293,8 @@ func (m *DerivedValue[T]) Dispose() {
 	m.deps = nil
 	m.depsBuf[0] = depVer{}
 	m.disconnect()
-	if m.onDispose != nil {
-		m.onDispose()
+	if m.hooks != nil {
+		m.hooks.OnDispose()
 	}
 }
 

@@ -20,7 +20,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/layout"
 )
 
@@ -46,6 +48,19 @@ type Node struct {
 	// What the widget says about itself, filled by Frame.Describe.
 	Label, Role string
 	described   bool
+	// parentPlus1 is Parent+1 when populated by the tracer (negative for a
+	// root, 0 when unset by hand-constructed test nodes).
+	parentPlus1 int32
+}
+
+// SetParent records the parent index in Frame.Nodes (-1 for a root) so
+// Ancestors runs in O(depth) instead of scanning backwards.
+func (n *Node) SetParent(parent int) {
+	if parent < 0 {
+		n.parentPlus1 = -1
+	} else {
+		n.parentPlus1 = int32(parent + 1)
+	}
 }
 
 // Box is a widget's box model: padding inside a border around content.
@@ -148,12 +163,23 @@ type SemanticNode struct {
 	Parent      int
 }
 
+// SemanticHitTester is an optional acceleration interface implemented by a
+// SemanticTree that can answer SemanticAt in O(log N) without materializing
+// SemanticNode structs or formatting Flags.
+type SemanticHitTester interface {
+	HitTestRect(p Point) int
+}
+
 // Frame is one painted frame: every widget in paint order, parents before
 // children, and the accessibility tree it published.
 type Frame struct {
 	Nodes  []Node
 	Sem    SemanticTree // may be nil when nothing was published
 	Source Source       // may be nil, in which case nodes stay as built
+
+	hitBVH      bvh.OrderedIndex
+	hitBVHBase  *Node
+	hitBVHCount int
 }
 
 // Describe returns node i with its Label and Role filled in.
@@ -186,12 +212,117 @@ func (f *Frame) Badge(i int) string {
 	return n.Role
 }
 
+// containsFoldLower reports whether s contains filter (which is already
+// lowercased) without allocating a lowercased copy of s.
+func containsFoldLower(s, filter string) bool {
+	if filter == "" {
+		return true
+	}
+	if len(s) < len(filter) {
+		return false
+	}
+	// Fast ASCII path when filter is pure ASCII.
+	asciiFilter := true
+	for i := range len(filter) {
+		if filter[i] >= utf8.RuneSelf {
+			asciiFilter = false
+			break
+		}
+	}
+	if asciiFilter {
+		f0 := filter[0]
+		f0Up := f0
+		if f0 >= 'a' && f0 <= 'z' {
+			f0Up = f0 - ('a' - 'A')
+		}
+		limit := len(s) - len(filter)
+		for i := 0; i <= limit; i++ {
+			b := s[i]
+			if b != f0 && b != f0Up {
+				continue
+			}
+			ok := true
+			for j := 1; j < len(filter); j++ {
+				sb := s[i+j]
+				if sb >= 'A' && sb <= 'Z' {
+					sb += 'a' - 'A'
+				}
+				if sb != filter[j] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.Contains(strings.ToLower(s), filter)
+}
+
 // Matches reports whether node i's name, badge, label or role contains
 // filter, which must already be lower-cased: "rebuilt" finds the views
 // that rebuilt.
 func (f *Frame) Matches(i int, filter string) bool {
+	if filter == "" {
+		return true
+	}
 	n := f.Describe(i)
+	if !strings.ContainsRune(filter, ' ') {
+		return containsFoldLower(n.Name, filter) ||
+			containsFoldLower(n.Kind, filter) ||
+			containsFoldLower(n.Label, filter) ||
+			containsFoldLower(n.Role, filter)
+	}
 	return strings.Contains(strings.ToLower(n.Name+" "+n.Kind+" "+n.Label+" "+n.Role), filter)
+}
+
+const frameDeepestBVHThreshold = 32
+
+// Deepest is the innermost node of f under p that is not clipped away there,
+// using a lazily built bvh.OrderedIndex for O(log N) picking on large trees.
+func (f *Frame) Deepest(p Point) int {
+	if f == nil || len(f.Nodes) == 0 {
+		return -1
+	}
+	nodes := f.Nodes
+	if len(nodes) < frameDeepestBVHThreshold {
+		return Deepest(nodes, p)
+	}
+	if f.hitBVHCount != len(nodes) || f.hitBVHBase != &nodes[0] {
+		boxes := f.hitBVH.Prepare(len(nodes))
+		for i := range nodes {
+			n := &nodes[i]
+			r := n.Rect
+			if n.Clipped {
+				r = r.Intersect(n.Clip)
+			}
+			if r.Empty() {
+				boxes[i] = bvh.EmptyBox()
+			} else {
+				boxes[i] = bvh.Box{
+					MinX: r.Origin.X,
+					MinY: r.Origin.Y,
+					MaxX: r.Origin.X + r.Size.W,
+					MaxY: r.Origin.Y + r.Size.H,
+				}
+			}
+		}
+		f.hitBVH.Finish()
+		f.hitBVHBase = &nodes[0]
+		f.hitBVHCount = len(nodes)
+	}
+	found := -1
+	f.hitBVH.QueryPointReverse(p.X, p.Y, 0, func(i int) bool {
+		n := &nodes[i]
+		if n.Rect.Contains(p) && (!n.Clipped || n.Clip.Contains(p)) {
+			found = i
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 // Deepest is the innermost node under p that is not clipped away there,
@@ -214,6 +345,22 @@ func HasChildren(nodes []Node, i int) bool {
 
 // Ancestors lists node i's parent, grandparent and so on up to a root.
 func Ancestors(nodes []Node, i int) []int {
+	if i < 0 || i >= len(nodes) {
+		return nil
+	}
+	if p1 := nodes[i].parentPlus1; p1 != 0 {
+		var out []int
+		cur := int(p1) - 1
+		for cur >= 0 && cur < len(nodes) {
+			out = append(out, cur)
+			next := nodes[cur].parentPlus1
+			if next <= 0 {
+				break
+			}
+			cur = int(next) - 1
+		}
+		return out
+	}
 	var out []int
 	need := nodes[i].Depth - 1
 	for j := i - 1; j >= 0 && need >= 0; j-- {
@@ -353,6 +500,9 @@ func (f *Frame) pathFields(out []Field, found int) []Field {
 func (f *Frame) SemanticAt(p Point) int {
 	if f.Sem == nil {
 		return -1
+	}
+	if ht, ok := f.Sem.(SemanticHitTester); ok {
+		return ht.HitTestRect(p)
 	}
 	for i := f.Sem.Len() - 1; i >= 0; i-- {
 		if n := f.Sem.SemanticNode(i); !n.Offscreen && n.Rect.Contains(p) {

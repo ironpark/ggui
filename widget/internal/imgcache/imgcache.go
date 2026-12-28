@@ -1,8 +1,8 @@
 // Package imgcache keeps the images an app loads off its UI thread: each
 // loaded once however many widgets show it, decoded, scaled and turned
 // into RGBA pixels on a goroutine, uploaded on the UI thread, and kept
-// while nothing shows it only within a budget of bytes, the least recently
-// shown going first.
+// while nothing shows it only within a budget of bytes under S3-FIFO
+// scan-resistant eviction.
 //
 // It is generic in the texture an image is uploaded to, so that it can be
 // tested and measured with no GPU behind it.
@@ -14,8 +14,10 @@ import (
 	"image"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui/internal/pixelconv"
+	"github.com/ironpark/ggui/wcache"
 	"golang.org/x/image/draw"
 )
 
@@ -56,36 +58,43 @@ type Waiter struct {
 	Notify func()
 }
 
-// Entry is one image in the cache, from the moment it is asked for.
-type Entry[T any] struct {
-	key     Key
-	status  Status
-	decoded image.Image // handed over by the loader, until it is uploaded
-	source  image.Point // the loaded image's size, before it was scaled
-	tex     T
-	err     error
-	bytes   int64
-	refs    int
-	cancel  context.CancelFunc
-	waiters []Waiter
-	// Its place among the idle entries while nothing holds it: newer is
-	// toward the front, the most recently released.
-	newer, older *Entry[T]
-	idle         bool
-	uploading    bool // upload is running on a UI thread
-	dead         bool // evicted or abandoned; a holder must ask again
+// readySnap is an immutable snapshot published atomically once an Entry
+// becomes Ready. While a Handle holds a reference (refs > 0), the entry cannot
+// be evicted or freed, so Handle.Get and Handle.Source read readySnap without
+// acquiring Cache.mu.
+type readySnap[T any] struct {
+	tex    T
+	source image.Point
 }
 
-// Cache holds images by Key, with those nothing holds kept in least
-// recently used order within a byte budget.
+// Entry is one image in the cache, from the moment it is asked for.
+type Entry[T any] struct {
+	key       Key
+	status    Status
+	decoded   image.Image // handed over by the loader, until it is uploaded
+	source    image.Point // the loaded image's size, before it was scaled
+	tex       T
+	ready     atomic.Pointer[readySnap[T]]
+	err       error
+	bytes     int64
+	refs      int
+	cancel    context.CancelFunc
+	waiters   []Waiter
+	idle      bool
+	uploading bool // upload is running on a UI thread
+	dead      bool // evicted or abandoned; a holder must ask again
+}
+
+// Cache holds images by Key, with those nothing holds kept within a byte
+// budget under S3-FIFO eviction backed by wcache.
 type Cache[T any] struct {
 	mu      sync.Mutex
 	limit   int64
-	idleSum int64 // bytes of the idle entries, the ones the limit applies to
+	idleSum int64 // bytes of the idle entries, mirrors store.Bytes()
+	store   *wcache.Cache[Key, *Entry[T]]
 	entries map[Key]*Entry[T]
 	bySrc   map[string][]*Entry[T] // secondary index for O(1) AcquireReady lookups
-	front   *Entry[T]              // the idle entry released last
-	back    *Entry[T]              // and first, which goes first
+	evicted []T                    // victims collected under mu, freed outside mu
 	upload  func(image.Image) (T, int64)
 	free    func(T)
 	sem     chan struct{} // bounds concurrent decode/scale goroutines
@@ -97,7 +106,7 @@ type Cache[T any] struct {
 // *image.RGBA holding exactly its own pixels, so that it has only to copy
 // them. free lets go of a texture the cache drops.
 func New[T any](limit int64, upload func(image.Image) (T, int64), free func(T)) *Cache[T] {
-	return &Cache[T]{
+	c := &Cache[T]{
 		limit:   max(limit, 0),
 		entries: map[Key]*Entry[T]{},
 		bySrc:   map[string][]*Entry[T]{},
@@ -105,6 +114,23 @@ func New[T any](limit int64, upload func(image.Image) (T, int64), free func(T)) 
 		free:    free,
 		sem:     make(chan struct{}, max(runtime.GOMAXPROCS(0), 4)),
 	}
+	c.store = wcache.New(wcache.Config[Key, *Entry[T]]{
+		CountPinnedInBudget: false,
+		OnEvict: func(_ Key, e *Entry[T]) {
+			if e.dead {
+				return
+			}
+			e.dead = true
+			e.idle = false
+			c.forget(e)
+			if e.status == Ready {
+				c.evicted = append(c.evicted, e.tex)
+				var zero T
+				e.tex = zero
+			}
+		},
+	})
+	return c
 }
 
 // SetLimit changes the budget, dropping what no longer fits.
@@ -141,10 +167,12 @@ func (c *Cache[T]) acquire(k Key, load Loader, w Waiter) *Entry[T] {
 		e = &Entry[T]{key: k, status: Pending, cancel: cancel}
 		c.entries[k] = e
 		c.bySrc[k.Src] = append(c.bySrc[k.Src], e)
+		c.store.PutPinned(k, e, 0, 0)
 		go c.run(ctx, e, load)
-	}
-	if e.idle {
-		c.unidle(e)
+	} else {
+		e.idle = false
+		c.store.Pin(k)
+		c.idleSum = c.store.Bytes()
 	}
 	e.refs++
 	if e.status == Pending && e.decoded == nil && w.Post != nil {
@@ -158,7 +186,7 @@ func (c *Cache[T]) acquire(k Key, load Loader, w Waiter) *Entry[T] {
 	return e
 }
 
-// forget takes e out of the cache.
+// forget takes e out of the cache's secondary lookup maps.
 func (c *Cache[T]) forget(e *Entry[T]) {
 	delete(c.entries, e.key)
 	list := c.bySrc[e.key.Src]
@@ -185,10 +213,15 @@ func (c *Cache[T]) release(e *Entry[T]) {
 	c.mu.Lock()
 	e.refs--
 	var victims []T
-	if e.refs <= 0 && !e.dead {
+	if e.refs > 0 {
+		if !e.dead {
+			c.store.Unpin(e.key)
+		}
+	} else if !e.dead {
 		e.refs = 0
 		if e.status == Ready {
-			c.toIdle(e)
+			e.idle = true
+			c.store.Unpin(e.key)
 			victims = c.evictLocked()
 		} else {
 			e.dead = true
@@ -196,6 +229,8 @@ func (c *Cache[T]) release(e *Entry[T]) {
 			e.waiters = nil
 			e.cancel()
 			c.forget(e)
+			c.store.Delete(e.key)
+			c.idleSum = c.store.Bytes()
 		}
 	}
 	c.mu.Unlock()
@@ -297,6 +332,8 @@ func (c *Cache[T]) uploadEntry(e *Entry[T], w Waiter) bool {
 		if !e.dead {
 			e.dead = true
 			c.forget(e)
+			c.store.Delete(e.key)
+			c.idleSum = c.store.Bytes()
 		}
 		waiters := e.waiters
 		e.waiters = nil
@@ -318,8 +355,11 @@ func (c *Cache[T]) uploadEntry(e *Entry[T], w Waiter) bool {
 		return true
 	}
 	e.tex, e.status, e.bytes = tex, Ready, bytes
+	e.ready.Store(&readySnap[T]{tex: tex, source: e.source})
+	c.store.UpdateWeight(e.key, bytes)
 	if e.refs == 0 && !e.idle {
-		c.toIdle(e)
+		e.idle = true
+		c.store.Unpin(e.key)
 	}
 	victims := c.evictLocked()
 	c.mu.Unlock()
@@ -337,49 +377,17 @@ func notifyWaiters(waiters []Waiter) {
 	}
 }
 
-// evictLocked drops idle entries, oldest first, until the idle ones fit
-// the limit, and returns their textures to free once the lock is released.
+// evictLocked drops idle entries until the idle bytes fit c.limit, and returns
+// their textures to free once c.mu is released.
 func (c *Cache[T]) evictLocked() []T {
-	var victims []T
-	for c.idleSum > c.limit && c.back != nil {
-		e := c.back
-		c.unidle(e)
-		e.dead = true
-		c.forget(e)
-		// Only a Ready entry is ever idle, so it has a texture.
-		var zero T
-		victims = append(victims, e.tex)
-		e.tex = zero
+	c.store.TrimTo(c.limit, -1)
+	c.idleSum = c.store.Bytes()
+	if len(c.evicted) == 0 {
+		return nil
 	}
+	victims := c.evicted
+	c.evicted = nil
 	return victims
-}
-
-// toIdle puts e at the front of the idle entries.
-func (c *Cache[T]) toIdle(e *Entry[T]) {
-	e.idle, e.newer, e.older = true, nil, c.front
-	if c.front != nil {
-		c.front.newer = e
-	} else {
-		c.back = e
-	}
-	c.front = e
-	c.idleSum += e.bytes
-}
-
-// unidle takes e out of the idle entries.
-func (c *Cache[T]) unidle(e *Entry[T]) {
-	if e.newer != nil {
-		e.newer.older = e.older
-	} else {
-		c.front = e.older
-	}
-	if e.older != nil {
-		e.older.newer = e.newer
-	} else {
-		c.back = e.newer
-	}
-	e.idle, e.newer, e.older = false, nil, nil
-	c.idleSum -= e.bytes
 }
 
 func (c *Cache[T]) freeAll(texs []T) {
@@ -406,6 +414,12 @@ func (h *Handle[T]) Get(c *Cache[T], k Key) (st Status, tex T, err error, ok boo
 		h.mu.Unlock()
 		return Pending, tex, nil, false
 	}
+	// While h.mu is held, h pins e (refs >= 1), so a Ready entry cannot be
+	// evicted or become dead; read the immutable readySnap without c.mu.
+	if rs := e.ready.Load(); rs != nil {
+		h.mu.Unlock()
+		return Ready, rs.tex, nil, true
+	}
 	h.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -420,10 +434,15 @@ func (h *Handle[T]) Get(c *Cache[T], k Key) (st Status, tex T, err error, ok boo
 func (h *Handle[T]) Source() image.Point {
 	h.mu.Lock()
 	c, e := h.cache, h.entry
-	h.mu.Unlock()
 	if e == nil {
+		h.mu.Unlock()
 		return image.Point{}
 	}
+	if rs := e.ready.Load(); rs != nil {
+		h.mu.Unlock()
+		return rs.source
+	}
+	h.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return e.source
@@ -437,6 +456,9 @@ func (h *Handle[T]) Source() image.Point {
 func (h *Handle[T]) Acquire(c *Cache[T], k Key, load Loader, w Waiter) (Status, T, error) {
 	e := c.acquire(k, load, w)
 	h.hold(c, e)
+	if rs := e.ready.Load(); rs != nil {
+		return Ready, rs.tex, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e.dead {
@@ -473,9 +495,9 @@ func (h *Handle[T]) AcquireReady(c *Cache[T], src string, pick func(Key) bool) (
 		c.mu.Unlock()
 		return Key{}, false
 	}
-	if e.idle {
-		c.unidle(e)
-	}
+	e.idle = false
+	c.store.Pin(e.key)
+	c.idleSum = c.store.Bytes()
 	e.refs++
 	c.mu.Unlock()
 	h.hold(c, e)
@@ -505,6 +527,29 @@ func (h *Handle[T]) Release() {
 	}
 }
 
+const maxFitScratchBytes = 4 << 20
+
+var fitScratchPool = sync.Pool{New: func() any { return new(image.RGBA) }}
+
+func getFitScratch(w, h int) *image.RGBA {
+	img := fitScratchPool.Get().(*image.RGBA)
+	n := 4 * w * h
+	if cap(img.Pix) < n {
+		img.Pix = make([]byte, n)
+	} else {
+		img.Pix = img.Pix[:n]
+	}
+	img.Stride = 4 * w
+	img.Rect = image.Rect(0, 0, w, h)
+	return img
+}
+
+func putFitScratch(img *image.RGBA) {
+	if cap(img.Pix) <= maxFitScratchBytes {
+		fitScratchPool.Put(img)
+	}
+}
+
 // Fit scales img down to the box w×h as a Key with those sides and cover
 // says, keeping its aspect ratio; an image already within it is returned as
 // it is. A scaled image is an *image.RGBA.
@@ -520,8 +565,10 @@ func Fit(img image.Image, w, h int, cover bool) image.Image {
 	if dw <= 0 || dh <= 0 || (dw == b.Dx() && dh == b.Dy()) {
 		return img
 	}
+	var mid *image.RGBA
 	if b.Dx() > 4*dw && b.Dy() > 4*dh {
-		mid := image.NewRGBA(image.Rect(0, 0, 2*dw, 2*dh))
+		mid = getFitScratch(2*dw, 2*dh)
+		defer putFitScratch(mid)
 		draw.ApproxBiLinear.Scale(mid, mid.Bounds(), img, b, draw.Src, nil)
 		img, b = mid, mid.Bounds()
 	}

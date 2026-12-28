@@ -1,8 +1,8 @@
 // Package editlayout is the layout behind widget.TextInput: its text cut
 // into lines, wrapped to a width or broken at line breaks only, and each
 // line holding right-to-left text laid out in visual order. It is kept by
-// hard line, so that an edit lays out again only the lines it changed:
-// wrapping all of a long text at each keystroke costs milliseconds.
+// hard line inside a [sumtree.LineTree], so an edit wraps only the lines it
+// changed and splices the tree in O(log H) with zero O(L) tail-offset shifts.
 //
 // It measures with the face and style its caller hands it, and paints
 // nothing.
@@ -15,10 +15,12 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/fontsys"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
+	"github.com/ironpark/ggui/sumtree"
 )
 
 // Key is what measuring the text depends on beside the text: the face and
@@ -56,14 +58,36 @@ type spanKey struct {
 	style Style
 }
 
-// Wrap is a text's wrap: its lines, and for each the hard line it is on
-// and its index there, which holds what else is known of it.
+// Wrap is a text's wrap: its lines indexed in a [sumtree.LineTree] (or as a
+// zero-copy IME overlay over the committed tree) so LineCount is O(1) and
+// Span(i) / LineOf(pos) are O(log H) with zero allocations.
 type Wrap struct {
-	// Spans are the lines, as byte ranges of the text.
-	Spans []textlayout.Span
 	key   spanKey
-	lines []lineRef
 	rev   uint64 // the editor's name for key.text, or 0 if it gave none
+	owner *Cache
+
+	oneLine     bool
+	oneLineWrap *lineWrap
+
+	// Multiline primary representation (base == nil).
+	tree sumtree.LineTree
+
+	// Multiline IME/secondary overlay over base (base != nil).
+	base           *Wrap
+	patchStartHard int
+	patchDelHard   int
+	patchByteStart int
+	patchOldBytes  int
+	patchNewBytes  int
+	patchVisStart  int
+	patchByteDelta int
+	patchVisDelta  int
+	patchEntries   []sumtree.LineEntry
+	patchVisTotal  int
+
+	// Lazily populated only when AllSpans is explicitly requested (e.g. tests).
+	cachedSpans []textlayout.Span
+	hasSpans    bool
 }
 
 // Text is the text r wraps.
@@ -73,13 +97,128 @@ func (r *Wrap) Text() string { return r.key.text }
 // Changed knows again, or 0 if it gave none.
 func (r *Wrap) Rev() uint64 { return r.rev }
 
-type lineRef struct {
-	w *lineWrap
-	i int
+// LineCount returns the total number of wrapped visual lines in r in O(1).
+func (r *Wrap) LineCount() int {
+	if r.oneLine {
+		return 1
+	}
+	if r.base != nil {
+		return r.base.tree.VisLineCount() + r.patchVisDelta
+	}
+	return r.tree.VisLineCount()
+}
+
+// lookupVis resolves visual line index i into its hard-line wrap, visual line
+// offset within that hard line, and the hard line's starting byte offset.
+func (r *Wrap) lookupVis(i int) (*lineWrap, int, int) {
+	if r.oneLine {
+		return r.oneLineWrap, 0, 0
+	}
+	if r.base != nil {
+		if i < r.patchVisStart {
+			_, byteStart, visStart, entry := r.base.tree.HardLineForVisLine(i)
+			return r.owner.handles[entry.Handle], i - visStart, byteStart
+		}
+		if i < r.patchVisStart+r.patchVisTotal {
+			accBytes := r.patchByteStart
+			accVis := r.patchVisStart
+			for idx, e := range r.patchEntries {
+				if idx+1 == len(r.patchEntries) || accVis+int(e.VisLines) > i {
+					return r.owner.handles[e.Handle], i - accVis, accBytes
+				}
+				accBytes += int(e.ByteLen)
+				accVis += int(e.VisLines)
+			}
+		}
+		_, byteStart, visStart, entry := r.base.tree.HardLineForVisLine(i - r.patchVisDelta)
+		return r.owner.handles[entry.Handle], (i - r.patchVisDelta) - visStart, byteStart + r.patchByteDelta
+	}
+	_, byteStart, visStart, entry := r.tree.HardLineForVisLine(i)
+	return r.owner.handles[entry.Handle], i - visStart, byteStart
+}
+
+// Span returns the byte range of visual line i in O(log H) with 0 allocations.
+func (r *Wrap) Span(i int) textlayout.Span {
+	if r.oneLine {
+		return textlayout.Span{Start: 0, End: len(r.key.text)}
+	}
+	lw, sub, byteStart := r.lookupVis(i)
+	sp := lw.spans[sub]
+	return textlayout.Span{Start: byteStart + sp.Start, End: byteStart + sp.End}
+}
+
+// LineOf returns the visual line index containing byte offset pos in O(log H),
+// matching textlayout.LineOf(spans, pos) identically.
+func (r *Wrap) LineOf(pos int) int {
+	if r.oneLine {
+		return 0
+	}
+	var byteStart, visStart int
+	var lw *lineWrap
+	if r.base != nil {
+		if pos < r.patchByteStart {
+			_, bs, vs, entry := r.base.tree.HardLineForByte(pos)
+			byteStart = bs
+			visStart = vs
+			lw = r.owner.handles[entry.Handle]
+		} else if pos < r.patchByteStart+r.patchNewBytes || r.patchStartHard+r.patchDelHard >= r.base.tree.HardLineCount() {
+			accBytes := r.patchByteStart
+			accVis := r.patchVisStart
+			for idx, e := range r.patchEntries {
+				if idx+1 == len(r.patchEntries) || accBytes+int(e.ByteLen) > pos {
+					byteStart = accBytes
+					visStart = accVis
+					lw = r.owner.handles[e.Handle]
+					break
+				}
+				accBytes += int(e.ByteLen)
+				accVis += int(e.VisLines)
+			}
+		} else {
+			_, bs, vs, entry := r.base.tree.HardLineForByte(pos - r.patchByteDelta)
+			byteStart = bs + r.patchByteDelta
+			visStart = vs + r.patchVisDelta
+			lw = r.owner.handles[entry.Handle]
+		}
+	} else {
+		_, bs, vs, entry := r.tree.HardLineForByte(pos)
+		byteStart = bs
+		visStart = vs
+		lw = r.owner.handles[entry.Handle]
+	}
+	if lw == nil || len(lw.spans) <= 1 {
+		return visStart
+	}
+	rel := pos - byteStart
+	k := sort.Search(len(lw.spans), func(j int) bool { return lw.spans[j].Start > rel })
+	return visStart + max(k-1, 0)
+}
+
+// AllSpans materializes and caches the full slice of wrapped spans for r.
+// Production paths should prefer LineCount, Span, and LineOf to stay O(log H).
+func (r *Wrap) AllSpans() []textlayout.Span {
+	if r.hasSpans {
+		return r.cachedSpans
+	}
+	n := r.LineCount()
+	out := r.cachedSpans[:0]
+	if cap(out) < n {
+		out = make([]textlayout.Span, 0, n)
+	}
+	if r.oneLine {
+		out = append(out, textlayout.Span{Start: 0, End: len(r.key.text)})
+	} else {
+		for i := range n {
+			out = append(out, r.Span(i))
+		}
+	}
+	r.cachedSpans = out
+	r.hasSpans = true
+	return r.cachedSpans
 }
 
 // lineWraps holds the wraps of hard lines in one style by the line's text.
-// Lines that neither of the wraps kept uses go once there are many more
+// Lines that neither primary nor overlay uses go once there are many more
 // than those have.
 type lineWraps struct {
 	style  Style
@@ -91,13 +230,15 @@ type lineWraps struct {
 // lineWrap is a hard line's wrap, its spans relative to its start, and
 // each span laid out in visual order or measured, when first asked for.
 type lineWrap struct {
-	spans  []textlayout.Span
-	bidi   []*Line             // noBidi for a span that needs no reordering
-	widths []float64           // cached physical advance width per span; <0 when unmeasured
-	prefix []func(int) float64 // cached physical prefix-width lookup per span
-	glyphs [][]text.LazyGlyph  // cached plain-face lazy glyphs per span
-	hasG   []bool              // whether glyphs[i] has been populated
-	used   uint64              // the gen of the last pruning that found it in use
+	id        uint32 // 1-based index into Cache.handles (0 for OneLine wraps)
+	spans     []textlayout.Span
+	bidi      []*Line                  // noBidi for a span that needs no reordering
+	widths    []float64                // cached physical advance width per span; <0 when unmeasured
+	prefix    []textlayout.PrefixTable // cached physical prefix-width tables per span
+	hasPrefix []bool                   // whether prefix[i] has been populated
+	glyphs    [][]text.LazyGlyph       // cached plain-face lazy glyphs per span
+	hasG      []bool                   // whether glyphs[i] has been populated
+	used      uint64                   // the gen of the last pruning that found it in use
 }
 
 // Cache wraps an editor's texts, and keeps what it measured for the next
@@ -110,13 +251,18 @@ type Cache struct {
 	// It is asked only for a line not laid out before.
 	Style func() paragraph.Style
 
-	// wrapped caches the wraps of the two texts last asked for, which
-	// layout, paint, the caret's blink and hit testing all ask for again:
-	// two, since while the IME composes, paint wraps the text with the
-	// composition in it and the rest the text without.
-	wrapped [2]*Wrap
+	// primary owns the sumtree.LineTree for the committed document; overlay
+	// holds an optional O(log H) patch over primary (for IME composition or
+	// alternating between two texts without copying the tree).
+	primary *Wrap
+	overlay *Wrap
+	last    *Wrap
+
 	// lines caches each hard line's wrap and visual layout by its text.
-	lines lineWraps
+	lines       lineWraps
+	handles     []*lineWrap // 1-based handle table referenced by LineTree entries
+	freeHandles []uint32    // recycled handles from pruned hard lines
+	spliceBuf   []sumtree.LineEntry
 }
 
 // Wrap wraps s in style. ed is the editor s is the text of, or was: what
@@ -125,98 +271,249 @@ type Cache struct {
 // reuse its memory: callers must not change it or keep it.
 func (c *Cache) Wrap(s string, style Style, ed *textedit.Editor) *Wrap {
 	key := spanKey{s, style}
-	w := &c.wrapped
-	if w[0] != nil && w[0].key == key {
-		return w[0]
+	if c.primary != nil && c.primary.key == key {
+		c.last = c.primary
+		return c.primary
 	}
-	if w[1] != nil && w[1].key == key {
-		w[0], w[1] = w[1], w[0]
-		return w[0]
+	if c.overlay != nil && c.overlay.key == key {
+		c.last = c.overlay
+		return c.overlay
 	}
-	r := c.wrapText(key, ed, w[0], w[1])
-	r.rev = ed.Rev(s)
-	w[0], w[1] = r, w[0]
+	r := c.wrapText(key, ed)
+	c.last = r
 	return r
 }
 
 // Last is the wrap asked for last, or nil before any.
-func (c *Cache) Last() *Wrap { return c.wrapped[0] }
+func (c *Cache) Last() *Wrap { return c.last }
 
 // Held reports how many hard lines' wraps c keeps for the next edit, and
 // the bytes of their text.
 func (c *Cache) Held() (lines, bytes int) { return len(c.lines.byText), c.lines.bytes }
 
-// wrapText wraps key's text from prev, the wrap made last, as far as it
-// can: the lines before the first one the text changed in, and after the
-// last, are prev's, those after moved by what the text grew or shrank by.
-// An edit wraps again only the lines it changed, and a line whose text
-// c.lines holds, as an undo brings back, not even those. The wrap is made
-// in spare, the wrap before prev, which this one replaces, and in its
-// memory: a keystroke in a long text allocates for the lines it changed
-// only.
-func (c *Cache) wrapText(key spanKey, ed *textedit.Editor, prev, spare *Wrap) *Wrap {
+func (c *Cache) allocHandle(lw *lineWrap) uint32 {
+	if len(c.handles) == 0 {
+		c.handles = append(c.handles, nil)
+	}
+	if n := len(c.freeHandles); n > 0 {
+		id := c.freeHandles[n-1]
+		c.freeHandles = c.freeHandles[:n-1]
+		c.handles[id] = lw
+		lw.id = id
+		return id
+	}
+	id := uint32(len(c.handles))
+	c.handles = append(c.handles, lw)
+	lw.id = id
+	return id
+}
+
+func (c *Cache) wrapText(key spanKey, ed *textedit.Editor) *Wrap {
 	s, style := key.text, key.style
+	rev := ed.Rev(s)
 	l := &c.lines
-	if l.byText == nil || l.style != style {
+	styleChanged := l.byText == nil || l.style != style
+	if styleChanged {
 		l.style, l.byText, l.bytes = style, map[string]*lineWrap{}, 0
+		if len(c.handles) > 1 {
+			clear(c.handles[1:])
+			c.handles = c.handles[:1]
+		}
+		c.freeHandles = c.freeHandles[:0]
+		c.overlay = nil
 	}
-	r := spare
-	if r == nil {
-		r = new(Wrap)
-	}
-	r.key = key
+
 	if style.Mode == OneLine {
-		// The text is the line, and a new one at each keystroke: kept by
-		// it, each would be a copy of the text for nothing.
-		r.Spans = append(r.Spans[:0], textlayout.Span{Start: 0, End: len(s)})
-		r.lines = append(r.lines[:0], lineRef{c.newLineWrap(s), 0})
+		// OneLine wraps never enter l.byText; support 2-slot caching (primary +
+		// overlay) so alternating between committed and IME composed single-line
+		// text keeps both cached.
+		useOverlay := c.primary != nil && c.primary.oneLine && c.primary.key.style == style &&
+			((ed != nil && rev == 0 && c.primary.rev != 0) || (ed == nil && c.overlay == nil))
+		var r *Wrap
+		if useOverlay {
+			if c.overlay == nil {
+				c.overlay = &Wrap{owner: c}
+			}
+			r = c.overlay
+		} else {
+			if c.primary == nil {
+				c.primary = &Wrap{owner: c}
+			}
+			r = c.primary
+			c.overlay = nil
+		}
+		r.key = key
+		r.rev = rev
+		r.oneLine = true
+		r.oneLineWrap = c.newLineWrap(s)
+		r.base = nil
+		r.hasSpans = false
 		return r
 	}
-	from, to := 0, len(s) // the lines of s wrapped here
-	head, tail := 0, -1   // prev's spans kept: those before head, and from tail on
-	delta := 0            // how much longer s is than prev's text
-	if prev != nil && prev.key.style == style {
-		old := prev.key.text
-		// Where the texts differ: what the editor's last edit changed,
-		// when it made the one from the other, else found by comparing.
-		a, cut, _, ok := ed.Changed(prev.rev, s)
+
+	// Multiline path: incremental O(log H) splice over c.primary when styles match.
+	if !styleChanged && c.primary != nil && !c.primary.oneLine && c.primary.key.style == style {
+		base := c.primary
+		old := base.key.text
+		a, cut, _, ok := ed.Changed(base.rev, s)
 		z := len(old) - a - cut
 		if !ok {
 			a = textedit.CommonPrefix(old, s)
 			z = textedit.CommonSuffix(old[a:], s[a:])
 		}
-		delta = len(s) - len(old)
-		from = strings.LastIndexByte(s[:a], '\n') + 1
-		head = sort.Search(len(prev.Spans), func(k int) bool { return prev.Spans[k].Start >= from })
-		if i := strings.IndexByte(s[len(s)-z:], '\n'); i >= 0 {
-			to = len(s) - z + i // a line break both texts end with
-			tail = sort.Search(len(prev.Spans), func(k int) bool { return prev.Spans[k].Start > to-delta })
-			// The break may be a "\r\n", whose "\r" is no line's text
-			// and no break of its own.
-			if to > from && s[to-1] == '\r' {
-				to--
+		if maxCommon := min(len(old), len(s)) - a; z > maxCommon {
+			z = maxCommon
+		}
+		delta := len(s) - len(old)
+
+		// Align `from` to a hard-line boundary <= a without splitting \r\n or UTF-8.
+		aSafe := a
+		for aSafe > 0 && aSafe < len(s) && s[aSafe]&0xC0 == 0x80 {
+			aSafe--
+		}
+		if aSafe > 0 && ((aSafe < len(s) && s[aSafe-1] == '\r' && s[aSafe] == '\n') ||
+			(aSafe < len(old) && old[aSafe-1] == '\r' && old[aSafe] == '\n')) {
+			aSafe--
+		}
+		brkAt, brkLen := grapheme.LineBreakBefore(s, aSafe)
+		from := brkAt + brkLen
+		hStart, hStartByte, hStartVis, _ := base.tree.HardLineForByte(from)
+		if hStart < 0 {
+			hStart, hStartByte, hStartVis = 0, 0, 0
+		}
+		if hStartByte != from {
+			from = hStartByte
+		}
+
+		// Align `newEnd` to the first hard-line start at or after len(s)-z.
+		newEditEnd := len(s) - z
+		for newEditEnd < len(s) && s[newEditEnd]&0xC0 == 0x80 {
+			newEditEnd++
+		}
+		if newEditEnd > from && newEditEnd < len(s) && s[newEditEnd-1] == '\r' && s[newEditEnd] == '\n' {
+			newEditEnd++
+		}
+		newEnd := len(s)
+		hEnd := base.tree.HardLineCount()
+		hEndByte := len(old)
+		hEndVis := base.tree.VisLineCount()
+		toEndOfString := true
+		if endBrkAt, endBrkLen := grapheme.NextLineBreak(s, newEditEnd); endBrkLen > 0 {
+			candNewEnd := endBrkAt + endBrkLen
+			candOldEnd := candNewEnd - delta
+			if candNewEnd > from && candOldEnd >= from && candOldEnd <= len(old) {
+				if ch, cb, cv, _ := base.tree.HardLineForByte(candOldEnd); ch >= hStart && cb == candOldEnd {
+					newEnd = candNewEnd
+					hEnd = ch
+					hEndByte = cb
+					hEndVis = cv
+					toEndOfString = false
+				}
 			}
 		}
-	}
-	r.Spans, r.lines = r.Spans[:0], r.lines[:0]
-	if head > 0 {
-		r.Spans, r.lines = append(r.Spans, prev.Spans[:head]...), append(r.lines, prev.lines[:head]...)
-	}
-	for start, line := range textlayout.Lines(s[from:to]) {
-		start += from
-		lw := c.lineWrap(line)
-		for i, sp := range lw.spans {
-			r.Spans = append(r.Spans, textlayout.Span{Start: start + sp.Start, End: start + sp.End})
-			r.lines = append(r.lines, lineRef{lw, i})
+
+		// Wrap only the affected hard lines in s[from:newEnd].
+		entries := c.spliceBuf[:0]
+		newVis := 0
+		if toEndOfString {
+			for pos := from; ; {
+				end, n := grapheme.NextLineBreak(s, pos)
+				lw := c.lineWrap(s[pos:end])
+				entries = append(entries, sumtree.LineEntry{
+					ByteLen:  uint32((end - pos) + n),
+					VisLines: uint32(len(lw.spans)),
+					Handle:   lw.id,
+				})
+				newVis += len(lw.spans)
+				if n == 0 {
+					break
+				}
+				pos = end + n
+			}
+		} else {
+			for pos := from; pos < newEnd; {
+				end, n := grapheme.NextLineBreak(s, pos)
+				lw := c.lineWrap(s[pos:end])
+				entries = append(entries, sumtree.LineEntry{
+					ByteLen:  uint32((end - pos) + n),
+					VisLines: uint32(len(lw.spans)),
+					Handle:   lw.id,
+				})
+				newVis += len(lw.spans)
+				pos = end + n
+			}
 		}
-	}
-	if tail >= 0 {
-		for _, sp := range prev.Spans[tail:] {
-			r.Spans = append(r.Spans, textlayout.Span{Start: sp.Start + delta, End: sp.End + delta})
+		c.spliceBuf = entries[:0]
+
+		// Keep c.primary untouched and patch into c.overlay for transient IME
+		// compositions (rev == 0 over a committed rev != 0) or nil-editor
+		// 2-text alternation.
+		useOverlay := (ed != nil && rev == 0 && base.rev != 0) || (ed == nil && c.overlay == nil)
+		if useOverlay {
+			if c.overlay == nil {
+				c.overlay = &Wrap{owner: c}
+			}
+			ov := c.overlay
+			ov.key = key
+			ov.rev = rev
+			ov.oneLine = false
+			ov.oneLineWrap = nil
+			ov.base = base
+			ov.patchStartHard = hStart
+			ov.patchDelHard = hEnd - hStart
+			ov.patchByteStart = hStartByte
+			ov.patchOldBytes = hEndByte - hStartByte
+			ov.patchNewBytes = newEnd - from
+			ov.patchVisStart = hStartVis
+			ov.patchByteDelta = delta
+			ov.patchVisDelta = newVis - (hEndVis - hStartVis)
+			ov.patchEntries = append(ov.patchEntries[:0], entries...)
+			ov.patchVisTotal = newVis
+			ov.hasSpans = false
+			c.prune()
+			return ov
 		}
-		r.lines = append(r.lines, prev.lines[tail:]...)
+
+		// Commit edit in-place on primary LineTree in O(log H).
+		base.tree.Splice(hStart, hEnd-hStart, entries)
+		base.key = key
+		base.rev = rev
+		base.hasSpans = false
+		c.overlay = nil
+		c.prune()
+		return base
 	}
-	c.prune(r)
+
+	// Full initial build (first wrap or style change).
+	if c.primary == nil {
+		c.primary = &Wrap{owner: c}
+	}
+	r := c.primary
+	r.key = key
+	r.rev = rev
+	r.oneLine = false
+	r.oneLineWrap = nil
+	r.base = nil
+	r.hasSpans = false
+	r.tree.Reset()
+	entries := c.spliceBuf[:0]
+	for pos := 0; ; {
+		end, n := grapheme.NextLineBreak(s, pos)
+		lw := c.lineWrap(s[pos:end])
+		entries = append(entries, sumtree.LineEntry{
+			ByteLen:  uint32((end - pos) + n),
+			VisLines: uint32(len(lw.spans)),
+			Handle:   lw.id,
+		})
+		if n == 0 {
+			break
+		}
+		pos = end + n
+	}
+	r.tree.Splice(0, 0, entries)
+	c.spliceBuf = entries[:0]
+	c.overlay = nil
+	c.prune()
 	return r
 }
 
@@ -228,6 +525,7 @@ func (c *Cache) lineWrap(line string) *lineWrap {
 		return lw
 	}
 	lw := c.newLineWrap(line)
+	c.allocHandle(lw)
 	// The key is a copy: the line is cut from a text the next keystroke
 	// replaces, which it would otherwise keep.
 	l.byText[strings.Clone(line)] = lw
@@ -243,19 +541,36 @@ func (c *Cache) newLineWrap(line string) *lineWrap {
 	return &lineWrap{spans: []textlayout.Span{{Start: 0, End: len(line)}}}
 }
 
-// prune lets go of the lines neither r nor the wrap before it uses, once
-// there are many more than they have, or many more bytes, as a long line
-// typed in leaves a copy of itself at each keystroke: an edit's leftovers.
-func (c *Cache) prune(r *Wrap) {
+// prune lets go of the lines neither primary nor overlay uses, once there are
+// many more than they have, or many more bytes, as a long line typed in leaves
+// a copy of itself at each keystroke: an edit's leftovers.
+func (c *Cache) prune() {
 	l := &c.lines
-	if len(l.byText) <= 2*len(r.lines)+64 && l.bytes <= 2*len(r.key.text)+4096 {
+	ref := c.primary
+	if ref == nil || ref.oneLine {
+		return
+	}
+	vis := ref.LineCount()
+	if c.overlay != nil && !c.overlay.oneLine {
+		vis = max(vis, c.overlay.LineCount())
+	}
+	if len(l.byText) <= 2*vis+64 && l.bytes <= 2*len(ref.key.text)+4096 {
 		return
 	}
 	l.gen++
-	for _, w := range []*Wrap{r, c.wrapped[0]} {
-		if w != nil && w.key.style == l.style {
-			for _, ref := range w.lines {
-				ref.w.used = l.gen
+	if ref.key.style == l.style {
+		nHard := ref.tree.HardLineCount()
+		for h := range nHard {
+			entry, _, _, _ := ref.tree.HardLineAt(h)
+			if lw := c.handles[entry.Handle]; lw != nil {
+				lw.used = l.gen
+			}
+		}
+	}
+	if c.overlay != nil && !c.overlay.oneLine && c.overlay.key.style == l.style {
+		for _, e := range c.overlay.patchEntries {
+			if lw := c.handles[e.Handle]; lw != nil {
+				lw.used = l.gen
 			}
 		}
 	}
@@ -263,6 +578,10 @@ func (c *Cache) prune(r *Wrap) {
 		if lw.used != l.gen {
 			delete(l.byText, k)
 			l.bytes -= len(k)
+			if lw.id != 0 && int(lw.id) < len(c.handles) {
+				c.handles[lw.id] = nil
+				c.freeHandles = append(c.freeHandles, lw.id)
+			}
 		}
 	}
 }
@@ -319,75 +638,83 @@ var noBidi = new(Line)
 // c.Face returns, caching it on the hard line's wrap so unchanged lines
 // are measured at most once across scroll and paint frames.
 func (c *Cache) Width(r *Wrap, i int) float64 {
-	ref := r.lines[i]
-	lw := ref.w
+	lw, sub, byteStart := r.lookupVis(i)
 	if lw.widths == nil {
 		lw.widths = make([]float64, len(lw.spans))
 		for j := range lw.widths {
 			lw.widths[j] = -1
 		}
 	}
-	if w := lw.widths[ref.i]; w >= 0 {
+	if w := lw.widths[sub]; w >= 0 {
 		return w
 	}
-	sp := r.Spans[i]
-	w := textlayout.Width(r.key.text[sp.Start:sp.End], c.Face())
-	lw.widths[ref.i] = w
+	sp := lw.spans[sub]
+	w := textlayout.Width(r.key.text[byteStart+sp.Start:byteStart+sp.End], c.Face())
+	lw.widths[sub] = w
 	return w
 }
 
-// Prefix returns a cached physical prefix-width lookup function for line i of r
+// PrefixTable returns the cached physical PrefixTable for line i of r
+// (taking byte offsets relative to the start of the line).
+func (c *Cache) PrefixTable(r *Wrap, i int) textlayout.PrefixTable {
+	lw, sub, byteStart := r.lookupVis(i)
+	if lw.hasPrefix == nil {
+		lw.prefix = make([]textlayout.PrefixTable, len(lw.spans))
+		lw.hasPrefix = make([]bool, len(lw.spans))
+	}
+	if lw.hasPrefix[sub] {
+		return lw.prefix[sub]
+	}
+	sp := lw.spans[sub]
+	tbl := textlayout.NewPrefixTable(r.key.text[byteStart+sp.Start:byteStart+sp.End], c.Face())
+	lw.prefix[sub] = tbl
+	lw.hasPrefix[sub] = true
+	return tbl
+}
+
+// Prefix returns a physical prefix-width lookup function for line i of r
 // (taking byte offsets relative to the start of the line).
 func (c *Cache) Prefix(r *Wrap, i int) func(int) float64 {
-	ref := r.lines[i]
-	lw := ref.w
-	if lw.prefix == nil {
-		lw.prefix = make([]func(int) float64, len(lw.spans))
-	}
-	if fn := lw.prefix[ref.i]; fn != nil {
-		return fn
-	}
-	sp := r.Spans[i]
-	fn := textlayout.PrefixWidths(r.key.text[sp.Start:sp.End], c.Face())
-	lw.prefix[ref.i] = fn
-	return fn
+	lw, sub, byteStart := r.lookupVis(i)
+	tbl := c.PrefixTable(r, i)
+	sp := lw.spans[sub]
+	line := r.key.text[byteStart+sp.Start : byteStart+sp.End]
+	return func(b int) float64 { return tbl.X(line, b) }
 }
 
 // Glyphs returns cached lazy glyphs for line i of r shaped with plain,
 // populating them on first use.
 func (c *Cache) Glyphs(r *Wrap, i int, plain text.Face) []text.LazyGlyph {
-	ref := r.lines[i]
-	lw := ref.w
+	lw, sub, byteStart := r.lookupVis(i)
 	if lw.hasG == nil {
 		lw.glyphs = make([][]text.LazyGlyph, len(lw.spans))
 		lw.hasG = make([]bool, len(lw.spans))
 	}
-	if lw.hasG[ref.i] {
-		return lw.glyphs[ref.i]
+	if lw.hasG[sub] {
+		return lw.glyphs[sub]
 	}
-	sp := r.Spans[i]
-	line := r.key.text[sp.Start:sp.End]
+	sp := lw.spans[sub]
+	line := r.key.text[byteStart+sp.Start : byteStart+sp.End]
 	if line != "" {
-		lw.glyphs[ref.i] = text.AppendLazyGlyphs(nil, line, plain, nil)
+		lw.glyphs[sub] = text.AppendLazyGlyphs(nil, line, plain, nil)
 	}
-	lw.hasG[ref.i] = true
-	return lw.glyphs[ref.i]
+	lw.hasG[sub] = true
+	return lw.glyphs[sub]
 }
 
 // Bidi returns line i of r laid out in visual order, or nil when it holds
 // no right-to-left text. The layout is kept with the line's wrap, so a
 // line an edit did not change is not laid out again.
 func (c *Cache) Bidi(r *Wrap, i int) *Line {
-	ref := r.lines[i]
-	lw := ref.w
+	lw, sub, byteStart := r.lookupVis(i)
 	if lw.bidi == nil {
 		lw.bidi = make([]*Line, len(lw.spans))
 	}
-	bl := lw.bidi[ref.i]
+	bl := lw.bidi[sub]
 	if bl == nil {
-		sp := r.Spans[i]
-		bl = c.layoutBidi(r.key.text[sp.Start:sp.End], r.key.style.Key.Lang, r.key.style.Mode == OneLine)
-		lw.bidi[ref.i] = bl
+		sp := lw.spans[sub]
+		bl = c.layoutBidi(r.key.text[byteStart+sp.Start:byteStart+sp.End], r.key.style.Key.Lang, r.key.style.Mode == OneLine)
+		lw.bidi[sub] = bl
 	}
 	if bl == noBidi {
 		return nil

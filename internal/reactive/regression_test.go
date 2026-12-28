@@ -213,14 +213,14 @@ func TestResetAndDisposeCleanUpAfterCleanupPanic(t *testing.T) {
 			OnCleanup(func() { panic("cleanup boom") })
 		})
 	})
-	if len(s.subs) != 1 || rt.Count() != 1 {
-		t.Fatalf("before dispose: subs=%d count=%d", len(s.subs), rt.Count())
+	if s.subCount() != 1 || rt.Count() != 1 {
+		t.Fatalf("before dispose: subs=%d count=%d", s.subCount(), rt.Count())
 	}
 	if v := panicOf(dispose); v != "cleanup boom" {
 		t.Fatalf("dispose panic = %v, want cleanup boom", v)
 	}
-	if !comp.Disposed() || len(s.subs) != 0 || rt.Count() != 0 {
-		t.Fatalf("after panicking cleanup: disposed=%v subs=%d count=%d", comp.Disposed(), len(s.subs), rt.Count())
+	if !comp.Disposed() || s.subCount() != 0 || rt.Count() != 0 {
+		t.Fatalf("after panicking cleanup: disposed=%v subs=%d count=%d", comp.Disposed(), s.subCount(), rt.Count())
 	}
 }
 
@@ -762,8 +762,8 @@ func TestStateSubIndexClearedAndZeroAllocFanOut(t *testing.T) {
 			Observe(func() { _ = Get(s) })
 		}
 	})
-	if s.subIndex == nil {
-		t.Fatal("expected subIndex to be built for 32 subscribers")
+	if s.subCount() != 32 {
+		t.Fatalf("expected 32 subscribers, got %d", s.subCount())
 	}
 	rt.Flush()
 
@@ -779,8 +779,7 @@ func TestStateSubIndexClearedAndZeroAllocFanOut(t *testing.T) {
 	}
 
 	dispose()
-	if len(s.subs) != 0 || s.subIndex != nil {
-		t.Fatalf("after unsubscribing all: len(subs)=%d subIndex!=nil=%v, want 0 and nil",
-			len(s.subs), s.subIndex != nil)
+	if s.subCount() != 0 {
+		t.Fatalf("after unsubscribing all: subCount=%d, want 0", s.subCount())
 	}
 }

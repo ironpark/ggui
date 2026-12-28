@@ -60,6 +60,10 @@ var spans = []struct {
 }
 
 func (l *Localizer) since(tag string, t time.Time, schedule bool) string {
+	return l.sincePlan(l.plan(tag), t, schedule)
+}
+
+func (l *Localizer) sincePlan(p *langPlan, t time.Time, schedule bool) string {
 	cur := now()
 	d := cur.Sub(t)
 	future := d < 0
@@ -96,14 +100,14 @@ func (l *Localizer) since(tag string, t time.Time, schedule bool) string {
 			ggui.WakeAt(nextWake)
 		}
 		if future {
-			return l.plural(ggui.Read{}, false, tag, n, s.in, s.inN, "", nil)
+			return l.plural(ggui.Read{}, false, p, n, s.in, s.inN, "", nil)
 		}
-		return l.plural(ggui.Read{}, false, tag, n, s.ago, s.agoN, "", nil)
+		return l.plural(ggui.Read{}, false, p, n, s.ago, s.agoN, "", nil)
 	}
 	if schedule {
 		ggui.WakeAt(t.Add(time.Minute))
 	}
-	return l.text(tag, "just now", "")
+	return p.text("just now", "")
 }
 
 // Bytes returns the size n in bytes as a person reads it, in units of
@@ -125,10 +129,10 @@ func BytesOf(n ggui.Source[int64]) Message {
 
 var byteUnits = []string{"%s KB", "%s MB", "%s GB", "%s TB", "%s PB", "%s EB"}
 
-func (l *Localizer) bytes(tag string, n int64) string {
+func (l *Localizer) bytes(p *langPlan, n int64) string {
 	abs := math.Abs(float64(n))
 	if abs < 1000 {
-		return l.plural(ggui.Read{}, false, tag, int(n), "%d byte", "%d bytes", "", nil)
+		return l.plural(ggui.Read{}, false, p, int(n), "%d byte", "%d bytes", "", nil)
 	}
 	v, unit := abs, -1
 	for v >= 1000 && unit < len(byteUnits)-1 {
@@ -145,11 +149,11 @@ func (l *Localizer) bytes(tag string, n int64) string {
 		}
 		s = strconv.FormatFloat(r, 'f', 0, 64)
 	}
-	s = l.localDigits(tag, s)
+	s = p.localDigits(s)
 	if n < 0 {
 		s = "-" + s
 	}
-	return l.format(ggui.Read{}, false, tag, l.text(tag, byteUnits[unit], ""), []any{s})
+	return l.format(ggui.Read{}, false, p.isKo, p.text(byteUnits[unit], ""), []any{s})
 }
 
 // Number returns n written as the language writes numbers: its digits
@@ -199,8 +203,8 @@ func NumberOf[N ggui.Number](n ggui.Source[N]) Message {
 	return newMessage(msgData{kind: kindNumberOf, args: &[]any{numberReader[N]{src: n}}})
 }
 
-// number writes v, an int64, a uint64, a float32 or a float64, in tag.
-func (l *Localizer) number(tag string, v any) string {
+// number writes v, an int64, a uint64, a float32 or a float64, under p.
+func (l *Localizer) number(p *langPlan, v any) string {
 	var s string
 	switch n := v.(type) {
 	case int64:
@@ -212,12 +216,12 @@ func (l *Localizer) number(tag string, v any) string {
 	case float64:
 		s = strconv.FormatFloat(n, 'f', -1, 64)
 	}
-	return l.localDigits(tag, s)
+	return p.localDigits(s)
 }
 
 // localDigits groups the integer part of the plain number s by thousands
 // and puts in the language's separators.
-func (l *Localizer) localDigits(tag, s string) string {
+func (p *langPlan) localDigits(s string) string {
 	if s == "NaN" || strings.Contains(s, "Inf") {
 		return s
 	}
@@ -226,7 +230,7 @@ func (l *Localizer) localDigits(tag, s string) string {
 		sign, s = "-", s[1:]
 	}
 	whole, frac, hasFrac := strings.Cut(s, ".")
-	group := l.text(tag, ",", "group separator")
+	group := p.text(",", "group separator")
 	var b strings.Builder
 	b.WriteString(sign)
 	for i, c := range whole {
@@ -236,7 +240,7 @@ func (l *Localizer) localDigits(tag, s string) string {
 		b.WriteRune(c)
 	}
 	if hasFrac {
-		b.WriteString(l.text(tag, ".", "decimal separator"))
+		b.WriteString(p.text(".", "decimal separator"))
 		b.WriteString(frac)
 	}
 	return b.String()
@@ -289,13 +293,13 @@ func DateOf(t ggui.Source[time.Time], style DateStyle) Message {
 	return newMessage(msgData{kind: kindDateOf, args: &[]any{dateSourceArg{t: t, style: style}}})
 }
 
-func (l *Localizer) date(tag string, t time.Time, style DateStyle) string {
+func (l *Localizer) date(p *langPlan, t time.Time, style DateStyle) string {
 	if int(style) >= len(dateLayouts) {
 		style = DateMedium
 	}
-	layout := l.text(tag, dateLayouts[style], "")
+	layout := p.text(dateLayouts[style], "")
 	month, weekday := t.Month().String(), t.Weekday().String()
-	names := []struct{ token, ctx, name string }{
+	names := [...]struct{ token, ctx, name string }{
 		{"January", "month", month},
 		{"Monday", "weekday", weekday},
 		{"Jan", "month", month[:3]},
@@ -311,7 +315,7 @@ func (l *Localizer) date(tag string, t time.Time, style DateStyle) string {
 		for _, n := range names {
 			if strings.HasPrefix(layout[i:], n.token) {
 				b.WriteString(t.Format(layout[start:i]))
-				b.WriteString(l.text(tag, n.name, n.ctx))
+				b.WriteString(p.text(n.name, n.ctx))
 				i += len(n.token)
 				start, matched = i, true
 				break

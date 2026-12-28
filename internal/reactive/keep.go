@@ -2,9 +2,22 @@ package reactive
 
 import (
 	"encoding/json"
+	"hash/maphash"
+	"sync"
 
 	"github.com/ironpark/ggui/internal/devstate"
 )
+
+// keptLocks synchronizes DevKeep cross-goroutine saveKept reads without
+// keeping a sync.Mutex field on every StateValue.
+var (
+	keptLocks [64]sync.Mutex
+	keptSeed  = maphash.MakeSeed()
+)
+
+func keptLock(c *signalCore) *sync.Mutex {
+	return &keptLocks[maphash.Comparable(keptSeed, c)&63]
+}
 
 // DevKeep marks s as state ggui dev keeps across the restart that follows
 // each rebuild, under key, and returns s, so that it chains onto State:
@@ -18,9 +31,10 @@ func (s *StateValue[T]) DevKeep(key string) *StateValue[T] {
 	if !devstate.On() {
 		return s
 	}
-	s.mu.Lock()
+	mu := keptLock(&s.signalCore)
+	mu.Lock()
 	s.version |= versionKeptBit
-	s.mu.Unlock()
+	mu.Unlock()
 	release, replaced := devstate.Keep(key, s.restoreKept, s.saveKept)
 	if replaced && Debug {
 		ReportOnce("keep "+key, "ggui: two states are kept as %q at once; ggui dev keeps the one kept last. Give each a key of its own", key)
@@ -35,9 +49,10 @@ func (s *StateValue[T]) DevKeep(key string) *StateValue[T] {
 // value s holds now: a copy, so that a map, slice or pointer the initial
 // value shares with other code is never decoded into.
 func (s *StateValue[T]) restoreKept(b []byte) error {
-	s.mu.Lock()
+	mu := keptLock(&s.signalCore)
+	mu.Lock()
 	cur := s.val
-	s.mu.Unlock()
+	mu.Unlock()
 	var v T
 	if init, err := json.Marshal(cur); err == nil {
 		if json.Unmarshal(init, &v) != nil {
@@ -52,12 +67,13 @@ func (s *StateValue[T]) restoreKept(b []byte) error {
 	return nil
 }
 
-// saveKept encodes s's value. It reads it under s's lock, without the UI
-// thread's check, so that the browser's channel can take it from the
-// page's call as well.
+// saveKept encodes s's value. It reads it under its striped DevKeep lock,
+// without the UI thread's check, so that the browser's channel can take it
+// from the page's call as well.
 func (s *StateValue[T]) saveKept() ([]byte, error) {
-	s.mu.Lock()
+	mu := keptLock(&s.signalCore)
+	mu.Lock()
 	v := s.val
-	s.mu.Unlock()
+	mu.Unlock()
 	return json.Marshal(v)
 }
