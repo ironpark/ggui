@@ -2,6 +2,8 @@ github.com/ebitengine/hideconsole v1.0.0 h1:5J4U0kXF+pv/DhiXt5/lTz0eO5ogJ1iXb8Yj
 github.com/ebitengine/hideconsole v1.0.0/go.mod h1:hTTBTvVYWKBuxPr7peweneWdkUwEuHuB3C1R/ielR1A=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
+github.com/ggstaxx/ggau v0.2.0 h1:9B5IYZ6tjhJjCd1y3xpyHwtus2y2zmUhAnFlgytEX5Y=
+github.com/ggstaxx/ggau v0.2.0/go.mod h1:fMzuXfv9b1RxtC2iA2ZSnWvjR0VbJko3splzqG2Y3h4=
 github.com/gogpu/naga v0.22.12 h1:2NMLKndEyUMLIj6D/H+tteHbX3UrQ+kDcypB1+cEtPg=
 github.com/gogpu/naga v0.22.12/go.mod h1:ECTINZmFotQbzq0LMyUn7BMFHYGqQqX/HByIh+pwhD0=
 github.com/ironpark/ggfx v0.18.0 h1:VV0ZELEWNYR81RC3dz5/DCI/209rkQRBjJ7x89u0eiA=
@@ -14,6 +16,8 @@ github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
 github.com/ironpark/svgx v0.5.1 h1:FTT/SVSS731nckbVM4GL4xbMYqOyo4enuO5fHxqGb94=
 github.com/ironpark/svgx v0.5.1/go.mod h1:UiIUS3wvtk3bq7TGebo4R4ZMy0BLb4Js+QvNYO2oydk=
+github.com/jfreymuth/pulse v0.1.3 h1:bc5TdxiB8E+2INnFjFWWgyfgXtz2IyNNNCX+Wt/ZD14=
+github.com/jfreymuth/pulse v0.1.3/go.mod h1:cpYspI6YljhkUf1WLXLLDmeaaPFc3CnGLjDZf9dZ4no=
 golang.org/x/image v0.49.0 h1:Qtqdy1fMtVp/Lg1555q6Xv/m6KmImY62ehi5b+qsbxI=
 golang.org/x/image v0.49.0/go.mod h1:Z/n6QWDp5NMaE+pq/cGnoSYXTDNMrrvXbw32qa2azgM=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=

@@ -44,6 +44,7 @@ See [Architecture](design/architecture.md) for the runtime, widget and rendering
 | Update the UI from background work | [Threads](reactivity.md#threads) · [Resources](reactivity.md#resources-and-await-blocks) |
 | Render changing or large collections | [Keyed lists](reactivity.md#keyed-lists) · [Tables](data-and-navigation.md#tables) |
 | Route URLs to pages and persistent layouts | [Routing](routing.md) |
+| Play, record, meter, and draw audio waveforms | [Audio (`ggui/audio`)](audio.md) |
 | Handle pointer input, shortcuts, scrolling, and focus | [Input and focus](input.md) |
 | Accept dropped files or open a native file dialog | [Drag and drop](input.md#drag-and-drop) · [File dialogs](input.md#native-file-dialogs) |
 

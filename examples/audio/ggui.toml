@@ -1,0 +1,12 @@
+# Bundle configuration for the ggui audio example.
+# On macOS, NSMicrophoneUsageDescription is required to record from the
+# microphone. When signing with hardened runtime, also provide an entitlements
+# plist containing com.apple.security.device.audio-input via macos.entitlements.
+
+[app]
+name = "ggui-audio"
+id = "io.github.ironpark.ggui.audio"
+
+[macos.plist]
+CFBundleDisplayName = "ggui · audio"
+NSMicrophoneUsageDescription = "ggui audio example records microphone input to display a live waveform and level meter."

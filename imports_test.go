@@ -210,6 +210,7 @@ func TestCoreDoesNotImportShipOrDev(t *testing.T) {
 		"./platform",
 		"./router",
 		"./i18n",
+		"./audio/...",
 	}
 	args := append([]string{"list", "-f", `{{.ImportPath}} {{join .Deps " "}}`}, pkgs...)
 	out, err := exec.Command("go", args...).Output()
@@ -241,6 +242,7 @@ func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
 		"examples",
 		"router",
 		"i18n",
+		"audio",
 		"inspect/panel",
 		"ship/installer",
 		"ship/updater",
