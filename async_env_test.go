@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,17 +32,25 @@ func TestPortPostConcurrentUnmountRace(t *testing.T) {
 		}, Sz(20, 20))
 		p.Frame()
 
-		stopWorkers := make(chan struct{})
+		// Each worker posts one burst a frame, into the frame as it runs. Posting
+		// without a limit, workers that outpace the frames grow each frame's
+		// batch over the last one's until the test takes minutes and gigabytes.
+		const burst = 256
+		var frame atomic.Int64
+		var stop atomic.Bool
 		var wg sync.WaitGroup
 		for g := 0; g < 6; g++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for {
-					select {
-					case <-stopWorkers:
-						return
-					default:
+				for seen := int64(0); !stop.Load(); {
+					now := frame.Load()
+					if now == seen {
+						runtime.Gosched()
+						continue
+					}
+					seen = now
+					for range burst {
 						port.Post(func(UI) {
 							if !mounted.Load() {
 								postUnmountCalls.Add(1)
@@ -51,18 +60,23 @@ func TestPortPostConcurrentUnmountRace(t *testing.T) {
 				}
 			}()
 		}
+		step := func() {
+			frame.Add(1)
+			p.Frame()
+		}
 
 		// Pump a few frames, then unmount concurrently while workers hammer port.Post.
 		for i := 0; i < 5; i++ {
-			p.Frame()
+			step()
 		}
 		reactive.Set(show, false)
-		p.Frame()
-		p.Frame()
+		step()
+		step()
 
 		// Also close the probe while workers are still posting.
+		frame.Add(1)
 		p.Close()
-		close(stopWorkers)
+		stop.Store(true)
 		wg.Wait()
 
 		if n := postUnmountCalls.Load(); n != 0 {

@@ -252,6 +252,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.lib == 'true' || needs.changes.outputs.cmd_changed == 'true'
     runs-on: ubuntu-latest
+    # Past go test's own limit only a runner that stopped answering is left.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
