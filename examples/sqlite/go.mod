@@ -3,7 +3,7 @@ module github.com/ironpark/ggui/examples/sqlite
 go 1.27.0
 
 require (
-	github.com/ironpark/ggfx v0.18.0
+	github.com/ironpark/ggfx v0.20.0
 	github.com/ironpark/ggui v0.29.0
 	modernc.org/sqlite v1.64.0
 )
@@ -18,7 +18,7 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/ironpark/ggwd v0.11.1 // indirect
 	github.com/ironpark/keychain v0.1.1 // indirect
-	github.com/ironpark/svgx v0.5.1 // indirect
+	github.com/ironpark/svgx v0.5.2 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
