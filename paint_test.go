@@ -403,11 +403,15 @@ func TestDroppedPathMaskLeavesTheGauge(t *testing.T) {
 		}
 	}
 	func() {
-		c.FillPathGradient(triangle(100), Rct(Point{}, Sz(100, 100)), color.White, color.Black)
+		p := triangle(100)
+		c.FillPathGradient(p, Rct(Point{}, Sz(100, 100)), color.White, color.Black)
+		if framestats.ReadTextures().PathMasks == base {
+			t.Fatal("the mask was not counted")
+		}
+		// Until here: a collection may run while the path is painted, as in
+		// the first use of a shader, and would take it before it is counted.
+		runtime.KeepAlive(p)
 	}()
-	if framestats.ReadTextures().PathMasks == base {
-		t.Fatal("the mask was not counted")
-	}
 	deadline := time.Now().Add(5 * time.Second)
 	for framestats.ReadTextures().PathMasks != base {
 		if time.Now().After(deadline) {
