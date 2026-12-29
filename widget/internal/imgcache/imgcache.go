@@ -51,6 +51,19 @@ func Max(src string, side int) Key { return Key{Src: src, W: side, H: side} }
 // should give up when ctx is cancelled.
 type Loader func(ctx context.Context, src string) (image.Image, error)
 
+// Keeper is an image a Loader returns that has something for the cache to
+// keep with its entry, for what the entry's holders do besides showing it:
+// an animated image is one, keeping its file for the frames after its
+// first.
+type Keeper interface {
+	image.Image
+	// Keep returns the image the cache scales and uploads, what it keeps
+	// with the entry after that, and what keeping it costs in bytes,
+	// which counts as the entry's with its texture's. The cache lets go
+	// of the image once it is uploaded.
+	Keep() (still image.Image, kept any, bytes int64)
+}
+
 // Waiter is a holder waiting for an entry to load: how to reach its UI
 // thread, and what to tell it there.
 type Waiter struct {
@@ -64,6 +77,7 @@ type Waiter struct {
 // acquiring Cache.mu.
 type readySnap[T any] struct {
 	tex    T
+	kept   any
 	source image.Point
 }
 
@@ -73,6 +87,8 @@ type Entry[T any] struct {
 	status    Status
 	decoded   image.Image // handed over by the loader, until it is uploaded
 	source    image.Point // the loaded image's size, before it was scaled
+	kept      any         // what the loaded image had to keep
+	keptBytes int64       // and what keeping it costs
 	tex       T
 	ready     atomic.Pointer[readySnap[T]]
 	err       error
@@ -83,6 +99,11 @@ type Entry[T any] struct {
 	idle      bool
 	uploading bool // upload is running on a UI thread
 	dead      bool // evicted or abandoned; a holder must ask again
+
+	// shared is what Handle.Shared made for the entry's holders, and
+	// closeShared what lets go of it once the last of them has.
+	shared      any
+	closeShared func()
 }
 
 // Cache holds images by Key, with those nothing holds kept within a byte
@@ -213,6 +234,10 @@ func (c *Cache[T]) release(e *Entry[T]) {
 	c.mu.Lock()
 	e.refs--
 	var victims []T
+	var closeShared func()
+	if e.refs <= 0 {
+		closeShared, e.shared, e.closeShared = e.closeShared, nil, nil
+	}
 	if e.refs > 0 {
 		if !e.dead {
 			c.store.Unpin(e.key)
@@ -234,6 +259,9 @@ func (c *Cache[T]) release(e *Entry[T]) {
 		}
 	}
 	c.mu.Unlock()
+	if closeShared != nil {
+		closeShared()
+	}
 	c.freeAll(victims)
 }
 
@@ -242,6 +270,8 @@ func (c *Cache[T]) release(e *Entry[T]) {
 // or memory decoding every image at once.
 func (c *Cache[T]) run(ctx context.Context, e *Entry[T], load Loader) {
 	var img image.Image
+	var kept any
+	var keptBytes int64
 	var err error
 	var source image.Point
 	acquired := false
@@ -270,6 +300,9 @@ func (c *Cache[T]) run(ctx context.Context, e *Entry[T], load Loader) {
 			}
 			if err == nil {
 				source = img.Bounds().Size()
+				if k, ok := img.(Keeper); ok {
+					img, kept, keptBytes = k.Keep()
+				}
 				img = RGBA(Fit(img, e.key.W, e.key.H, e.key.Cover))
 				err = ctx.Err()
 			}
@@ -283,7 +316,7 @@ func (c *Cache[T]) run(ctx context.Context, e *Entry[T], load Loader) {
 	if err != nil {
 		e.status, e.err = Failed, err
 	} else {
-		e.decoded, e.source = img, source
+		e.decoded, e.source, e.kept, e.keptBytes = img, source, kept, keptBytes
 	}
 	waiters := e.waiters
 	e.waiters = nil
@@ -354,8 +387,9 @@ func (c *Cache[T]) uploadEntry(e *Entry[T], w Waiter) bool {
 		notifyWaiters(waiters)
 		return true
 	}
+	bytes += e.keptBytes
 	e.tex, e.status, e.bytes = tex, Ready, bytes
-	e.ready.Store(&readySnap[T]{tex: tex, source: e.source})
+	e.ready.Store(&readySnap[T]{tex: tex, kept: e.kept, source: e.source})
 	c.store.UpdateWeight(e.key, bytes)
 	if e.refs == 0 && !e.idle {
 		e.idle = true
@@ -427,6 +461,31 @@ func (h *Handle[T]) Get(c *Cache[T], k Key) (st Status, tex T, err error, ok boo
 		return Pending, tex, nil, false
 	}
 	return e.status, e.tex, e.err, true
+}
+
+// Shared is the value the entry h holds for k of c has for all its
+// holders, made by make from what the entry keeps when it has none yet,
+// and nil when the entry is not ready or keeps nothing. The cache
+// calls close, on whatever goroutine lets go, once the last holder has:
+// the next one to ask has another made. make runs under the cache's lock.
+func (h *Handle[T]) Shared(c *Cache[T], k Key, make func(kept any) (v any, close func())) any {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := h.entry
+	if e == nil || h.cache != c || e.key != k {
+		return nil
+	}
+	// As in Get, h pins e while h.mu is held.
+	rs := e.ready.Load()
+	if rs == nil || rs.kept == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e.shared == nil {
+		e.shared, e.closeShared = make(rs.kept)
+	}
+	return e.shared
 }
 
 // Source is the size the held entry's image was loaded at, before it was
