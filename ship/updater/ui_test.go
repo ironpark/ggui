@@ -1548,6 +1548,114 @@ func TestControllerSetChannel(t *testing.T) {
 	}
 }
 
+func TestControllerForgetsAReleaseOfTheChannelLeft(t *testing.T) {
+	// SetChannel leaves a download or an install under way alone. One of the
+	// channel left that fails or is stopped is not to be offered, or tried,
+	// again.
+	const corrupt = "not what was signed"
+	for _, tc := range []struct {
+		name string
+		// install says to leave the channel once the download is ready to
+		// install, rather than while it runs.
+		install bool
+		stop    func(ctrl *Controller) // nil to have it fail
+		want    Phase
+	}{
+		{"download fails", false, nil, PhaseError},
+		{"download canceled", false, (*Controller).CancelDownload, PhaseIdle},
+		{"download dismissed", false, (*Controller).Dismiss, PhaseIdle},
+		{"install fails", true, nil, PhaseError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newTestFeedServer(t, func(baseURL, sig, sha string, size int64) *Appcast {
+				item := func(version, channel string) Item {
+					return Item{Title: version, Version: version, ShortVersion: version, Channel: channel, Enclosures: []Enclosure{{
+						URL: baseURL + "/update.zip", Length: size, Type: "application/octet-stream",
+						EdSignature: sig, SHA256: sha, OS: "macos", Arch: "arm64",
+					}}}
+				}
+				return &Appcast{Title: "Demo Updates", Items: []Item{item("1.2.0", ""), item("2.0.0-beta.1", "beta")}}
+			})
+			started, release := make(chan struct{}), make(chan struct{})
+			let := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(let)
+			srv.mu.Lock()
+			signed := srv.payload
+			srv.dlStarted, srv.dlRelease = started, release
+			if !tc.install {
+				srv.payload = []byte(corrupt)
+			}
+			srv.mu.Unlock()
+
+			dir := t.TempDir()
+			u, err := New(Config{
+				FeedURL:           srv.server.URL + "/appcast.xml",
+				PublicKey:         srv.pubKey,
+				CurrentVersion:    "1.1.0",
+				Channel:           "beta",
+				OS:                "macos",
+				Arch:              "arm64",
+				StateDir:          dir,
+				CacheDir:          filepath.Join(dir, "cache"),
+				AllowInsecureHTTP: true,
+				Applier:           &uiTestApplier{err: errors.New("no room on the disk")},
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			ctrl := NewController(u)
+			probe := ggui.ProbeBuilder(func() ggui.Widget {
+				return widget.Box(Dialog(ctrl))
+			}, ggui.Sz(640, 480))
+			defer probe.Close()
+			ctrl.SetPost(probe.Post)
+			probe.Frame()
+			at := func(p Phase) {
+				t.Helper()
+				waitFor(t, probe, 5*time.Second, fmt.Sprintf("phase %v", p), func() bool {
+					return reactive.Peek(ctrl.Phase) == p
+				})
+			}
+
+			ctrl.CheckNow()
+			at(PhaseAvailable)
+			if rel := reactive.Peek(ctrl.Release); rel == nil || rel.Item.Channel != "beta" {
+				t.Fatalf("found %+v on beta, want the beta release", rel)
+			}
+			ctrl.Download()
+			<-started
+			if tc.install {
+				let()
+				at(PhaseReadyToInstall)
+			}
+			ctrl.SetChannel("stable")
+			switch {
+			case tc.install:
+				ctrl.Install()
+			case tc.stop != nil:
+				tc.stop(ctrl)
+			default:
+				let()
+			}
+			at(tc.want)
+			if rel, dl := reactive.Peek(ctrl.Release), reactive.Peek(ctrl.Downloaded); rel != nil || dl != nil {
+				t.Fatalf("the release of the channel left is kept: release %+v, downloaded %+v", rel, dl)
+			}
+
+			// Another try is for a release of the channel now.
+			let()
+			srv.mu.Lock()
+			srv.payload = signed
+			srv.mu.Unlock()
+			ctrl.Retry()
+			at(PhaseAvailable)
+			if rel := reactive.Peek(ctrl.Release); rel == nil || rel.Item.Version != "1.2.0" {
+				t.Fatalf("Retry found %+v, want 1.2.0 of the stable channel", rel)
+			}
+		})
+	}
+}
+
 func TestTranslationKeysComplete(t *testing.T) {
 	keys := TranslationKeys()
 	if len(keys) == 0 {

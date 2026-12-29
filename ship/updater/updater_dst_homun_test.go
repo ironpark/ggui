@@ -1971,6 +1971,13 @@ func TestUpdaterDSTRegressions(t *testing.T) {
 			homun.WithPropID("ship_updater_channel_retry_dst"),
 		)
 	})
+	t.Run("retry_wrong_channel_after_setchannel_while_downloading", func(t *testing.T) {
+		homun.Replay(t, "v1:3c85d713:25:9a67abab7126fbbb:011001010a04000000000001010b0000011000010b0301010d",
+			runUpdaterTransportDST,
+			homun.WithPropID("ship_updater_transport_dst"),
+			homun.WithSwarm(),
+		)
+	})
 	t.Run("start_background_self_heals_after_backjump", func(t *testing.T) {
 		homun.Exhaust(t, func(t *homun.T) {
 			pubKey, _ := dstDeterministicKeys(0x42)

@@ -289,8 +289,10 @@ func (c *Controller) Channel() string {
 // Empty, "stable", and "default" select the default channel. Any in-flight
 // check for the previous channel is canceled, and a previously discovered
 // release that is no longer eligible on the new channel is cleared back to
-// PhaseIdle. Active downloads or installs are not disrupted. Call SetChannel
-// on the UI thread (or before the UI starts).
+// PhaseIdle. Active downloads or installs are not disrupted; one of a release
+// that is no longer eligible is forgotten if it fails or is canceled, and Retry
+// then checks the new channel. Call SetChannel on the UI thread (or before the
+// UI starts).
 func (c *Controller) SetChannel(channel string) {
 	next := normalizeChannel(channel)
 	prev := c.updater.Channel()
@@ -314,6 +316,19 @@ func (c *Controller) SetChannel(channel string) {
 	case PhaseUpToDate:
 		reactive.Set(c.Phase, PhaseIdle)
 	}
+}
+
+// forgetIneligible forgets the selected release, and what was downloaded of
+// it, when the channel changed since to one it is not on, and reports whether
+// it did. SetChannel leaves it for as long as it downloads or installs.
+func (c *Controller) forgetIneligible() bool {
+	rel := reactive.Peek(c.Release)
+	if rel == nil || channelMatches(rel.Item.Channel, c.updater.Channel()) {
+		return false
+	}
+	reactive.Set(c.Release, nil)
+	reactive.Set(c.Downloaded, nil)
+	return true
 }
 
 func (c *Controller) linkHandler() func(string) {
@@ -722,7 +737,11 @@ func (c *Controller) startDownload(autoInstall bool) {
 				if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 					return
 				}
-				c.setFailedOp(failedDownload, autoInstall)
+				if c.forgetIneligible() {
+					c.setFailedOp(failedCheck, false)
+				} else {
+					c.setFailedOp(failedDownload, autoInstall)
+				}
 				reactive.Set(c.ErrText, err.Error())
 				reactive.Set(c.Phase, PhaseError)
 				return
@@ -753,6 +772,7 @@ func (c *Controller) CancelDownload() {
 	reactive.Set(c.Progress, 0)
 	reactive.Set(c.ProgressText, "")
 	reactive.Set(c.ErrText, "")
+	c.forgetIneligible()
 	if reactive.Peek(c.Release) != nil {
 		reactive.Set(c.Phase, PhaseAvailable)
 		return
@@ -850,7 +870,11 @@ func (c *Controller) applyDownloaded() {
 				if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 					return
 				}
-				c.setFailedOp(failedInstall, false)
+				if c.forgetIneligible() {
+					c.setFailedOp(failedCheck, false)
+				} else {
+					c.setFailedOp(failedInstall, false)
+				}
 				reactive.Set(c.ErrText, err.Error())
 				reactive.Set(c.Phase, PhaseError)
 				reactive.Set(c.Open, true)
@@ -894,6 +918,7 @@ func (c *Controller) Dismiss() {
 		c.cancelActiveOp()
 		reactive.Set(c.Progress, 0)
 		reactive.Set(c.ProgressText, "")
+		c.forgetIneligible()
 		if p == PhaseDownloading && reactive.Peek(c.Release) != nil {
 			reactive.Set(c.Phase, PhaseAvailable)
 		} else {
