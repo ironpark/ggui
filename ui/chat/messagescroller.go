@@ -1126,6 +1126,11 @@ func (s *MessageScrollerWidget) Reveal(target ggui.Rect) {
 	if target.Origin.X+target.Size.W <= s.rect.Origin.X || target.Origin.X >= s.rect.Origin.X+s.rect.Size.W {
 		return
 	}
+	// Only a target among the rows, which may be out of view above or
+	// below: what stands over or under the transcript is no row of it.
+	if at := target.Origin.Y - s.rect.Origin.Y + s.offset; at < 0 || at >= s.total {
+		return
+	}
 	s.Pause()
 	top, bottom := target.Origin.Y-s.rect.Origin.Y, target.Origin.Y+target.Size.H-s.rect.Origin.Y
 	if top < 0 {
