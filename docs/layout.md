@@ -312,7 +312,7 @@ widget.AsyncImage(photo.Path).MaxSize(256).Size(96, 96).Fit(ggui.FitCover).
 	Placeholder(ui.Skeleton(96, 96))
 ```
 
-An animated GIF or PNG (APNG) plays in an `AsyncImage`: each frame for the time the file
+An animated GIF, PNG (APNG) or WebP plays in an `AsyncImage` (or `AnimatedImage` for an already-decoded `*widget.Animation`): each frame for the time the file
 gives it, as many times through as the file says. It asks for a frame only
 when the picture changes, and that frame paints the image's box alone; out
 of view it asks for none. Each frame is decoded on a goroutine while the one

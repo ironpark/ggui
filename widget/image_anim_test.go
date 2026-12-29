@@ -57,7 +57,7 @@ func solidGIF(t testing.TB, w, h, loopCount int, delays ...int) []byte {
 // their delays, and which of them was said to be the last.
 func played(t testing.TB, img image.Image, n int) (frames []*image.RGBA, delays []time.Duration, last int) {
 	t.Helper()
-	a, ok := img.(*animation)
+	a, ok := img.(*Animation)
 	if !ok {
 		t.Fatalf("%T is not an animation", img)
 	}
@@ -136,7 +136,7 @@ func TestDecodeFramesReadsTheLoopCount(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := img.(*animation).file.plays; got != plays {
+		if got := img.(*Animation).file.plays; got != plays {
 			t.Errorf("loop count %d: %d plays, want %d", loopCount, got, plays)
 		}
 		// It ends on the last frame of its last play, or never.
@@ -341,6 +341,11 @@ func FuzzDecodeFrames(f *testing.F) {
 		apngFrame{img: solidNRGBA(1, 2, half), num: 1, den: 100, dispose: 1}))
 	f.Add(encodeAPNG(f, 2, solidNRGBA(3, 2, half),
 		apngFrame{img: solidNRGBA(3, 2, half), num: 1}, apngFrame{img: solidNRGBA(1, 1, half), num: 1, blend: 1}))
+	f.Add(encodeWebPAnim(f, 3, 2, 0,
+		webpTestFrame{img: solidNRGBA(3, 2, half), delayMs: 20},
+		webpTestFrame{img: solidNRGBA(2, 1, half), at: image.Pt(0, 0), delayMs: 20, disposeBg: true},
+		webpTestFrame{img: solidNRGBA(2, 2, half), at: image.Pt(0, 0), delayMs: 20, noBlend: true}))
+	f.Add([]byte("RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x02\x00\x00\x01\x00\x00"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 		if cfgErr == nil && cfg.Width*cfg.Height > largestFuzzImage {
@@ -357,7 +362,7 @@ func FuzzDecodeFrames(f *testing.F) {
 		if err != nil {
 			return
 		}
-		a, ok := img.(*animation)
+		a, ok := img.(*Animation)
 		if !ok {
 			return
 		}
@@ -585,7 +590,7 @@ func TestFrameStreamTellsAllWhoWaitForAFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newFrameStream(img.(*animation).file, imgcache.Key{})
+	s := newFrameStream(img.(*Animation).file, imgcache.Key{})
 	t.Cleanup(s.close)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	s.at(now, true)

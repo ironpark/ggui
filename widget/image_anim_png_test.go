@@ -252,7 +252,7 @@ func TestDecodeFramesPlaysAsMuchOfABrokenPNGAsIsWhole(t *testing.T) {
 	if frames, _, _ := played(t, img, 7); len(frames) != 7 {
 		t.Fatalf("%d frames played, want the two whole ones for ever", len(frames))
 	}
-	if d := newFrameDecoder(img.(*animation).file); func() bool { d.next(); d.next(); d.next(); return d.n != 2 }() {
+	if d := newFrameDecoder(img.(*Animation).file); func() bool { d.next(); d.next(); d.next(); return d.n != 2 }() {
 		t.Fatalf("it plays %d frames, want the 2 before the broken one", d.n)
 	}
 

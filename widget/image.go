@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget/internal/imgcache"
+	_ "github.com/kolesa-team/go-webp/v2/webp" // registered for DecodeImage
 )
 
 // ImageWidget draws an ggfx.Image. Build one with Image.
@@ -183,9 +184,13 @@ func (w *ImageWidget) drawBound(c ggui.Constraints) imageBox {
 	return imageBox{W: bw, H: bh}
 }
 
-// DecodeImage decodes PNG, JPEG or GIF bytes into an ggfx.Image; of an
-// animated GIF, its first frame, and of an animated PNG, the picture it
-// has for readers that know no animation.
+// maxStillPixels bounds DecodeFirstFrame when callers pass maxPixels <= 0
+// and bounds animated WebP first-frame fallbacks (32M pixels, 128 MiB RGBA).
+const maxStillPixels = 1 << 25
+
+// DecodeImage decodes PNG, JPEG, GIF or WebP bytes into an ggfx.Image; of an
+// animated GIF or WebP, its first frame, and of an animated PNG, the picture
+// it has for readers that know no animation.
 func DecodeImage(data []byte) (*ggfx.Image, error) {
 	img, err := decodeImage(data)
 	if err != nil {
@@ -194,9 +199,45 @@ func DecodeImage(data []byte) (*ggfx.Image, error) {
 	return render.NewTexture(img), nil
 }
 
-// decodeImage decodes PNG, JPEG or GIF bytes, refusing an image with no
-// pixels.
+// DecodeFirstFrame decodes only the first (or default) frame of PNG, JPEG,
+// GIF, WebP, or any registered image format without allocating full animation
+// frames, enforcing maxPixels (defaulting to 32M pixels when <= 0) before
+// pixels are allocated.
+func DecodeFirstFrame(data []byte, maxPixels int) (image.Image, error) {
+	if maxPixels <= 0 {
+		maxPixels = maxStillPixels
+	}
+	if img, ok, err := decodeWebPFirstFrame(data, maxPixels); ok {
+		if err != nil {
+			return nil, fmt.Errorf("ggui: decode image: %w", err)
+		}
+		if img.Bounds().Empty() {
+			return nil, errors.New("ggui: decode image: the image has no pixels")
+		}
+		return img, nil
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("ggui: decode image: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > int64(maxPixels) {
+		return nil, errors.New("ggui: decode image: image too large")
+	}
+	return decodeImage(data)
+}
+
+// decodeImage decodes PNG, JPEG, GIF or WebP bytes, refusing an image with no
+// pixels. For an animated WebP it decodes the first frame onto its canvas.
 func decodeImage(data []byte) (image.Image, error) {
+	if img, ok, err := decodeWebPFirstFrame(data, maxStillPixels); ok {
+		if err != nil {
+			return nil, fmt.Errorf("ggui: decode image: %w", err)
+		}
+		if img.Bounds().Empty() {
+			return nil, errors.New("ggui: decode image: the image has no pixels")
+		}
+		return img, nil
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("ggui: decode image: %w", err)
@@ -207,7 +248,7 @@ func decodeImage(data []byte) (image.Image, error) {
 	return img, nil
 }
 
-// LoadImageFile decodes the PNG, JPEG or GIF file at path.
+// LoadImageFile decodes the PNG, JPEG, GIF or WebP file at path.
 func LoadImageFile(path string) (*ggfx.Image, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -219,11 +260,12 @@ func LoadImageFile(path string) (*ggfx.Image, error) {
 // ImageLoader produces the image for src. It runs on a goroutine of its
 // own, never the UI thread, and should give up when ctx is cancelled: the
 // widget asking for it moved on to another src, or went away. One that
-// returns what DecodeFrames makes of an animated GIF or PNG has it played.
+// returns what DecodeFrames makes of an animated GIF, PNG or WebP has it
+// played.
 type ImageLoader func(ctx context.Context, src string) (image.Image, error)
 
-// LoadImage is the default ImageLoader: it reads the PNG, JPEG or GIF file
-// at the path src, an animated GIF or PNG as DecodeFrames does.
+// LoadImage is the default ImageLoader: it reads the PNG, JPEG, GIF or WebP
+// file at the path src, an animated one as DecodeFrames does.
 func LoadImage(ctx context.Context, src string) (image.Image, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {

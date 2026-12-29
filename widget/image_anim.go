@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"image/draw"
@@ -9,6 +10,9 @@ import (
 	"time"
 
 	"github.com/ironpark/ggfx"
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget/internal/imgcache"
 )
 
@@ -17,11 +21,12 @@ import (
 // its frames draw, so a file of a few bytes could ask for gigabytes.
 const maxAnimationPixels = 1 << 24
 
-// DecodeFrames decodes PNG, JPEG or GIF bytes into the image an
+// DecodeFrames decodes PNG, JPEG, GIF or WebP bytes into the image an
 // ImageLoader returns, as LoadImage does for a file: use it in a loader
 // that reads them from elsewhere, an archive or the network. An animated
-// GIF or PNG comes back as an image an AsyncImage plays; as an image.Image
-// it is its first frame. It keeps data, which must not change afterwards.
+// GIF, PNG or WebP comes back as an *Animation that AsyncImage and
+// AnimatedImage play; as an image.Image it is its first frame. It keeps
+// data, which must not change afterwards.
 //
 // An animation whose picture is of more than 4096x4096 pixels is not
 // played: it comes back as one picture, as DecodeImage reads it.
@@ -41,6 +46,9 @@ func parseAnimation(data []byte) *animFile {
 	if f := parsePNG(data); f != nil {
 		return f.anim()
 	}
+	if f := parseWebP(data); f != nil {
+		return f.anim()
+	}
 	return nil
 }
 
@@ -55,6 +63,9 @@ type animFile struct {
 	bytes int64         // the file's length
 	// decode decodes frame i alone; ok is false for one that is broken.
 	decode func(i int) (f animFrame, ok bool)
+	// newDecode, when set, creates a per-frameDecoder decode closure so
+	// decoders can reuse scratch buffers without sharing state across streams.
+	newDecode func() func(i int) (f animFrame, ok bool)
 }
 
 // animFrame is one frame decoded: the part of the picture it draws.
@@ -84,19 +95,78 @@ func frameDelay(d time.Duration) time.Duration {
 	return d
 }
 
-// animation is an animated image as an ImageLoader returns it: its first
-// frame as an image.Image, which the image cache uploads and lets go of,
-// and the file, which the cache keeps for a frameStream to play.
-type animation struct {
-	*image.RGBA // the first frame
-	file        *animFile
+// Animation is a parsed, streaming animated image (GIF, APNG, or WebP) as
+// returned by DecodeFrames. As an image.Image it is its first frame; frames
+// after the first are decoded on demand by AsyncImage or AnimatedImage so
+// memory stays proportional to the compressed file plus one canvas.
+type Animation struct {
+	first *image.RGBA // the first frame
+	file  *animFile
 }
 
-var _ imgcache.Keeper = (*animation)(nil)
+var (
+	_ image.Image     = (*Animation)(nil)
+	_ imgcache.Keeper = (*Animation)(nil)
+)
 
-// newAnimation is f as an animation, or nil when f is nil, has no pixels
+// ColorModel implements image.Image using the first frame.
+func (a *Animation) ColorModel() color.Model { return a.first.ColorModel() }
+
+// Bounds implements image.Image using the first frame.
+func (a *Animation) Bounds() image.Rectangle { return a.first.Bounds() }
+
+// At implements image.Image using the first frame.
+func (a *Animation) At(x, y int) color.Color { return a.first.At(x, y) }
+
+// FirstFrame returns the decoded first frame as premultiplied RGBA pixels.
+func (a *Animation) FirstFrame() *image.RGBA {
+	if a == nil {
+		return nil
+	}
+	return a.first
+}
+
+// Size returns the animation's natural canvas dimensions in pixels.
+func (a *Animation) Size() image.Point {
+	if a == nil || a.file == nil {
+		return image.Point{}
+	}
+	return a.file.size
+}
+
+// Frames returns the number of frames parsed from the container.
+func (a *Animation) Frames() int {
+	if a == nil || a.file == nil {
+		return 0
+	}
+	return a.file.n
+}
+
+// Plays returns how many times the animation plays through before holding
+// its last frame, or 0 for an endless loop.
+func (a *Animation) Plays() int {
+	if a == nil || a.file == nil {
+		return 0
+	}
+	return a.file.plays
+}
+
+// ByteSize returns the approximate memory footprint of the compressed file
+// and decoded first frame.
+func (a *Animation) ByteSize() int64 {
+	if a == nil || a.file == nil {
+		return 0
+	}
+	n := a.file.bytes
+	if a.first != nil {
+		n += int64(len(a.first.Pix))
+	}
+	return n
+}
+
+// newAnimation is f as an Animation, or nil when f is nil, has no pixels
 // or more than maxAnimationPixels, or its first frame does not decode.
-func newAnimation(f *animFile) *animation {
+func newAnimation(f *animFile) *Animation {
 	if f == nil || f.size.X <= 0 || f.size.Y <= 0 || int64(f.size.X)*int64(f.size.Y) > maxAnimationPixels {
 		return nil
 	}
@@ -106,12 +176,12 @@ func newAnimation(f *animFile) *animation {
 		return nil
 	}
 	f.first = delay
-	return &animation{RGBA: d.canvas, file: f}
+	return &Animation{first: d.canvas, file: f}
 }
 
 // Keep implements imgcache.Keeper: the cache keeps the file, not the
 // first frame's pixels.
-func (a *animation) Keep() (image.Image, any, int64) { return a.RGBA, a.file, a.file.bytes }
+func (a *Animation) Keep() (image.Image, any, int64) { return a.first, a.file, a.file.bytes }
 
 // frameDecoder draws an animFile's frames one after another on its
 // canvas, each on what the ones before left as their disposal says: left
@@ -120,6 +190,7 @@ func (a *animation) Keep() (image.Image, any, int64) { return a.RGBA, a.file, a.
 // file says.
 type frameDecoder struct {
 	file   *animFile
+	decode func(i int) (animFrame, bool)
 	canvas *image.RGBA
 	saved  *image.RGBA // the canvas before a frame that is to be undone
 	i      int         // the frame drawn next
@@ -132,7 +203,11 @@ type frameDecoder struct {
 }
 
 func newFrameDecoder(f *animFile) *frameDecoder {
-	return &frameDecoder{file: f, canvas: image.NewRGBA(image.Rectangle{Max: f.size}), n: f.n}
+	dec := f.decode
+	if f.newDecode != nil {
+		dec = f.newDecode()
+	}
+	return &frameDecoder{file: f, decode: dec, canvas: image.NewRGBA(image.Rectangle{Max: f.size}), n: f.n}
 }
 
 // next draws the next frame on the canvas and returns how long it is
@@ -145,7 +220,7 @@ func (d *frameDecoder) next() (delay time.Duration, last, ok bool) {
 			d.i, d.disposal = 0, disposeNone
 			clear(d.canvas.Pix)
 		}
-		f, ok := d.file.decode(d.i)
+		f, ok := d.decode(d.i)
 		if !ok {
 			// The file is good as far as the frame before: those are its
 			// frames. With none to go back to, or no play left, it ends.
@@ -515,4 +590,204 @@ func (s *frameStream) close() {
 		freeImage(s.tex)
 		s.tex = nil
 	}
+}
+
+// animSlotHold owns the GPU textures and streaming worker for an
+// AnimatedImageWidget slot. Separated from animSlotState so runtime.AddCleanup
+// on the slot can release resources when the widget unmounts and is collected.
+type animSlotHold struct {
+	mu     sync.Mutex
+	first  *ggfx.Image
+	stream *frameStream
+}
+
+func (h *animSlotHold) close() {
+	h.mu.Lock()
+	first, stream := h.first, h.stream
+	h.first, h.stream = nil, nil
+	h.mu.Unlock()
+	if stream != nil {
+		stream.close()
+	}
+	if first != nil {
+		freeImage(first)
+	}
+}
+
+type animSlotState struct {
+	anim *Animation
+	hold *animSlotHold
+}
+
+var animSlot = ggui.NewSlot[*animSlotState]("animated image")
+
+// AnimatedImageWidget plays a decoded *Animation (GIF, APNG, or WebP) using
+// ggui's streaming frameStream, decoding one frame ahead off the UI thread.
+// Build one with AnimatedImage.
+type AnimatedImageWidget struct {
+	widgetseal.Impl
+	props     property.Owner
+	anim      *Animation
+	fit       ggui.ImageFit
+	width     float64
+	height    float64
+	pixelated bool
+	still     bool
+	alt       string
+	key       any
+
+	env     ggui.Env
+	reduced bool
+}
+
+// AnimatedImage creates a widget that streams anim. A nil anim lays out to
+// zero (or its explicit Size) and paints nothing.
+func AnimatedImage(anim *Animation) *AnimatedImageWidget {
+	return &AnimatedImageWidget{anim: anim}
+}
+
+// Fit sets how the animation is placed when the box has another shape; the
+// default is ggui.FitContain.
+func (w *AnimatedImageWidget) Fit(f ggui.ImageFit) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.fit)()
+	w.fit = f
+	return w
+}
+
+// Size fixes both dimensions. A zero dimension follows the other, keeping
+// the aspect ratio, or the animation's natural size when both are zero.
+func (w *AnimatedImageWidget) Size(width, height float64) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.height)()
+	defer property.Watch(&w.props, &w.width)()
+	w.width, w.height = width, height
+	return w
+}
+
+// Width fixes the width; the height follows the aspect ratio.
+func (w *AnimatedImageWidget) Width(v float64) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.width)()
+	w.width = v
+	return w
+}
+
+// Height fixes the height; the width follows the aspect ratio.
+func (w *AnimatedImageWidget) Height(v float64) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.height)()
+	w.height = v
+	return w
+}
+
+// Pixelated scales the animation by its nearest pixel instead of smoothing it.
+func (w *AnimatedImageWidget) Pixelated(v bool) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.pixelated)()
+	w.pixelated = v
+	return w
+}
+
+// Alt describes the animation for a screen reader.
+func (w *AnimatedImageWidget) Alt(s string) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.alt)()
+	w.alt = s
+	return w
+}
+
+// Key assigns a stable identity so retained playback state follows the widget
+// across repaints, rebuilds, and pan/zoom transforms.
+func (w *AnimatedImageWidget) Key(k any) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.key)()
+	w.key = k
+	return w
+}
+
+// Animated says whether the animation plays, which it does until told
+// otherwise. With false it stays on its first frame.
+func (w *AnimatedImageWidget) Animated(v bool) *AnimatedImageWidget {
+	defer property.Watch(&w.props, &w.still)()
+	w.still = !v
+	return w
+}
+
+func (w *AnimatedImageWidget) natural() ggui.Size {
+	if w.anim == nil {
+		return ggui.Size{}
+	}
+	s := w.anim.Size()
+	return ggui.Sz(float64(s.X), float64(s.Y))
+}
+
+// Layout implements ggui.Widget.
+func (w *AnimatedImageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	defer w.props.Layout().EndLayout()
+	w.env, w.reduced = env, env.ReducedMotion()
+	return aspectFit(w.natural(), w.width, w.height, c)
+}
+
+// Paint implements ggui.Widget.
+func (w *AnimatedImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if w.alt != "" {
+		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: w.alt})
+	}
+	if dst == nil || w.anim == nil || w.anim.first == nil || w.anim.file == nil || r.Empty() {
+		return
+	}
+	atAnchor := ggui.Anchor{Rect: r, ID: cmp.Or[any](w.key, w.anim)}
+	st, ok := dst.Retained(atAnchor, animSlot)
+	if !ok || st == nil || st.anim != w.anim {
+		if ok && st != nil && st.hold != nil {
+			st.hold.close()
+		}
+		hold := &animSlotHold{}
+		st = &animSlotState{anim: w.anim, hold: hold}
+		runtime.AddCleanup(st, func(h *animSlotHold) { h.close() }, hold)
+	}
+	dst.Retain(atAnchor, animSlot, st)
+
+	var frameTex *ggfx.Image
+	if !w.still && !w.reduced {
+		st.hold.mu.Lock()
+		if st.hold.stream == nil {
+			st.hold.stream = newFrameStream(w.anim.file, imgcache.Key{})
+		}
+		s := st.hold.stream
+		st.hold.mu.Unlock()
+
+		switch {
+		case s.endless && w.env.DecorativePausedOr(ggui.DecorativePaused()):
+			frameTex, _ = s.held()
+		case dst.Visible(r).Empty():
+			var wake time.Time
+			frameTex, wake = s.held()
+			if !wake.IsZero() && !r.Empty() {
+				ggui.WakeAt(wake)
+			}
+		default:
+			ahead := time.Since(ggui.ClockTime())
+			var wake time.Time
+			frameTex, wake = s.at(ggui.FrameTime(), ahead < 0 || ahead > time.Millisecond)
+			if !wake.IsZero() {
+				ggui.WakeAt(wake)
+			}
+		}
+	}
+
+	if dst.Image == nil {
+		return
+	}
+	tex := frameTex
+	if tex == nil {
+		st.hold.mu.Lock()
+		if st.hold.first == nil {
+			st.hold.first, _ = uploadImage(w.anim.first)
+		}
+		tex = st.hold.first
+		st.hold.mu.Unlock()
+	}
+	if tex == nil || tex.Bounds().Empty() {
+		return
+	}
+	at := w.fit.Place(w.natural(), r)
+	if at != r {
+		dst = dst.Clip(r)
+	}
+	dst.DrawImage(tex, at, ggui.ImageOptions{Fit: ggui.FitFill, Pixelated: w.pixelated})
 }
