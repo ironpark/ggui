@@ -11,8 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/hangul"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/ui/internal/hangul"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"

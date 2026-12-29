@@ -8,7 +8,7 @@ import (
 	"unicode"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui/internal/hangul"
+	"github.com/ironpark/ggui/hangul"
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
 )

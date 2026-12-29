@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ironpark/ggui/ui/internal/hangul"
+	"github.com/ironpark/ggui/hangul"
 )
 
 // The weights of commandScore, those of the command-score cmdk ranks its
