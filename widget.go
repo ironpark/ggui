@@ -951,6 +951,7 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	if startedPass {
 		defer w.endInputsPass(prevPass)
 	}
+	prevLen := len(c.sources)
 	clear(c.kids)
 	c.sources, c.kids = c.sources[:0], c.kids[:0]
 	clear(c.kidIdx)
@@ -961,7 +962,13 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	clear(c.slots)
 	prev := w.layoutCache
 	w.layoutCache = c
-	defer func() { w.layoutCache = prev }()
+	defer func() {
+		w.layoutCache = prev
+		c.measuring = false
+		if n := len(c.sources); n < prevLen && cap(c.sources) >= prevLen {
+			clear(c.sources[n:prevLen])
+		}
+	}()
 	c.measuring = true
 	// A wide list can evict its own parent from the bounded Env memo.
 	// Keep the private cacheOwner binding beside its one consumer instead.

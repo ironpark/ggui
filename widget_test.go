@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -710,5 +711,232 @@ func TestFocusRefFocusFromPostNotSkippedAndCachedWidgetManyKids(t *testing.T) {
 	sz := outer.Layout(Loose(Sz(200, 5000)), Env{})
 	if sz.H <= 100 || len(outer.kids) != 48 || len(outer.kidIdx) != 48 {
 		t.Fatalf("after update: sz=%v kids=%d kidIdx=%d", sz, len(outer.kids), len(outer.kidIdx))
+	}
+}
+
+func TestCachedWidgetClearsStaleSourceRefsOnShrink(t *testing.T) {
+	t.Parallel()
+	const maxSigs = 50
+	sigs := make([]*StateValue[int], maxSigs)
+	for i := range sigs {
+		sigs[i] = State(i + 1)
+	}
+	count := 32
+	layouts := 0
+	c := Cached(FromFuncs(func(cs Constraints, _ Env) Size {
+		layouts++
+		sum := 0
+		for i := range count {
+			sum += reactive.Get(sigs[i])
+		}
+		return cs.Constrain(Sz(float64(sum), 10))
+	}, func(*Canvas, Rect) {}))
+	env := rootEnv()
+	cs := Loose(Sz(5000, 100))
+
+	// 32 -> 8 -> 32 -> 8 alternating reads where cap (32) <= 4*8+16 so
+	// dedupeReads reuses the backing array instead of cloning.
+	c.Layout(cs, env)
+	if len(c.sources) != 32 || cap(c.sources) < 32 {
+		t.Fatalf("pass 1 (32): len=%d cap=%d", len(c.sources), cap(c.sources))
+	}
+
+	count = 8
+	c.dirty = true
+	c.Layout(cs, env)
+	if len(c.sources) != 8 || cap(c.sources) < 32 {
+		t.Fatalf("pass 2 (8): len=%d cap=%d, expected backing array reuse", len(c.sources), cap(c.sources))
+	}
+	backing := c.sources[:32]
+	for i := range 8 {
+		if backing[i].src == nil {
+			t.Fatalf("pass 2: live slot %d has nil src", i)
+		}
+	}
+	for i := 8; i < 32; i++ {
+		if backing[i].src != nil || backing[i].version != 0 {
+			t.Fatalf("pass 2: stale backing slot %d not cleared: %+v", i, backing[i])
+		}
+	}
+
+	// Grow back to 32, confirm cache hit when unchanged and miss when signal 31 updates.
+	count = 32
+	c.dirty = true
+	c.Layout(cs, env)
+	if len(c.sources) != 32 {
+		t.Fatalf("pass 3 (32): len=%d, want 32", len(c.sources))
+	}
+	beforeHit := layouts
+	c.Layout(cs, env)
+	if layouts != beforeHit {
+		t.Fatalf("pass 3 cache hit re-measured (%d -> %d)", beforeHit, layouts)
+	}
+	reactive.Set(sigs[31], 999)
+	c.Layout(cs, env)
+	if layouts != beforeHit+1 {
+		t.Fatalf("signal 31 update did not invalidate cache (%d -> %d)", beforeHit, layouts)
+	}
+
+	// Shrink 32 -> 8 a second time.
+	count = 8
+	c.dirty = true
+	c.Layout(cs, env)
+	backing = c.sources[:32]
+	for i := 8; i < 32; i++ {
+		if backing[i].src != nil || backing[i].version != 0 {
+			t.Fatalf("pass 4: stale backing slot %d not cleared: %+v", i, backing[i])
+		}
+	}
+
+	// Shrink >32 reads via dedupeByMap (50 -> 35, cap >= 50 <= 4*35+16).
+	count = 50
+	c.dirty = true
+	c.Layout(cs, env)
+	if len(c.sources) != 50 || cap(c.sources) < 50 {
+		t.Fatalf("pass 5 (50): len=%d cap=%d", len(c.sources), cap(c.sources))
+	}
+	count = 35
+	c.dirty = true
+	c.Layout(cs, env)
+	if len(c.sources) != 35 || cap(c.sources) < 50 {
+		t.Fatalf("pass 6 (35): len=%d cap=%d", len(c.sources), cap(c.sources))
+	}
+	for i := 35; i < 50; i++ {
+		if c.sources[:50][i].src != nil {
+			t.Fatalf("pass 6: stale backing slot %d not cleared after map dedupe", i)
+		}
+	}
+
+	// Shrink below clone threshold (cap > 4*1+16): must clone cleanly without out-of-bounds panic.
+	count = 1
+	c.dirty = true
+	c.Layout(cs, env)
+	if len(c.sources) != 1 || cap(c.sources) != 1 {
+		t.Fatalf("pass 7 (1): len=%d cap=%d, want 1, 1", len(c.sources), cap(c.sources))
+	}
+}
+
+func TestCachedWidgetPanicClearsStaleSourceRefsAndRestoresState(t *testing.T) {
+	t.Parallel()
+	sigs := make([]*StateValue[int], 32)
+	for i := range sigs {
+		sigs[i] = State(i + 1)
+	}
+	panicAt := -1
+	c := Cached(FromFuncs(func(cs Constraints, _ Env) Size {
+		sum := 0
+		for i := range sigs {
+			if i == panicAt {
+				panic("measure boom")
+			}
+			sum += reactive.Get(sigs[i])
+		}
+		return cs.Constrain(Sz(float64(sum), 10))
+	}, func(*Canvas, Rect) {}))
+	env := rootEnv()
+	cs := Loose(Sz(5000, 100))
+
+	// Populate 32 sources.
+	c.Layout(cs, env)
+	if len(c.sources) != 32 || cap(c.sources) < 32 {
+		t.Fatalf("initial: len=%d cap=%d", len(c.sources), cap(c.sources))
+	}
+
+	// Panic after recording 4 reads: slots [4:32] must be cleared and state restored.
+	panicAt = 4
+	c.dirty = true
+	mustPanic(t, "MeasureWidget panic after 4 reads", func() {
+		c.Layout(cs, env)
+	})
+	if c.measuring {
+		t.Fatal("c.measuring remained true after panic")
+	}
+	if env.world().layoutCache != nil {
+		t.Fatal("world.layoutCache was not restored after panic")
+	}
+	if len(c.sources) != 4 || cap(c.sources) < 32 {
+		t.Fatalf("after panic at 4: len=%d cap=%d", len(c.sources), cap(c.sources))
+	}
+	for i := 4; i < 32; i++ {
+		if c.sources[:32][i].src != nil || c.sources[:32][i].version != 0 {
+			t.Fatalf("after panic at 4: stale slot %d not cleared: %+v", i, c.sources[:32][i])
+		}
+	}
+
+	// Re-populate 32 sources, then panic at 0 reads: all 32 slots must be cleared.
+	panicAt = -1
+	c.dirty = true
+	c.Layout(cs, env)
+	panicAt = 0
+	c.dirty = true
+	mustPanic(t, "MeasureWidget panic after 0 reads", func() {
+		c.Layout(cs, env)
+	})
+	if len(c.sources) != 0 || cap(c.sources) < 32 {
+		t.Fatalf("after panic at 0: len=%d cap=%d", len(c.sources), cap(c.sources))
+	}
+	for i := range 32 {
+		if c.sources[:32][i].src != nil {
+			t.Fatalf("after panic at 0: stale slot %d not cleared", i)
+		}
+	}
+
+	// Subsequent healthy layout recovers cleanly.
+	panicAt = -1
+	c.dirty = true
+	sz := c.Layout(cs, env)
+	if sz.W == 0 || len(c.sources) != 32 {
+		t.Fatalf("post-panic recovery failed: sz=%v len=%d", sz, len(c.sources))
+	}
+}
+
+func BenchmarkCachedWidgetSteadyReads(b *testing.B) {
+	for _, n := range []int{8, 32, 64} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			sigs := make([]*StateValue[int], n)
+			for i := range sigs {
+				sigs[i] = State(i)
+			}
+			c := Cached(FromFuncs(func(cs Constraints, _ Env) Size {
+				sum := 0
+				for _, s := range sigs {
+					sum += reactive.Get(s)
+				}
+				return cs.Constrain(Sz(float64(sum+1), 10))
+			}, func(*Canvas, Rect) {}))
+			env := rootEnv()
+			cs := Loose(Sz(1000, 1000))
+			c.Layout(cs, env)
+			for b.Loop() {
+				c.dirty = true
+				c.Layout(cs, env)
+			}
+		})
+	}
+}
+
+func BenchmarkCachedWidgetShrinkReads(b *testing.B) {
+	sigs := make([]*StateValue[int], 32)
+	for i := range sigs {
+		sigs[i] = State(i)
+	}
+	count := 32
+	c := Cached(FromFuncs(func(cs Constraints, _ Env) Size {
+		sum := 0
+		for i := range count {
+			sum += reactive.Get(sigs[i])
+		}
+		return cs.Constrain(Sz(float64(sum+1), 10))
+	}, func(*Canvas, Rect) {}))
+	env := rootEnv()
+	cs := Loose(Sz(1000, 1000))
+	c.Layout(cs, env)
+	for b.Loop() {
+		count = 8
+		c.dirty = true
+		c.Layout(cs, env)
+		count = 32
+		c.dirty = true
+		c.Layout(cs, env)
 	}
 }
