@@ -152,11 +152,14 @@ func (t *gidTable) lookup(gid int64) *Scope {
 const activeInlineSlots = 64
 
 var (
-	activeMu             sync.Mutex
-	activeByGID          = map[int64]*Scope{}
-	activeSlots          [activeInlineSlots]atomic.Pointer[Scope]
-	activeSlotsHigh      atomic.Int32
-	activeTable          atomic.Pointer[gidTable]
+	activeMu        sync.Mutex
+	activeByGID     = map[int64]*Scope{}
+	activeSlots     [activeInlineSlots]atomic.Pointer[Scope]
+	activeSlotsHigh atomic.Int32
+	activeTable     atomic.Pointer[gidTable]
+	// activeMoves counts the times scopes were moved from activeTable to
+	// activeSlots, for a lookup that looked in each while it had them not.
+	activeMoves          atomic.Uint32
 	activeCount          atomic.Int32
 	measuringCount       atomic.Int32
 	layoutMeasuringCount atomic.Int32
@@ -227,8 +230,6 @@ func removeActiveScopeLocked(gid int64, s *Scope) {
 	if len(activeByGID) == 1 {
 		for _, rem := range activeByGID {
 			singleActive.Store(rem)
-			activeTable.Store(nil)
-			return
 		}
 	}
 	if activeTable.Load() != nil {
@@ -262,6 +263,9 @@ func removeActiveScopeLocked(gid int64, s *Scope) {
 				}
 			}
 			if allInline {
+				// In this order: a lookup that finds no table then sees
+				// that it is to look in the slots again.
+				activeMoves.Add(1)
 				activeTable.Store(nil)
 				return
 			}
@@ -292,17 +296,20 @@ func peekScope(gid int64) *Scope {
 	if s := singleActive.Load(); s != nil && s.gid.Load() == gid {
 		return s
 	}
-	if hi := int(activeSlotsHigh.Load()); hi > 0 {
-		for i := range hi {
+	for {
+		moves := activeMoves.Load()
+		for i := range int(activeSlotsHigh.Load()) {
 			if s := activeSlots[i].Load(); s != nil && s.gid.Load() == gid {
 				return s
 			}
 		}
+		if tbl := activeTable.Load(); tbl != nil {
+			return tbl.lookup(gid)
+		}
+		if activeMoves.Load() == moves {
+			return nil
+		}
 	}
-	if tbl := activeTable.Load(); tbl != nil {
-		return tbl.lookup(gid)
-	}
-	return nil
 }
 
 func peekCurrent() *Scope {
