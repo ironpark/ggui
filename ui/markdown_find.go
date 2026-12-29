@@ -429,7 +429,7 @@ func (t *mdFindTrack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (t *mdFindTrack) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t.finder.docOrigin = r.Origin
-	t.child.Paint(dst, r)
+	dst.Paint(t.child, r)
 }
 
 type mdRectObserver struct {
