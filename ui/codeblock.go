@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"maps"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/sumtree"
+	"github.com/ironpark/ggui/syntax"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -57,6 +59,13 @@ type CodeBlockWidget struct {
 	destructive, small       bool
 	height                   float64
 	onCopy                   func(string)
+	highlighter              syntax.Highlighter
+	registry                 syntax.Registry
+	syntaxPal                syntax.Palette
+	resolvedHL               syntax.Highlighter
+	resolvedReg              syntax.Registry
+	resolvedLang             string
+	resolvedHeader           string
 	footer                   ggui.Widget
 	text                     *widget.RichTextWidget
 	title, lang              *widget.TextWidget
@@ -115,6 +124,12 @@ func (c *CodeBlockWidget) HitID() any { return c.inter.HitID() }
 func (c *CodeBlockWidget) Adopt(prev any) {
 	if p, ok := prev.(*CodeBlockWidget); ok {
 		c.inter.Adopt(&p.inter)
+		c.resolvedHL = p.resolvedHL
+		c.resolvedReg = p.resolvedReg
+		c.resolvedLang = p.resolvedLang
+		c.resolvedHeader = p.resolvedHeader
+		p.resolvedHL = nil
+		p.resolvedReg = nil
 		return
 	}
 	c.inter.Adopt(prev)
@@ -230,6 +245,97 @@ func (c *CodeBlockWidget) Height(px float64) *CodeBlockWidget {
 // OnCopy runs after copying, with the exact source that was written.
 func (c *CodeBlockWidget) OnCopy(fn func(string)) *CodeBlockWidget { c.onCopy = fn; return c }
 
+// Highlighter installs an explicit syntax highlighter for this block, taking
+// precedence over Syntax and any syntax.Registry inherited from ggui.Env.
+func (c *CodeBlockWidget) Highlighter(h syntax.Highlighter) *CodeBlockWidget {
+	c.highlighter = h
+	return c
+}
+
+// Syntax installs a syntax.Registry used to resolve a highlighter from the
+// block's Language and Header. When nil, the block checks syntax.RegistryOf(env).
+func (c *CodeBlockWidget) Syntax(reg syntax.Registry) *CodeBlockWidget {
+	c.registry = reg
+	return c
+}
+
+// SyntaxPalette overrides the syntax color palette for this block. When nil,
+// the block checks syntax.PaletteOf(env) and then the active theme.
+func (c *CodeBlockWidget) SyntaxPalette(pal syntax.Palette) *CodeBlockWidget {
+	c.syntaxPal = pal
+	return c
+}
+
+func sameRegistry(a, b syntax.Registry) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb || !ta.Comparable() {
+		return false
+	}
+	return a == b
+}
+
+func (c *CodeBlockWidget) activeHighlighter(env ggui.Env) syntax.Highlighter {
+	if c.destructive {
+		return nil
+	}
+	if c.highlighter != nil {
+		return c.highlighter
+	}
+	reg := c.registry
+	if reg == nil {
+		reg = syntax.RegistryOf(env)
+	}
+	if reg == nil || (c.language == "" && c.header == "") {
+		if c.resolvedHL != nil {
+			_ = syntax.CloseHighlighter(c.resolvedHL)
+			c.resolvedHL, c.resolvedReg, c.resolvedLang, c.resolvedHeader = nil, nil, "", ""
+		}
+		return nil
+	}
+	if c.resolvedHL != nil && c.resolvedLang == c.language && c.resolvedHeader == c.header && sameRegistry(c.resolvedReg, reg) {
+		return c.resolvedHL
+	}
+	if c.resolvedHL != nil {
+		_ = syntax.CloseHighlighter(c.resolvedHL)
+		c.resolvedHL = nil
+	}
+	c.resolvedReg, c.resolvedLang, c.resolvedHeader = reg, c.language, c.header
+	if h, _, ok := reg.Open(syntax.DocumentSpec{Language: c.language, Path: c.header}); ok {
+		c.resolvedHL = h
+	}
+	return c.resolvedHL
+}
+
+func highlightedTextSpans(code string, spans []syntax.Span, pal syntax.Palette) []widget.TextSpan {
+	if len(spans) == 0 {
+		return []widget.TextSpan{widget.Span(code)}
+	}
+	out := make([]widget.TextSpan, 0, len(spans)*2+1)
+	pos := 0
+	for _, s := range spans {
+		if s.Start > pos {
+			out = append(out, widget.Span(code[pos:s.Start]))
+		}
+		sp := widget.Span(code[s.Start:s.End])
+		col := s.Color
+		if col == nil && pal != nil {
+			col = pal.SyntaxColor(s.Token)
+		}
+		if col != nil {
+			sp = sp.Color(col)
+		}
+		out = append(out, sp)
+		pos = s.End
+	}
+	if pos < len(code) {
+		out = append(out, widget.Span(code[pos:]))
+	}
+	return out
+}
+
 // copyCode writes the source to the clipboard. The action's icon turns to a
 // check for codeCopiedFor, or until the source changes.
 func (c *CodeBlockWidget) copyCode() {
@@ -294,7 +400,24 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.codeStyle = t.Text.Merge(t.Mono)
 	c.codeStyle.Size *= scale
 	c.codeStyle.LineHeight = 1.625
-	c.text.Spans(widget.Span(code)).Style(c.codeStyle).Color(c.ink())
+	if hl := c.activeHighlighter(env); hl != nil && code != "" {
+		if ah, ok := hl.(syntax.AsyncHighlighter); ok {
+			if rev := ah.Revision(); rev != nil {
+				_ = reactive.Get(rev)
+			}
+		}
+		spans := syntax.NormalizeSpans(hl.Highlight(code, 0, len(code)), len(code))
+		pal := c.syntaxPal
+		if pal == nil {
+			pal = syntax.PaletteOf(env)
+		}
+		if pal == nil {
+			pal = t
+		}
+		c.text.Spans(highlightedTextSpans(code, spans, pal)...).Style(c.codeStyle).Color(c.ink())
+	} else {
+		c.text.Spans(widget.Span(code)).Style(c.codeStyle).Color(c.ink())
+	}
 	c.pad = t.Space * pick(c.small, 1.25, 1.5)
 	c.padTop, c.padBottom = c.pad, c.pad
 	innerW := max(0, cs.MaxW-2*c.pad)

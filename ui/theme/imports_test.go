@@ -22,5 +22,8 @@ func TestThemeDoesNotEmbedFontPacks(t *testing.T) {
 		if strings.HasPrefix(dep, "github.com/ironpark/ggui/fonts/") {
 			t.Errorf("ui/theme depends on %s", dep)
 		}
+		if strings.HasPrefix(dep, "github.com/ironpark/ggui/syntax/builtin") {
+			t.Errorf("ui/theme depends on %s", dep)
+		}
 	}
 }
