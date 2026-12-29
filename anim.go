@@ -245,8 +245,10 @@ func (a *animator) step(now time.Time) {
 	n := 0
 	for i, s := range a.list {
 		if s.active() {
-			a.list[n], a.origins[n] = s, a.origins[i]
-			s.slot().index = n
+			if n != i {
+				a.list[n], a.origins[n] = s, a.origins[i]
+				s.slot().index = n
+			}
 			n++
 		}
 	}

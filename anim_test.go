@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"runtime"
@@ -825,5 +826,272 @@ func TestAFollowingTweenIsStartedWhereItWasMade(t *testing.T) {
 	fr, _ := runtime.CallersFrames([]uintptr{a.origins[0].outside()}).Next()
 	if !strings.HasSuffix(fr.Function, ".makeFollower") {
 		t.Fatalf("started at %s, want makeFollower", fr.Function)
+	}
+}
+
+type callbackAnimStepper struct {
+	s       animSlot
+	running bool
+	onStep  func(time.Time)
+}
+
+func (c *callbackAnimStepper) step(now time.Time) bool {
+	if c.onStep != nil {
+		c.onStep(now)
+	}
+	return c.running
+}
+func (c *callbackAnimStepper) active() bool    { return c.running }
+func (c *callbackAnimStepper) slot() *animSlot { return &c.s }
+
+//go:noinline
+func addAnimFromSiteA(a *animator, s stepper) { a.add(s) }
+
+//go:noinline
+func addAnimFromSiteB(a *animator, s stepper) { a.add(s) }
+
+//go:noinline
+func addAnimFromSiteC(a *animator, s stepper) { a.add(s) }
+
+func originFuncName(cs callStack) string {
+	pc := cs.outside()
+	if pc == 0 {
+		return ""
+	}
+	fr, _ := runtime.CallersFrames([]uintptr{pc}).Next()
+	return fr.Function
+}
+
+func TestAnimatorStepInPlaceAndPartialCompletion(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1000, 0)
+
+	for _, n := range []int{64, 1024} {
+		t.Run(fmt.Sprintf("all_active_%d", n), func(t *testing.T) {
+			var a animator
+			steppers := make([]*benchAnimStepper, n)
+			wantOrigins := make([]callStack, n)
+			for i := range n {
+				steppers[i] = &benchAnimStepper{running: true}
+				a.add(steppers[i])
+				a.origins[i].pc = uintptr(i + 1)
+				wantOrigins[i] = a.origins[i]
+			}
+			for range 5 {
+				a.step(now)
+				if len(a.list) != n || len(a.origins) != n {
+					t.Fatalf("len(list)=%d len(origins)=%d, want %d", len(a.list), len(a.origins), n)
+				}
+				for i, st := range steppers {
+					if a.list[i] != st || st.slot().index != i || a.origins[i] != wantOrigins[i] {
+						t.Fatalf("at %d: listMatch=%v slotIdx=%d origin=%v wantOrigin=%v",
+							i, a.list[i] == st, st.slot().index, a.origins[i], wantOrigins[i])
+					}
+				}
+			}
+			// Removing a middle element still works using the preserved slot.index.
+			mid := n / 2
+			a.remove(steppers[mid])
+			if a.registered(steppers[mid]) || len(a.list) != n-1 {
+				t.Fatalf("remove(%d) failed: registered=%v len=%d", mid, a.registered(steppers[mid]), len(a.list))
+			}
+			for i, s := range a.list {
+				if s.slot().index != i {
+					t.Fatalf("after remove, list[%d].slot().index = %d", i, s.slot().index)
+				}
+			}
+		})
+
+		t.Run(fmt.Sprintf("partial_complete_%d", n), func(t *testing.T) {
+			var a animator
+			steppers := make([]*benchAnimStepper, n)
+			var wantList []stepper
+			var wantOrigins []callStack
+			for i := range n {
+				// Finish first, last, and every third entry to exercise prefix,
+				// interior, and suffix compaction.
+				finish := i == 0 || i == n-1 || i%3 == 0
+				steppers[i] = &benchAnimStepper{running: true, finish: finish}
+				a.add(steppers[i])
+				a.origins[i].pc = uintptr(1000 + i)
+				if !finish {
+					wantList = append(wantList, steppers[i])
+					wantOrigins = append(wantOrigins, a.origins[i])
+				}
+			}
+			a.step(now)
+			if len(a.list) != len(wantList) || len(a.origins) != len(wantOrigins) {
+				t.Fatalf("len(list)=%d len(origins)=%d, want %d", len(a.list), len(a.origins), len(wantList))
+			}
+			for i, want := range wantList {
+				if a.list[i] != want || want.slot().index != i || a.origins[i] != wantOrigins[i] {
+					t.Fatalf("survivor %d mismatch: got %v (idx=%d, pc=%v), want %v (pc=%v)",
+						i, a.list[i], a.list[i].slot().index, a.origins[i].pc, want, wantOrigins[i].pc)
+				}
+			}
+			// Dropped entries must no longer be registered and tail slots must be nil.
+			for _, st := range steppers {
+				if st.finish && a.registered(st) {
+					t.Fatalf("finished stepper still registered at %d", st.slot().index)
+				}
+			}
+			full := a.list[:cap(a.list)]
+			for i := len(a.list); i < len(full); i++ {
+				if full[i] != nil {
+					t.Fatalf("tail slot %d retained non-nil stepper", i)
+				}
+			}
+		})
+	}
+}
+
+func TestAnimatorStepCallbacksAddStopNestedAndOrigins(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(2000, 0)
+
+	t.Run("add_and_stop_in_callback_preserves_origins", func(t *testing.T) {
+		var a animator
+		var added *callbackAnimStepper
+		stopVictim := &callbackAnimStepper{running: true}
+		keeper := &callbackAnimStepper{running: true}
+		finisher := &callbackAnimStepper{running: true}
+		finisher.onStep = func(time.Time) {
+			finisher.running = false
+			// Stop another still-running animation and add a new one during step.
+			stopVictim.running = false
+			a.remove(stopVictim)
+			added = &callbackAnimStepper{running: true}
+			addAnimFromSiteC(&a, added)
+		}
+
+		addAnimFromSiteA(&a, finisher)
+		addAnimFromSiteB(&a, stopVictim)
+		addAnimFromSiteB(&a, keeper)
+
+		a.step(now)
+
+		if len(a.list) != 2 || len(a.origins) != 2 {
+			t.Fatalf("len(list)=%d len(origins)=%d, want 2", len(a.list), len(a.origins))
+		}
+		if a.list[0] != keeper || a.list[1] != added {
+			t.Fatalf("list = [%p %p], want [keeper=%p added=%p]", a.list[0], a.list[1], keeper, added)
+		}
+		if keeper.slot().index != 0 || added.slot().index != 1 {
+			t.Fatalf("slot indices = [%d %d], want [0 1]", keeper.slot().index, added.slot().index)
+		}
+		if a.registered(finisher) || a.registered(stopVictim) {
+			t.Fatal("finished or removed stepper still registered")
+		}
+		if got := originFuncName(a.origins[0]); !strings.HasSuffix(got, ".addAnimFromSiteB") {
+			t.Fatalf("keeper origin = %q, want addAnimFromSiteB", got)
+		}
+		if got := originFuncName(a.origins[1]); !strings.HasSuffix(got, ".addAnimFromSiteC") {
+			t.Fatalf("added origin = %q, want addAnimFromSiteC", got)
+		}
+	})
+
+	t.Run("nested_step", func(t *testing.T) {
+		var a animator
+		nestedRan := false
+		innerFinisher := &callbackAnimStepper{running: true}
+		innerFinisher.onStep = func(ts time.Time) {
+			if ts.After(now) {
+				innerFinisher.running = false
+			}
+		}
+		stayActive := &callbackAnimStepper{running: true}
+		trigger := &callbackAnimStepper{running: true}
+		trigger.onStep = func(ts time.Time) {
+			if !nestedRan {
+				nestedRan = true
+				a.step(ts.Add(time.Millisecond))
+			}
+		}
+
+		addAnimFromSiteA(&a, trigger)
+		addAnimFromSiteB(&a, innerFinisher)
+		addAnimFromSiteC(&a, stayActive)
+
+		a.step(now)
+
+		if !nestedRan {
+			t.Fatal("nested step did not run")
+		}
+		if len(a.list) != 2 || len(a.origins) != 2 {
+			t.Fatalf("len(list)=%d len(origins)=%d, want 2", len(a.list), len(a.origins))
+		}
+		if a.list[0] != trigger || a.list[1] != stayActive {
+			t.Fatalf("unexpected survivors: %v", a.list)
+		}
+		if trigger.slot().index != 0 || stayActive.slot().index != 1 {
+			t.Fatalf("slot indices = [%d %d], want [0 1]", trigger.slot().index, stayActive.slot().index)
+		}
+		if got := originFuncName(a.origins[0]); !strings.HasSuffix(got, ".addAnimFromSiteA") {
+			t.Fatalf("trigger origin = %q, want addAnimFromSiteA", got)
+		}
+		if got := originFuncName(a.origins[1]); !strings.HasSuffix(got, ".addAnimFromSiteC") {
+			t.Fatalf("stayActive origin = %q, want addAnimFromSiteC", got)
+		}
+	})
+}
+
+type benchAnimStepper struct {
+	s       animSlot
+	running bool
+	finish  bool
+}
+
+func (b *benchAnimStepper) step(time.Time) bool {
+	if b.finish {
+		b.running = false
+	}
+	return b.running
+}
+func (b *benchAnimStepper) active() bool    { return b.running }
+func (b *benchAnimStepper) slot() *animSlot { return &b.s }
+
+func BenchmarkAnimatorStep(b *testing.B) {
+	now := time.Unix(1000, 0)
+	for _, n := range []int{64, 1024} {
+		b.Run(fmt.Sprintf("all_active_%d", n), func(b *testing.B) {
+			var a animator
+			a.list = make([]stepper, n)
+			a.origins = make([]callStack, n)
+			for i := range n {
+				st := &benchAnimStepper{s: animSlot{index: i}, running: true}
+				a.list[i] = st
+			}
+			a.step(now) // warm stepping buffer
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				a.step(now)
+			}
+		})
+
+		b.Run(fmt.Sprintf("half_complete_%d", n), func(b *testing.B) {
+			var a animator
+			steppers := make([]*benchAnimStepper, n)
+			tmplList := make([]stepper, n)
+			for i := range n {
+				steppers[i] = &benchAnimStepper{s: animSlot{index: i}, running: true, finish: i%2 == 0}
+				tmplList[i] = steppers[i]
+			}
+			a.list = make([]stepper, n)
+			a.origins = make([]callStack, n)
+			a.stepping = make([]stepper, 0, n)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				a.list = a.list[:n]
+				copy(a.list, tmplList)
+				a.origins = a.origins[:n]
+				for j, st := range steppers {
+					st.s.index = j
+					st.running = true
+				}
+				a.step(now)
+			}
+		})
 	}
 }
