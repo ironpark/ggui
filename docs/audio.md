@@ -10,7 +10,7 @@ ggui's public API. Applications that do not import it link no audio code.
 
 ## Playback
 
-Bind a `*ggau.Engine` and any `ggau.Source` (WAV, FLAC, MP3, Ogg Vorbis, or an
+Bind a `*ggau.Engine` and any `ggau.Source` (WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus, or an
 in-memory `*ggau.Clip`) to a component with `audio.NewController`:
 
 ```go

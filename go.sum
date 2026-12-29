@@ -2,8 +2,8 @@ github.com/ebitengine/hideconsole v1.0.0 h1:5J4U0kXF+pv/DhiXt5/lTz0eO5ogJ1iXb8Yj
 github.com/ebitengine/hideconsole v1.0.0/go.mod h1:hTTBTvVYWKBuxPr7peweneWdkUwEuHuB3C1R/ielR1A=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/ggstaxx/ggau v0.2.0 h1:9B5IYZ6tjhJjCd1y3xpyHwtus2y2zmUhAnFlgytEX5Y=
-github.com/ggstaxx/ggau v0.2.0/go.mod h1:fMzuXfv9b1RxtC2iA2ZSnWvjR0VbJko3splzqG2Y3h4=
+github.com/ggstaxx/ggau v0.3.0 h1:8WbPrzMzGOlOennF93opGrzePWQNPu4GjttuNOvvaag=
+github.com/ggstaxx/ggau v0.3.0/go.mod h1:fMzuXfv9b1RxtC2iA2ZSnWvjR0VbJko3splzqG2Y3h4=
 github.com/gogpu/naga v0.22.12 h1:2NMLKndEyUMLIj6D/H+tteHbX3UrQ+kDcypB1+cEtPg=
 github.com/gogpu/naga v0.22.12/go.mod h1:ECTINZmFotQbzq0LMyUn7BMFHYGqQqX/HByIh+pwhD0=
 github.com/ironpark/ggfx v0.20.0 h1:+I3FmxhwWkGzmP1y5UTggJEk+rwFLC3aQ6yqjkfitn0=
