@@ -293,8 +293,9 @@ event.
 the room it gets with its aspect ratio kept; `.Size`, `.Width` or `.Height`
 fix it, and `.Fit(FitContain | FitCover | FitFill | FitNone)` says how it
 sits in a box of another shape. `widget.DecodeImage(bytes)` and
-`widget.LoadImageFile(path)` read PNG, JPEG and GIF. A widget of your own draws
-one with `Canvas.DrawImage` and the same `ImageFit`.
+`widget.LoadImageFile(path)` read PNG, JPEG and GIF, an animated GIF as its
+first frame. A widget of your own draws one with `Canvas.DrawImage` and the
+same `ImageFit`.
 
 Those decode on the calling goroutine, which for a large photo or a list of
 thumbnails is a visible stall. `widget.AsyncImage(src)` reads and decodes `src` on a
@@ -310,6 +311,18 @@ downscales before upload, and `.Status()` / `.Err()` report the state.
 widget.AsyncImage(photo.Path).MaxSize(256).Size(96, 96).Fit(ggui.FitCover).
 	Placeholder(ui.Skeleton(96, 96))
 ```
+
+An animated GIF plays in an `AsyncImage`: each frame for the time the file
+gives it, as many times through as the file says. It asks for a frame only
+when the picture changes, and that frame paints the image's box alone; out
+of view it asks for none. Each frame is decoded on a goroutine while the one
+before it shows, so a GIF of any length costs its file, one picture of its
+own size and one texture of less than twice the size it is shown at, and
+its first frame shows as soon as that is decoded. Under reduced motion, or with
+`.Animated(false)`, it stays on its first frame. Out of view it holds the
+frame it is at, and one that plays for ever rests under `Config.IdleMotion`. A `.Loader(fn)` that gets
+its bytes elsewhere than a file returns `widget.DecodeFrames(bytes)` to have
+a GIF played.
 
 Decoded images live in one process-wide cache keyed by src and max size, so
 the same src shown twice decodes once. Images no widget shows are kept in
