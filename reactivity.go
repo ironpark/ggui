@@ -757,10 +757,19 @@ func (e *memoEntry) release(b *boundary, gen uint64) bool {
 		}
 		return e.holder0 == nil || e.holder0.disposed
 	}
-	if seen, ok := e.holders[b]; ok && seen != gen {
+	if seen, ok := e.holders[b]; ok {
+		if seen == gen && !b.disposed {
+			return false
+		}
 		delete(e.holders, b)
 	}
-	return e.pruneDisposed()
+	for h := range e.holders {
+		if !h.disposed {
+			return false
+		}
+		delete(e.holders, h)
+	}
+	return true
 }
 
 // pruneDisposed removes disposed holders and reports whether none remain.
