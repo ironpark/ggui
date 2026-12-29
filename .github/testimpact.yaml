@@ -1,0 +1,26 @@
+# ggui repository configuration for github.com/ggstaxx/tools/cmd/testimpact.
+unindexed_packages:
+  - cmd/ggviewer
+  - dev/record
+  - dev/uitest
+  - internal/pixeltest
+  - wdfx
+
+global_invalidation_exact:
+  - .github/workflows/ci.yml
+  - .github/workflows/tia-index.yml
+  - .github/test-shard.sh
+  - Taskfile.yml
+
+doc_only_exact:
+  - README.md
+  - CHANGELOG.md
+  - LICENSE
+  - SECURITY.md
+  - AGENTS.md
+doc_only_prefixes:
+  - docs/
+  - assets/demos/
+
+uncertain_test_substrings:
+  - Homun
