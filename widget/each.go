@@ -938,39 +938,71 @@ func (f *EachWidget[T, K]) lruMoveToFront(e *eachEntry[T, K]) {
 }
 
 // evict disposes offscreen entries beyond Retain, least-recently-seen first,
-// using the intrusive LRU list without allocating.
+// using the intrusive LRU list in O(excess) time without allocating.
 func (f *EachWidget[T, K]) evict() {
-	if f.retainAll || len(f.entries)-f.seenCount <= f.retain {
+	if f.retainAll {
+		return
+	}
+	offscreen := len(f.entries) - f.seenCount
+	if offscreen <= f.retain {
 		return
 	}
 	// All entries seen on f.frame were promoted to the front of the LRU list,
 	// so offscreen entries occupy a contiguous suffix ending at lruTail in
-	// newest-to-oldest order. Walk from oldest (lruTail) toward lruHead with
-	// a lagging eviction pointer: keep the f.retain newest non-busy offscreen
-	// entries and evict all older non-busy ones. Busy rows stay regardless.
-	kept := 0
-	evict := f.lruTail
-	for cur := f.lruTail; cur != nil && cur.seen != f.frame; {
+	// newest-to-oldest order. Inspect the active world's ≤3 busy groups once
+	// to count busy offscreen rows belonging to this list, then evict exactly
+	// excess non-busy rows from lruTail.
+	var busyBuf [4]any
+	nBusy, overflow := ggui.InternalBusyGroups(&busyBuf, widgetseal.Token{})
+	if nBusy == 0 {
+		excess := offscreen - f.retain
+		for cur := f.lruTail; excess > 0 && cur != nil && cur.seen != f.frame; {
+			prev := cur.lruPrev
+			f.lruRemove(cur)
+			delete(f.entries, cur.key)
+			cur.dispose()
+			excess--
+			cur = prev
+		}
+		return
+	}
+	busy := busyBuf[:nBusy]
+	if len(overflow) > 0 {
+		busy = append(append(make([]any, 0, nBusy+len(overflow)), busy...), overflow...)
+	}
+	busyOffscreen := 0
+	for _, g := range busy {
+		e, ok := g.(*eachEntry[T, K])
+		if !ok || e == nil || !e.inLRU || e.seen == f.frame || f.entries[e.key] != e {
+			continue
+		}
+		busyOffscreen++
+	}
+	excess := offscreen - busyOffscreen - f.retain
+	if excess <= 0 {
+		return
+	}
+	for cur := f.lruTail; excess > 0 && cur != nil && cur.seen != f.frame; {
 		prev := cur.lruPrev
-		if ggui.GroupBusy(cur) {
+		if busyOffscreen > 0 && isBusyGroup(busy, cur) {
 			cur = prev
 			continue
 		}
-		if kept < f.retain {
-			kept++
-			cur = prev
-			continue
-		}
-		for evict != nil && ggui.GroupBusy(evict) {
-			evict = evict.lruPrev
-		}
-		victim := evict
-		evict = victim.lruPrev
-		f.lruRemove(victim)
-		delete(f.entries, victim.key)
-		victim.dispose()
+		f.lruRemove(cur)
+		delete(f.entries, cur.key)
+		cur.dispose()
+		excess--
 		cur = prev
 	}
+}
+
+func isBusyGroup(busy []any, g any) bool {
+	for _, b := range busy {
+		if b == g {
+			return true
+		}
+	}
+	return false
 }
 
 // Baseline implements Baseliner: the empty branch's when shown, else the first

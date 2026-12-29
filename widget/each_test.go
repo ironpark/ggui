@@ -1339,3 +1339,519 @@ func TestEachLeavingRowsSemanticsPositions(t *testing.T) {
 		t.Fatalf("RoleListItem positions = %+v, want [a:1/2 c:2/2]", itemPositions)
 	}
 }
+
+// referenceEvict simulates the original O(Retain) lagging-pointer eviction on a
+// snapshot of an EachWidget's LRU list (oldest-to-newest offscreen keys, plus
+// whether each key is busy) and returns the exact sequence of evicted keys.
+func referenceEvict(offscreenOldestFirst []int, busy map[int]bool, retain int) []int {
+	kept := 0
+	evIdx := 0
+	var evicted []int
+	for i := range offscreenOldestFirst {
+		k := offscreenOldestFirst[i]
+		if busy[k] {
+			continue
+		}
+		if kept < retain {
+			kept++
+			continue
+		}
+		for evIdx < len(offscreenOldestFirst) && busy[offscreenOldestFirst[evIdx]] {
+			evIdx++
+		}
+		evicted = append(evicted, offscreenOldestFirst[evIdx])
+		evIdx++
+	}
+	return evicted
+}
+
+// checkEachLRUInvariants asserts that f.entries, f.lruHead..f.lruTail, and
+// f.seenCount are consistent and no on-screen entry was evicted.
+func checkEachLRUInvariants[T any, K comparable](t *testing.T, f *EachWidget[T, K]) {
+	t.Helper()
+	count := 0
+	seenOnFrame := 0
+	inOffscreen := false
+	for cur := f.lruHead; cur != nil; cur = cur.lruNext {
+		count++
+		if !cur.inLRU {
+			t.Fatalf("LRU node %v has inLRU=false", cur.key)
+		}
+		if f.entries[cur.key] != cur {
+			t.Fatalf("LRU node %v missing or mismatched in f.entries", cur.key)
+		}
+		if cur.seen == f.frame {
+			if inOffscreen {
+				t.Fatalf("on-screen node %v appears after offscreen nodes in LRU", cur.key)
+			}
+			seenOnFrame++
+		} else {
+			inOffscreen = true
+		}
+		if cur.lruNext == nil && cur != f.lruTail {
+			t.Fatalf("LRU tail mismatch: last=%v tail=%v", cur.key, f.lruTail.key)
+		}
+	}
+	if count != len(f.entries) {
+		t.Fatalf("LRU count=%d != len(entries)=%d", count, len(f.entries))
+	}
+	if seenOnFrame != f.seenCount {
+		t.Fatalf("seenOnFrame=%d != f.seenCount=%d", seenOnFrame, f.seenCount)
+	}
+}
+
+type testRowHandler struct {
+	onScroll bool
+}
+
+func (h *testRowHandler) HandlePointer(e ggui.PointerEvent) bool {
+	if e.Kind == ggui.PointerScroll {
+		return h.onScroll
+	}
+	return true
+}
+
+func (h *testRowHandler) HandleKey(ggui.KeyEvent) {}
+
+func TestEachEvictMatchesReferenceAcrossRetainAndPatterns(t *testing.T) {
+	t.Parallel()
+	for _, retain := range []int{0, 2, 32, 512, 4096} {
+		t.Run(fmt.Sprintf("retain=%d", retain), func(t *testing.T) {
+			t.Parallel()
+			total := max(retain+400, 600)
+			ids := make([]int, total)
+			for i := range ids {
+				ids[i] = i
+			}
+			items := ggui.State(ids)
+			offset := ggui.State(0.0)
+			var evicted []int
+			var f *EachWidget[int, int]
+			rt := reactive.NewRuntime()
+			dispose := rt.Root(func() {
+				f = EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+					reactive.OnCleanup(func() { evicted = append(evicted, id) })
+					return EmptyBox().Size(100, 20)
+				}).setItemExtent(20).setRetain(retain)
+			})
+			defer dispose()
+			s := Scroll(f).BindOffset(offset)
+			c := ggui.Tight(ggui.Sz(120, 100)) // 5 visible rows per viewport
+
+			// Model the LRU list independently from oldest to newest.
+			var modelLRU []int // newest at index 0, oldest at end
+			touch := func(id int) {
+				if idx := slices.Index(modelLRU, id); idx >= 0 {
+					modelLRU = append(modelLRU[:idx], modelLRU[idx+1:]...)
+				}
+				modelLRU = append([]int{id}, modelLRU...)
+			}
+			step := func(row int) {
+				t.Helper()
+				evicted = evicted[:0]
+				reactive.Set(offset, float64(row*20))
+				s.Layout(c, ggui.Env{})
+				checkEachLRUInvariants(t, f)
+
+				// Mirror layoutFixed's markSeen order: f.first .. f.last-1.
+				visSet := map[int]bool{}
+				for r := f.first; r < f.last; r++ {
+					touch(r)
+					visSet[r] = true
+				}
+				// Offscreen entries from oldest to newest.
+				var offOldest []int
+				for i := len(modelLRU) - 1; i >= 0; i-- {
+					if !visSet[modelLRU[i]] {
+						offOldest = append(offOldest, modelLRU[i])
+					}
+				}
+				wantEvicted := referenceEvict(offOldest, nil, retain)
+				if !slices.Equal(evicted, wantEvicted) {
+					t.Fatalf("row=%d: evicted=%v, want %v", row, evicted, wantEvicted)
+				}
+				for _, k := range wantEvicted {
+					if idx := slices.Index(modelLRU, k); idx >= 0 {
+						modelLRU = append(modelLRU[:idx], modelLRU[idx+1:]...)
+					}
+				}
+				if len(f.entries) != len(modelLRU) {
+					t.Fatalf("row=%d: len(entries)=%d != model=%d", row, len(f.entries), len(modelLRU))
+				}
+				for _, k := range modelLRU {
+					if f.entries[k] == nil {
+						t.Fatalf("row=%d: expected key %d to survive eviction", row, k)
+					}
+				}
+			}
+
+			// Step forward past Retain to exercise O(1) steady-state eviction.
+			limit := min(retain+25, total-20)
+			for r := 0; r <= limit; r++ {
+				step(r)
+			}
+			// Fast forward jump (large excess > 1).
+			step(min(limit+80, total-10))
+			// Reverse scroll back through retained + newly built rows.
+			for r := min(limit+80, total-10) - 1; r >= max(0, limit+65); r-- {
+				step(r)
+			}
+			// Fast jump back to 0.
+			step(0)
+		})
+	}
+}
+
+func TestEachEvictProtectsFocusedPressedTouchAndIgnoresUnrelatedBusy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("focused_row_protected_then_evicted", func(t *testing.T) {
+		t.Parallel()
+		ids := make([]int, 200)
+		for i := range ids {
+			ids[i] = i
+		}
+		items := ggui.State(ids)
+		offset := ggui.State(0.0)
+		var evicted []int
+		f := EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+			reactive.OnCleanup(func() { evicted = append(evicted, id) })
+			h := &testRowHandler{}
+			return ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
+				func(dst *ggui.Canvas, r ggui.Rect) {
+					dst.HitPointer(r, h)
+					dst.HitKey(r, h)
+				},
+			)
+		}).setItemExtent(20).setRetain(2)
+
+		p := ggui.NewProbe(Scroll(f).BindOffset(offset), ggui.Sz(100, 60)) // 3 visible rows
+		defer p.Close()
+		p.Frame() // visible: 0, 1, 2
+		// Focus row 1 (y=30).
+		p.Click(ggui.Pt(50, 30))
+		p.Frame()
+		if !ggui.GroupBusy(f.entries[1]) {
+			t.Fatal("row 1 should be busy while focused")
+		}
+
+		// Scroll far away so rows 0, 1, 2 are all offscreen, then keep stepping.
+		// Offscreen oldest->newest after jumping to row 10 (10,11,12): [0, 1(busy), 2]
+		// Retain=2 non-busy -> 0 and 2 both kept, plus busy 1 -> 0 evicted!
+		evicted = nil
+		reactive.Set(offset, 200) // rows 10, 11, 12
+		p.Frame()
+		checkEachLRUInvariants(t, f)
+		if len(evicted) != 0 || f.entries[1] == nil || len(f.entries) != 6 {
+			t.Fatalf("after jump to 10: evicted=%v entries=%d row1=%v, want 0 evicted and 6 entries", evicted, len(f.entries), f.entries[1] != nil)
+		}
+
+		// Step by 1 row (rows 11, 12, 13): offscreen oldest->newest is [0, 1(busy), 2, 10]
+		// Non-busy offscreen = [0, 2, 10] (3 > retain 2) -> evict 0!
+		evicted = nil
+		reactive.Set(offset, 220)
+		p.Frame()
+		checkEachLRUInvariants(t, f)
+		if !slices.Equal(evicted, []int{0}) || f.entries[1] == nil {
+			t.Fatalf("after step to 11: evicted=%v row1=%v, want [0] and row1 kept", evicted, f.entries[1] != nil)
+		}
+
+		// Step by 1 more row (rows 12, 13, 14): offscreen oldest->newest is [1(busy), 2, 10, 11]
+		// Busy row 1 is now at lruTail! Must skip row 1 and evict row 2!
+		evicted = nil
+		reactive.Set(offset, 240)
+		p.Frame()
+		checkEachLRUInvariants(t, f)
+		if !slices.Equal(evicted, []int{2}) || f.entries[1] == nil {
+			t.Fatalf("after step to 12 (busy at tail): evicted=%v row1=%v, want [2] and row1 kept", evicted, f.entries[1] != nil)
+		}
+
+		// Move focus to visible row 12 (y=10); row 1 is no longer busy and sits at lruTail!
+		// Next layout should evict row 1 immediately.
+		evicted = nil
+		p.Click(ggui.Pt(50, 10))
+		reactive.Set(offset, 260) // rows 13, 14, 15 (offscreen: [1, 10, 11, 12(busy)])
+		p.Frame()
+		checkEachLRUInvariants(t, f)
+		if !slices.Equal(evicted, []int{1}) || f.entries[1] != nil || f.entries[12] == nil {
+			t.Fatalf("after moving focus to 12: evicted=%v row1=%v row12=%v, want [1] evicted and row12 kept",
+				evicted, f.entries[1] != nil, f.entries[12] != nil)
+		}
+	})
+
+	t.Run("pressed_dragged_row_and_simultaneous_focus", func(t *testing.T) {
+		t.Parallel()
+		ids := make([]int, 100)
+		for i := range ids {
+			ids[i] = i
+		}
+		items := ggui.State(ids)
+		offset := ggui.State(0.0)
+		var evicted []int
+		f := EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+			reactive.OnCleanup(func() { evicted = append(evicted, id) })
+			h := &testRowHandler{}
+			return ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
+				func(dst *ggui.Canvas, r ggui.Rect) {
+					dst.HitPointer(r, h)
+					dst.HitKey(r, h)
+				},
+			)
+		}).setItemExtent(20).setRetain(1)
+
+		p := ggui.NewProbe(Scroll(f).BindOffset(offset), ggui.Sz(100, 60)) // 3 visible rows
+		defer p.Close()
+		p.Frame() // visible: 0, 1, 2
+		// Focus row 0 via click, then press & hold (drag) on row 2 without releasing!
+		// Now row 0 is focused AND row 2 is pressed (2 distinct busy groups).
+		p.Click(ggui.Pt(50, 10)) // focus row 0
+		p.Press(ggui.Pt(50, 50)) // press row 2 (also shifts focus to row 2 if keyable; test pointer-only row below too)
+		p.Move(ggui.Pt(55, 50))
+		p.Frame()
+		if !ggui.GroupBusy(f.entries[2]) {
+			t.Fatal("pressed row 2 should be busy")
+		}
+
+		// Jump far away while row 2 is pressed; Retain=1 non-busy + busy row 2 must survive.
+		evicted = nil
+		reactive.Set(offset, 400) // rows 20, 21, 22
+		p.Frame()
+		checkEachLRUInvariants(t, f)
+		if f.entries[2] == nil {
+			t.Fatal("pressed row 2 was evicted while still pressed")
+		}
+		// Offscreen were [0, 1, 2(busy)] -> retain 1 non-busy (row 1) -> evict [0].
+		if !slices.Equal(evicted, []int{0}) {
+			t.Fatalf("with pressed row 2: evicted=%v, want [0]", evicted)
+		}
+
+		// Release pointer; now row 2 still has focus, so move focus to row 20, then step to 21.
+		p.Release(ggui.Pt(55, 50))
+		p.Click(ggui.Pt(50, 10)) // focus row 20
+		evicted = nil
+		reactive.Set(offset, 420) // rows 21, 22, 23; offscreen: [1, 2, 20(busy)] -> evict [1]
+		p.Frame()
+		if !slices.Equal(evicted, []int{1}) {
+			t.Fatalf("after release+refocus: evicted=%v, want [1]", evicted)
+		}
+		evicted = nil
+		reactive.Set(offset, 440) // rows 22, 23, 24; offscreen: [2, 20(busy), 21] -> evict [2]
+		p.Frame()
+		if !slices.Equal(evicted, []int{2}) || f.entries[2] != nil {
+			t.Fatalf("after stepping again: evicted=%v row2=%v, want [2] evicted", evicted, f.entries[2] != nil)
+		}
+	})
+
+	t.Run("distinct_focused_and_pressed_rows_both_protected", func(t *testing.T) {
+		t.Parallel()
+		ids := make([]int, 100)
+		for i := range ids {
+			ids[i] = i
+		}
+		items := ggui.State(ids)
+		offset := ggui.State(0.0)
+		var evicted []int
+		focusRow0 := false
+		f := EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+			reactive.OnCleanup(func() { evicted = append(evicted, id) })
+			h := &testRowHandler{}
+			return ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
+				func(dst *ggui.Canvas, r ggui.Rect) {
+					dst.HitPointer(r, h)
+					dst.HitKey(r, h)
+					if id == 0 && focusRow0 {
+						dst.RequestFocus(h)
+					}
+				},
+			)
+		}).setItemExtent(20).setRetain(1)
+
+		p := ggui.NewProbe(Scroll(f).BindOffset(offset), ggui.Sz(100, 80)) // 4 visible rows: 0,1,2,3
+		defer p.Close()
+		p.Frame()
+		// Press & hold row 2, then request focus on row 0 so BOTH row 0 (focused)
+		// and row 2 (pressed) are simultaneously busy!
+		p.Press(ggui.Pt(50, 50)) // press row 2
+		focusRow0 = true
+		ggui.Invalidate(ggui.Env{})
+		p.Frame()
+		p.Move(ggui.Pt(52, 50)) // dispatch input so markBusyGroups records both focused(0) and pressed(2)
+		focusRow0 = false
+		if !ggui.GroupBusy(f.entries[0]) || !ggui.GroupBusy(f.entries[2]) {
+			t.Fatalf("expected BOTH row 0 (focused=%v) and row 2 (pressed=%v) busy simultaneously",
+				ggui.GroupBusy(f.entries[0]), ggui.GroupBusy(f.entries[2]))
+		}
+
+		// Jump to row 20 (20,21,22,23). Offscreen oldest->newest: [0(busy), 1, 2(busy), 3].
+		// Retain=1 non-busy -> keeps row 3, plus busy rows 0 & 2 -> evicts ONLY [1]!
+		evicted = nil
+		reactive.Set(offset, 400)
+		p.Frame()
+		checkEachLRUInvariants(t, f)
+		want := referenceEvict([]int{0, 1, 2, 3}, map[int]bool{0: true, 2: true}, 1)
+		if !slices.Equal(evicted, want) || f.entries[0] == nil || f.entries[2] == nil || f.entries[3] == nil {
+			t.Fatalf("simultaneous busy (0 & 2): evicted=%v want=%v, survivors 0=%v 2=%v 3=%v",
+				evicted, want, f.entries[0] != nil, f.entries[2] != nil, f.entries[3] != nil)
+		}
+		p.Release(ggui.Pt(52, 50))
+	})
+
+	t.Run("touch_active_row_protected", func(t *testing.T) {
+		t.Parallel()
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		defer ggui.SetClock(func() time.Time { return now })()
+
+		ids := make([]int, 100)
+		for i := range ids {
+			ids[i] = i
+		}
+		items := ggui.State(ids)
+		offset := ggui.State(0.0)
+		var evicted []int
+		f := EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+			reactive.OnCleanup(func() { evicted = append(evicted, id) })
+			h := &testRowHandler{onScroll: true}
+			return ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
+				func(dst *ggui.Canvas, r ggui.Rect) {
+					dst.HitPointer(r, h)
+				},
+			)
+		}).setItemExtent(20).setRetain(0)
+
+		p := ggui.NewProbe(Scroll(f).BindOffset(offset), ggui.Sz(100, 60)) // 3 visible rows: 0,1,2
+		defer p.Close()
+		p.Frame()
+		// Start a fast touch pan on row 1 (y=30) so touchMotion.target captures row 1 on release.
+		p.TouchDown(ggui.Pt(50, 30))
+		now = now.Add(16 * time.Millisecond)
+		p.TouchMove(ggui.Pt(10, 30))
+		now = now.Add(16 * time.Millisecond)
+		p.TouchUp(ggui.Pt(5, 30))
+		if !ggui.GroupBusy(f.entries[1]) {
+			t.Fatal("row 1 should be busy via touchMotion.target after fling")
+		}
+
+		// Jump to row 20 with Retain=0: non-busy rows 0 and 2 must be evicted, busy touch row 1 kept!
+		evicted = nil
+		reactive.Set(offset, 400)
+		p.Frame()
+		checkEachLRUInvariants(t, f)
+		if !slices.Equal(evicted, []int{0, 2}) || f.entries[1] == nil {
+			t.Fatalf("touch-active row 1 with retain=0: evicted=%v row1=%v, want [0 2] and row1 kept", evicted, f.entries[1] != nil)
+		}
+	})
+
+	t.Run("unrelated_busy_group_and_sibling_same_type_each", func(t *testing.T) {
+		t.Parallel()
+		ids := make([]int, 100)
+		for i := range ids {
+			ids[i] = i
+		}
+		itemsA := ggui.State(ids)
+		itemsB := ggui.State(ids)
+		offA := ggui.State(0.0)
+		offB := ggui.State(0.0)
+		var evictedA []int
+
+		mkRow := func(ev *[]int) func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
+			return func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+				if ev != nil {
+					reactive.OnCleanup(func() { *ev = append(*ev, id) })
+				}
+				h := &testRowHandler{}
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
+					func(dst *ggui.Canvas, r ggui.Rect) {
+						dst.HitPointer(r, h)
+						dst.HitKey(r, h)
+					},
+				)
+			}
+		}
+
+		// Two EachWidget[int, int] side by side with identical key spaces (0..99),
+		// plus an unrelated focusable TextInput sibling.
+		listA := EachKeyed(itemsA, func(id int) int { return id }, mkRow(&evictedA)).setItemExtent(20).setRetain(1)
+		listB := EachKeyed(itemsB, func(id int) int { return id }, mkRow(nil)).setItemExtent(20).setRetain(1)
+		otherInput := TextInput(ggui.State("search"))
+
+		root := Column(
+			Box(otherInput).Size(200, 20),
+			Row(
+				Box(Scroll(listA).BindOffset(offA)).Size(100, 60),
+				Box(Scroll(listB).BindOffset(offB)).Size(100, 60),
+			),
+		)
+		p := ggui.NewProbe(root, ggui.Sz(200, 80))
+		defer p.Close()
+		p.Frame()
+
+		// Case 1: focus the unrelated TextInput sibling.
+		p.Click(ggui.Pt(20, 10))
+		p.Frame()
+		evictedA = nil
+		reactive.Set(offA, 200) // listA shows rows 10,11,12; offscreen [0,1,2] -> retain 1 -> evict [0,1]
+		p.Frame()
+		checkEachLRUInvariants(t, listA)
+		if !slices.Equal(evictedA, []int{0, 1}) {
+			t.Fatalf("unrelated TextInput busy: evictedA=%v, want [0 1]", evictedA)
+		}
+
+		// Case 2: focus row 0 in listB (same type *eachEntry[int,int] and same key 0!),
+		// scroll listB so row 0 is offscreen in listB, and verify listA (which has
+		// offscreen row 2, 10, 11, 12...) does NOT miscount listB's busy row!
+		p.Click(ggui.Pt(150, 30)) // listB row 0 (y=20..40)
+		p.Frame()
+		if !ggui.GroupBusy(listB.entries[0]) {
+			t.Fatal("listB row 0 should be busy")
+		}
+		reactive.Set(offB, 200) // listB row 0 is now offscreen and busy
+		// Scroll listA back to 0..2 then jump to 20..22 so listA's OWN row 0 is offscreen!
+		reactive.Set(offA, 0)
+		p.Frame()
+		evictedA = nil
+		reactive.Set(offA, 400) // listA shows 20,21,22; offscreen oldest->newest includes listA's row 0!
+		p.Frame()
+		checkEachLRUInvariants(t, listA)
+		if listA.entries[0] != nil {
+			t.Fatal("listA row 0 was wrongly protected by listB's busy row 0")
+		}
+		if listB.entries[0] == nil {
+			t.Fatal("listB row 0 was wrongly evicted while busy")
+		}
+	})
+
+	t.Run("estimated_extent_evicts_exact_order", func(t *testing.T) {
+		t.Parallel()
+		ids := make([]int, 200)
+		for i := range ids {
+			ids[i] = i
+		}
+		items := ggui.State(ids)
+		offset := ggui.State(0.0)
+		var evicted []int
+		f := EachKeyed(items, func(id int) int { return id }, func(_ ggui.Build, id int, _ ggui.Source[int]) ggui.Widget {
+			reactive.OnCleanup(func() { evicted = append(evicted, id) })
+			return EmptyBox().Size(100, 20)
+		}).setEstimatedExtent(20).setRetain(4)
+
+		p := ggui.NewProbe(Scroll(f).BindOffset(offset), ggui.Sz(100, 60))
+		defer p.Close()
+		p.Frame()
+		for step := 1; step <= 40; step++ {
+			reactive.Set(offset, float64(step*20))
+			p.Frame()
+			checkEachLRUInvariants(t, f)
+			if off := len(f.entries) - f.seenCount; off > 4 {
+				t.Fatalf("step %d: offscreen=%d > retain=4", step, off)
+			}
+		}
+		if len(evicted) == 0 {
+			t.Fatal("expected evictions during estimated-extent scroll")
+		}
+	})
+}
