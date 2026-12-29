@@ -160,7 +160,7 @@ var _ imgcache.Keeper = (*animation)(nil)
 // newAnimation is f as an animation, or nil when f is nil, has no pixels
 // or more than maxAnimationPixels, or its first frame does not decode.
 func newAnimation(f *gifFile) *animation {
-	if f == nil || f.size.X <= 0 || f.size.Y <= 0 || f.size.X*f.size.Y > maxAnimationPixels {
+	if f == nil || f.size.X <= 0 || f.size.Y <= 0 || int64(f.size.X)*int64(f.size.Y) > maxAnimationPixels {
 		return nil
 	}
 	d := newGIFDecoder(f)
@@ -378,7 +378,7 @@ type frameStream struct {
 	next   *streamFrame  // decoded ahead
 	spare  *image.RGBA   // the pixels of a frame shown before, to decode another into
 	busy   bool          // a frame is being decoded
-	ready  chan struct{} // told when one has been
+	ready  chan struct{} // closed when that one has been
 	closed bool
 }
 
@@ -395,7 +395,6 @@ func newFrameStream(f *gifFile, k imgcache.Key) *frameStream {
 		n:       streamReduction(f.size.X, f.size.Y, k),
 		endless: f.plays == 0,
 		file:    f,
-		ready:   make(chan struct{}, 1),
 	}
 }
 
@@ -465,8 +464,9 @@ func (s *frameStream) held() (tex *ggfx.Image, wake time.Time) {
 // wait says to.
 func (s *frameStream) take(wait bool) *streamFrame {
 	if wait && s.next == nil && s.busy {
+		ready := s.ready
 		s.mu.Unlock()
-		<-s.ready
+		<-ready
 		s.mu.Lock()
 		if s.closed {
 			return nil
@@ -483,11 +483,10 @@ func (s *frameStream) decode() {
 	if s.file == nil {
 		return
 	}
-	s.busy = true
-	select {
-	case <-s.ready: // of a frame taken since
-	default:
-	}
+	// One for each frame, closed: all who wait for the frame are told, and
+	// none who waits for the next.
+	ready := make(chan struct{})
+	s.busy, s.ready = true, ready
 	file, dec, pix := s.file, s.dec, s.spare
 	s.spare = nil
 	go func() {
@@ -533,12 +532,7 @@ func (s *frameStream) decode() {
 		default:
 			s.stays = true
 		}
-		// Told under the lock, so that the next decode, which is started
-		// under it, takes no word of this one for its own.
-		select {
-		case s.ready <- struct{}{}:
-		default:
-		}
+		close(ready)
 	}()
 }
 
