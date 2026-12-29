@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"runtime"
@@ -1217,6 +1218,128 @@ func TestPartialPaintOverlaysEarlyReturnAndNestedCleanScratch(t *testing.T) {
 				t.Fatalf("mode %q: got %v, want FrameWhole", nextMode, fr.Painted)
 			}
 			checkCleared(t, p.w)
+		}
+	})
+}
+
+// --- Item 9: Physical rect conversion reuse in withReads & forgetReads ---
+
+func TestWithReadsAndForgetReadsParityAndEdgeCases(t *testing.T) {
+	refWithReads := func(w *Window, now []Rect, window Rect) []Rect {
+		reads := w.canvas.fs().reads
+		if len(reads) == 0 {
+			return now
+		}
+		bounds := image.Rectangle{Max: w.motionSize}
+		for range len(reads) {
+			var more []Rect
+			for _, read := range reads {
+				if slices.ContainsFunc(now, func(r Rect) bool { return cuts(w.canvas.physical(r), read, bounds) }) {
+					more = append(more, w.canvas.logicalOf(read).Grow(motionSlack))
+				}
+			}
+			if len(more) == 0 {
+				return now
+			}
+			merged := append(append([]Rect(nil), more...), now...)
+			now = w.withOverlays(shape.MergeRegions(merged, window, 0, mostMotionRegions), window)
+		}
+		return now
+	}
+
+	refForgetReads := func(w *Window, reads []image.Rectangle, damage []Rect, bounds image.Rectangle) []image.Rectangle {
+		out := slices.Clone(reads)
+		return slices.DeleteFunc(out, func(read image.Rectangle) bool {
+			clamped := read.Intersect(bounds)
+			if clamped.Empty() {
+				return true
+			}
+			return slices.ContainsFunc(damage, func(r Rect) bool { return clamped.In(w.canvas.physical(r)) })
+		})
+	}
+
+	for _, scale := range []float64{1.0, 1.25, 1.5, 1.75, 2.0} {
+		t.Run(fmt.Sprintf("scale=%.2f", scale), func(t *testing.T) {
+			window := Rct(Pt(0, 0), Sz(400, 300))
+			physBounds := image.Rect(0, 0, int(400*scale), int(300*scale))
+
+			// Mix of edge-clipped reads, chained overlapping blurs, off-screen read,
+			// and an overlay that bridges to another blur read.
+			baseReads := []image.Rectangle{
+				image.Rect(-15, -15, 45, 45),                                 // top-left screen edge
+				image.Rect(35, 10, 105, 70),                                  // chained with edge blur
+				image.Rect(95, 10, 165, 70),                                  // chained 2nd hop
+				image.Rect(physBounds.Max.X-30, 20, physBounds.Max.X+25, 90), // right screen edge
+				image.Rect(physBounds.Max.X+40, 10, physBounds.Max.X+80, 40), // wholly outside bounds
+				image.Rect(220, 180, 300, 240),                               // reached via overlay
+				image.Rect(10, 250, 70, 290),                                 // untouched
+			}
+			shown := []shownOverlay{
+				{
+					anchor: Rct(Pt(80, 20), Sz(20, 20)),
+					drawn:  Rct(Pt(150, 120), Sz(40, 40)),
+				},
+			}
+
+			// Test normal (<=6) and overflow (>mostMotionRegions) region counts.
+			regionSets := [][]Rect{
+				{},
+				{Rct(Pt(5, 5), Sz(10, 10))},
+				{Rct(Pt(5, 5), Sz(10, 10)), Rct(Pt(380, 25), Sz(15, 20))},
+				{
+					Rct(Pt(0, 0), Sz(12, 12)),
+					Rct(Pt(50, 0), Sz(10, 10)),
+					Rct(Pt(100, 0), Sz(10, 10)),
+					Rct(Pt(150, 0), Sz(10, 10)),
+					Rct(Pt(200, 0), Sz(10, 10)),
+					Rct(Pt(250, 0), Sz(10, 10)),
+					Rct(Pt(300, 0), Sz(10, 10)),
+					Rct(Pt(350, 0), Sz(10, 10)),
+				},
+			}
+
+			for idx, now := range regionSets {
+				var wOpt, wRef Window
+				wOpt.canvas.scale, wRef.canvas.scale = scale, scale
+				wOpt.motionSize, wRef.motionSize = physBounds.Max, physBounds.Max
+				wOpt.shown, wRef.shown = shown, shown
+				wOpt.canvas.fs().reads = slices.Clone(baseReads)
+				wRef.canvas.fs().reads = slices.Clone(baseReads)
+
+				got := wOpt.withReads(slices.Clone(now), window)
+				want := refWithReads(&wRef, slices.Clone(now), window)
+				if !slices.Equal(got, want) {
+					t.Fatalf("case %d withReads mismatch:\n got: %v\nwant: %v", idx, got, want)
+				}
+
+				// Compare forgetReads with both the expanded damage and the original now (>6 case).
+				for _, dmg := range [][]Rect{got, now} {
+					wOpt.canvas.fs().reads = slices.Clone(baseReads)
+					wOpt.forgetReads(dmg, physBounds)
+					wantReads := refForgetReads(&wRef, baseReads, dmg, physBounds)
+					if !slices.Equal(wOpt.canvas.fs().reads, wantReads) {
+						t.Fatalf("case %d forgetReads mismatch:\n got: %v\nwant: %v", idx, wOpt.canvas.fs().reads, wantReads)
+					}
+				}
+			}
+		})
+	}
+
+	// Zero-reads fast path returns exact input slice with 0 allocations.
+	t.Run("no_blur_zero_allocs", func(t *testing.T) {
+		var w Window
+		w.canvas.scale = 1.5
+		w.motionSize = image.Pt(600, 450)
+		now := []Rect{Rct(Pt(10, 10), Sz(20, 20))}
+		window := Rct(Pt(0, 0), Sz(400, 300))
+		if allocs := testing.AllocsPerRun(100, func() {
+			got := w.withReads(now, window)
+			if len(got) != 1 || got[0] != now[0] {
+				t.Fatalf("unexpected withReads result: %v", got)
+			}
+			w.forgetReads(now, image.Rect(0, 0, 600, 450))
+		}); allocs != 0 {
+			t.Fatalf("no-blur path allocated %v allocs/op, want 0", allocs)
 		}
 	})
 }

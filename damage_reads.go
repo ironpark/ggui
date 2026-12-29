@@ -66,16 +66,33 @@ func (w *Window) cutsRead(target *ggfx.Image, r image.Rectangle) bool {
 // it for one that moves, and the overlays whose widgets they then paint.
 func (w *Window) withReads(now []Rect, window Rect) []Rect {
 	reads := w.canvas.fs().reads
-	if len(reads) == 0 {
+	if len(reads) == 0 || len(now) == 0 {
 		return now
 	}
+	return w.expandWithReads(now, window, reads)
+}
+
+func (w *Window) expandWithReads(now []Rect, window Rect, reads []image.Rectangle) []Rect {
 	bounds := image.Rectangle{Max: w.motionSize}
 	var moreBuf [16]Rect
+	var pxBuf [mostMotionRegions]image.Rectangle
+	pxNow := pxBuf[:0]
 	for range len(reads) { // each round holds one more
+		pxNow = pxNow[:0]
+		for _, r := range now {
+			pxNow = append(pxNow, w.canvas.physical(r))
+		}
 		more := moreBuf[:0]
 		for _, read := range reads {
-			if slices.ContainsFunc(now, func(r Rect) bool { return cuts(w.canvas.physical(r), read, bounds) }) {
-				more = append(more, w.canvas.logicalOf(read).Grow(motionSlack))
+			clamped := read.Intersect(bounds)
+			if clamped.Empty() {
+				continue
+			}
+			for _, px := range pxNow {
+				if clamped.Overlaps(px) && !clamped.In(px) {
+					more = append(more, w.canvas.logicalOf(read).Grow(motionSlack))
+					break
+				}
 			}
 		}
 		if len(more) == 0 {
@@ -104,13 +121,39 @@ func (w *Window) holdingReads(r, bounds image.Rectangle) image.Rectangle {
 // forgetReads drops the reads damage holds within bounds: what paints it notes them anew.
 func (w *Window) forgetReads(damage []Rect, bounds image.Rectangle) {
 	f := w.canvas.fs()
-	f.reads = slices.DeleteFunc(f.reads, func(read image.Rectangle) bool {
+	if len(f.reads) == 0 {
+		return
+	}
+	w.forgetReadsWith(f, damage, bounds)
+}
+
+func (w *Window) forgetReadsWith(f *frameState, damage []Rect, bounds image.Rectangle) {
+	var pxBuf [mostMotionRegions]image.Rectangle
+	pxDamage := pxBuf[:0]
+	for _, r := range damage {
+		pxDamage = append(pxDamage, w.canvas.physical(r))
+	}
+	n := 0
+	for i, read := range f.reads {
 		clamped := read.Intersect(bounds)
 		if clamped.Empty() {
-			return true
+			continue
 		}
-		return slices.ContainsFunc(damage, func(r Rect) bool { return clamped.In(w.canvas.physical(r)) })
-	})
+		covered := false
+		for _, px := range pxDamage {
+			if clamped.In(px) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			if n != i {
+				f.reads[n] = read
+			}
+			n++
+		}
+	}
+	f.reads = f.reads[:n]
 }
 
 // logicalOf is the Rect that r, in pixels, covers.

@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"image"
 	"image/color"
 	"testing"
 )
@@ -83,4 +84,125 @@ func BenchmarkPaintDamageOverlays(b *testing.B) {
 			}
 		})
 	}
+}
+
+// --- Item 9: Physical rect reuse in withReads & forgetReads ---
+
+func BenchmarkWithReads(b *testing.B) {
+	window := Rct(Pt(0, 0), Sz(800, 600))
+	makeRegions := func(k int) []Rect {
+		rs := make([]Rect, k)
+		for i := range k {
+			rs[i] = Rct(Pt(float64(i*100+10), 10), Sz(30, 30))
+		}
+		return rs
+	}
+
+	b.Run("reads=0_regions=6", func(b *testing.B) {
+		var w Window
+		w.canvas.scale = 1.5
+		w.motionSize = image.Pt(1200, 900)
+		now := makeRegions(6)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			_ = w.withReads(now, window)
+		}
+	})
+
+	b.Run("reads=16_regions=6_nohit", func(b *testing.B) {
+		var w Window
+		w.canvas.scale = 1.5
+		w.motionSize = image.Pt(1200, 900)
+		f := w.canvas.fs()
+		for i := range 16 {
+			f.reads = append(f.reads, image.Rect(i*60, 300, i*60+45, 360))
+		}
+		now := makeRegions(6)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			_ = w.withReads(now, window)
+		}
+	})
+
+	b.Run("reads=16_regions=6_chained", func(b *testing.B) {
+		var w Window
+		w.canvas.scale = 1.5
+		w.motionSize = image.Pt(1200, 900)
+		f := w.canvas.fs()
+		// 4 chained overlapping blur reads starting from (15, 15) in physical coords,
+		// plus 12 distant non-overlapping blur reads.
+		f.reads = append(f.reads,
+			image.Rect(40, 15, 110, 80),
+			image.Rect(100, 15, 170, 80),
+			image.Rect(160, 15, 230, 80),
+			image.Rect(220, 15, 290, 80),
+		)
+		for i := range 12 {
+			f.reads = append(f.reads, image.Rect(i*80, 400, i*80+60, 460))
+		}
+		now := makeRegions(6)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			_ = w.withReads(now, window)
+		}
+	})
+}
+
+func BenchmarkForgetReads(b *testing.B) {
+	bounds := image.Rect(0, 0, 1200, 900)
+	damage := make([]Rect, 6)
+	for i := range 6 {
+		damage[i] = Rct(Pt(float64(i*100+10), 10), Sz(30, 30))
+	}
+
+	b.Run("reads=0_regions=6", func(b *testing.B) {
+		var w Window
+		w.canvas.scale = 1.5
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			w.forgetReads(damage, bounds)
+		}
+	})
+
+	b.Run("reads=16_regions=6_keep", func(b *testing.B) {
+		var w Window
+		w.canvas.scale = 1.5
+		f := w.canvas.fs()
+		for i := range 16 {
+			f.reads = append(f.reads, image.Rect(i*60, 300, i*60+45, 360))
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			w.forgetReads(damage, bounds)
+		}
+	})
+
+	b.Run("reads=32_regions=6_drop_half", func(b *testing.B) {
+		var w Window
+		w.canvas.scale = 1.5
+		f := w.canvas.fs()
+		tmpl := make([]image.Rectangle, 0, 32)
+		for i := range 16 {
+			// Inside damage[i%6] in physical coords (scale=1.5).
+			d := damage[i%6]
+			px := w.canvas.physical(d)
+			tmpl = append(tmpl, image.Rect(px.Min.X+1, px.Min.Y+1, px.Max.X-1, px.Max.Y-1))
+		}
+		for i := range 16 {
+			// Outside damage.
+			tmpl = append(tmpl, image.Rect(i*60, 400, i*60+45, 460))
+		}
+		f.reads = make([]image.Rectangle, len(tmpl))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			f.reads = append(f.reads[:0], tmpl...)
+			w.forgetReads(damage, bounds)
+		}
+	})
 }
