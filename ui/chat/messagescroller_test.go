@@ -158,6 +158,30 @@ func TestMessageScrollerRevealsARowScrolledIntoView(t *testing.T) {
 	}
 }
 
+// Focus that the keyboard moves to a field under the transcript asks every
+// Revealer to show it. The transcript does not hold it, and stays at its
+// end, following.
+func TestMessageScrollerLeavesWhatIsUnderItAlone(t *testing.T) {
+	t.Parallel()
+	rows := ggui.State(transcript(6))
+	s := chat.MessageScroller(rows).Height(200).Gap(10).AutoScroll(true).Animation(0)
+	p := ggui.NewProbe(widget.Column(s, widget.AutoFocus(ui.Button("Under", func(ggui.UI) {}))).Stretch(), ggui.Sz(300, 260))
+	defer p.Close()
+	p.Frame()
+	p.Frame()
+	if !p.Focused() {
+		t.Fatal("the button under the transcript did not take focus")
+	}
+	if got := s.Position(); got != 330 {
+		t.Fatalf("the transcript is at %v with focus under it, want its end (330)", got)
+	}
+	p.Set(rows, transcript(7))
+	p.Frame()
+	if got := s.Position(); got != 420 {
+		t.Errorf("the transcript is at %v after another message, want its new end (420)", got)
+	}
+}
+
 func TestMessageScrollerEdgeButtonEasesInAndOut(t *testing.T) {
 	t.Parallel()
 	// Six 80px rows a default 24 apart are 600 tall: 400 past a 200px viewport.
