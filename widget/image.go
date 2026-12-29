@@ -771,7 +771,7 @@ func (a *AsyncImageWidget) frame(dst *ggui.Canvas, r ggui.Rect) *ggfx.Image {
 func (a *AsyncImageWidget) stream() *frameStream {
 	k := a.hs.curKey
 	s, _ := a.hs.cur.Shared(a.cache, k, func(kept any) (any, func()) {
-		file, ok := kept.(*gifFile)
+		file, ok := kept.(*animFile)
 		if !ok {
 			return nil, nil
 		}
