@@ -90,6 +90,7 @@ See [Architecture](design/architecture.md) for the runtime, widget and rendering
 | Make an animated GIF of the app for a README, with no screen capture | [Recording a tour](recording.md) |
 | Write a custom widget or understand rendering | [Custom widgets and rendering](rendering.md) |
 | Show a camera, video, map or game drawn elsewhere | [Pictures from elsewhere](rendering.md#pictures-from-elsewhere) |
+| Embed a view the OS draws, such as macOS's video player | [Views of the OS](rendering.md#views-of-the-os) |
 | Understand API conventions and runtime setters | [Public API conventions](api-conventions.md) |
 | Build examples, run checks, or navigate the source | [Development](development.md) |
 

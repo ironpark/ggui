@@ -745,12 +745,7 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		stateChanged = true
 		// Release the lease and focus on the UI thread now; pass ONLY the
 		// guarded native hide to the main-thread present hook.
-		if nh.detachLease(w) {
-			// As detachFrom does: a view that keeps the focus while it is
-			// hidden has it still when it is mounted again, with ggui's
-			// focus elsewhere.
-			nh.setViewFocused(false)
-		}
+		nh.detachLease(w)
 		already := slices.ContainsFunc(w.natives.pendingHides, func(ph pendingNativeHide) bool {
 			return ph.host == nh
 		})

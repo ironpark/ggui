@@ -17,8 +17,8 @@ import (
 // everything about when: which window holds the view, the hole and what
 // covers it, the present the view moves in, the pointer and keys routed to
 // it. The view answers three calls. See docs/design/native-view.md. The
-// contract is unexported: WebViewController and TextureViewController are the
-// views there are.
+// contract is unexported: WebViewController and TextureViewController are views
+// of it, and NativeView is the part of it that applications may write.
 type nativeView interface {
 	// nativeAttach puts the view in at.lease's window, the first time it is
 	// shown there and whenever it moves to another. It runs on that window's
@@ -28,7 +28,9 @@ type nativeView interface {
 	// frame that paints the slot whole.
 	nativeAttach(at nativeAttachment) (nativeMode, error)
 	// nativePlace places the view, on the platform main thread in the
-	// present that shows the frame it was placed by. The same placement may
+	// present that shows the frame it was placed by; where no present is to
+	// come, as in a window that hides or closes, on whatever thread that is
+	// found out. The same placement may
 	// come more than once. A placement with empty bounds that is not visible
 	// hides the view where it is: the window let it go.
 	nativePlace(p nativePlacement)
@@ -475,6 +477,10 @@ func (h *nativeHost) detachLease(w *Window) bool {
 	h.gen++ // what the view reports to w from now on is stale
 	h.mu.Unlock()
 
+	// A view hidden with the focus would have it still when it is mounted
+	// again, with ggui's focus elsewhere. It gives it back while it knows
+	// the window yet.
+	h.setViewFocused(false)
 	h.view.nativeDetach()
 	reactive.Set(h.focused, false)
 	w.natives.noteSlot(h, nativeSlot{pixels: h.slot.pixels, scale: h.slot.scale})
@@ -485,7 +491,6 @@ func (h *nativeHost) detachLease(w *Window) bool {
 // closing or hiding, which presents nothing more.
 func (h *nativeHost) detachFrom(w *Window) {
 	if h.detachLease(w) {
-		h.setViewFocused(false)
 		h.applyHide()
 	}
 }

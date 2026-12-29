@@ -13,6 +13,7 @@ See [example conventions](README.md#start-here) before copying snippets.
 - [Custom widgets](#custom-widgets)
 - [GPU textures](#gpu-textures)
 - [Pictures from elsewhere](#pictures-from-elsewhere)
+- [Views of the OS](#views-of-the-os)
 - [Frame lifecycle](#frame-lifecycle)
 - [Layout caching](#layout-caching)
 - [Retained paint state](#retained-paint-state)
@@ -271,6 +272,60 @@ included.
 Test one with a `ggui.WindowProbe`, whose frames take new pictures up as a
 window's do. In a plain `Probe` the view draws the latest picture whenever it
 is painted, but a new one asks for no frame.
+
+## Views of the OS
+
+Some things only the OS draws: its video player, its maps. `ggui.NativeView`
+puts such a view in a window, behind what ggui paints, and leaves a hole to see
+it through. Menus, dialogs and whatever else is painted after it lie over it,
+and the pointer reaches it where nothing does. This works on macOS so far;
+elsewhere the slot stays dark. If you have the pictures yourself, a
+[`TextureView`](#pictures-from-elsewhere) works everywhere and is far less work.
+
+A view answers three calls:
+
+| Call | What the view does | Where |
+| --- | --- | --- |
+| `Attach(at) error` | Adds itself to `at.ContentView`, hidden, right below `at.RenderView` | UI goroutine |
+| `Place(p)` | Takes the frame `p.Bounds`, cut to `p.Clip`, and shows or hides itself | main thread, with the frame that shows it there |
+| `Detach()` | Learns that no window shows it. It may be attached again | UI goroutine |
+
+```go
+type player struct {
+    host *ggui.NativeHost
+    // ...
+}
+
+func newPlayer() *player {
+    p := &player{}
+    p.host = ggui.NewNativeHost(p) // lives as long as the view
+    return p
+}
+
+func (p *player) Close() {
+    p.host.Close() // the window lets go first
+    ggwd.RunOnMainThread(p.destroy)
+}
+
+// In a build function:
+widget.Expanded(ggui.Native(p.host))
+```
+
+- Call AppKit on the main thread, with `ggwd.RunOnMainThread`.
+- AppKit measures from the bottom left, ggui from the top left. Put the view in
+  a plain `NSView` that has the frame `Clip` and cuts off what is outside it.
+- A view that takes a while to have something to show implements
+  `Presentable() bool`, and calls `host.Invalidate()` when the answer changes.
+- When another window shows the view, `Attach` comes with no `Detach` before it.
+- A view that uses the keyboard implements `SetFocused(bool)` and reports what
+  the OS does with `Lease.FocusChanged`. While it has the keyboard ggui hears no
+  keys: ask `Lease.TakesKey` before using one, and pass it to `Lease.SendKey` if
+  it belongs to a shortcut of the application.
+- Rounded corners, opacity and rotation do not apply to the view.
+
+[examples/nativeview](../examples/nativeview) is all of this for an
+`AVPlayerView`, in one file. In a `ggui.WindowProbe`, call
+`SetSupportsUnderlay(true)` to have a view attached and placed without a window.
 
 ## Frame lifecycle
 

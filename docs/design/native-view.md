@@ -1,6 +1,6 @@
 # 설계안: NativeView — 네이티브 뷰를 끼워 넣는 자리만 코어에 두기
 
-상태: 제안 (2026-12-24). 1단계 완료 (§10.1), 2단계는 텍스처 뷰까지 완료 (§10.2). 텍스처 뷰는 `ggui.TextureView`로 공개했다 (§10.3). `NativeView` 계약은 아직 비공개다. 대상 저장소: ggui. ggwd와 ggfx는 변경 없음.
+상태: 1~3단계 완료 (§10.1~§10.4). 공개된 것은 `ggui.TextureView`와, macOS의 구멍 방식 뷰를 위한 `ggui.NativeView`이다. §4는 처음 제안이고, 실제로 공개한 모양은 §10.4에 있다. 대상 저장소: ggui. ggwd와 ggfx는 변경 없음.
 
 [구조](architecture.md) · [루트 패키지](root-package.md) · [창 프레임](window-frame.md) · [커스텀 위젯](../rendering.md#custom-widgets)
 
@@ -273,8 +273,8 @@ func (p *Player) Close() {
 | 단계 | 내용 | 끝났다는 기준 |
 |---|---|---|
 | 1 (완료) | `NativeView`를 비공개로 만들고 내장 웹뷰를 그 위로 옮긴다 | 기존 웹뷰 테스트가 검사 내용을 바꾸지 않고 통과. homun 4,000 시드 실패 0 |
-| 2 (텍스처 뷰 완료) | 전혀 다른 뷰 둘을 붙여 본다: macOS 동영상(구멍), 모든 OS에서 도는 텍스처 뷰 | 웹뷰용으로만 있는 메서드가 없다. 필요하면 여기서 API를 고친다 |
-| 3 | API를 공개하고 `examples/nativeview`와 문서를 추가한다 | 예제가 `internal`을 import하지 않는다 |
+| 2 (완료) | 전혀 다른 뷰 둘을 붙여 본다: macOS 동영상(구멍), 모든 OS에서 도는 텍스처 뷰 | 웹뷰용으로만 있는 메서드가 없다. 필요하면 여기서 API를 고친다 |
+| 3 (완료, macOS) | API를 공개하고 `examples/nativeview`와 문서를 추가한다 | 예제가 `internal`을 import하지 않는다 |
 | 4 | `ggui/webview` 모듈을 만들고 `ggui.WebView`를 deprecated로 한다 | macOS, Windows, Linux에서 예제가 같은 저장소의 로그인을 그대로 읽는다 |
 | 5 | 쓰는 쪽이 옮겨 간 뒤 옛 구현을 지운다 | 코어에 `internal/platform/webview`가 없다 |
 
@@ -339,12 +339,37 @@ macOS에서는 IOSurface를 복사 없이 가져와 그리고, 바뀐 표면과 
 - `Window.Visible`은 첫 프레임을 그릴 때 아직 false다. 플랫폼은 그림이 생긴 뒤에 창을 보여 준다. 그래서 창이 보일 **예정**인지(`Window.toShow`)로 판단한다.
 - 처리기나 `Post`에서 부른 `Hide`는 프레임 도중에 돌고, 그 프레임이 뷰를 다시 붙인다. 그래서 `Show`가 보임을 직접 알린다.
 
-3단계에 남은 것:
+그 뒤에 남은 것:
 
-- **구멍 방식의 두 번째 뷰.** macOS 동영상으로 `NativeTarget`과 `Place`를 확인한다.
 - **계약의 선택 기능.** 텍스처를 쓰는 웹뷰(Linux)에 조합 중인 글자를 보내는 방법(§12의 6번).
 - **핀치 확대.** ggwd에 확대 동작 이벤트가 없다. 뷰가 아니라 ggui의 입력에 더할 일이다.
 - **가려진 창.** 다른 창에 완전히 가려졌거나 앱 전체가 숨겨진 것은 ggwd가 알리지 않는다. 지금은 보이는 것으로 친다.
+
+### 10.4 동영상 뷰로 확인하고 공개한 계약
+
+`AVPlayerView`를 실제 macOS 창에 붙여 보았다. 재생, ggui가 위에 그린 그림, 잘림, 화면 밖으로 나감, 창 사이 이동, 최소화, 숨김, 재생 중 종료, Tab으로 들어가는 포커스, 뷰가 키보드를 쥔 동안의 ggui 단축키를 확인했다. `Attach`, `Place`, `Detach`와 임대는 그대로 충분했다. 고친 것은 둘이다.
+
+- **`Place`의 스레드.** 창을 숨기거나 닫을 때는 present가 없어서 UI 고루틴에서 바로 불렀다. 웹뷰 드라이버는 스스로 메인 스레드로 옮기므로 드러나지 않았다. 공개 계약에서는 항상 메인 스레드에서 부른다.
+- **포커스를 돌려주는 순서.** `Detach` 뒤에 `SetFocused(false)`가 왔다. 뷰가 창을 이미 놓은 뒤라 키보드를 돌려줄 수 없었다. 이제 `SetFocused(false)`가 먼저 오고, 떨어진 뷰에는 포커스를 알리지 않는다.
+
+§4의 제안보다 적게 공개했다. 넓히는 것은 언제든 할 수 있지만 줄이는 것은 그렇지 않다.
+
+| 제안 | 공개한 모양 |
+|---|---|
+| `Attach`가 `NativeMode`를 돌려준다 | 오류만 돌려준다. `NativeView`는 구멍 방식뿐이고, 이미지는 `TextureView`가 맡는다 |
+| `NativeTexturer`, `NativeFramer`, `NativePointerInput`, `NativeKeyInput`, `NativeCursor` | 뺐다. 이미지 방식에 필요한 것들이다 |
+| `NativeAttachment.Underlay` | 뺐다. 쓸 수 없는 창에서는 `Attach`를 부르지 않는다 |
+| `NativePlacement`의 `Pixels`, `Region`, `Scale` | 뺐다. macOS의 뷰는 쓰지 않았다. 클릭 통과 영역은 코어가 정한다 |
+| `NativeHost.Release` | `Close`. `TextureViewController`와 같은 이름이다 |
+| `NativeComposition`, `NativeCompositionLoser`, `NativeAutomation` | 아직 없다. Windows에서 확인한 뒤에 더한다 |
+
+내부 계약(`nativeView`)은 그대로 두고, `NativeView`는 그 위의 어댑터(`native_underlay.go`)로 만들었다. 내부 계약의 메서드를 공개하면 `WebViewController`에도 `Attach`와 `Place`가 드러나기 때문이다.
+
+남은 것:
+
+- **Windows.** WebView2 말고 DirectComposition으로 붙는 뷰를 하나 만들어 본 뒤에 연다. 지금은 `Attach`를 부르지 않는다.
+- **Linux.** 창에 구멍 방식이 없다. 이미지로 받아 `TextureView`로 보여 준다.
+- **웹뷰 모듈 분리(4단계).** 위의 Windows 항목이 먼저다.
 
 ## 11. 다른 기능
 
