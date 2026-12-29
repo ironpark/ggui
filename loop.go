@@ -1535,9 +1535,11 @@ type world struct {
 	frame frameClock
 	// naming, while set, is where what is written or laid out is counted
 	// as asked for; see naming.
-	naming *callStack
-	timers []*clockTimer // what Debounced waits for; see fireTimers
-	busy   map[any]bool  // see inputState.markBusyGroups
+	naming          *callStack
+	timers          []*clockTimer // what Debounced waits for; see fireTimers
+	nextTimerDue    time.Time     // conservative lower bound on earliest due in timers
+	nextTimerDueSet bool          // whether nextTimerDue is valid for non-empty timers
+	busy            map[any]bool  // see inputState.markBusyGroups
 	// delivered counts the events handed to this world's widgets; see
 	// RepaintAll.
 	delivered uint64

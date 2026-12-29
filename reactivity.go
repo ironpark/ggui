@@ -1218,24 +1218,27 @@ func Debounced[T any](r Readable[T], d time.Duration) *DebouncedValue[T] {
 		reactive.Set(dv.pending, false)
 	}}
 	var arm func(time.Duration)
-	arm = func(wait time.Duration) {
-		if real != nil {
-			real.Stop()
+	onTick := func() {
+		if disposed {
+			return
 		}
-		real = time.AfterFunc(wait, func() {
-			post(func() {
-				if disposed {
-					return
-				}
-				now := w.frame.raw()
-				w.fireTimers(now)
-				// If the timer woke slightly early (or t.due moved later),
-				// reschedule for the remaining wait so an idle window never stalls.
-				if slices.Contains(w.timers, t) && now.Before(t.due) {
-					arm(t.due.Sub(now))
-				}
-			})
-		})
+		now := w.frame.raw()
+		w.fireTimers(now)
+		// If the timer woke slightly early (or t.due moved later),
+		// reschedule for the remaining wait so an idle window never stalls.
+		if t.scheduled && now.Before(t.due) {
+			arm(t.due.Sub(now))
+		}
+	}
+	firePost := func() {
+		post(onTick)
+	}
+	arm = func(wait time.Duration) {
+		if real == nil {
+			real = time.AfterFunc(wait, firePost)
+			return
+		}
+		real.Reset(wait)
 	}
 	first := true
 	reactive.Observe(func() {
@@ -1284,36 +1287,70 @@ func (v *DebouncedValue[T]) Pending() bool { return reactive.Get(v.pending) }
 // clockTimer is something to do once the frame clock's raw time reaches
 // due. It belongs to one world and runs on its UI thread.
 type clockTimer struct {
-	due  time.Time
-	fire func()
+	due       time.Time
+	fire      func()
+	scheduled bool
 }
 
 // schedule has t fire once the raw time reaches due, replacing the time it
 // was scheduled for before.
 func (w *world) schedule(t *clockTimer, due time.Time) {
 	t.due = due
-	if !slices.Contains(w.timers, t) {
+	if !t.scheduled {
+		t.scheduled = true
 		w.timers = append(w.timers, t)
+	}
+	if len(w.timers) == 1 || !w.nextTimerDueSet || due.Before(w.nextTimerDue) {
+		w.nextTimerDue = due
+		w.nextTimerDueSet = true
 	}
 }
 
 // unschedule drops t if it has not fired.
 func (w *world) unschedule(t *clockTimer) {
-	w.timers = slices.DeleteFunc(w.timers, func(o *clockTimer) bool { return o == t })
+	if !t.scheduled {
+		return
+	}
+	t.scheduled = false
+	if i := slices.Index(w.timers, t); i >= 0 {
+		w.timers = slices.Delete(w.timers, i, i+1)
+	}
+	if len(w.timers) == 0 {
+		w.nextTimerDue = time.Time{}
+		w.nextTimerDueSet = false
+	}
 }
 
 // fireTimers fires, in the order they were scheduled, the timers whose time
 // now has reached, and forgets them. Each frame's tick calls it, as does
 // the work a timer of the process's posts when its time is up.
 func (w *world) fireTimers(now time.Time) {
+	if len(w.timers) == 0 || (w.nextTimerDueSet && now.Before(w.nextTimerDue)) {
+		return
+	}
 	var due []*clockTimer
-	w.timers = slices.DeleteFunc(w.timers, func(t *clockTimer) bool {
-		if now.Before(t.due) {
-			return false
+	var next time.Time
+	hasNext := false
+	n := 0
+	for i, t := range w.timers {
+		if !now.Before(t.due) {
+			t.scheduled = false
+			due = append(due, t)
+			continue
 		}
-		due = append(due, t)
-		return true
-	})
+		if n != i {
+			w.timers[n] = t
+		}
+		n++
+		if !hasNext || t.due.Before(next) {
+			next = t.due
+			hasNext = true
+		}
+	}
+	clear(w.timers[n:])
+	w.timers = w.timers[:n]
+	w.nextTimerDue = next
+	w.nextTimerDueSet = hasNext
 	for _, t := range due {
 		t.fire()
 	}
