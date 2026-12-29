@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -270,4 +271,34 @@ func TestCodeBlockWrappedSparseExtentTreeAlignment(t *testing.T) {
 	if sel.SelStart != wantOff {
 		t.Fatalf("wrapped line 101 click selected byte %d, want %d", sel.SelStart, wantOff)
 	}
+}
+
+func TestCodeBlockSpansAndBindSpans(t *testing.T) {
+	t.Parallel()
+	code := "func main() { return }"
+	spans := ggui.State([]widget.TextSpan(nil))
+	block := ui.CodeBlock(code).Language("go").BindSpans(spans)
+	p := ggui.NewProbe(widget.Column(block), ggui.Sz(400, 200))
+	defer p.Close()
+
+	// Nil spans fall back to the plain source string.
+	node(t, p.Semantics(), ggui.RoleText, code)
+
+	// Publishing styled spans updates rendering while preserving exact text & copy.
+	reactive.Set(spans, []widget.TextSpan{
+		widget.Span("func").Color(color.RGBA{R: 0x89, G: 0x30, B: 0xa8, A: 0xff}),
+		widget.Span(" main() { return }"),
+	})
+	p.Frame()
+	node(t, p.Semantics(), ggui.RoleText, code)
+
+	p.Tap("Copy code")
+	if got := p.Clipboard().Read(); got != code {
+		t.Fatalf("copied %q, want %q", got, code)
+	}
+
+	// Clearing spans via Spans(nil) detaches the reader cleanly.
+	block.Spans(nil)
+	p.Frame()
+	node(t, p.Semantics(), ggui.RoleText, code)
 }
