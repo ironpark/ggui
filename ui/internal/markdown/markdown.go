@@ -31,13 +31,29 @@ type Kind uint8
 const (
 	Paragraph     Kind = iota + 1 // Inlines
 	Heading                       // Level and Inlines
-	ThematicBreak                 // a rule between sections
+	ThematicBreak                 // a rule between sections; Info holds optional drawn-rule title
 	CodeBlock                     // Info and Code, fenced or indented
 	Quote                         // Children
 	List                          // Children, each an Item; Ordered, Number and Tight
 	Item                          // Children and Task
 	Table                         // Align, Header and Rows
+	Details                       // Info = summary title, Open = default open, Children = body blocks
+	MathBlock                     // Code = TeX body, Open = true when unclosed at EOF
+	SVGBlock                      // Code = raw <svg>...</svg> markup
+	FootnoteList                  // Children = FootnoteItem blocks
+	FootnoteItem                  // Number = 1-based index, Info = label, Children = body blocks
 )
+
+// Options controls optional Markdown extensions beyond core CommonMark + GFM.
+// The zero value keeps core CommonMark + GFM behavior with zero overhead.
+type Options struct {
+	Details           bool // parse <details [open]><summary>...</summary> ... </details>
+	Footnotes         bool // parse [^id] references and [^id]: definitions
+	Math              bool // parse $$...$$, \[...\], $...$, \(...\) TeX math
+	DrawnRules        bool // parse `★ Title ─────` terminal-style drawn rule lines
+	SVG               bool // parse <svg>...</svg> blocks
+	DoubleTildeStrike bool // require ~~text~~ for strikethrough (ignore single ~foo~)
+}
 
 // Task is the check box a list item of a task list starts with.
 type Task uint8
@@ -102,15 +118,17 @@ type InlineKind uint8
 
 // The kinds of inline content.
 const (
-	Text      InlineKind = iota + 1 // Text, as written: HTML included, never interpreted
-	CodeSpan                        // Text
-	Emphasis                        // Children
-	Strong                          // Children
-	Strike                          // Children
-	Link                            // URL, Title and Children; URL is empty for a link still streaming in
-	Image                           // URL, Title and Children, its alternative text
-	SoftBreak                       // a line ending inside a paragraph, which wraps as a space would
-	HardBreak                       // a line ending that breaks the line
+	Text        InlineKind = iota + 1 // Text, as written: HTML included, never interpreted
+	CodeSpan                          // Text
+	Emphasis                          // Children
+	Strong                            // Children
+	Strike                            // Children
+	Link                              // URL, Title and Children; URL is empty for a link still streaming in
+	Image                             // URL, Title and Children, its alternative text
+	SoftBreak                         // a line ending inside a paragraph, which wraps as a space would
+	HardBreak                         // a line ending that breaks the line
+	MathInline                        // Text = TeX, Title = original source, URL = "display" when $$/\[
+	FootnoteRef                       // Text = label, Title = 1-based index string
 )
 
 // Inline is one piece of a paragraph, a heading or a table cell.
@@ -132,6 +150,36 @@ func Parse(src string) []Block { return parse(src, false) }
 // destination has not arrived is a link with no URL, and a run of
 // delimiters at the very end, which may open one of those, is left out.
 func ParseStream(src string) []Block { return parse(src, true) }
+
+// ParseWith parses src with optional Markdown extensions enabled by opts.
+func ParseWith(src string, stream bool, opts Options) []Block {
+	return parseWithOptions(src, stream, opts)
+}
+
+// ReparseIntoWith is ReparseInto with optional extensions enabled by opts.
+func ReparseIntoWith(prev []Block, prevSrc, src string, stream bool, opts Options) (blocks []Block, kept int) {
+	if opts == (Options{}) {
+		return ReparseInto(prev, prevSrc, src, stream)
+	}
+	if opts.Details || opts.Footnotes || opts.SVG {
+		// Cross-block constructs (<details>, footnote defs, multiline <svg>)
+		// can affect earlier or enclosing blocks; reparse cleanly when present.
+		if mayHaveCrossBlock(src, opts) || mayHaveCrossBlock(prevSrc, opts) {
+			return parseWithOptions(src, stream, opts), 0
+		}
+	}
+	if len(prev) == 0 || len(src) < len(prevSrc) || src[:len(prevSrc)] != prevSrc {
+		return parseOpts(src, stream, opts), 0
+	}
+	m := reparseCut(prev, prevSrc)
+	from := prev[m].Pos
+	tail := parseOpts(src[from:], stream, opts)
+	shift(tail, from)
+	if m+len(tail) < len(prev) {
+		clear(prev[m+len(tail):])
+	}
+	return append(prev[:m], tail...), m
+}
 
 // Reparse parses src as Parse does, or with stream as ParseStream does,
 // given prev, the blocks Parse or ParseStream made of prevSrc. When src is
@@ -295,6 +343,14 @@ func writePlain(b *strings.Builder, inlines []Inline) {
 		switch in.Kind {
 		case Text, CodeSpan:
 			b.WriteString(in.Text)
+		case MathInline:
+			if in.Title != "" {
+				b.WriteString(in.Title)
+			} else {
+				b.WriteString(in.Text)
+			}
+		case FootnoteRef:
+			b.WriteString(Superscript(in.Title))
 		case SoftBreak:
 			b.WriteByte(' ')
 		case HardBreak:

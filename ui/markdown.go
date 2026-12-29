@@ -32,21 +32,37 @@ type MarkdownWidget struct {
 	content    property.Value[string]
 	streaming  property.Value[bool]
 	onLink     func(url string)
+	onLinkOpen func(url string, external bool)
+	onLinkMenu func(url string) []MenuEntry
+	onCode     func(n int, src, lang string) ggui.Widget
+	onImage    func(dest, alt string) ggui.Widget
+	onMath     func(src string, display bool) ggui.Widget
+	onSVG      func(src string) ggui.Widget
+	onFold     func(n int, open bool) *ggui.StateValue[bool]
+	onRule     func(title string) ggui.Widget
+	opts       markdown.Options
+	themeImgs  bool
+	darkTheme  bool
 	size       float64
+	gap        float64
 	color      color.Color
 	selectable bool
+	ownArea    bool
 
-	doc  *mdStack
-	area *widget.SelectionAreaWidget
+	doc       *mdStack
+	area      *widget.SelectionAreaWidget
+	codeIndex int
+	foldIndex int
 
 	// What was last parsed, and the blocks it made.
-	src    string
-	stream bool
-	parsed bool
-	blocks []markdown.Block
-	style  mdStyle
-	fill   bool // a block spans the width: code, a quote, a table or a rule
-	builds int  // the block widgets built, which the tests count
+	src      string
+	stream   bool
+	lastOpts markdown.Options
+	parsed   bool
+	blocks   []markdown.Block
+	style    mdStyle
+	fill     bool // a block spans the width: code, a quote, a table or a rule
+	builds   int  // the block widgets built, which the tests count
 }
 
 // mdStyle is what the blocks' widgets were built for. Colors are theme
@@ -68,7 +84,7 @@ type mdStyle struct {
 // https or mailto link. It fills the width it is given when it holds
 // code, a quote, a table or a rule, and is as wide as its text otherwise.
 func Markdown(s string) *MarkdownWidget {
-	m := &MarkdownWidget{selectable: true}
+	m := &MarkdownWidget{selectable: true, ownArea: true}
 	m.content.Set(s)
 	m.doc = &mdStack{m: m}
 	m.area = widget.SelectionArea(m.doc)
@@ -111,6 +127,119 @@ func (m *MarkdownWidget) BindStreaming(r ggui.Readable[bool]) *MarkdownWidget {
 // links with platform.OpenURL and ignores the rest.
 func (m *MarkdownWidget) OnLink(fn func(url string)) *MarkdownWidget { m.onLink = fn; return m }
 
+// OnLinkOpen is like OnLink and also reports whether the platform command
+// modifier (Cmd on macOS, Ctrl elsewhere) was held when the link was tapped.
+func (m *MarkdownWidget) OnLinkOpen(fn func(url string, external bool)) *MarkdownWidget {
+	m.onLinkOpen = fn
+	return m
+}
+
+// OnLinkMenu attaches a right-click context menu to link spans inside the
+// rendered document. Returning nil suppresses the menu for that link.
+func (m *MarkdownWidget) OnLinkMenu(fn func(url string) []MenuEntry) *MarkdownWidget {
+	m.onLinkMenu = fn
+	return m
+}
+
+// OnCode customizes how fenced or indented code blocks render. Returning nil
+// falls back to the built-in CodeBlock widget.
+func (m *MarkdownWidget) OnCode(fn func(n int, src, lang string) ggui.Widget) *MarkdownWidget {
+	m.onCode = fn
+	return m
+}
+
+// OnImage customizes how Markdown images (![alt](dest)) render. Returning nil
+// falls back to a clickable link showing the alt text or destination.
+func (m *MarkdownWidget) OnImage(fn func(dest, alt string) ggui.Widget) *MarkdownWidget {
+	m.onImage = fn
+	return m
+}
+
+// OnMath enables TeX math parsing ($$...$$, \[...\], $...$, \(...\), and
+// ```math fences) and renders each formula through fn. Returning nil from fn
+// falls back to displaying the literal TeX source.
+func (m *MarkdownWidget) OnMath(fn func(src string, display bool) ggui.Widget) *MarkdownWidget {
+	m.onMath = fn
+	m.opts.Math = fn != nil
+	return m
+}
+
+// OnSVG enables inline/block <svg>...</svg> parsing and renders each SVG
+// through fn. Returning nil omits the SVG block.
+func (m *MarkdownWidget) OnSVG(fn func(src string) ggui.Widget) *MarkdownWidget {
+	m.onSVG = fn
+	m.opts.SVG = fn != nil
+	return m
+}
+
+// Details enables <details [open]><summary>...</summary> ... </details>
+// collapsible disclosure blocks.
+func (m *MarkdownWidget) Details(on bool) *MarkdownWidget {
+	defer property.Watch(&m.props, &m.opts.Details)()
+	m.opts.Details = on
+	return m
+}
+
+// OnFold supplies persistent open/closed state for the nth <details> block
+// (with initial default open) so fold state survives rebuilds.
+func (m *MarkdownWidget) OnFold(fn func(n int, open bool) *ggui.StateValue[bool]) *MarkdownWidget {
+	m.onFold = fn
+	return m
+}
+
+// Footnotes enables GFM footnote references ([^id]) and definitions ([^id]: ...).
+func (m *MarkdownWidget) Footnotes(on bool) *MarkdownWidget {
+	defer property.Watch(&m.props, &m.opts.Footnotes)()
+	m.opts.Footnotes = on
+	return m
+}
+
+// DrawnRules enables terminal-style drawn rule lines (`★ Title ─────`).
+func (m *MarkdownWidget) DrawnRules(on bool) *MarkdownWidget {
+	defer property.Watch(&m.props, &m.opts.DrawnRules)()
+	m.opts.DrawnRules = on
+	return m
+}
+
+// DoubleTildeStrike restricts strikethrough to double tildes (~~text~~),
+// leaving single tildes (~90 ... ~4,340) as literal text.
+func (m *MarkdownWidget) DoubleTildeStrike(on bool) *MarkdownWidget {
+	defer property.Watch(&m.props, &m.opts.DoubleTildeStrike)()
+	m.opts.DoubleTildeStrike = on
+	return m
+}
+
+// ThemeImages honors GitHub's #gh-dark-mode-only and #gh-light-mode-only image
+// URL fragments against the active theme's dark/light polarity.
+func (m *MarkdownWidget) ThemeImages(on bool) *MarkdownWidget {
+	defer property.Watch(&m.props, &m.themeImgs)()
+	m.themeImgs = on
+	return m
+}
+
+// OnRule customizes thematic breaks and drawn rules. Returning nil falls back
+// to Divider (with a title label for drawn rules).
+func (m *MarkdownWidget) OnRule(fn func(title string) ggui.Widget) *MarkdownWidget {
+	m.onRule = fn
+	return m
+}
+
+// OwnSelectionArea controls whether Markdown wraps its blocks in its own
+// widget.SelectionArea (default true). Set false when embedding Markdown
+// inside an enclosing SelectionArea (such as a chat feed or document viewer).
+func (m *MarkdownWidget) OwnSelectionArea(on bool) *MarkdownWidget {
+	defer property.Watch(&m.props, &m.ownArea)()
+	m.ownArea = on
+	return m
+}
+
+// Gap overrides the default spacing between adjacent blocks when > 0.
+func (m *MarkdownWidget) Gap(px float64) *MarkdownWidget {
+	defer property.Watch(&m.props, &m.gap)()
+	m.gap = max(0, px)
+	return m
+}
+
 // Size sets the body text's size in pixels; the headings and code scale
 // with it. Zero follows the inherited text size, as a Text does.
 func (m *MarkdownWidget) Size(px float64) *MarkdownWidget {
@@ -144,23 +273,23 @@ func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		base = pick(env.Text().Size > 0, env.Text().Size, t.Text.Size)
 	}
 	style := mdStyle{base: base, mono: t.Mono.Font, selectable: m.selectable}
-	restyled := style != m.style
+	dark := controlkit.IsDark(t.Bg)
+	restyled := style != m.style || (m.themeImgs && dark != m.darkTheme)
 	if restyled {
 		m.style = style
+		m.darkTheme = dark
 		m.doc.views = nil
 	}
 	src, stream := m.content.Get(), m.streaming.Get()
-	if !m.parsed || src != m.src || stream != m.stream {
+	if !m.parsed || src != m.src || stream != m.stream || m.opts != m.lastOpts {
 		kept := 0
 		switch {
-		case m.parsed && stream == m.stream:
-			m.blocks, kept = markdown.ReparseInto(m.blocks, m.src, src, stream)
-		case stream:
-			m.blocks = markdown.ParseStream(src)
+		case m.parsed && stream == m.stream && m.opts == m.lastOpts:
+			m.blocks, kept = markdown.ReparseIntoWith(m.blocks, m.src, src, stream, m.opts)
 		default:
-			m.blocks = markdown.Parse(src)
+			m.blocks = markdown.ParseWith(src, stream, m.opts)
 		}
-		m.src, m.stream, m.parsed = src, stream, true
+		m.src, m.stream, m.lastOpts, m.parsed = src, stream, m.opts, true
 		m.fill = spansWidth(m.blocks)
 		if restyled {
 			kept = 0
@@ -173,7 +302,7 @@ func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		c.MinW = c.MaxW
 	}
 	env = env.WithText(ggui.TextStyle{Size: style.base, Color: m.color})
-	if m.selectable {
+	if m.selectable && m.ownArea {
 		return m.area.Layout(c, env)
 	}
 	return m.doc.Layout(c, env)
@@ -181,7 +310,7 @@ func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (m *MarkdownWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if m.selectable {
+	if m.selectable && m.ownArea {
 		dst.Paint(m.area, r)
 		return
 	}
@@ -196,7 +325,8 @@ func (m *MarkdownWidget) Baseline() (float64, bool) { return m.doc.Baseline() }
 func spansWidth(blocks []markdown.Block) bool {
 	for _, b := range blocks {
 		switch b.Kind {
-		case markdown.CodeBlock, markdown.Quote, markdown.Table, markdown.ThematicBreak:
+		case markdown.CodeBlock, markdown.Quote, markdown.Table, markdown.ThematicBreak,
+			markdown.Details, markdown.MathBlock, markdown.SVGBlock, markdown.FootnoteList:
 			return true
 		}
 		if spansWidth(b.Children) {
@@ -206,8 +336,12 @@ func spansWidth(blocks []markdown.Block) bool {
 	return false
 }
 
-// openLink opens url as OnLink says, or as the default does.
+// openLink opens url as OnLinkOpen or OnLink says, or as the default does.
 func (m *MarkdownWidget) openLink(u string) {
+	if m.onLinkOpen != nil {
+		m.onLinkOpen(u, ggui.CurrentMods().Cmd())
+		return
+	}
 	if m.onLink != nil {
 		m.onLink(u)
 		return
@@ -283,8 +417,35 @@ func (m *MarkdownWidget) appendSpans(out []widget.TextSpan, inlines []markdown.I
 		case markdown.Strike:
 			s.strike = true
 			out = m.appendSpans(out, in.Children, s, size)
-		case markdown.Link, markdown.Image:
+		case markdown.Link:
 			out = m.appendLink(out, in, s, size)
+		case markdown.Image:
+			if m.themeImgs && !mdThemeMatchesDest(in.URL, m.darkTheme) {
+				continue
+			}
+			if m.onImage != nil {
+				alt := markdown.PlainText(in.Children)
+				if w := m.onImage(in.URL, alt); w != nil {
+					sp := widget.WidgetSpan(w).Alt(pick(alt != "", alt, in.URL))
+					if s.link && s.url != "" {
+						u := s.url
+						sp = sp.OnTap(func() { m.openLink(u) }).Name(pick(s.name != "", s.name, alt)).URL(u)
+					}
+					out = append(out, sp)
+					continue
+				}
+			}
+			out = m.appendLink(out, in, s, size)
+		case markdown.MathInline:
+			if m.onMath != nil {
+				if w := m.onMath(in.Text, in.URL == "display"); w != nil {
+					out = append(out, widget.WidgetSpan(w).Alt(pick(in.Title != "", in.Title, in.Text)))
+					continue
+				}
+			}
+			out = append(out, m.span(pick(in.Title != "", in.Title, in.Text), s, size))
+		case markdown.FootnoteRef:
+			out = append(out, widget.Span(markdown.Superscript(in.Title)).Color(theme.MutedFg))
 		}
 	}
 	return out
@@ -322,7 +483,7 @@ func (m *MarkdownWidget) span(text string, st mdInline, size float64) widget.Tex
 		sp = sp.Color(theme.Primary).Underline()
 		// A link still streaming in has no destination yet.
 		if u := st.url; u != "" {
-			sp = sp.OnTap(func() { m.openLink(u) }).Name(st.name)
+			sp = sp.OnTap(func() { m.openLink(u) }).Name(st.name).URL(u)
 		}
 	}
 	return sp
@@ -407,9 +568,29 @@ func (s *mdStack) build(b markdown.Block) mdBlock {
 	var w mdBlock
 	switch b.Kind {
 	case markdown.CodeBlock:
-		w = mdCode{CodeBlock("").Height(0)}
+		idx := m.codeIndex
+		m.codeIndex++
+		if m.onCode != nil || m.onMath != nil {
+			w = &mdCustomCode{m: m, index: idx}
+		} else {
+			w = mdCode{CodeBlock("").Height(0)}
+		}
 	case markdown.ThematicBreak:
-		w = mdRule{Divider()}
+		if m.onRule != nil || b.Info != "" {
+			w = &mdCustomRule{m: m}
+		} else {
+			w = mdRule{Divider()}
+		}
+	case markdown.Details:
+		idx := m.foldIndex
+		m.foldIndex++
+		w = &mdDetails{m: m, index: idx}
+	case markdown.MathBlock:
+		w = &mdMathBlock{m: m}
+	case markdown.SVGBlock:
+		w = &mdSVGBlock{m: m}
+	case markdown.FootnoteList:
+		w = &mdFootnotes{m: m}
 	case markdown.Quote:
 		w = &mdQuote{m: m, body: &mdStack{m: m, depth: s.depth}}
 	case markdown.List:
@@ -425,6 +606,9 @@ func (s *mdStack) build(b markdown.Block) mdBlock {
 
 // gap is the space above block i.
 func (s *mdStack) gap(i int) float64 {
+	if s.m.gap > 0 {
+		return s.m.gap
+	}
 	base := s.m.style.base
 	prev, cur := s.views[i-1].block, s.views[i].block
 	switch {
@@ -513,14 +697,31 @@ func (s *mdStack) Baseline() (float64, bool) {
 // mdText is a paragraph, or a heading of a level.
 type mdText struct {
 	widgetseal.Impl
-	m     *MarkdownWidget
-	props property.Owner
-	level int // 0 for a paragraph
-	text  *widget.RichTextWidget
-	name  string
+	m      *MarkdownWidget
+	props  property.Owner
+	level  int // 0 for a paragraph
+	text   *widget.RichTextWidget
+	hosted ggui.Widget // text, optionally wrapped with WithLinkMenu, or standalone images
+	isImgs bool
+	name   string
 }
 
 func (t *mdText) update(b markdown.Block) bool {
+	if t.m.onImage != nil && b.Kind == markdown.Paragraph {
+		if imgs, ok := t.standaloneImages(b.Inlines); ok {
+			t.level = 0
+			t.isImgs = true
+			if len(imgs) == 1 {
+				t.hosted = imgs[0]
+			} else {
+				t.hosted = widget.Column(imgs...).Gap(8).Align(widget.AlignStart)
+			}
+			t.name = markdown.PlainText(b.Inlines)
+			t.props.Changed()
+			return true
+		}
+	}
+	t.isImgs = false
 	if t.text == nil {
 		t.text = widget.RichText()
 		if t.m.style.selectable {
@@ -532,29 +733,79 @@ func (t *mdText) update(b markdown.Block) bool {
 		t.props.Changed()
 	}
 	t.text.Spans(t.m.spans(b.Inlines, t.m.style.base*headingScale(int(b.Level)))...)
+	if t.m.onLinkMenu != nil && mdHasLinks(b.Inlines) {
+		t.hosted = WithLinkMenu(t.text, t.m.onLinkMenu)
+	} else {
+		t.hosted = t.text
+	}
 	t.name = markdown.PlainText(b.Inlines)
 	return true
 }
 
+func (t *mdText) standaloneImages(inlines []markdown.Inline) ([]ggui.Widget, bool) {
+	var imgs []ggui.Widget
+	for _, in := range inlines {
+		switch in.Kind {
+		case markdown.Image:
+			if t.m.themeImgs && !mdThemeMatchesDest(in.URL, t.m.darkTheme) {
+				continue
+			}
+			w := t.m.onImage(in.URL, markdown.PlainText(in.Children))
+			if w == nil {
+				return nil, false
+			}
+			imgs = append(imgs, w)
+		case markdown.SoftBreak, markdown.HardBreak:
+		case markdown.Text:
+			if strings.TrimSpace(in.Text) != "" {
+				return nil, false
+			}
+		default:
+			return nil, false
+		}
+	}
+	return imgs, len(imgs) > 0
+}
+
+func mdHasLinks(inlines []markdown.Inline) bool {
+	for _, in := range inlines {
+		if in.Kind == markdown.Link && in.URL != "" {
+			return true
+		}
+		if mdHasLinks(in.Children) {
+			return true
+		}
+	}
+	return false
+}
+
 func (t *mdText) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
+	if t.isImgs {
+		return ggui.MeasureWidget(t.hosted, c, env)
+	}
 	if t.level > 0 {
 		t.text.Size(t.m.style.base * headingScale(t.level)).Weight(ggui.WeightSemibold).LineHeight(1.25).
 			Color(pick[color.Color](t.level == 6, theme.MutedFg, nil))
 	}
-	return t.text.Layout(c, env)
+	return ggui.MeasureWidget(t.hosted, c, env)
 }
 
 func (t *mdText) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.level == 0 {
-		dst.Paint(t.text, r)
+		dst.Paint(t.hosted, r)
 		return
 	}
-	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleHeading, Name: t.name, Level: t.level}, func(dst *ggui.Canvas) { dst.Paint(t.text, r) })
+	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleHeading, Name: t.name, Level: t.level}, func(dst *ggui.Canvas) { dst.Paint(t.hosted, r) })
 }
 
 // Baseline implements Baseliner.
-func (t *mdText) Baseline() (float64, bool) { return t.text.Baseline() }
+func (t *mdText) Baseline() (float64, bool) {
+	if t.isImgs {
+		return ggui.BaselineOf(t.hosted)
+	}
+	return t.text.Baseline()
+}
 
 // mdCode is a code block: a CodeBlock labelled with its language, as tall
 // as its code, which follows the source as it streams in.
@@ -563,6 +814,53 @@ type mdCode struct{ *CodeBlockWidget }
 func (c mdCode) update(b markdown.Block) bool {
 	c.Code(b.Code).Language(b.Lang())
 	return true
+}
+
+// mdCustomCode is a code block rendered via OnMath or OnCode, falling back to
+// CodeBlock when the hook returns nil.
+type mdCustomCode struct {
+	widgetseal.Impl
+	m      *MarkdownWidget
+	index  int
+	def    *CodeBlockWidget
+	custom ggui.Widget
+}
+
+func (c *mdCustomCode) update(b markdown.Block) bool {
+	lang := b.Lang()
+	if lang == "math" && !b.Open && c.m.onMath != nil {
+		if w := c.m.onMath(strings.TrimSpace(b.Code), true); w != nil {
+			c.custom = w
+			return true
+		}
+	}
+	if c.m.onCode != nil {
+		if w := c.m.onCode(c.index, b.Code, lang); w != nil {
+			c.custom = w
+			return true
+		}
+	}
+	c.custom = nil
+	if c.def == nil {
+		c.def = CodeBlock("").Height(0)
+	}
+	c.def.Code(b.Code).Language(lang)
+	return true
+}
+
+func (c *mdCustomCode) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	if c.custom != nil {
+		return ggui.MeasureWidget(c.custom, cs, env)
+	}
+	return c.def.Layout(cs, env)
+}
+
+func (c *mdCustomCode) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if c.custom != nil {
+		dst.Paint(c.custom, r)
+		return
+	}
+	dst.Paint(c.def, r)
 }
 
 // mdRule is a thematic break, which a screen reader reads as one.
@@ -575,6 +873,206 @@ func (d mdRule) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if d.DividerWidget != nil {
 		dst.Paint(d.DividerWidget, r)
 	}
+}
+
+type mdCustomRule struct {
+	widgetseal.Impl
+	m      *MarkdownWidget
+	title  string
+	custom ggui.Widget
+	def    ggui.Widget
+}
+
+func (d *mdCustomRule) update(b markdown.Block) bool {
+	d.title = b.Info
+	if d.m.onRule != nil {
+		if w := d.m.onRule(b.Info); w != nil {
+			d.custom = w
+			return true
+		}
+	}
+	d.custom = nil
+	if b.Info != "" {
+		lbl := widget.RichText(widget.Span(b.Info)).Size(d.m.style.base).Weight(ggui.WeightSemibold).Color(theme.Primary)
+		if d.m.style.selectable {
+			lbl.Selectable()
+		}
+		d.def = widget.Row(lbl, widget.Expanded(Divider())).Gap(10).Align(widget.AlignCenter)
+	} else {
+		d.def = Divider()
+	}
+	return true
+}
+
+func (d *mdCustomRule) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	if d.custom != nil {
+		return ggui.MeasureWidget(d.custom, cs, env)
+	}
+	return ggui.MeasureWidget(d.def, cs, env)
+}
+
+func (d *mdCustomRule) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
+	if d.custom != nil {
+		dst.Paint(d.custom, r)
+		return
+	}
+	if d.def != nil {
+		dst.Paint(d.def, r)
+	}
+}
+
+// mdThemeMatchesDest honors GitHub's #gh-dark-mode-only and #gh-light-mode-only
+// URL fragments.
+func mdThemeMatchesDest(dest string, dark bool) bool {
+	_, frag, ok := strings.Cut(dest, "#")
+	if !ok {
+		return true
+	}
+	switch strings.ToLower(frag) {
+	case "gh-dark-mode-only":
+		return dark
+	case "gh-light-mode-only":
+		return !dark
+	}
+	return true
+}
+
+// mdDetails renders a <details>/<summary> collapsible disclosure block.
+type mdDetails struct {
+	widgetseal.Impl
+	m     *MarkdownWidget
+	index int
+	open  *ggui.StateValue[bool]
+	body  *mdStack
+	w     ggui.Widget
+}
+
+func (d *mdDetails) update(b markdown.Block) bool {
+	if d.open == nil {
+		if d.m.onFold != nil {
+			d.open = d.m.onFold(d.index, b.Open)
+		}
+		if d.open == nil {
+			d.open = ggui.State(b.Open)
+		}
+	}
+	if d.body == nil {
+		d.body = &mdStack{m: d.m}
+	}
+	d.body.sync(b.Children, false)
+	title := b.Info
+	if title == "" {
+		title = "Details"
+	}
+	d.w = Collapsible(d.open, title, widget.Padding(d.body, 4, 0, 0, 12))
+	return true
+}
+
+func (d *mdDetails) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(d.w, cs, env)
+}
+
+func (d *mdDetails) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(d.w, r)
+}
+
+// mdMathBlock renders a display math block ($$...$$ or \[...\]), falling back
+// to literal source text while unclosed or when OnMath returns nil.
+type mdMathBlock struct {
+	widgetseal.Impl
+	m *MarkdownWidget
+	w ggui.Widget
+}
+
+func (mb *mdMathBlock) update(b markdown.Block) bool {
+	if !b.Open && mb.m.onMath != nil {
+		if w := mb.m.onMath(b.Code, true); w != nil {
+			mb.w = w
+			return true
+		}
+	}
+	raw := b.Code
+	if b.Info == `\]` {
+		raw = `\[` + raw
+		if !b.Open {
+			raw += `\]`
+		}
+	} else {
+		raw = "$$" + raw
+		if !b.Open {
+			raw += "$$"
+		}
+	}
+	rt := widget.RichText(widget.Span(raw)).Size(mb.m.style.base)
+	if mb.m.style.selectable {
+		rt.Selectable()
+	}
+	mb.w = rt
+	return true
+}
+
+func (mb *mdMathBlock) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(mb.w, cs, env)
+}
+
+func (mb *mdMathBlock) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(mb.w, r)
+}
+
+// mdSVGBlock renders an inline/block <svg>...</svg> through OnSVG.
+type mdSVGBlock struct {
+	widgetseal.Impl
+	m *MarkdownWidget
+	w ggui.Widget
+}
+
+func (s *mdSVGBlock) update(b markdown.Block) bool {
+	if s.m.onSVG != nil {
+		s.w = s.m.onSVG(b.Code)
+	} else {
+		s.w = nil
+	}
+	if s.w == nil {
+		s.w = ggui.Empty()
+	}
+	return true
+}
+
+func (s *mdSVGBlock) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(s.w, cs, env)
+}
+
+func (s *mdSVGBlock) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(s.w, r)
+}
+
+// mdFootnotes renders a GFM FootnoteList beneath a hairline divider.
+type mdFootnotes struct {
+	widgetseal.Impl
+	m *MarkdownWidget
+	w ggui.Widget
+}
+
+func (fn *mdFootnotes) update(b markdown.Block) bool {
+	size := max(10, fn.m.style.base-2)
+	rows := []ggui.Widget{Divider()}
+	for _, item := range b.Children {
+		sub := &mdStack{m: fn.m}
+		sub.sync(item.Children, true)
+		mark := widget.Box(widget.Text(strconv.Itoa(int(item.Number)) + ".").Size(size).Color(theme.MutedFg)).Width(22)
+		rows = append(rows, widget.Row(mark, widget.Expanded(sub)).Align(widget.AlignStart))
+	}
+	fn.w = widget.Column(rows...).Gap(8).Stretch()
+	return true
+}
+
+func (fn *mdFootnotes) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(fn.w, cs, env)
+}
+
+func (fn *mdFootnotes) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(fn.w, r)
 }
 
 // mdQuote is a block quote: its blocks in the muted color, inset from a

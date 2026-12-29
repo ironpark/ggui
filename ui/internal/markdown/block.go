@@ -105,6 +105,7 @@ type parser struct {
 	ends       []int // each line's end in src, before its line ending
 	lastOpen   bool  // the source ends without a line ending
 	stream     bool
+	opts       Options
 	doc, tip   *node
 	oldtip     *node
 	matched    *node // the last container the line continued
@@ -125,10 +126,12 @@ type parser struct {
 	rowBuf     []string
 }
 
-func acquireParser(src string, stream bool) *parser {
+func acquireParser(src string, stream bool, opts Options) *parser {
 	p := parserPool.Get().(*parser)
 	p.src = src
 	p.stream = stream
+	p.opts = opts
+	p.ip.opts = opts
 	p.starts = p.starts[:0]
 	p.ends = p.ends[:0]
 	p.lastOpen = false
@@ -181,7 +184,11 @@ func (p *parser) newNode(k Kind) *node {
 }
 
 func parse(src string, stream bool) []Block {
-	p := acquireParser(src, stream)
+	return parseOpts(src, stream, Options{})
+}
+
+func parseOpts(src string, stream bool, opts Options) []Block {
+	p := acquireParser(src, stream, opts)
 	defer releaseParser(p)
 	p.doc = p.newNode(document)
 	p.tip = p.doc
@@ -395,7 +402,9 @@ func (p *parser) startBlocks(container *node) *node {
 }
 
 // acceptsLines reports whether a block of kind k takes text lines.
-func acceptsLines(k Kind) bool { return k == Paragraph || k == CodeBlock || k == Table }
+func acceptsLines(k Kind) bool {
+	return k == Paragraph || k == CodeBlock || k == Table || k == MathBlock || k == SVGBlock
+}
 
 // continues tries the line on an open block: 0 when it continues it, 1
 // when it does not, 2 when it ends it and is used up.
@@ -409,6 +418,10 @@ func (p *parser) continues(c *node) int {
 		return 1
 	case CodeBlock:
 		return p.continuesCode(c)
+	case MathBlock:
+		return p.continuesMath(c)
+	case SVGBlock:
+		return p.continuesSVG(c)
 	}
 	if c.kind == Paragraph || c.kind == Table {
 		if p.blank {
@@ -540,7 +553,23 @@ func (p *parser) lineStart(container *node) int {
 			return res
 		}
 	case c == '`' || c == '~':
+		if c == '`' && p.opts.DrawnRules {
+			if title, ok := parseDrawnRule(s); ok {
+				p.closeUnmatched()
+				r := p.addChild(ThematicBreak)
+				r.info = title
+				return p.useLine()
+			}
+		}
 		if res := p.fenceStart(s); res != 0 {
+			return res
+		}
+	case (c == '$' || c == '\\') && p.opts.Math:
+		if res := p.mathBlockStart(s); res != 0 {
+			return res
+		}
+	case c == '<' && p.opts.SVG:
+		if res := p.svgBlockStart(s); res != 0 {
 			return res
 		}
 	}
@@ -924,7 +953,7 @@ func (p *parser) addLine() {
 			t.end = p.line
 		}
 		return
-	case Table:
+	case Table, MathBlock, SVGBlock:
 		t.lines = append(t.lines, s)
 	}
 	t.end = p.line
@@ -1006,6 +1035,14 @@ func (p *parser) block(n *node) Block {
 		b.Info = n.info
 		b.Code = strings.Join(n.lines, "\n")
 		b.Open = n.fenced && !n.closed
+	case ThematicBreak:
+		b.Info = n.info
+	case MathBlock:
+		b.Code = strings.TrimSpace(strings.Join(n.lines, "\n"))
+		b.Open = !n.closed
+		b.Info = n.info
+	case SVGBlock:
+		b.Code = strings.Join(n.lines, "\n")
 	case Quote:
 		b.Children = p.blocks(n.children)
 	case List:

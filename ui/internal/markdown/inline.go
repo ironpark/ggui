@@ -145,6 +145,7 @@ type inlineParser struct {
 	s             string
 	pos           int
 	tail          bool // the end of s is where a stream was cut
+	opts          Options
 	root          inode
 	delims        *delim
 	nextDelimSeq  int
@@ -311,7 +312,16 @@ func (p *inlineParser) step() {
 	case '\n':
 		p.lineBreak(false)
 	case '\\':
+		if p.opts.Math && p.scanInlineMath() {
+			return
+		}
 		p.scanEscape()
+	case '$':
+		if p.opts.Math && p.scanInlineMath() {
+			return
+		}
+		p.text("$")
+		p.pos++
 	case '`':
 		p.codeSpan()
 	case '*', '_', '~':
@@ -372,6 +382,7 @@ var scanStop = [256]uint8{
 	'\n': 1, '\\': 1, '`': 1, '*': 1, '_': 1, '~': 1,
 	'[': 1, '!': 1, ']': 1, '<': 1, '&': 1,
 	'w': 2, 'h': 2,
+	'$': 3,
 }
 
 // hasAutolinkPrefix reports whether s begins with an extended autolink prefix
@@ -400,7 +411,7 @@ func (p *inlineParser) scanText() {
 	j := p.pos + 1
 	for j < len(s) {
 		if k := scanStop[s[j]]; k != 0 {
-			if k == 1 || (p.wordStart(j) && hasAutolinkPrefix(s[j:])) {
+			if k == 1 || (k == 3 && p.opts.Math) || (k == 2 && p.wordStart(j) && hasAutolinkPrefix(s[j:])) {
 				break
 			}
 		}
@@ -493,6 +504,11 @@ func (p *inlineParser) delimiterRun(c byte) {
 	s := p.s
 	start := p.pos
 	n := run(s[start:], c)
+	if c == '~' && p.opts.DoubleTildeStrike && n != 2 {
+		p.text(s[start : start+n])
+		p.pos = start + n
+		return
+	}
 	p.pos += n
 	if c == '~' && n > 2 {
 		p.text(s[start:p.pos])
@@ -1135,6 +1151,8 @@ func convert(first *inode) []Inline {
 			n = convertText(n, &b, &out)
 		case CodeSpan, SoftBreak, HardBreak:
 			out = append(out, Inline{Kind: n.kind, Text: n.text})
+		case MathInline:
+			out = append(out, Inline{Kind: n.kind, Text: n.text, URL: n.url, Title: n.title})
 		default:
 			out = append(out, Inline{Kind: n.kind, URL: n.url, Title: n.title, Children: convert(n.first)})
 		}
