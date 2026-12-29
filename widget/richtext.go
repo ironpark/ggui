@@ -28,6 +28,7 @@ type TextSpan struct {
 	box        spanBox
 	onTap      func()
 	name       string
+	url        string
 	widget     ggui.Widget // set in the line in place of text; see WidgetSpan
 	alt        string      // what a WidgetSpan is copied and found as; see Alt
 }
@@ -84,6 +85,10 @@ func WidgetSpan(w ggui.Widget) TextSpan { return TextSpan{text: paragraph.Object
 // Text returns the span's text: for a WidgetSpan, the object replacement
 // character that stands for the widget.
 func (s TextSpan) Text() string { return s.text }
+
+// URL attaches a link destination to a tappable span so accessibility and
+// link context menus can recover the target URL independently of Name.
+func (s TextSpan) URL(dest string) TextSpan { s.url = dest; return s }
 
 // Alt sets the words that stand for a WidgetSpan where the paragraph is
 // copied and searched, as an image's alt text does: a formula drawn in
@@ -896,7 +901,11 @@ func (l *spanLink) HandleKey(ev ggui.KeyEvent) {
 
 // Describe implements Describer: a link that can be pressed and focused.
 func (l *spanLink) Describe() ggui.SemanticsNode {
-	return ggui.SemanticsNode{Role: ggui.RoleLink, Name: l.inter.SemanticName(), Actions: ggui.ActionPress | ggui.ActionFocus}
+	var url string
+	if l.span >= 0 && l.span < len(l.w.cur) {
+		url = l.w.cur[l.span].url
+	}
+	return ggui.SemanticsNode{Role: ggui.RoleLink, Name: l.inter.SemanticName(), Value: url, Actions: ggui.ActionPress | ggui.ActionFocus}
 }
 
 // paint registers the span's boxes in a paragraph at r.

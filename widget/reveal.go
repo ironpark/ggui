@@ -31,6 +31,7 @@ type RevealWidget struct {
 	duration   time.Duration
 	ease       ggui.Easing
 	horizontal bool
+	fromEnd    bool
 
 	motion   *ggui.Motion // remembered by the Reveal's identity, if it has one
 	shown    bool         // open, as the last layout read it
@@ -97,6 +98,15 @@ func (r *RevealWidget) Horizontal() *RevealWidget {
 	return r
 }
 
+// FromEnd slides the child's trailing edge into view first (for example a
+// left sidebar sliding rightward or a top drawer sliding downward), keeping
+// the child's layout size fixed while clipping from its leading edge.
+func (r *RevealWidget) FromEnd() *RevealWidget {
+	defer property.Watch(&r.props, &r.fromEnd)()
+	r.fromEnd = true
+	return r
+}
+
 // Progress returns how far open the last layout left it, from zero for
 // gone to one for all there, for a look that moves with it, such as a
 // chevron turning. An overshooting Easing may take it a little past either
@@ -138,7 +148,15 @@ func (r *RevealWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	if !r.shown {
 		body = body.Inert()
 	}
-	body.Paint(r.child, ggui.Rct(rect.Origin, r.size))
+	origin := rect.Origin
+	if r.fromEnd {
+		if r.horizontal {
+			origin.X += min(rect.Size.W, r.size.W) - r.size.W
+		} else {
+			origin.Y += min(rect.Size.H, r.size.H) - r.size.H
+		}
+	}
+	body.Paint(r.child, ggui.Rct(origin, r.size))
 }
 
 // Baseline implements ggui.Baseliner: the child's, once it is all the way

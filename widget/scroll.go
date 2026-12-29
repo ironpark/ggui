@@ -64,6 +64,11 @@ type ScrollWidget struct {
 	speed            float64
 	bar              color.Color
 	barSet           bool
+	autoHide         bool
+	autoHideUntil    time.Time
+	autoHideHovered  bool
+	autoHideLastOff  float64
+	autoHideInit     bool
 	bound            ggui.Binding[float64]
 	offset           float64
 	follow           bool
@@ -133,6 +138,10 @@ func (s *ScrollWidget) Adopt(prev any) {
 	if p, ok := prev.(*ScrollWidget); ok {
 		s.dragging, s.dragStart, s.dragOffset = p.dragging, p.dragStart, p.dragOffset
 		s.thumbHovered = p.thumbHovered
+		s.autoHideUntil = p.autoHideUntil
+		s.autoHideHovered = p.autoHideHovered
+		s.autoHideLastOff = p.autoHideLastOff
+		s.autoHideInit = p.autoHideInit
 		s.phys.adopt(&p.phys)
 		if s.phys.ctrl != nil {
 			s.phys.autoCtrl = nil
@@ -239,6 +248,15 @@ func (s *ScrollWidget) Bar(c color.Color) *ScrollWidget {
 	defer property.Watch(&s.props, &s.bar)()
 	defer property.Watch(&s.props, &s.barSet)()
 	s.bar, s.barSet = c, true
+	return s
+}
+
+// AutoHide fades the scrollbar thumb out after scrolling stops and shows it
+// again when scrolling resumes, the pointer hovers the scrollbar lane, or
+// AlwaysShowScrollbars is true in the environment.
+func (s *ScrollWidget) AutoHide() *ScrollWidget {
+	defer property.Watch(&s.props, &s.autoHide)()
+	s.autoHide = true
 	return s
 }
 
@@ -453,6 +471,13 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		s.decideAtPaint = true
 	}
 	s.laidAt = max(s.position(), 0)
+	if s.autoHide {
+		if s.autoHideInit && s.laidAt != s.autoHideLastOff {
+			s.autoHideUntil = ggui.FrameTime().Add(autoHideScrollHold)
+		}
+		s.autoHideLastOff = s.laidAt
+		s.autoHideInit = true
+	}
 	vp := ScrollViewport{Offset: s.laidAt, Extent: s.extent(c.Max()), Horizontal: s.horizontal}
 	// Bind stable scroll-port keys before per-frame viewport keys so the
 	// constant bindings hit envMemo and onlyUnreadViewportChanged stops at
@@ -725,6 +750,31 @@ func (s *ScrollWidget) paintBar(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	style := s.barEnv.ScrollStyle()
+	if s.autoHide {
+		always, _ := s.barEnv.Get(AlwaysShowScrollbars)
+		if !always {
+			lane := barLane(style, r, s.horizontal)
+			over := dst.PointerIn(lane) || s.dragging || (s.autoHideHovered && dst.PointerPressed())
+			if s.autoHideHovered && !over {
+				s.autoHideUntil = ggui.FrameTime().Add(autoHideScrollHold)
+			}
+			s.autoHideHovered = over
+			if !over {
+				now := ggui.FrameTime()
+				if now.Before(s.autoHideUntil) {
+					ggui.WakeAt(s.autoHideUntil)
+				} else {
+					rem := s.autoHideUntil.Add(autoHideScrollFade).Sub(now)
+					if rem <= 0 || s.barEnv.ReducedMotion() {
+						s.dragging, s.thumbHovered = false, false
+						return
+					}
+					ggui.Now()
+					bar = scaleColorAlpha(bar, float64(rem)/float64(autoHideScrollFade))
+				}
+			}
+		}
+	}
 	active := s.thumbHovered || s.dragging
 	amount := dst.Ease(ggui.Anchor{Rect: r, ID: scrollThumb{s}.HitID()}, scrollThumbHoverSlot, xutil.Pick(active, 1.0, 0.0), s.barEnv.Motion(style.Duration))
 	fill := bar
