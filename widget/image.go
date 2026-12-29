@@ -184,7 +184,8 @@ func (w *ImageWidget) drawBound(c ggui.Constraints) imageBox {
 }
 
 // DecodeImage decodes PNG, JPEG or GIF bytes into an ggfx.Image; of an
-// animated GIF, its first frame.
+// animated GIF, its first frame, and of an animated PNG, the picture it
+// has for readers that know no animation.
 func DecodeImage(data []byte) (*ggfx.Image, error) {
 	img, err := decodeImage(data)
 	if err != nil {
@@ -218,11 +219,11 @@ func LoadImageFile(path string) (*ggfx.Image, error) {
 // ImageLoader produces the image for src. It runs on a goroutine of its
 // own, never the UI thread, and should give up when ctx is cancelled: the
 // widget asking for it moved on to another src, or went away. One that
-// returns what DecodeFrames makes of an animated GIF has it played.
+// returns what DecodeFrames makes of an animated GIF or PNG has it played.
 type ImageLoader func(ctx context.Context, src string) (image.Image, error)
 
 // LoadImage is the default ImageLoader: it reads the PNG, JPEG or GIF file
-// at the path src, an animated GIF as DecodeFrames does.
+// at the path src, an animated GIF or PNG as DecodeFrames does.
 func LoadImage(ctx context.Context, src string) (image.Image, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
@@ -320,13 +321,13 @@ func (h *asyncHandles) swap() {
 // Once loaded it lays out and paints as Image does, with the same Fit,
 // Size, Width, Height, Pixelated and Alt.
 //
-// An animated GIF plays: each frame for the time the file gives it, as
+// An animated GIF or PNG plays: each frame for the time the file gives it, as
 // many times through as the file says, from when it first shows. Only the
 // frames in which the picture changes are painted, and only the image's
 // own box; while it is scrolled out of view it asks for none and stays at
 // the frame it is at, not yet begun if it never showed. One that plays for
 // ever rests while the window rests its decorative motion. Each frame
-// is decoded on a goroutine while the one before it shows, so a GIF costs
+// is decoded on a goroutine while the one before it shows, so it costs
 // the memory of its file, one picture of its own size and one texture of
 // less than twice the size it is shown at, however many frames it has,
 // and its first frame shows as soon as that is decoded. AsyncImages
@@ -732,7 +733,7 @@ func (a *AsyncImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 //
 // Out of view the image is still painted, for what it says of itself,
 // and so is an image beside the part a frame paints: there the frame it
-// is at stays, and one that has not begun does not begin. So does a GIF
+// is at stays, and one that has not begun does not begin. So does one
 // that plays for ever while the window rests its decorative motion.
 func (a *AsyncImageWidget) frame(dst *ggui.Canvas, r ggui.Rect) *ggfx.Image {
 	if a.still || a.reduced {
@@ -771,7 +772,7 @@ func (a *AsyncImageWidget) frame(dst *ggui.Canvas, r ggui.Rect) *ggfx.Image {
 func (a *AsyncImageWidget) stream() *frameStream {
 	k := a.hs.curKey
 	s, _ := a.hs.cur.Shared(a.cache, k, func(kept any) (any, func()) {
-		file, ok := kept.(*gifFile)
+		file, ok := kept.(*animFile)
 		if !ok {
 			return nil, nil
 		}

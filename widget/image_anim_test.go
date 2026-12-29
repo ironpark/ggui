@@ -61,7 +61,7 @@ func played(t testing.TB, img image.Image, n int) (frames []*image.RGBA, delays 
 	if !ok {
 		t.Fatalf("%T is not an animation", img)
 	}
-	d, last := newGIFDecoder(a.file), -1
+	d, last := newFrameDecoder(a.file), -1
 	for i := range n {
 		delay, isLast, ok := d.next()
 		if !ok {
@@ -221,7 +221,7 @@ func TestAnimationRefusesTheLargestPicture(t *testing.T) {
 	// Its pixels are more than an int holds where that is 32 bits.
 	f := parseGIF(solidGIF(t, 2, 2, 0, 10, 10))
 	f.size = image.Pt(0xFFFF, 0xFFFF)
-	if a := newAnimation(f); a != nil {
+	if a := newAnimation(f.anim()); a != nil {
 		t.Fatalf("a picture of %v is played", f.size)
 	}
 }
@@ -334,16 +334,23 @@ func FuzzDecodeFrames(f *testing.F) {
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x87\x00\x00"))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00\x21\xf9\x04"))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\xff\xff\xff\xff\x87"))
+	half := color.NRGBA{G: 255, A: 128}
+	f.Add(encodeAPNG(f, 0, nil,
+		apngFrame{img: solidNRGBA(3, 2, half), num: 1, den: 100},
+		apngFrame{img: solidNRGBA(2, 1, half), at: image.Pt(1, 1), num: 1, den: 100, dispose: 2, blend: 1},
+		apngFrame{img: solidNRGBA(1, 2, half), num: 1, den: 100, dispose: 1}))
+	f.Add(encodeAPNG(f, 2, solidNRGBA(3, 2, half),
+		apngFrame{img: solidNRGBA(3, 2, half), num: 1}, apngFrame{img: solidNRGBA(1, 1, half), num: 1, blend: 1}))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 		if cfgErr == nil && cfg.Width*cfg.Height > largestFuzzImage {
 			return
 		}
-		file := parseGIF(data)
+		file := parseAnimation(data)
 		if file == nil {
 			return
 		}
-		if len(file.frames) > len(data) || file.size.X*file.size.Y > largestFuzzImage {
+		if file.n > len(data) || file.size.X*file.size.Y > largestFuzzImage {
 			t.Skip()
 		}
 		img, err := DecodeFrames(data)
@@ -355,8 +362,8 @@ func FuzzDecodeFrames(f *testing.F) {
 			return
 		}
 		// Twice through and a frame more, or to its end.
-		d := newGIFDecoder(a.file)
-		for range 2*len(a.file.frames) + 1 {
+		d := newFrameDecoder(a.file)
+		for range 2*a.file.n + 1 {
 			if _, _, ok := d.next(); !ok {
 				break
 			}

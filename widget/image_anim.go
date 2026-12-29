@@ -1,12 +1,9 @@
 package widget
 
 import (
-	"bytes"
-	"encoding/binary"
 	"image"
 	"image/color"
-	"image/gif"
-	"io"
+	"image/draw"
 	"runtime"
 	"sync"
 	"time"
@@ -15,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/widget/internal/imgcache"
 )
 
-// maxAnimationPixels is the largest picture an animated GIF is played at,
+// maxAnimationPixels is the largest picture an animation is played at,
 // 4096x4096: playing one holds a picture of its whole size, whatever part
 // its frames draw, so a file of a few bytes could ask for gigabytes.
 const maxAnimationPixels = 1 << 24
@@ -23,147 +20,87 @@ const maxAnimationPixels = 1 << 24
 // DecodeFrames decodes PNG, JPEG or GIF bytes into the image an
 // ImageLoader returns, as LoadImage does for a file: use it in a loader
 // that reads them from elsewhere, an archive or the network. An animated
-// GIF comes back as an image an AsyncImage plays; as an image.Image it is
-// its first frame. It keeps data, which must not change afterwards.
+// GIF or PNG comes back as an image an AsyncImage plays; as an image.Image
+// it is its first frame. It keeps data, which must not change afterwards.
 //
-// A GIF whose picture is of more than 4096x4096 pixels is not played: it
-// comes back as its first frame, as DecodeImage reads it.
+// An animation whose picture is of more than 4096x4096 pixels is not
+// played: it comes back as one picture, as DecodeImage reads it.
 func DecodeFrames(data []byte) (image.Image, error) {
-	if a := newAnimation(parseGIF(data)); a != nil {
+	if a := newAnimation(parseAnimation(data)); a != nil {
 		return a, nil
 	}
 	return decodeImage(data)
 }
 
-// gifFile is an animated GIF taken apart, not decoded: each frame is
-// decoded from its own bytes when it is to be shown.
-type gifFile struct {
-	head   []byte        // the header, the screen's size and the global color table
-	frames [][]byte      // each frame's blocks: its extensions, descriptor and data
-	size   image.Point   // the picture's
-	first  time.Duration // how long the first frame is shown, once that is decoded
-	plays  int           // times it is shown through before the last frame stays, 0 for ever
-	bytes  int64         // the file's length
+// parseAnimation takes the animated image in data apart, and returns nil
+// for what is none: a still image, or nothing it knows.
+func parseAnimation(data []byte) *animFile {
+	if f := parseGIF(data); f != nil {
+		return f.anim()
+	}
+	if f := parsePNG(data); f != nil {
+		return f.anim()
+	}
+	return nil
 }
 
-// parseGIF takes the GIF in data apart, without decoding any of it. It
-// returns nil for what is not a GIF of at least two frames, and stops at
-// the first block that does not parse, keeping the frames before it.
-func parseGIF(data []byte) *gifFile {
-	if len(data) < 13 || string(data[:3]) != "GIF" {
-		return nil
-	}
-	p := 13
-	if flags := data[10]; flags&0x80 != 0 {
-		p += 3 << (flags&7 + 1) // the global color table
-	}
-	if p > len(data) {
-		return nil
-	}
-	f := &gifFile{
-		head:  data[:p:p],
-		size:  image.Pt(int(binary.LittleEndian.Uint16(data[6:])), int(binary.LittleEndian.Uint16(data[8:]))),
-		plays: 1, // a GIF that does not say is shown once
-		bytes: int64(len(data)),
-	}
-	// skip passes the data sub-blocks at p, each led by its length, to
-	// after the empty one that ends them.
-	skip := func() bool {
-		for p < len(data) {
-			n := int(data[p])
-			p += 1 + n
-			if n == 0 {
-				return p <= len(data)
-			}
-		}
-		return false
-	}
-	start := p // where the blocks of the frame being read begin
-read:
-	for p < len(data) {
-		switch data[p] {
-		case 0x21: // an extension: its label, then sub-blocks
-			if ext := data[p:]; len(ext) >= 19 && ext[1] == 0xFF && ext[2] == 11 && string(ext[3:14]) == "NETSCAPE2.0" && ext[14] == 3 && ext[15] == 1 {
-				// How many times it starts again, 0 for ever.
-				if again := int(binary.LittleEndian.Uint16(ext[16:])); again == 0 {
-					f.plays = 0
-				} else {
-					f.plays = again + 1
-				}
-			}
-			p += 2
-			if !skip() {
-				break read
-			}
-		case 0x2C: // an image: its descriptor, color table and data
-			if p+10 > len(data) {
-				break read
-			}
-			flags := data[p+9]
-			p += 10
-			if flags&0x80 != 0 {
-				p += 3 << (flags&7 + 1)
-			}
-			p++ // the code size
-			if !skip() {
-				break read
-			}
-			f.frames = append(f.frames, data[start:p:p])
-			start = p
-		default: // the trailer, or nothing a GIF holds
-			break read
-		}
-	}
-	if len(f.frames) < 2 {
-		return nil
-	}
-	return f
+// animFile is an animated image taken apart, not decoded: each frame is
+// decoded from its own bytes when it is to be shown. It is what the
+// formats have in common, and all a frameDecoder knows of them.
+type animFile struct {
+	size  image.Point   // the picture's
+	n     int           // how many frames it has
+	first time.Duration // how long the first frame is shown, once that is decoded
+	plays int           // times it is shown through before the last frame stays, 0 for ever
+	bytes int64         // the file's length
+	// decode decodes frame i alone; ok is false for one that is broken.
+	decode func(i int) (f animFrame, ok bool)
 }
 
-// gifTrailer ends a GIF.
-var gifTrailer = []byte{0x3B}
-
-// decode decodes frame i alone: the part of the picture it draws, how
-// long it is shown and what becomes of it afterwards.
-func (f *gifFile) decode(i int) (m *image.Paletted, delay time.Duration, disposal byte, ok bool) {
-	g, err := gif.DecodeAll(io.MultiReader(bytes.NewReader(f.head), bytes.NewReader(f.frames[i]), bytes.NewReader(gifTrailer)))
-	if err != nil || len(g.Image) != 1 || len(g.Delay) != 1 {
-		return nil, 0, 0, false
-	}
-	if len(g.Disposal) == 1 {
-		disposal = g.Disposal[0]
-	}
-	return g.Image[0], frameDelay(g.Delay[0]), disposal, true
+// animFrame is one frame decoded: the part of the picture it draws.
+type animFrame struct {
+	img     image.Image     // its pixels, of the size of at
+	at      image.Rectangle // where in the picture they go
+	delay   time.Duration   // how long it is shown
+	dispose byte            // what becomes of it before the next is drawn
+	replace bool            // it replaces what is under it, where otherwise it is drawn over it
 }
 
-// frameDelay is how long a frame of delay hundredths of a second is
-// shown. One of a hundredth or less is shown for a tenth, as browsers
+// What becomes of a frame before the next is drawn.
+const (
+	disposeNone       byte = iota // it stays
+	disposeBackground             // where it was is cleared to transparent
+	disposePrevious               // where it was is put back as it was before it
+)
+
+// frameDelay is how long a frame the file gives the time d is shown. One
+// of a hundredth of a second or less is shown for a tenth, as browsers
 // show it: such files were made for players that could go no faster, and
 // played as written they are a blur.
-func frameDelay(delay int) time.Duration {
-	if delay <= 1 {
-		delay = 10
+func frameDelay(d time.Duration) time.Duration {
+	if d <= 10*time.Millisecond {
+		return 100 * time.Millisecond
 	}
-	return time.Duration(delay) * 10 * time.Millisecond
+	return d
 }
 
-// animation is an animated GIF as an ImageLoader returns it: its first
+// animation is an animated image as an ImageLoader returns it: its first
 // frame as an image.Image, which the image cache uploads and lets go of,
 // and the file, which the cache keeps for a frameStream to play.
 type animation struct {
 	*image.RGBA // the first frame
-	file        *gifFile
+	file        *animFile
 }
 
 var _ imgcache.Keeper = (*animation)(nil)
 
 // newAnimation is f as an animation, or nil when f is nil, has no pixels
 // or more than maxAnimationPixels, or its first frame does not decode.
-func newAnimation(f *gifFile) *animation {
+func newAnimation(f *animFile) *animation {
 	if f == nil || f.size.X <= 0 || f.size.Y <= 0 || int64(f.size.X)*int64(f.size.Y) > maxAnimationPixels {
 		return nil
 	}
-	d := newGIFDecoder(f)
+	d := newFrameDecoder(f)
 	delay, _, ok := d.next()
 	if !ok {
 		return nil
@@ -176,13 +113,13 @@ func newAnimation(f *gifFile) *animation {
 // first frame's pixels.
 func (a *animation) Keep() (image.Image, any, int64) { return a.RGBA, a.file, a.file.bytes }
 
-// gifDecoder draws a gifFile's frames one after another on its canvas,
-// each over what the ones before left as their disposal says: left as it
-// is, cleared to transparent where the frame was, or put back as it was
-// before it. After the last frame it starts again, as often as the file
-// says.
-type gifDecoder struct {
-	file   *gifFile
+// frameDecoder draws an animFile's frames one after another on its
+// canvas, each on what the ones before left as their disposal says: left
+// as it is, cleared to transparent where the frame was, or put back as it
+// was before it. After the last frame it starts again, as often as the
+// file says.
+type frameDecoder struct {
+	file   *animFile
 	canvas *image.RGBA
 	saved  *image.RGBA // the canvas before a frame that is to be undone
 	i      int         // the frame drawn next
@@ -194,21 +131,21 @@ type gifDecoder struct {
 	at       image.Rectangle
 }
 
-func newGIFDecoder(f *gifFile) *gifDecoder {
-	return &gifDecoder{file: f, canvas: image.NewRGBA(image.Rectangle{Max: f.size}), n: len(f.frames)}
+func newFrameDecoder(f *animFile) *frameDecoder {
+	return &frameDecoder{file: f, canvas: image.NewRGBA(image.Rectangle{Max: f.size}), n: f.n}
 }
 
 // next draws the next frame on the canvas and returns how long it is
 // shown; last reports that it is the one that stays, there being no more
 // plays. ok is false when there is nothing more to draw.
-func (d *gifDecoder) next() (delay time.Duration, last, ok bool) {
+func (d *frameDecoder) next() (delay time.Duration, last, ok bool) {
 	for !d.ended {
 		if d.i >= d.n { // around again
 			d.played++
-			d.i, d.disposal = 0, gif.DisposalNone
+			d.i, d.disposal = 0, disposeNone
 			clear(d.canvas.Pix)
 		}
-		m, delay, disposal, ok := d.file.decode(d.i)
+		f, ok := d.file.decode(d.i)
 		if !ok {
 			// The file is good as far as the frame before: those are its
 			// frames. With none to go back to, or no play left, it ends.
@@ -219,29 +156,29 @@ func (d *gifDecoder) next() (delay time.Duration, last, ok bool) {
 			continue
 		}
 		switch d.disposal {
-		case gif.DisposalBackground:
+		case disposeBackground:
 			clearRect(d.canvas, d.at)
-		case gif.DisposalPrevious:
+		case disposePrevious:
 			copyRect(d.canvas, d.saved, d.at)
 		}
-		d.at, d.disposal = m.Bounds().Intersect(d.canvas.Bounds()), disposal
-		if disposal == gif.DisposalPrevious {
+		d.at, d.disposal = f.at.Intersect(d.canvas.Bounds()), f.dispose
+		if f.dispose == disposePrevious {
 			if d.saved == nil {
 				d.saved = image.NewRGBA(d.canvas.Bounds())
 			}
 			copyRect(d.saved, d.canvas, d.at)
 		}
-		drawPaletted(d.canvas, m, d.at)
+		drawFrame(d.canvas, f, d.at)
 		d.i++
 		last = d.i >= d.n && d.finalPlay()
 		d.ended = last
-		return delay, last, true
+		return f.delay, last, true
 	}
 	return 0, false, false
 }
 
 // finalPlay reports whether the play under way is the last.
-func (d *gifDecoder) finalPlay() bool {
+func (d *frameDecoder) finalPlay() bool {
 	return d.file.plays > 0 && d.played+1 >= d.file.plays
 }
 
@@ -260,10 +197,26 @@ func copyRect(dst, src *image.RGBA, r image.Rectangle) {
 	}
 }
 
-// drawPaletted draws r of src over dst. It is draw.Draw with draw.Over
-// for these two kinds of image, which that has no fast path for: each
-// color is converted once, not for every pixel.
-func drawPaletted(dst *image.RGBA, src *image.Paletted, r image.Rectangle) {
+// drawFrame draws the part of f that is in r, a part of f.at, on dst.
+func drawFrame(dst *image.RGBA, f animFrame, r image.Rectangle) {
+	// r in the frame's own pixels.
+	sp := f.img.Bounds().Min.Add(r.Min.Sub(f.at.Min))
+	if m, ok := f.img.(*image.Paletted); ok {
+		drawPaletted(dst, m, r, sp, f.replace)
+		return
+	}
+	op := draw.Over
+	if f.replace {
+		op = draw.Src
+	}
+	draw.Draw(dst, r, f.img, sp, op)
+}
+
+// drawPaletted draws src from sp on r of dst, over what is there or, with
+// replace, in its place. It is draw.Draw for these two kinds of image,
+// which that has no fast path for: each color is converted once, not for
+// every pixel.
+func drawPaletted(dst *image.RGBA, src *image.Paletted, r image.Rectangle, sp image.Point, replace bool) {
 	var lut [256][4]uint8
 	for i, c := range src.Palette {
 		if i >= len(lut) {
@@ -273,15 +226,16 @@ func drawPaletted(dst *image.RGBA, src *image.Paletted, r image.Rectangle) {
 		lut[i] = [4]uint8{p.R, p.G, p.B, p.A}
 	}
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		in := src.Pix[src.PixOffset(r.Min.X, y):src.PixOffset(r.Max.X, y)]
+		sy := sp.Y + y - r.Min.Y
+		in := src.Pix[src.PixOffset(sp.X, sy):src.PixOffset(sp.X+r.Dx(), sy)]
 		out := dst.Pix[dst.PixOffset(r.Min.X, y):dst.PixOffset(r.Max.X, y)]
 		for x, index := range in {
 			p := &lut[index]
 			o := out[4*x : 4*x+4 : 4*x+4]
-			switch p[3] {
-			case 0xFF:
+			switch {
+			case p[3] == 0xFF || replace:
 				o[0], o[1], o[2], o[3] = p[0], p[1], p[2], p[3]
-			case 0:
+			case p[3] == 0:
 			default: // p over what is there, both premultiplied
 				inv := 0xFF - uint32(p[3])
 				o[0] = p[0] + uint8(uint32(o[0])*inv/0xFF)
@@ -369,8 +323,8 @@ type frameStream struct {
 	endless bool          // it plays for ever
 
 	mu     sync.Mutex
-	file   *gifFile      // nil once there is no more of it to decode
-	dec    *gifDecoder   // the decoding goroutine's, which makes it
+	file   *animFile     // nil once there is no more of it to decode
+	dec    *frameDecoder // the decoding goroutine's, which makes it
 	tex    *ggfx.Image   // the frame shown, nil while it is the entry's
 	shown  int           // frames shown so far
 	due    time.Time     // when the frame shown gives way to the next
@@ -389,7 +343,7 @@ type streamFrame struct {
 	last  bool
 }
 
-func newFrameStream(f *gifFile, k imgcache.Key) *frameStream {
+func newFrameStream(f *animFile, k imgcache.Key) *frameStream {
 	return &frameStream{
 		first:   f.first,
 		n:       streamReduction(f.size.X, f.size.Y, k),
@@ -501,7 +455,7 @@ func (s *frameStream) decode() {
 		)
 		if !closed {
 			if dec == nil {
-				dec = newGIFDecoder(file)
+				dec = newFrameDecoder(file)
 				dec.next()
 			}
 			delay, last, ok = dec.next()
