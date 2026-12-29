@@ -411,6 +411,7 @@ type parCacheSUT struct {
 	bagMu         sync.Mutex
 	held          [4][]*Entry[*trackedTex]
 	inFlightHolds [4]int
+	inFlightDrops [4]int // out of held, and not released yet
 }
 
 func newParCacheSUT(limit int64) *parCacheSUT {
@@ -476,7 +477,7 @@ func (s *parCacheSUT) drop(idx int) dropResult {
 	s.bagMu.Lock()
 	list := s.held[idx]
 	if len(list) == 0 {
-		inFlight := s.inFlightHolds[idx] > 0
+		inFlight := s.inFlightHolds[idx] > 0 || s.inFlightDrops[idx] > 0
 		s.bagMu.Unlock()
 		if inFlight {
 			return dropHoldInFlight
@@ -485,8 +486,12 @@ func (s *parCacheSUT) drop(idx int) dropResult {
 	}
 	e := list[len(list)-1]
 	s.held[idx] = list[:len(list)-1]
+	s.inFlightDrops[idx]++
 	s.bagMu.Unlock()
 	s.c.release(e)
+	s.bagMu.Lock()
+	s.inFlightDrops[idx]--
+	s.bagMu.Unlock()
 	return dropOK
 }
 
@@ -575,7 +580,7 @@ func TestImgCacheParallelLinearizableHomun(t *testing.T) {
 					func(s *parCacheSUT, idx int) dropResult { return s.drop(idx) },
 					func(m *parModel, idx int, got dropResult) error {
 						// Total under RunParallel: another worker may have dropped the last hold
-						// or may be in-flight between c.acquire and pushing onto s.held[idx].
+						// or be on its way with one: from the cache to s.held, or back.
 						if got == dropHoldInFlight {
 							return nil
 						}
