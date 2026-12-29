@@ -44,7 +44,15 @@ type hitRegion struct {
 
 // merge folds o into r when they share a Rect and o only adds what r lacks.
 func (r *hitRegion) merge(o hitRegion) bool {
-	if !r.samePlace(&o) || r.clashes(&o) {
+	return r.mergePtr(&o)
+}
+
+// mergePtr is merge taking o by pointer to avoid copying hitRegion on the
+// common non-merging path. It checks clashes first so incompatible regions
+// (such as adjacent Interactive.Hit controls) reject in two pointer checks
+// instead of comparing all geometry fields in samePlace.
+func (r *hitRegion) mergePtr(o *hitRegion) bool {
+	if r.clashes(o) || !r.samePlace(o) {
 		return false
 	}
 	if o.pointer != nil {
@@ -80,11 +88,11 @@ func (r *hitRegion) samePlace(o *hitRegion) bool {
 // clashes reports whether r and o both hold what a region holds one of,
 // or either holds a drag source.
 func (r *hitRegion) clashes(o *hitRegion) bool {
-	return o.drag != nil || r.drag != nil ||
-		(o.pointer != nil && r.pointer != nil) ||
+	return (o.pointer != nil && r.pointer != nil) ||
 		(o.key != nil && r.key != nil) ||
 		(o.shaped && r.shaped) ||
-		(o.within && r.within)
+		(o.within && r.within) ||
+		o.drag != nil || r.drag != nil
 }
 
 // inScope reports whether r takes part while scope, the focus trap

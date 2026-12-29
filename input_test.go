@@ -1127,6 +1127,86 @@ func BenchmarkInteractiveRegistration(b *testing.B) {
 	}
 }
 
+func BenchmarkInteractiveRegistrationModes(b *testing.B) {
+	type modeSpec struct {
+		name      string
+		replacePc int  // 0 = stable, 10 = 10% rebuilt, 100 = all rebuilt
+		keyed     bool // true = SetKey(i), false = unkeyed (Rect match)
+		semOff    bool // true = semantics disabled
+	}
+	modes := []modeSpec{
+		{"stable", 0, true, false},
+		{"partial10", 10, true, false},
+		{"full", 100, true, false},
+		{"full_unkeyed", 100, false, false},
+		{"stable_semOff", 0, true, true},
+		{"partial10_semOff", 10, true, true},
+		{"full_semOff", 100, true, true},
+	}
+	for _, m := range modes {
+		for _, n := range []int{100, 1000} {
+			b.Run(fmt.Sprintf("%s/%d", m.name, n), func(b *testing.B) {
+				c := Canvas{}
+				f := c.fs()
+				f.semOff = m.semOff
+				old := make([]twice, n)
+				rebuilt := make([]twice, n)
+				cur := make([]*twice, n)
+				for i := range n {
+					old[i].Role = RoleButton
+					rebuilt[i].Role = RoleButton
+					if m.keyed {
+						old[i].SetKey(i)
+						rebuilt[i].SetKey(i)
+					}
+					old[i].Hit(&c, Rct(Pt(0, float64(i)*20), Sz(100, 20)), &old[i], CursorShapePointer)
+					switch m.replacePc {
+					case 0:
+						cur[i] = &old[i]
+					case 100:
+						cur[i] = &rebuilt[i]
+					default:
+						if i%(100/m.replacePc) == 0 {
+							cur[i] = &rebuilt[i]
+						} else {
+							cur[i] = &old[i]
+						}
+					}
+				}
+				f.prev, f.hits = f.hits, make([]hitRegion, 0, n)
+				b.ReportAllocs()
+				b.ResetTimer()
+				for k := 0; k < b.N; k++ {
+					f.hits = f.hits[:0]
+					c.nextFrame()
+					c.resetSemantics()
+					f.semOff = m.semOff
+					for i := range cur {
+						cur[i].Hit(&c, Rct(Pt(0, float64(i)*20), Sz(100, 20)), cur[i], CursorShapePointer)
+					}
+				}
+			})
+		}
+	}
+	b.Run("describe_only/1000", func(b *testing.B) {
+		const n = 1000
+		c := Canvas{}
+		items := make([]twice, n)
+		for i := range items {
+			items[i].Role = RoleButton
+			items[i].SetKey(i)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for k := 0; k < b.N; k++ {
+			c.resetSemantics()
+			for i := range items {
+				c.Describe(Rct(Pt(0, float64(i)*20), Sz(100, 20)), &items[i])
+			}
+		}
+	})
+}
+
 func BenchmarkFocusedNode(b *testing.B) {
 	for _, n := range []int{1000, 10000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
@@ -2377,5 +2457,359 @@ func TestAdaptiveRegionBVHLifecycleAndEquivalence(t *testing.T) {
 		if ancLin == nil || ancBVH == nil || ancLin.pointer != ancBVH.pointer || ancLin.pointer.(*adaptivePointerHandler).id != 200 {
 			t.Fatalf("unscoped ancestor focus with blocker %d: linear=%v bvh=%v, want id 200", childIdx, ancLin, ancBVH)
 		}
+	})
+}
+
+type testTextControl struct {
+	widgetseal.Impl
+	Interactive
+	tag      string
+	text     string
+	selStart int
+	selEnd   int
+	adopted  []string
+}
+
+func (w *testTextControl) Layout(c Constraints, _ Env) Size { return c.Constrain(Sz(100, 24)) }
+func (w *testTextControl) Paint(dst *Canvas, r Rect)        { w.Hit(dst, r, w, CursorShapeText) }
+func (w *testTextControl) HandlePointer(ev PointerEvent) bool {
+	return w.Pointer(ev, nil)
+}
+func (w *testTextControl) HandleKey(ev KeyEvent) {
+	w.Keyboard(ev, nil)
+}
+func (w *testTextControl) Adopt(prev any) {
+	w.Interactive.Adopt(prev)
+	if p, ok := prev.(*testTextControl); ok {
+		w.selStart, w.selEnd = p.selStart, p.selEnd
+		w.adopted = append(w.adopted, p.tag)
+	}
+}
+func (w *testTextControl) Describe() SemanticsNode {
+	return SemanticsNode{
+		Role:     w.Role,
+		Name:     w.SemanticName(),
+		Value:    w.text,
+		SelStart: w.selStart,
+		SelEnd:   w.selEnd,
+		Disabled: w.IsInert(),
+		Actions:  ActionPress | ActionFocus | ActionSetSelection,
+	}
+}
+
+type unhashableSliceAdopter []int
+
+func (unhashableSliceAdopter) HandlePointer(PointerEvent) bool { return true }
+func (unhashableSliceAdopter) HandleKey(KeyEvent)              {}
+func (s unhashableSliceAdopter) Adopt(prev any) {
+	if len(s) > 0 {
+		s[0]++
+	}
+}
+
+type unhashableFuncAdopter func(prev any)
+
+func (unhashableFuncAdopter) HandlePointer(PointerEvent) bool { return true }
+func (unhashableFuncAdopter) HandleKey(KeyEvent)              {}
+func (fn unhashableFuncAdopter) Adopt(prev any) {
+	if fn != nil {
+		fn(prev)
+	}
+}
+
+func TestInteractiveAdoptionAndSemanticsEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("overlapping same-Rect widgets use last-wins and never merge clashing controls", func(t *testing.T) {
+		r := Rct(Pt(10, 10), Sz(100, 24))
+		var c Canvas
+		a1 := &testTextControl{tag: "bottom"}
+		a1.Role = RoleButton
+		a1.SetName("Bottom")
+		a1.Hovered = true
+		a2 := &testTextControl{tag: "top"}
+		a2.Role = RoleButton
+		a2.SetName("Top")
+		a2.Pressed = true
+
+		a1.Hit(&c, r, a1, CursorShapePointer)
+		a2.Hit(&c, r, a2, CursorShapePointer)
+		if len(c.fs().hits) != 2 {
+			t.Fatalf("overlapping Interactive controls merged: hits=%d, want 2", len(c.fs().hits))
+		}
+
+		// Rebuild unkeyed overlapping controls: both match last-wins (a2), and
+		// prevHasDupRect must force map lookup rather than fast-slot idx=0 match.
+		c.fs().paintedInput.swapBuffers()
+		c.nextFrame()
+		c.resetSemantics()
+		b1 := &testTextControl{tag: "new-bottom"}
+		b1.Role = RoleButton
+		b1.SetName("Bottom")
+		b2 := &testTextControl{tag: "new-top"}
+		b2.Role = RoleButton
+		b2.SetName("Top")
+		b1.Hit(&c, r, b1, CursorShapePointer)
+		b2.Hit(&c, r, b2, CursorShapePointer)
+
+		if !slices.Equal(b1.adopted, []string{"top"}) || !slices.Equal(b2.adopted, []string{"top"}) {
+			t.Fatalf("unkeyed overlapping adoption = (%v, %v), want both to adopt last-painted 'top'", b1.adopted, b2.adopted)
+		}
+		if !b1.Pressed || b1.Hovered || !b2.Pressed || b2.Hovered {
+			t.Fatalf("adopted Interactive state = (b1:%+v, b2:%+v), want Pressed=true Hovered=false", b1.Interactive, b2.Interactive)
+		}
+	})
+
+	t.Run("duplicate and reordered keys preserve last-wins and heldLastFrame", func(t *testing.T) {
+		r0 := Rct(Pt(0, 0), Sz(100, 20))
+		r1 := Rct(Pt(0, 20), Sz(100, 20))
+		r2 := Rct(Pt(0, 40), Sz(100, 20))
+		var c Canvas
+
+		oldDup1 := &testTextControl{tag: "dup-first"}
+		oldDup1.SetKey("dup")
+		oldDup2 := &testTextControl{tag: "dup-last"}
+		oldDup2.SetKey("dup")
+		oldKeep := &testTextControl{tag: "keep"}
+		oldKeep.SetKey("keep")
+
+		oldDup1.Hit(&c, r0, oldDup1, CursorShapePointer)
+		oldDup2.Hit(&c, r1, oldDup2, CursorShapePointer)
+		oldKeep.Hit(&c, r2, oldKeep, CursorShapePointer)
+
+		// Next frame: reorder ("keep" moved to r0 reusing oldKeep, new "dup" at r1,
+		// and oldDup1 moved to r2 with key "dup" — oldDup1 held a region last frame
+		// so it must NOT adopt oldDup2!).
+		c.fs().paintedInput.swapBuffers()
+		c.nextFrame()
+		c.resetSemantics()
+
+		newDup := &testTextControl{tag: "new-dup"}
+		newDup.SetKey("dup")
+		oldKeep.Hit(&c, r0, oldKeep, CursorShapePointer)
+		newDup.Hit(&c, r1, newDup, CursorShapePointer)
+		oldDup1.Hit(&c, r2, oldDup1, CursorShapePointer)
+
+		if len(oldKeep.adopted) != 0 {
+			t.Fatalf("moved existing handler oldKeep unexpectedly adopted %v", oldKeep.adopted)
+		}
+		if !slices.Equal(newDup.adopted, []string{"dup-last"}) {
+			t.Fatalf("rebuilt duplicate-key handler adopted %v, want [dup-last]", newDup.adopted)
+		}
+		if len(oldDup1.adopted) != 0 {
+			t.Fatalf("existing handler oldDup1 (heldLastFrame) unexpectedly adopted %v", oldDup1.adopted)
+		}
+
+		// Unique reordered keys (no duplicates): verify fast-path + map fallback.
+		c = Canvas{}
+		u0 := &testTextControl{tag: "u0"}
+		u0.SetKey("k0")
+		u1 := &testTextControl{tag: "u1"}
+		u1.SetKey("k1")
+		u2 := &testTextControl{tag: "u2"}
+		u2.SetKey("k2")
+		u0.Hit(&c, r0, u0, CursorShapePointer)
+		u1.Hit(&c, r1, u1, CursorShapePointer)
+		u2.Hit(&c, r2, u2, CursorShapePointer)
+
+		c.fs().paintedInput.swapBuffers()
+		c.nextFrame()
+		c.resetSemantics()
+		// Partial rebuild + reorder: u2 unchanged at r0, rebuilt k0 at r1, rebuilt k1 at r2.
+		n0 := &testTextControl{tag: "n0"}
+		n0.SetKey("k0")
+		n1 := &testTextControl{tag: "n1"}
+		n1.SetKey("k1")
+		u2.Hit(&c, r0, u2, CursorShapePointer)
+		n0.Hit(&c, r1, n0, CursorShapePointer)
+		n1.Hit(&c, r2, n1, CursorShapePointer)
+
+		if len(u2.adopted) != 0 {
+			t.Fatalf("moved u2 adopted %v, want none", u2.adopted)
+		}
+		if !slices.Equal(n0.adopted, []string{"u0"}) || !slices.Equal(n1.adopted, []string{"u1"}) {
+			t.Fatalf("reordered unique key adoption = (%v, %v), want ([u0], [u1])", n0.adopted, n1.adopted)
+		}
+	})
+
+	t.Run("unhashable keys and unhashable Adopter handlers never panic", func(t *testing.T) {
+		type keyWrap struct{ V any }
+		r0 := Rct(Pt(0, 0), Sz(100, 20))
+		r1 := Rct(Pt(0, 20), Sz(100, 20))
+		r2 := Rct(Pt(0, 40), Sz(100, 20))
+		r3 := Rct(Pt(0, 60), Sz(100, 20))
+
+		var c Canvas
+		kSliceOld := &testTextControl{tag: "slice-old"}
+		kSliceOld.Role = RoleButton
+		kSliceOld.SetKey([]int{1, 2})
+		kFuncOld := &testTextControl{tag: "func-old"}
+		kFuncOld.Role = RoleButton
+		kFuncOld.SetKey(func() {})
+		kWrapOld := &testTextControl{tag: "wrap-old"}
+		kWrapOld.Role = RoleButton
+		kWrapOld.SetKey(keyWrap{V: []int{3}})
+
+		kSliceOld.Hit(&c, r0, kSliceOld, CursorShapePointer)
+		kFuncOld.Hit(&c, r1, kFuncOld, CursorShapePointer)
+		kWrapOld.Hit(&c, r2, kWrapOld, CursorShapePointer)
+
+		// Unhashable slice & func Adopter values at r3 (unkeyed).
+		sOld := unhashableSliceAdopter{0}
+		c.HitPointer(r3, sOld)
+
+		c.fs().paintedInput.swapBuffers()
+		c.nextFrame()
+		c.resetSemantics()
+
+		kSliceNew := &testTextControl{tag: "slice-new"}
+		kSliceNew.Role = RoleButton
+		kSliceNew.SetKey([]int{1, 2})
+		kFuncNew := &testTextControl{tag: "func-new"}
+		kFuncNew.Role = RoleButton
+		kFuncNew.SetKey(func() {})
+		kWrapNew := &testTextControl{tag: "wrap-new"}
+		kWrapNew.Role = RoleButton
+		kWrapNew.SetKey(keyWrap{V: "hashable-same-wrapper-type"})
+
+		kSliceNew.Hit(&c, r0, kSliceNew, CursorShapePointer)
+		kFuncNew.Hit(&c, r1, kFuncNew, CursorShapePointer)
+		kWrapNew.Hit(&c, r2, kWrapNew, CursorShapePointer)
+
+		// Unhashable keys must match nothing (never panic).
+		if len(kSliceNew.adopted) != 0 || len(kFuncNew.adopted) != 0 || len(kWrapNew.adopted) != 0 {
+			t.Fatalf("unhashable keys unexpectedly adopted: slice=%v func=%v wrap=%v",
+				kSliceNew.adopted, kFuncNew.adopted, kWrapNew.adopted)
+		}
+
+		// Unhashable Adopter handlers (slice & func) at same unkeyed Rect must adopt without panicking.
+		sNew := unhashableSliceAdopter{0}
+		c.HitPointer(r3, sNew)
+		if sNew[0] != 1 {
+			t.Fatalf("unhashableSliceAdopter adopt count = %d, want 1", sNew[0])
+		}
+		fnAdopted := 0
+		fNew := unhashableFuncAdopter(func(prev any) { fnAdopted++ })
+		c.HitKey(r3, fNew)
+		c.Describe(r3, fNew)
+		if ref := c.SemanticRef(fNew); ref.Valid() {
+			t.Fatalf("unhashable func handler unexpectedly indexed in semIndex: %+v", ref)
+		}
+		if fnAdopted != 0 {
+			t.Fatalf("key-only unhashableFuncAdopter adopted from pointer-only prev: %d", fnAdopted)
+		}
+		// Now with prev having key = unhashableSliceAdopter.
+		c.fs().prev = []hitRegion{{rect: r3, full: r3, pointer: sOld, key: sOld}}
+		c.fs().hits = c.fs().hits[:0]
+		c.nextFrame()
+		c.add(hitRegion{rect: r3, pointer: fNew, key: fNew})
+		if fnAdopted != 2 {
+			t.Fatalf("unhashableFuncAdopter with both pointer+key adopt calls = %d, want 2", fnAdopted)
+		}
+	})
+
+	t.Run("focus and text selection adoption reflected in published a11y tree", func(t *testing.T) {
+		gen := State(0)
+		var latest *testTextControl
+		p := ProbeBuilder(func() Widget {
+			return View(gen, func(v int) Widget {
+				ctrl := &testTextControl{
+					tag:  fmt.Sprintf("gen-%d", v),
+					text: "hello world",
+				}
+				ctrl.Role = RoleTextField
+				ctrl.SetName("Message")
+				ctrl.SetKey("msg-field")
+				if v == 0 {
+					ctrl.selStart, ctrl.selEnd = 2, 7
+				}
+				latest = ctrl
+				return ctrl
+			})
+		}, Sz(120, 40))
+		defer p.Close()
+
+		p.Frame()
+		p.Click(Pt(20, 12)) // focuses gen-0
+		if !latest.Focused {
+			t.Fatal("gen-0 did not gain focus on click")
+		}
+
+		// Rebuild control while focused: gen-1 must adopt Focused + SelStart/SelEnd
+		// BEFORE Describe runs, so the published SemTree carries the adopted selection
+		// and focused node.
+		reactive.Set(gen, 1)
+		tree := p.Semantics()
+		if !latest.Focused || latest.selStart != 2 || latest.selEnd != 7 {
+			t.Fatalf("rebuilt control lost focus/selection: focused=%v sel=[%d,%d]",
+				latest.Focused, latest.selStart, latest.selEnd)
+		}
+		focused, ok := tree.Focused()
+		if !ok {
+			t.Fatal("published SemTree lost focused node after rebuild")
+		}
+		if focused.Role != RoleTextField || focused.Name != "Message" || focused.SelStart != 2 || focused.SelEnd != 7 {
+			t.Fatalf("published focused node = %+v, want RoleTextField 'Message' sel=[2,7]", focused)
+		}
+	})
+
+	t.Run("a11y node Name, Role, Disabled, dedup, and paint order preserved", func(t *testing.T) {
+		// Mix enabled Interactive, disabled (Inert) Interactive, duplicate Describe
+		// (twice), and custom Describer in a fixed order across stable + partial rebuild.
+		b1 := &twice{}
+		b1.Role = RoleButton
+		b1.SetName("First")
+		b1.SetKey("b1")
+
+		bDisabled := &twice{}
+		bDisabled.Role = RoleButton
+		bDisabled.SetName("Disabled")
+		bDisabled.SetInert(true)
+		bDisabled.SetKey("b2")
+
+		field := &testTextControl{tag: "f1", text: "abc", selStart: 1, selEnd: 3}
+		field.Role = RoleTextField
+		field.SetName("Input")
+		field.SetKey("f1")
+
+		gen := State(0)
+		p := ProbeBuilder(func() Widget {
+			return View(gen, func(v int) Widget {
+				curField := field
+				if v > 0 {
+					curField = &testTextControl{tag: "f2", text: "abc"}
+					curField.Role = RoleTextField
+					curField.SetName("Input")
+					curField.SetKey("f1")
+				}
+				return column(b1, bDisabled, curField)
+			})
+		}, Sz(120, 120))
+		defer p.Close()
+
+		checkTree := func(label string, tree *SemTree) {
+			t.Helper()
+			if tree.Len() != 3 {
+				t.Fatalf("%s: tree.Len() = %d, want 3:\n%s", label, tree.Len(), tree)
+			}
+			n0, n1, n2 := tree.At(0), tree.At(1), tree.At(2)
+			if n0.Role != RoleButton || n0.Name != "First" || n0.Disabled {
+				t.Fatalf("%s: node[0] = %+v, want enabled button 'First'", label, n0)
+			}
+			if n1.Role != RoleButton || n1.Name != "Disabled" || !n1.Disabled {
+				t.Fatalf("%s: node[1] = %+v, want disabled button 'Disabled'", label, n1)
+			}
+			if n2.Role != RoleTextField || n2.Name != "Input" || n2.Disabled || n2.SelStart != 1 || n2.SelEnd != 3 {
+				t.Fatalf("%s: node[2] = %+v, want textfield 'Input' sel=[1,3]", label, n2)
+			}
+		}
+
+		checkTree("initial", p.Semantics())
+		// Stable second frame.
+		p.Frame()
+		checkTree("stable", p.Semantics())
+		// Partial rebuild (field replaced, b1 & bDisabled reused).
+		reactive.Set(gen, 1)
+		checkTree("partial-rebuild", p.Semantics())
 	})
 }
