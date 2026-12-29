@@ -4,36 +4,43 @@ import (
 	"errors"
 	"image"
 	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ironpark/ggwd"
+	"github.com/ironpark/ggwd/native"
 )
 
 // NativeView is a view that the OS draws, a video player's or a map's, for a
 // NativeHost to show in a window. It lies behind what ggui paints and is seen
-// through a hole ggui leaves for it, so that menus and dialogs are over it,
-// and the pointer reaches it wherever nothing of ggui's covers it.
+// through a hole ggui leaves for it, so that menus and dialogs are over it.
 //
-// Only macOS shows one yet: elsewhere Attach is not called and the slot stays
-// dark. For pictures an application has itself, see TextureView.
+// On macOS it is an NSView, which the pointer reaches wherever nothing of
+// ggui's covers it. On Windows it is what a DirectComposition visual shows,
+// such as a swap chain: no window, so that the pointer stays with ggui, for a
+// widget around Native to take. Elsewhere Attach is not called and the slot
+// stays dark. For pictures an application has itself, see TextureView.
 //
 // A view may also be a NativePresenter and a NativeFocuser.
 type NativeView interface {
-	// Attach puts the view in at's window, hidden, right below RenderView:
-	// the first time it is shown, when it is shown again after Detach, and
-	// when another window shows it, with no Detach between. It is called on
-	// the window's UI goroutine; AppKit is to be called with
-	// ggwd.RunOnMainThread. A view that has nothing to show for a while does
-	// not wait for it here but is a NativePresenter. An error leaves the
-	// slot dark, and Attach is called again with the next frame.
+	// Attach puts the view in at's window, hidden: right below RenderView,
+	// or in Visual. It is called the first time the view is shown, when it is
+	// shown again after Detach, and when another window shows it, with no
+	// Detach between. It is called on the window's UI goroutine; AppKit is to
+	// be called with ggwd.RunOnMainThread. A view that has nothing to show
+	// for a while does not wait for it here but is a NativePresenter. An
+	// error leaves the slot dark, and Attach is called again with the next
+	// frame.
 	Attach(at NativeAttachment) error
 	// Place moves the view, shows it and hides it. It is called on the main
 	// thread, while the frame that shows the slot there is put on the
 	// screen, and may be called again with the same p. It may still come as
-	// NativeHost.Close is called: a view that is gone ignores it.
+	// NativeHost.Close is called: a view that is gone ignores it. ggui itself
+	// moves and cuts Visual, and the view gives what is in it a size.
 	Place(p NativePlacement)
 	// Detach tells the view that no window shows it any more, on the UI
-	// goroutine. A Place that hides it follows. It may be shown again.
+	// goroutine. A Place that hides it follows. It may be shown again, and is
+	// at once if it was detached because the window lost its graphics device.
 	Detach()
 }
 
@@ -52,9 +59,19 @@ type NativeFocuser interface{ SetFocused(focused bool) }
 type NativeAttachment struct {
 	// Lease is the view's hold on the window.
 	Lease NativeLease
-	// Window is the NSWindow, ContentView its content NSView, and RenderView
-	// the subview of that ggui draws in.
-	Window, ContentView, RenderView uintptr
+	// Window is the NSWindow or the HWND.
+	Window uintptr
+	// ContentView is the window's content NSView, and RenderView the subview
+	// of that ggui draws in. macOS only.
+	ContentView, RenderView uintptr
+	// Visual is an IDCompositionVisual made for the view, right below what
+	// ggui draws, and Device the IDCompositionDevice it is of. The view gives
+	// Visual a content or children, and leaves its offset and clip to ggui,
+	// which commits what Attach and Place change; the view commits what it
+	// changes at another time. Both are the view's to use until Detach, the
+	// next Attach or NativeHost.Close; beyond then it needs references of its
+	// own. Windows only.
+	Visual, Device uintptr
 }
 
 // NativePlacement is where a NativeView is, in logical pixels from the top
@@ -64,7 +81,10 @@ type NativePlacement struct {
 	// being scrolled out or outside the window. Both are empty in one that
 	// hides a view no window shows.
 	Bounds, Clip image.Rectangle
-	Visible      bool
+	// Pixels is Bounds in device pixels, those it covers in part included.
+	// On Windows its size is what the content of the Visual is to have.
+	Pixels  image.Rectangle
+	Visible bool
 }
 
 // NativeLease is a NativeView's hold on a window, from Attach until the view
@@ -97,12 +117,15 @@ func (l NativeLease) SendKey(key KeyboardKey, mods Mods, repeat bool) {
 
 // NativeHost shows a NativeView in the windows of an application, one at a
 // time, wherever Native mounts it. It lives as long as the view.
-type NativeHost struct{ h *nativeHost }
+type NativeHost struct {
+	h *nativeHost
+	u *underlayView
+}
 
 // NewNativeHost returns a host for v, which nothing shows yet.
 func NewNativeHost(v NativeView) *NativeHost {
 	u := &underlayView{v: v}
-	h := &NativeHost{}
+	h := &NativeHost{u: u}
 	if f, ok := v.(NativeFocuser); ok {
 		h.h = newNativeHost(focusableUnderlay{u, f})
 	} else {
@@ -131,7 +154,10 @@ func (h *NativeHost) Focused() Readable[bool] { return h.h.focused }
 
 // Close has the window let go of the view for good, with no Detach and no
 // Place to hide it. Call it before the view is destroyed, on any goroutine.
-func (h *NativeHost) Close() { h.h.end() }
+func (h *NativeHost) Close() {
+	h.h.end()
+	h.u.setVisual(nil)
+}
 
 var errNoUnderlay = errors.New("ggui: this window shows no native views")
 
@@ -142,12 +168,51 @@ type underlayView struct {
 	// attached is from Attach to Detach. The two may run on the UI
 	// goroutines of two windows.
 	attached atomic.Bool
+
+	mu     sync.Mutex
+	visual *nativeVisual // on Windows, from Attach until the view is hidden
+	closed bool
+}
+
+// setVisual has the view shown in v instead of the visual it had, which goes.
+// It reports whether the view takes v: not once it is closed, which v nil does.
+func (u *underlayView) setVisual(v *nativeVisual) bool {
+	u.mu.Lock()
+	old, ok := u.visual, v == nil || !u.closed
+	if ok {
+		u.visual = v
+	}
+	u.closed = u.closed || v == nil
+	u.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if old != nil {
+		old.drop()
+	}
+	return true
+}
+
+// dropVisual takes v from the view, if it is shown in v still.
+func (u *underlayView) dropVisual(v *nativeVisual) {
+	u.mu.Lock()
+	if u.visual == v {
+		u.visual = nil
+	}
+	u.mu.Unlock()
+	v.drop()
+}
+
+func (u *underlayView) nowIn() *nativeVisual {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.visual
 }
 
 // showsUnderlays reports whether a NativeView can be shown in w, which has an
-// underlay: where one was tried, and in a WindowProbe, which has no window.
+// underlay. A WindowProbe, which has no window, asks no more of it.
 func showsUnderlays(w *Window) bool {
-	return runtime.GOOS == "darwin" || w.window.Load() == nil
+	return runtime.GOOS == "darwin" || w.window.Load() == nil || w.nativeTarget(1).compositionHost() != nil
 }
 
 func (u *underlayView) nativeCanAttach(w *Window, underlay bool) bool {
@@ -158,22 +223,57 @@ func (u *underlayView) nativeAttach(at nativeAttachment) (nativeMode, error) {
 	if !u.nativeCanAttach(at.lease.w, at.underlay) {
 		return nativeNone, errNoUnderlay
 	}
-	err := u.v.Attach(NativeAttachment{
+	to := NativeAttachment{
 		Lease:       NativeLease{at.lease},
 		Window:      at.target.windowHandle,
 		ContentView: at.target.contentView,
 		RenderView:  at.target.renderView,
-	})
-	if err != nil {
+	}
+	var visual *nativeVisual
+	if at.target.platform == native.PlatformWin32 && at.target.windowHandle != 0 {
+		var err error
+		if visual, err = newNativeVisual(at.target, func() { u.lost(at.lease) }); err != nil {
+			return nativeNone, err
+		}
+		if !u.setVisual(visual) {
+			visual.drop()
+			return nativeNone, errNoUnderlay
+		}
+		to.Visual, to.Device = visual.visual, visual.device
+	}
+	if err := u.v.Attach(to); err != nil {
+		if visual != nil {
+			u.dropVisual(visual)
+		}
 		return nativeNone, err
 	}
 	u.attached.Store(true)
 	return nativeUnderlay, nil
 }
 
+// lost lets go of the view under l, whose window lost the surface that its
+// visual was in: the next frame attaches it to the one that comes instead.
+func (u *underlayView) lost(l nativeLease) {
+	l.post(func() {
+		l.h.detachLease(l.w)
+		l.w.markDirty(dirtyOther)
+	})
+}
+
 func (u *underlayView) nativePlace(p nativePlacement) {
 	place := func() {
-		u.v.Place(NativePlacement{Bounds: p.bounds, Clip: p.clip, Visible: p.visible})
+		v := u.nowIn()
+		if v != nil {
+			v.place(p)
+		}
+		u.v.Place(NativePlacement{Bounds: p.bounds, Clip: p.clip, Pixels: devicePixels(p.bounds, p.scale), Visible: p.visible})
+		switch {
+		case v == nil:
+		case !p.visible && v.hasLeft():
+			u.dropVisual(v)
+		default:
+			v.commit()
+		}
 	}
 	if _, last := u.h.owners(); last == nil || last.window.Load() == nil {
 		place() // a WindowProbe
@@ -184,6 +284,9 @@ func (u *underlayView) nativePlace(p nativePlacement) {
 
 func (u *underlayView) nativeDetach() {
 	u.attached.Store(false)
+	if v := u.nowIn(); v != nil {
+		v.leave()
+	}
 	u.v.Detach()
 }
 

@@ -568,6 +568,9 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 
 	refused := w.natives.refused[:0:0]
 	target := w.nativeTarget(scale)
+	// What is composed as a visual is no window that the OS could aim the
+	// pointer at: ggui keeps it.
+	composed := target.compositionHost() != nil
 	seen := make(map[*nativeHost]bool, len(slots))
 
 	type showCmd struct {
@@ -670,7 +673,7 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		}
 		if reveal && mode == nativeUnderlay {
 			underlayActive = true
-			if !forwardsPointer {
+			if !forwardsPointer && !composed {
 				passThrough = append(passThrough, regionRects...)
 			}
 		}
