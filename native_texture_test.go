@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"math"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -586,12 +587,15 @@ func TestNativeTextureProducersRace(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
+			// One frame at least, and turns taken with the window: with few
+			// processors its frames may all pass before a producer runs.
 			for {
+				b.produce(blank(100, 80))
 				select {
 				case <-stop:
 					return
 				default:
-					b.produce(blank(100, 80))
+					runtime.Gosched()
 				}
 			}
 		})
@@ -601,6 +605,7 @@ func TestNativeTextureProducersRace(t *testing.T) {
 			RunAction(SetTo(show, i%20 == 19))
 		}
 		p.Step(16 * time.Millisecond)
+		runtime.Gosched()
 	}
 	close(stop)
 	wg.Wait()
