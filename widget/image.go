@@ -749,9 +749,10 @@ func (a *AsyncImageWidget) frame(dst *ggui.Canvas, r ggui.Rect) *ggfx.Image {
 	if dst.Visible(r).Empty() {
 		// Asked for all the same: out of view the asking counts for
 		// nothing, and beside the part painted it is what the image
-		// goes on by.
+		// goes on by. An image given no room is not out of view, and
+		// would ask for a frame that is due again and again.
 		tex, wake := s.held()
-		if !wake.IsZero() {
+		if !wake.IsZero() && !r.Empty() {
 			ggui.WakeAt(wake)
 		}
 		return tex

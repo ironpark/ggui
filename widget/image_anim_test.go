@@ -216,6 +216,16 @@ func TestDecodeFramesPlaysAsMuchOfABrokenGIFAsIsWhole(t *testing.T) {
 	}
 }
 
+func TestAnimationRefusesTheLargestPicture(t *testing.T) {
+	t.Parallel()
+	// Its pixels are more than an int holds where that is 32 bits.
+	f := parseGIF(solidGIF(t, 2, 2, 0, 10, 10))
+	f.size = image.Pt(0xFFFF, 0xFFFF)
+	if a := newAnimation(f); a != nil {
+		t.Fatalf("a picture of %v is played", f.size)
+	}
+}
+
 func TestDecodeFramesLeavesAHugePictureStill(t *testing.T) {
 	t.Parallel()
 	// A few bytes that say their picture is 8000x8000, of which each of
@@ -531,6 +541,61 @@ func TestAsyncImageHoldsItsFrameWhileOutOfView(t *testing.T) {
 	p.Step(fr.Wake.Sub(fr.At))
 	if got := s.frames(); got < 2 {
 		t.Fatalf("back in view it is at frame %d, want it gone on", got)
+	}
+}
+
+func TestAsyncImageWithNoRoomAsksForNothing(t *testing.T) {
+	// One that has begun and is then given no room, as in a pane that is
+	// collapsed, has a next frame that is due and never comes up.
+	size := ggui.State(ggui.Sz(40, 20))
+	p, _, s, _ := playing(t, solidGIF(t, 40, 20, 0, 10, 10, 10), func(a *AsyncImageWidget) ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			sz := reactive.Get(size)
+			return Box(a).Size(sz.W, sz.H)
+		})
+	})
+	for _, sz := range []ggui.Size{{}, ggui.Sz(0, 20), ggui.Sz(40, 0)} {
+		reactive.Set(size, sz)
+		p.Step(16 * time.Millisecond)
+		if frames := p.Idle(16*time.Millisecond, time.Second); len(frames) != 0 {
+			t.Fatalf("at %v it had %d frames painted, want none", sz, len(frames))
+		}
+	}
+	// Given room again, it goes on.
+	reactive.Set(size, ggui.Sz(40, 20))
+	before := s.frames()
+	p.Step(16 * time.Millisecond)
+	if p.Idle(16*time.Millisecond, time.Second); s.frames() == before {
+		t.Fatal("given room again it does not go on")
+	}
+}
+
+func TestFrameStreamTellsAllWhoWaitForAFrame(t *testing.T) {
+	t.Parallel()
+	// Windows of tests that run side by side may show one GIF, and wait for
+	// its last frame together: no other comes after it to wake them.
+	img, err := DecodeFrames(solidGIF(t, 400, 400, -1, 10, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newFrameStream(img.(*animation).file, imgcache.Key{})
+	t.Cleanup(s.close)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.at(now, true)
+	const waiters = 4
+	done := make(chan struct{}, waiters)
+	for range waiters {
+		go func() {
+			s.at(now.Add(time.Second), true)
+			done <- struct{}{}
+		}()
+	}
+	for i := range waiters {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d of %d were told of the frame", i, waiters)
+		}
 	}
 }
 
