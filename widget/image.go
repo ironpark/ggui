@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"time"
 	"weak"
 
 	"github.com/ironpark/ggfx"
@@ -37,6 +38,10 @@ type ImageWidget struct {
 	// source is the image's natural size when img is a smaller copy of
 	// it, as an AsyncImage decoded for its display is; zero for img's own.
 	source ggui.Size
+	// frame is drawn in place of img when it is set: the frame an
+	// AsyncImage playing an animated image is at. It may be of another
+	// size than img, and is drawn over the same place.
+	frame *ggfx.Image
 }
 
 // Image draws img. With no Size it asks for the image's natural size in
@@ -119,7 +124,11 @@ func (w *ImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if w.alt != "" {
 		dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: w.alt})
 	}
-	if dst == nil || dst.Image == nil || w.img == nil || w.img.Bounds().Empty() {
+	img := w.img
+	if w.frame != nil {
+		img = w.frame
+	}
+	if dst == nil || dst.Image == nil || img == nil || img.Bounds().Empty() {
 		return
 	}
 	// img may be a smaller copy of the image, which covers the same Rect:
@@ -130,7 +139,7 @@ func (w *ImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if at != r {
 		dst = dst.Clip(r)
 	}
-	dst.DrawImage(w.img, at, ggui.ImageOptions{Fit: ggui.FitFill, Pixelated: w.pixelated})
+	dst.DrawImage(img, at, ggui.ImageOptions{Fit: ggui.FitFill, Pixelated: w.pixelated})
 }
 
 // imageBox is the most room an image may be drawn in, in logical pixels,
@@ -174,7 +183,8 @@ func (w *ImageWidget) drawBound(c ggui.Constraints) imageBox {
 	return imageBox{W: bw, H: bh}
 }
 
-// DecodeImage decodes PNG, JPEG or GIF bytes into an ggfx.Image.
+// DecodeImage decodes PNG, JPEG or GIF bytes into an ggfx.Image; of an
+// animated GIF, its first frame.
 func DecodeImage(data []byte) (*ggfx.Image, error) {
 	img, err := decodeImage(data)
 	if err != nil {
@@ -207,11 +217,12 @@ func LoadImageFile(path string) (*ggfx.Image, error) {
 
 // ImageLoader produces the image for src. It runs on a goroutine of its
 // own, never the UI thread, and should give up when ctx is cancelled: the
-// widget asking for it moved on to another src, or went away.
+// widget asking for it moved on to another src, or went away. One that
+// returns what DecodeFrames makes of an animated GIF has it played.
 type ImageLoader func(ctx context.Context, src string) (image.Image, error)
 
 // LoadImage is the default ImageLoader: it reads the PNG, JPEG or GIF file
-// at the path src.
+// at the path src, an animated GIF as DecodeFrames does.
 func LoadImage(ctx context.Context, src string) (image.Image, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
@@ -220,7 +231,7 @@ func LoadImage(ctx context.Context, src string) (image.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return decodeImage(data)
+	return DecodeFrames(data)
 }
 
 // AsyncImageWidget shows an image that is loaded and decoded off the UI
@@ -232,6 +243,9 @@ type AsyncImageWidget struct {
 	loader      ImageLoader
 	maxSize     int // a MaxSize, 0 to decode for the display, or fullSize
 	keep        bool
+	still       bool     // Animated(false): an animated image stays on its first frame
+	reduced     bool     // the tree asked for no animation, as of the last layout
+	env         ggui.Env // of the last Layout
 	placeholder ggui.Widget
 	fallback    ggui.Widget
 	inner       *ImageWidget
@@ -305,6 +319,19 @@ func (h *asyncHandles) swap() {
 //
 // Once loaded it lays out and paints as Image does, with the same Fit,
 // Size, Width, Height, Pixelated and Alt.
+//
+// An animated GIF plays: each frame for the time the file gives it, as
+// many times through as the file says, from when it first shows. Only the
+// frames in which the picture changes are painted, and only the image's
+// own box; while it is scrolled out of view it asks for none and stays at
+// the frame it is at, not yet begun if it never showed. One that plays for
+// ever rests while the window rests its decorative motion. Each frame
+// is decoded on a goroutine while the one before it shows, so a GIF costs
+// the memory of its file, one picture of its own size and one texture of
+// less than twice the size it is shown at, however many frames it has,
+// and its first frame shows as soon as that is decoded. AsyncImages
+// showing one src at one size play it in step. Under reduced motion, or
+// with Animated(false), it stays on its first frame.
 //
 //	widget.AsyncImage(photo.Path).Size(96, 96).Fit(ggui.FitCover).
 //		Placeholder(ui.Skeleton(96, 96))
@@ -388,6 +415,14 @@ func (a *AsyncImageWidget) Placeholder(w ggui.Widget) *AsyncImageWidget {
 func (a *AsyncImageWidget) KeepPrevious() *AsyncImageWidget {
 	defer property.Watch(&a.props, &a.keep)()
 	a.keep = true
+	return a
+}
+
+// Animated says whether an animated image plays, which it does until told
+// otherwise. One that does not stays on its first frame.
+func (a *AsyncImageWidget) Animated(v bool) *AsyncImageWidget {
+	defer property.Watch(&a.props, &a.still)()
+	a.still = !v
 	return a
 }
 
@@ -652,6 +687,7 @@ func (a *AsyncImageWidget) notifier() imgcache.Waiter {
 func (a *AsyncImageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
 	a.inner.props.Read()
+	a.reduced, a.env = env.ReducedMotion(), env
 	a.sync(c)
 	if a.status == ggui.Ready {
 		return a.inner.Layout(c, env)
@@ -678,6 +714,7 @@ func (a *AsyncImageWidget) shown() ggui.Widget {
 func (a *AsyncImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	a.resize(dst.Scale())
 	if a.status == ggui.Ready {
+		a.inner.frame = a.frame(dst, r)
 		dst.Paint(a.inner, r)
 		return
 	}
@@ -687,6 +724,60 @@ func (a *AsyncImageWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if p := a.shown(); p != nil {
 		dst.Paint(p, r)
 	}
+}
+
+// frame is the frame an animated image is at now, and nil for a still
+// one, which shows as it is. It asks for the frame in which the next one
+// is due.
+//
+// Out of view the image is still painted, for what it says of itself,
+// and so is an image beside the part a frame paints: there the frame it
+// is at stays, and one that has not begun does not begin. So does a GIF
+// that plays for ever while the window rests its decorative motion.
+func (a *AsyncImageWidget) frame(dst *ggui.Canvas, r ggui.Rect) *ggfx.Image {
+	if a.still || a.reduced {
+		return nil
+	}
+	s := a.stream()
+	if s == nil {
+		return nil
+	}
+	if s.endless && a.env.DecorativePausedOr(ggui.DecorativePaused()) {
+		tex, _ := s.held()
+		return tex
+	}
+	if dst.Visible(r).Empty() {
+		// Asked for all the same: out of view the asking counts for
+		// nothing, and beside the part painted it is what the image
+		// goes on by.
+		tex, wake := s.held()
+		if !wake.IsZero() {
+			ggui.WakeAt(wake)
+		}
+		return tex
+	}
+	// A clock that is not the time is a test's or a recording's.
+	ahead := time.Since(ggui.ClockTime())
+	tex, wake := s.at(ggui.FrameTime(), ahead < 0 || ahead > time.Millisecond)
+	if !wake.IsZero() {
+		ggui.WakeAt(wake)
+	}
+	return tex
+}
+
+// stream is what plays the image shown, when it is animated: one for all
+// the AsyncImages showing its entry of the cache.
+func (a *AsyncImageWidget) stream() *frameStream {
+	k := a.hs.curKey
+	s, _ := a.hs.cur.Shared(a.cache, k, func(kept any) (any, func()) {
+		file, ok := kept.(*gifFile)
+		if !ok {
+			return nil, nil
+		}
+		s := newFrameStream(file, k)
+		return s, s.close
+	}).(*frameStream)
+	return s
 }
 
 // resize moves an image decoded for its display to the size the last
