@@ -8,8 +8,7 @@ import (
 
 func TestHeatmapLayoutAndSelection(t *testing.T) {
 	var picked HeatmapSelection
-	var sel [2]int
-	sel = [2]int{-1, -1}
+	sel := [2]int{-1, -1}
 	hm := Heatmap([]HeatmapRow{
 		{Label: "Mon", Values: []float64{1, 5, 9}},
 		{Label: "Tue", Values: []float64{2, 4, 8}},

@@ -31,8 +31,7 @@ type MarkdownFinder struct {
 	docOrigin  ggui.Point
 	serial     int
 
-	rev       *ggui.StateValue[int]
-	attachGen uint64
+	rev *ggui.StateValue[int]
 }
 
 type mdFindBlock struct {
