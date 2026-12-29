@@ -271,34 +271,49 @@ func TestDebouncedRearmRightBeforeExpiry(t *testing.T) {
 
 	t.Run("real_timer_reuse", func(t *testing.T) {
 		t.Parallel()
+		const wait = 30 * time.Millisecond
 		src := State(0)
 		var q *DebouncedValue[int]
 		var delivered []int
 		p := ProbeBuilder(func() Widget { return sized(0, 0) }, Sz(10, 10)).Setup(func() {
-			q = Debounced(src, 30*time.Millisecond)
+			q = Debounced(src, wait)
 			reactive.Watch[int](q, func(v int) { delivered = append(delivered, v) })
 		})
 		defer p.Close()
 		p.Frame()
-		delivered = nil
-
-		// Trigger, wait briefly, then re-arm via real.Reset before expiry.
-		reactive.Set(src, 1)
-		p.Frame()
-		time.Sleep(10 * time.Millisecond)
-		reactive.Set(src, 2)
-		p.Frame()
-
-		deadline := time.Now().Add(5 * time.Second)
-		for reactive.Untrack(q.Pending) {
-			if time.Now().After(deadline) {
-				t.Fatal("re-armed Debounced timer never settled")
+		settle := func() {
+			deadline := time.Now().Add(5 * time.Second)
+			for reactive.Untrack(q.Pending) {
+				if time.Now().After(deadline) {
+					t.Fatal("re-armed Debounced timer never settled")
+				}
+				if p.hasPosted() {
+					p.Frame()
+					continue
+				}
+				time.Sleep(time.Millisecond)
 			}
-			if p.hasPosted() {
-				p.Frame()
-				continue
+		}
+
+		// Trigger, wait briefly, then re-arm via real.Reset before expiry. On a
+		// busy machine the wait may last until after it, when 1 is delivered
+		// rightly: try again then.
+		for try := 1; ; try++ {
+			delivered = nil
+			start := time.Now()
+			reactive.Set(src, 1)
+			p.Frame()
+			time.Sleep(wait / 3)
+			reactive.Set(src, 2)
+			p.Frame()
+			inTime := time.Since(start) < wait
+			settle()
+			if inTime {
+				break
 			}
-			time.Sleep(time.Millisecond)
+			if try == 50 {
+				t.Skip("the machine is too busy to re-arm a timer in time")
+			}
 		}
 		if got := reactive.Peek[int](q); got != 2 {
 			t.Fatalf("value = %d, want 2", got)
