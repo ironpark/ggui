@@ -2,13 +2,18 @@ package ggui
 
 import (
 	"image"
+	"os"
 	"testing"
 
 	"github.com/ironpark/ggui/internal/gfxtest"
 )
 
-// The tests paint with no renderer: see gfxtest.MainHeadless.
+// The tests paint with no renderer: see gfxtest.MainHeadless. Those that
+// read pixels run in a process of their own: see TestRendered.
 func TestMain(m *testing.M) {
+	if os.Getenv(renderedEnv) != "" {
+		gfxtest.MainInFrame(m)
+	}
 	// New reads these in the background, and what that allocates is counted
 	// by whichever test then measures its own allocations.
 	systemUIFonts()

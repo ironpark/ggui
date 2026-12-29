@@ -127,7 +127,10 @@ type Window struct {
 	// changed out of the accessibility tree, or zero; followed says the
 	// last frame asked for the one after it at once. See noteSemantics.
 	semBehind time.Time
-	followed  bool
+	// framesOnly is set while the frame running paints, of what was asked for,
+	// new frames of texture views alone, which change nothing semantics tell.
+	framesOnly bool
+	followed   bool
 
 	// pointerAsked is that the pointer moved over widgets that read it,
 	// whose regions are among those asked for.

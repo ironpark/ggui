@@ -750,6 +750,17 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	}
 	window := Rct(Point{}, logical)
 	damage, why := w.partialRegions(kept, asked, window)
+	for range len(w.natives.mounted) {
+		if why != "" {
+			break
+		}
+		more, added := w.natives.texturesUnder(damage, asked)
+		if !added {
+			break
+		}
+		asked = more
+		damage, why = w.partialRegions(kept, asked, window)
+	}
 	if why != "" {
 		framestats.Refuse(why)
 		return false
@@ -769,6 +780,11 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	if w.stateChanged() || w.frameLoop.unheld || w.effectsRan() || w.root == nil {
 		framestats.Refuse("state changed")
 		return false
+	}
+	textures := w.natives.showsTextureIn(damage)
+	if textures {
+		// As before a whole frame's slots paint: see drawWhole.
+		w.natives.drainOnPaint()
 	}
 	c := &w.canvas
 	w.aim(target)
@@ -804,7 +820,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	case f.spilled || slices.ContainsFunc(damage, func(r Rect) bool { return w.cutsRead(target, c.physical(r)) }):
 		framestats.Refuse("spilled")
 		return false
-	case len(f.nativeSlots) > 0:
+	case !w.natives.repainted(f.nativeSlots, damage):
 		// A slot came into view that is not mounted: only a whole frame
 		// attaches its view, and the slot would keep its placeholder.
 		framestats.Refuse(nativeViewReached)
@@ -817,6 +833,12 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	}
 	f.retained.endPartial()
 	committed = true
+	clear(f.nativeSlots)
+	f.nativeSlots = f.nativeSlots[:0]
+	f.nativeTileMask = 0
+	if textures {
+		w.natives.drainOnPaint()
+	}
 	// Keep layers outside the dirty regions pooled across short bursts of
 	// partial paints, while aging and freeing untouched textures after
 	// render.LayerShrink consecutive partial frames.
@@ -832,7 +854,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	clear(f.offloads)
 	f.offloads = f.offloads[:0]
 	w.noteMotion(target)
-	w.noteSemantics(len(asked) > 0)
+	w.noteSemantics(len(asked) > 0 && !w.framesOnly)
 	w.flushAnnouncements()
 	w.finishBackdrop(screen, target, true)
 	return true

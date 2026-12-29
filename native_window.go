@@ -20,6 +20,9 @@ type paintedNativeSlot struct {
 	hitStart      int
 	hitEnd        int
 	holePunched   bool
+	drewTexture   bool        // it drew the view's image, not the placeholder
+	pixels        image.Point // see nativePlacement.pixels
+	shown         Rect        // see Canvas.slotReach
 	fullyOccluded bool
 	occluders     []image.Rectangle
 }
@@ -35,10 +38,16 @@ type underlaySink struct {
 }
 
 type mountedNativeSlot struct {
-	host    *nativeHost
-	gen     uint64
-	mode    nativeMode
-	bounds  image.Rectangle
+	host   *nativeHost
+	gen    uint64
+	mode   nativeMode
+	bounds image.Rectangle
+	pixels image.Point
+	// shown is where a texture slot drew the view's image, as the last whole
+	// frame painted it (Canvas.slotReach), and at the slot's bounds then.
+	// It is empty while the slot shows the placeholder.
+	shown   Rect
+	at      Rect
 	clip    image.Rectangle
 	scale   float64
 	visible bool // the view is shown; false for one mounted but not presentable
@@ -60,7 +69,10 @@ type nativeWindowHost struct {
 	sink            underlaySink
 	mounted         map[*nativeHost]*mountedNativeSlot
 	pendingHides    []pendingNativeHide
-	drainers        []nativeDrainer // met in this window's slots; see nativeFramer
+	drainers        []nativeDrainer // of the views in this window's slots; see nativeFramer
+	drainersNext    []nativeDrainer // scratch of drainPainted
+	leaving         []leavingDrainer
+	refused         []*nativeHost // painted in the last whole frame, and would not attach
 	hadSlots        bool
 	lastOpaque      bool
 	opaqueInit      bool
@@ -94,6 +106,42 @@ type nativeWindowHost struct {
 	// dirt (Window.takeDirty), so that a view announcing sixty frames a
 	// second marks the window dirty once for each one painted.
 	invalidated atomic.Bool
+	// framed is set when a view of the window announced a new frame
+	// (nativeLease.frameReady), until takeFrames.
+	framed atomic.Bool
+}
+
+// leavingDrainer is a drainer none of whose views the window shows any more,
+// and how many more frames it is called around.
+type leavingDrainer struct {
+	d      nativeDrainer
+	frames int
+}
+
+// leavingFrames is for how many whole frames a drainer is called once its
+// last view went, the frame without the view being the first: it may free an
+// image two calls after it was replaced.
+const leavingFrames = 2
+
+// takeFrames appends to asked the slots whose views announced a new frame,
+// where they are now, and reports whether one of them can only be painted
+// whole, as it did not draw its view the last time.
+func (h *nativeWindowHost) takeFrames(asked []Rect) ([]Rect, bool) {
+	if !h.framed.Swap(false) {
+		return asked, false
+	}
+	whole := false
+	for _, m := range h.mounted {
+		if m.host.framed.Swap(0) != m.gen {
+			continue
+		}
+		if m.shown.Empty() {
+			whole = true
+		} else {
+			asked = append(asked, m.shown)
+		}
+	}
+	return asked, whole
 }
 
 // invalidate asks w, whose host h is, for a whole frame because a native
@@ -113,18 +161,72 @@ func (h *nativeWindowHost) drainOnPaint() {
 	for _, d := range h.drainers {
 		d.drainFrame()
 	}
+	for _, l := range h.leaving {
+		l.d.drainFrame()
+	}
 }
 
-// meetDrainers adds the drainers of the views painted in slots to those the
-// window calls.
-func (h *nativeWindowHost) meetDrainers(w *Window, slots []paintedNativeSlot) {
+// refusesNative reports whether another window has h, which would not attach
+// in w when w last painted its slot: what it shows is not w's to draw. A view
+// no window has, as a WebView that crashed, is not refused: what it left with
+// its drainer is still to be let go of.
+func (w *Window) refusesNative(h *nativeHost) bool {
+	if w == nil || !slices.Contains(w.natives.refused, h) {
+		return false
+	}
+	owner, _ := h.owners()
+	return owner != nil && owner != w
+}
+
+// drainPainted calls the drainers of the views painted in slots, and those
+// whose last view went, which the window lets go of after leavingFrames: a
+// window that shows one view after another keeps none of those gone.
+func (h *nativeWindowHost) drainPainted(w *Window, slots []paintedNativeSlot) {
+	next := h.drainersNext[:0]
 	for i := range slots {
 		f, ok := slots[i].host.view.(nativeFramer)
-		if !ok {
+		if !ok || w.refusesNative(slots[i].host) {
 			continue
 		}
-		if d := f.nativeFrameDrainer(w); d != nil && !slices.Contains(h.drainers, d) {
-			h.drainers = append(h.drainers, d)
+		if d := f.nativeFrameDrainer(w); d != nil && !slices.Contains(next, d) {
+			next = append(next, d)
+		}
+	}
+	h.leaving = slices.DeleteFunc(h.leaving, func(l leavingDrainer) bool { return slices.Contains(next, l.d) })
+	h.leaveDrainersBut(next)
+	clear(h.drainers)
+	h.drainers, h.drainersNext = next, h.drainers[:0]
+	h.drainOnPaint()
+	for i := range h.leaving {
+		h.leaving[i].frames--
+	}
+	h.leaving = slices.DeleteFunc(h.leaving, func(l leavingDrainer) bool { return l.frames <= 0 })
+	if len(h.leaving) > 0 {
+		wakeWindow(w)
+	}
+}
+
+// meetDrainer calls the drainer of nh, whose slot w painted, if drainPainted
+// did not: another window had nh until this frame.
+func (h *nativeWindowHost) meetDrainer(w *Window, nh *nativeHost) {
+	f, ok := nh.view.(nativeFramer)
+	if !ok {
+		return
+	}
+	d := f.nativeFrameDrainer(w)
+	if d == nil || slices.Contains(h.drainers, d) {
+		return
+	}
+	h.leaving = slices.DeleteFunc(h.leaving, func(l leavingDrainer) bool { return l.d == d })
+	h.drainers = append(h.drainers, d)
+	d.drainFrame()
+}
+
+// leaveDrainersBut has the window's drainers that are not in stay leave.
+func (h *nativeWindowHost) leaveDrainersBut(stay []nativeDrainer) {
+	for _, d := range h.drainers {
+		if !slices.Contains(stay, d) {
+			h.leaving = append(h.leaving, leavingDrainer{d: d, frames: leavingFrames})
 		}
 	}
 }
@@ -143,8 +245,11 @@ func (h *nativeWindowHost) windowMoved() {
 }
 
 func (h *nativeWindowHost) activeOrPrevious() bool {
-	return len(h.mounted) > 0 || h.hadSlots || h.needsSync || len(h.pendingHides) > 0 || h.forcePTSync || h.appliedSyncGen.Load() < h.wantSyncGen
+	return len(h.mounted) > 0 || h.hadSlots || h.drains() || h.needsSync || len(h.pendingHides) > 0 || h.forcePTSync || h.appliedSyncGen.Load() < h.wantSyncGen
 }
+
+// drains reports whether the window has drainers to call or to let go of.
+func (h *nativeWindowHost) drains() bool { return len(h.drainers) > 0 || len(h.leaving) > 0 }
 
 func (h *nativeWindowHost) pendingResync() bool {
 	return h.needsSync || len(h.pendingHides) > 0 || h.forcePTSync || h.appliedSyncGen.Load() < h.wantSyncGen
@@ -239,6 +344,14 @@ func (h *nativeWindowHost) detachAll(w *Window, sink underlaySink) {
 		}
 		clear(h.pendingHides)
 		h.pendingHides = h.pendingHides[:0]
+	}
+	// A window shown again calls the drainers of the views it had as any
+	// whose view went; one that closes paints no more, and keeps none.
+	h.leaveDrainersBut(nil)
+	clear(h.drainers)
+	h.drainers = h.drainers[:0]
+	if w.releasing.Load() {
+		h.leaving = nil
 	}
 	h.hadSlots = false
 	h.needsSync = true
@@ -384,15 +497,15 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 	}
 
 	slots := fs.nativeSlots
-	if len(slots) == 0 && len(w.natives.mounted) == 0 && !w.natives.hadSlots && !w.natives.pendingResync() {
+	if len(slots) == 0 && len(w.natives.mounted) == 0 && !w.natives.hadSlots && !w.natives.pendingResync() && !w.natives.drains() {
 		return
 	}
 
 	// The slots have painted: what a view staged for this frame's paint is
 	// drawn, and what the paint replaced can go.
-	w.natives.meetDrainers(w, slots)
-	w.natives.drainOnPaint()
+	w.natives.drainPainted(w, slots)
 
+	refused := w.natives.refused[:0:0]
 	target := w.nativeTarget(scale)
 	seen := make(map[*nativeHost]bool, len(slots))
 
@@ -446,8 +559,13 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		// hide, if one is pending, would hide what it shows next.
 		seen[nh] = true
 		if !ok {
+			refused = append(refused, nh)
+			if sl.drewTexture {
+				wakeWindow(w)
+			}
 			continue
 		}
+		w.natives.meetDrainer(w, nh)
 		if attached && mode == nativeTexture {
 			// The slot painted before it had this view: paint it again, to
 			// draw what the view has and to register the regions that
@@ -496,13 +614,28 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 			}
 		}
 
+		pixels := sl.pixels
+		prev.shown, prev.at = Rect{}, sl.bounds
+		if mode == nativeTexture {
+			if sl.drewTexture {
+				prev.shown = sl.shown
+			}
+			if sl.drewTexture != (nh.texture() != nil) {
+				// The view got its first image, or lost the one it had, once
+				// the slot had painted: paint what it has now, and register
+				// what forwards it the pointer.
+				wakeWindow(w)
+			}
+		}
+
 		sameRegion := slices.Equal(prev.region, regionRects)
-		if prev.gen != gen || prev.bounds != fullBounds || prev.clip != clipRect || prev.scale != scale ||
+		if prev.gen != gen || prev.bounds != fullBounds || prev.pixels != pixels || prev.clip != clipRect || prev.scale != scale ||
 			prev.visible != reveal || !sameRegion {
 			stateChanged = true
 			prev.gen = gen
 			prev.mode = mode
 			prev.bounds = fullBounds
+			prev.pixels = pixels
 			prev.clip = clipRect
 			prev.scale = scale
 			prev.visible = reveal
@@ -521,6 +654,7 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 			gen:  gen,
 			p: nativePlacement{
 				bounds:  fullBounds,
+				pixels:  pixels,
 				clip:    clipRect,
 				region:  prev.region,
 				scale:   scale,
@@ -528,6 +662,8 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 			},
 		})
 	}
+
+	w.natives.refused = refused
 
 	// Drop any pending hides for views that were remounted in this window.
 	if len(w.natives.pendingHides) > 0 {
@@ -641,17 +777,67 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 const nativeViewReached = "native view"
 
 // reachedBy reports whether a frame that paints damage alone may touch a
-// mounted slot: damage lies over its hole or right beside it, where rounding
-// to pixels may take it in, or the slot shows a texture, which only a whole
-// frame takes up anew (see drainOnPaint).
+// mounted slot it cannot paint: damage lies over an underlay's hole or right
+// beside it, where rounding to pixels may take it in, or over a texture slot
+// that showed its placeholder.
 func (h *nativeWindowHost) reachedBy(damage []Rect) bool {
 	for _, m := range h.mounted {
-		if m.mode != nativeUnderlay {
-			return true
+		if m.mode == nativeTexture && !m.shown.Empty() {
+			continue
 		}
 		if slices.ContainsFunc(damage, func(d Rect) bool { return rectToImageRect(d.Grow(2)).Overlaps(m.clip) }) {
 			return true
 		}
 	}
 	return false
+}
+
+// texturesUnder returns asked with every texture slot damage reaches and does
+// not cover added, and whether that added any: a slot is painted all of it
+// or not at all, for the image it draws may be another than the one the rest
+// of it shows.
+func (h *nativeWindowHost) texturesUnder(damage, asked []Rect) ([]Rect, bool) {
+	added := false
+	for _, m := range h.mounted {
+		if m.shown.Empty() || !slices.ContainsFunc(damage, m.shown.Overlaps) || heldBy(damage, m.shown) {
+			continue
+		}
+		if !added {
+			asked, added = slices.Clone(asked), true
+		}
+		asked = append(asked, m.shown)
+	}
+	return asked, added
+}
+
+// showsTextureIn reports whether damage reaches a texture slot.
+func (h *nativeWindowHost) showsTextureIn(damage []Rect) bool {
+	for _, m := range h.mounted {
+		if !m.shown.Empty() && slices.ContainsFunc(damage, m.shown.Overlaps) {
+			return true
+		}
+	}
+	return false
+}
+
+// repainted reports whether slots, painted by a frame that paints damage
+// alone, are the texture slots the last whole frame left there, each where
+// it was and clipped as it was: nothing is to be attached, placed, let go or
+// registered anew.
+func (h *nativeWindowHost) repainted(slots []paintedNativeSlot, damage []Rect) bool {
+	for nh, m := range h.mounted {
+		if !m.shown.Empty() && slices.ContainsFunc(damage, m.shown.Overlaps) &&
+			!slices.ContainsFunc(slots, func(sl paintedNativeSlot) bool { return sl.host == nh }) {
+			return false
+		}
+	}
+	for i := range slots {
+		sl := &slots[i]
+		m := h.mounted[sl.host]
+		if m == nil || !sl.drewTexture || !sl.host.liveGen(m.gen) ||
+			sl.shown != m.shown || sl.bounds != m.at || sl.pixels != m.pixels {
+			return false
+		}
+	}
+	return true
 }

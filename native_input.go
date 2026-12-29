@@ -143,12 +143,14 @@ func (h *nativeInput) HandleKey(ev KeyEvent) {
 		if !reactive.Peek(h.host.focused) {
 			h.host.setViewFocused(true)
 		}
+		h.noteFocus(true)
 	case KeyBlur:
 		if h.outlived() {
 			return // the view, and its focus, are another window's
 		}
 		h.releaseKeys()
 		h.host.setViewFocused(false)
+		h.noteFocus(false)
 	case KeyPress:
 		if h.outlived() {
 			return
@@ -173,6 +175,14 @@ func (h *nativeInput) HandleKey(ev KeyEvent) {
 		if ks := h.host.keySink(currentInputWindow()); ks != nil && ev.Text != "" {
 			ks.sendText(ev.Text)
 		}
+	}
+}
+
+// noteFocus reports ggui's focus as the view's own when it shows as a
+// texture: the OS has no focus of it to report (nativeLease.focusChanged).
+func (h *nativeInput) noteFocus(focused bool) {
+	if h.host.lastMode() == nativeTexture {
+		reactive.Set(h.host.focused, focused)
 	}
 }
 

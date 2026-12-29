@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -44,7 +45,7 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 	}
 	fullRect := r
 	if c.space != nil {
-		fullRect = c.space.window(r, false)
+		fullRect = c.space.window(r, true)
 	}
 
 	f := c.fs()
@@ -68,11 +69,12 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 	// Paint the texture, transparent hole, or opaque placeholder BEFORE appending
 	// the paintedNativeSlot so the widget's own placeholder/texture draw never
 	// records itself as an occluder via noteCover.
-	punched := false
+	punched, drew := false, false
 	switch mode := h.lastMode(); {
-	case mode == nativeTexture:
+	case mode == nativeTexture && !f.nativeWindow.refusesNative(h):
 		if tex := h.texture(); tex != nil {
-			c.DrawImage(tex, r, ImageOptions{Fit: FitFill})
+			c.DrawImage(tex, c.snapSlot(r), ImageOptions{Fit: FitFill})
+			drew = true
 		} else {
 			c.FillRect(r, nativePlaceholder)
 		}
@@ -96,8 +98,52 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 		hitStart:    hitStart,
 		hitEnd:      hitEnd,
 		holePunched: punched,
+		drewTexture: drew,
+		pixels:      slotPixels(r, c.Scale()),
+		shown:       c.slotReach(r),
 	})
 	f.nativeTileMask |= f.tileMask(clipRect)
+}
+
+// snapSlot is r moved to whole device pixels, at the size slotPixels gives a
+// texture view for it, so that an image of that size is not resampled. In a
+// transformed space there are no whole pixels to move to.
+func (c *Canvas) snapSlot(r Rect) Rect {
+	if c.space != nil {
+		return r
+	}
+	size := slotPixels(r, c.Scale())
+	w, h := float64(size.X), float64(size.Y)
+	// Not past the pixels r reaches, which a clip to r leaves.
+	x := min(snapPx(c.px(r.Origin.X)), math.Ceil(c.px(r.Origin.X+r.Size.W))-w)
+	y := min(snapPx(c.px(r.Origin.Y)), math.Ceil(c.px(r.Origin.Y+r.Size.H))-h)
+	return Rct(Pt(c.dp(x), c.dp(y)), Sz(c.dp(w), c.dp(h)))
+}
+
+// slotReach is the part of the window that an image drawn in the slot r may
+// change, whatever region of it is being painted: what the layout's clips
+// leave of it. It is a device pixel more than the slot, for the pixels it
+// covers in part, and that before a Transform, whose filter spreads the edge
+// as it scales. A scaled Layer does not tell where on the screen it puts what
+// is painted in it: there it is the whole window.
+func (c *Canvas) slotReach(r Rect) Rect {
+	if c.fs().scaledLayers > 0 {
+		return Rect{Size: c.fs().logical}
+	}
+	px := c.dp(1)
+	r = c.layoutVisible(r).Grow(px)
+	if c.space != nil {
+		r = c.space.layoutWindow(r).Grow(px)
+	}
+	return r.Intersect(Rect{Size: c.fs().logical})
+}
+
+// layoutVisible is Visible but for the region a frame paints in part.
+func (c *Canvas) layoutVisible(r Rect) Rect {
+	if clip, ok := c.enclosingLayoutClip(); ok {
+		return r.Intersect(clip)
+	}
+	return r
 }
 
 // punchHole clears physical pixels to premultiplied alpha 0 so an OS underlay

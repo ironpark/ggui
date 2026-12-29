@@ -3,6 +3,7 @@ package ggui
 import (
 	"image"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggfx"
@@ -64,6 +65,12 @@ type nativeTarget struct {
 // nativePlacement is where a view is, in the window's logical coordinates.
 type nativePlacement struct {
 	bounds image.Rectangle // the whole view; content is laid out at this size
+	// pixels is the slot's own size in device pixels: an image of that size
+	// is drawn pixel for pixel, wherever the slot lies. It is not bounds
+	// times scale, bounds being rounded out to whole logical pixels, and
+	// being what holds the slot in the window where a Transform turns or
+	// scales it: there the image is drawn at this size, then transformed.
+	pixels image.Point
 	clip   image.Rectangle // the part the slot shows
 	// region is clip less everything ggui painted over the slot, as
 	// rectangles that do not overlap. It is given only to a view shown.
@@ -113,8 +120,16 @@ type (
 	// nativeFramer is a view whose frames are staged off the UI goroutine
 	// and taken up there: its drainer is called before a frame's slots paint
 	// and after, so that what they draw is what was staged, and what it
-	// replaced is let go. Views sharing a drainer share the calls; a window
-	// keeps calling a drainer it has met while it has native slots.
+	// replaced is let go. Views sharing a drainer share the calls.
+	//
+	// A window calls the drainers of the views whose slots it paints, a
+	// released one too, which may have left something to free, and around
+	// the paint of two frames more once the last of a drainer's slots went:
+	// enough for a drainer that frees an image two calls after it was
+	// replaced. So a drainer is called after nativeDetach. A frame that
+	// paints no texture slot may call none, one painted anew may call three
+	// times, and a window that closes calls none: a view that ends frees
+	// what waits.
 	nativeFramer interface {
 		nativeFrameDrainer(w *Window) nativeDrainer
 	}
@@ -215,6 +230,10 @@ type nativeHost struct {
 	input   *nativeInput
 	now     func() time.Time // time.Now, but for a test's clock; see clock
 
+	// framed is the lease generation a new frame was announced under
+	// (nativeLease.frameReady) until its window takes it up; 0 for none.
+	framed atomic.Uint64
+
 	mu        sync.Mutex
 	owner     *Window
 	lastOwner *Window // the window to tell when it has none
@@ -287,7 +306,28 @@ func (l nativeLease) invalidate() {
 	}
 }
 
-// focusChanged reports the OS focus coming to the view, or leaving it.
+// frameReady asks for the slot of a texture view to be painted again because
+// the image has a new frame, and nothing else changed: its size on the
+// screen, its cursor and whether it is presentable are what they were. The
+// window paints the slot alone where it can, so that a camera in a corner
+// does not cost the window sixty whole frames a second. Until the slot shows
+// the view it is invalidate. What it paints is settled when the window takes
+// it up, wherever the slot is by then. It is as cheap as invalidate. Any
+// goroutine.
+func (l nativeLease) frameReady() {
+	w := l.w
+	if w == nil || l.h.framed.Load() == l.gen || w.Closed() || !l.live() {
+		return
+	}
+	// The host's mark before the window's: a frame that takes the window's
+	// finds the host's.
+	l.h.framed.Store(l.gen)
+	w.natives.framed.Store(true)
+	w.wakeFrame()
+}
+
+// focusChanged reports the OS focus coming to the view, or leaving it. A
+// texture view has no focus but ggui's, which the host knows of itself.
 func (l nativeLease) focusChanged(focused bool) {
 	h, w := l.h, l.w
 	l.post(func() {
@@ -589,7 +629,7 @@ func (h *nativeHost) cursor() (CursorShape, bool) {
 
 // texture is the image a texture view's slot draws, nil for none yet.
 func (h *nativeHost) texture() *ggfx.Image {
-	if t, ok := h.view.(nativeTexturer); ok && h.presentable() {
+	if t, ok := h.view.(nativeTexturer); ok && !h.isReleased() && h.presentable() {
 		return t.nativeTexture()
 	}
 	return nil

@@ -3411,6 +3411,22 @@ func TestWebViewContractV2Regression_DirectCrossWindowReparentReleasesInput(t *t
 	}
 }
 
+// The driver of a view that crashed is drained while the backoff keeps the
+// view from being made again, and in the frame that makes it.
+func TestWebViewContractV2ReplayDrainAfterCrash(t *testing.T) {
+	homun.Replay(t, "v1:f994d429:22:9be128b6ea631098:00000000000001080001010d0000010d000001090000", wvcProperty,
+		homun.WithPropID("webview_contract_v2_stateful"),
+	)
+}
+
+// So is that of a closed one whose slot is still painted, in a window opened
+// again since.
+func TestWebViewContractV2ReplayDrainAfterClose(t *testing.T) {
+	homun.Replay(t, "v1:f994d429:20:0f635324de765313:0100000001140001060001160000011700011b00", wvcProperty,
+		homun.WithPropID("webview_contract_v2_stateful"),
+	)
+}
+
 // Replay regression pinning the exact shrunk homun token for Bug #7.
 func TestWebViewContractV2ReplayBug7(t *testing.T) {
 	homun.Replay(t, "v1:f994d429:16:4938867c182d29a3:010000000112000601000100010d0100", wvcProperty,

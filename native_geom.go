@@ -41,6 +41,13 @@ func snapDeviceRect(r Rect, scale float64) image.Rectangle {
 	return image.Rect(x0, y0, x1, y1)
 }
 
+// slotPixels is the size of a slot of bounds r in device pixels. It does not
+// depend on where r lies, so that a view is not asked for another size as it
+// scrolls.
+func slotPixels(r Rect, scale float64) image.Point {
+	return image.Pt(max(int(snapPx(r.Size.W*scale)), 1), max(int(snapPx(r.Size.H*scale)), 1))
+}
+
 // subtractRects returns a canonical, coalesced Y-X banded slice of pairwise-
 // disjoint, non-empty rectangles covering exactly the points in base that lie
 // outside every rect in occluders.

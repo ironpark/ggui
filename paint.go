@@ -425,6 +425,11 @@ func (c *Canvas) Layer(o LayerOptions, paint func(layer *Canvas)) {
 		return
 	}
 	scaled := o.Scale != 0 && o.Scale != 1
+	if scaled {
+		f := c.fs()
+		f.scaledLayers++
+		defer func() { f.scaledLayers-- }()
+	}
 	// Unscaled, nothing painted outside the clip can show, so the layer
 	// is cleared and composited over the clip alone.
 	var area image.Rectangle

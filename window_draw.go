@@ -23,6 +23,12 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 		dirtyBits |= dirtyOther
 	}
 	asked := w.takeRepaints()
+	frames := -len(asked)
+	asked, whole := w.natives.takeFrames(asked)
+	frames += len(asked)
+	if whole {
+		dirtyBits |= dirtyOther
+	}
 	pointer := w.pointerAsked
 	w.pointerAsked = false
 	if (dirtyBits == 0 || dirtyBits == dirtySignal) && w.paintedLayoutCount == w.layoutCount && !w.effectsRan() && w.paintOnlyChange(w.logicalSize(screen)) {
@@ -50,6 +56,7 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 			}
 		}
 	}
+	w.framesOnly = len(asked) == frames
 	if w.skipFrame(kept, dirtyBits, asked) {
 		return
 	}
@@ -62,7 +69,8 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 	// Only a whole frame reconciles the native view slots. One is painted
 	// while they are still settling, or when a scroll moved, which may carry a
 	// slot with it. Any other frame leaves the slots where they are:
-	// drawPartial refuses one that reaches a slot.
+	// drawPartial refuses one that reaches an underlay, or finds a texture's
+	// slot other than it was.
 	forceWholeNative := w.natives.pendingResync() || len(contained) > 0 && w.natives.activeOrPrevious()
 	if wanted := len(w.motion) > 0 || len(asked) > 0; dirtyBits != 0 || forceWholeNative {
 		if wanted || len(contained) > 0 {

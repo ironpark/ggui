@@ -122,6 +122,7 @@ type passState struct {
 	// Native view slots painted in this pass, reconciled after paint.
 	nativeWindow *Window
 	nativeSlots  []paintedNativeSlot
+	scaledLayers int // how many scaled Layers what is painting now is in
 
 	motionState // what a frame painted in part repaints; see damage.go
 	strict      strictState
