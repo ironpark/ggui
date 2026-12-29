@@ -2050,3 +2050,332 @@ func TestUpdateHoverCacheInvalidatesOnModsAndRegionsRefresh(t *testing.T) {
 		t.Fatalf("post-refresh moves = %d, want 3", h.moves)
 	}
 }
+
+type adaptiveWithinHandler struct {
+	take bool
+	hits int
+}
+
+func (w *adaptiveWithinHandler) HandlePointerWithin(PointerEvent) bool {
+	w.hits++
+	return w.take
+}
+
+type adaptivePointerHandler struct {
+	id      int
+	consume bool
+}
+
+func (h *adaptivePointerHandler) HandlePointer(PointerEvent) bool { return h.consume }
+
+type adaptiveDropHandler struct {
+	id     int
+	accept bool
+	drops  int
+}
+
+func (h *adaptiveDropHandler) HandlePointer(PointerEvent) bool { return false }
+func (h *adaptiveDropHandler) HandleDrag(ev DragEvent) bool    { return h.accept }
+func (h *adaptiveDropHandler) HandleDrop(ev DropEvent) bool {
+	if !h.accept {
+		return false
+	}
+	h.drops++
+	return true
+}
+func (h *adaptiveDropHandler) AcceptsDrop(v any) bool { return h.accept && v == "item" }
+func (h *adaptiveDropHandler) DropHover(bool)         {}
+func (h *adaptiveDropHandler) DropOver(any, Point)    {}
+func (h *adaptiveDropHandler) Drop(any, Point)        {}
+
+func TestAdaptiveRegionBVHLifecycleAndEquivalence(t *testing.T) {
+	t.Parallel()
+	const n = 96 // >= regionBVHThreshold
+
+	t.Run("defers build until threshold and resets per generation", func(t *testing.T) {
+		regions := make([]hitRegion, n)
+		for i := range n {
+			r := Rct(Pt(float64(i%12)*20, float64(i/12)*20), Sz(18, 18))
+			regions[i] = hitRegion{
+				rect:    r,
+				full:    r,
+				pointer: &adaptivePointerHandler{id: i, consume: true},
+				key:     &bareChordClaimer{},
+				shaped:  i%4 == 0,
+				cursor:  CursorShapePointer,
+			}
+		}
+		var in inputState
+		in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+		if in.ix.bvhReady || in.ix.spatialQueries != 0 {
+			t.Fatalf("after setRegions: bvhReady=%v spatialQueries=%d", in.ix.bvhReady, in.ix.spatialQueries)
+		}
+
+		// Cached updateCursor must not advance spatialQueries once cached.
+		p0 := Pt(5, 5)
+		in.updateCursor(p0)
+		if in.cursor != CursorShapePointer {
+			t.Fatalf("cursor = %v, want Pointer", in.cursor)
+		}
+		if in.ix.bvhReady || in.ix.spatialQueries != 1 {
+			t.Fatalf("after 1st cursor query: bvhReady=%v spatialQueries=%d", in.ix.bvhReady, in.ix.spatialQueries)
+		}
+		in.updateCursor(p0) // cached hit
+		if in.ix.bvhReady || in.ix.spatialQueries != 1 {
+			t.Fatalf("cached updateCursor incremented spatialQueries: bvhReady=%v spatialQueries=%d", in.ix.bvhReady, in.ix.spatialQueries)
+		}
+
+		// Queries 2..regionBVHMinQueries-1 stay linear; query #regionBVHMinQueries builds BVH.
+		for q := 2; q < regionBVHMinQueries; q++ {
+			if got := in.sendAt(PointerEvent{Kind: PointerMove, Pos: p0}); got != 0 {
+				t.Fatalf("linear sendAt query %d = %d, want 0", q, got)
+			}
+			if in.ix.bvhReady {
+				t.Fatalf("BVH built early on query %d (threshold %d)", q, regionBVHMinQueries)
+			}
+		}
+		if got := in.focusTargetAt(p0, -1); got != &regions[0] {
+			t.Fatalf("threshold focusTargetAt = %p, want %p", got, &regions[0])
+		}
+		if !in.ix.bvhReady {
+			t.Fatalf("BVH was not built on query #%d", regionBVHMinQueries)
+		}
+
+		// Next setRegions resets both bvhReady and spatialQueries (even if found had stale values).
+		stale := regionIndex{scopeAt: -1, cursors: true, bvhReady: true, spatialQueries: 99}
+		in.setRegions(regions, nil, stale)
+		if in.ix.bvhReady || in.ix.spatialQueries != 0 {
+			t.Fatalf("setRegions did not reset adaptive state: bvhReady=%v spatialQueries=%d", in.ix.bvhReady, in.ix.spatialQueries)
+		}
+	})
+
+	t.Run("linear and BVH match across traps, ancestors, cursors, transforms, overlaps, misses, and drags", func(t *testing.T) {
+		// Build a rich scene via Canvas so transformed spaces, parents, scopes,
+		// HitWithin ancestors, overlapping regions, cursor priority, and drags are real.
+		var c Canvas
+		scopeA := &focusScope{owner: "modal"}
+		outerWithin := &adaptiveWithinHandler{take: false}
+		takingWithin := &adaptiveWithinHandler{take: true}
+		dragSrc := &testDragSrc{}
+		dropOK := &adaptiveDropHandler{id: 1, accept: true}
+		dropNo := &adaptiveDropHandler{id: 2, accept: false}
+
+		// Background grid to exceed regionBVHThreshold.
+		for i := range 72 {
+			r := Rct(Pt(float64(i%9)*24, float64(i/9)*20), Sz(22, 18))
+			h := &adaptivePointerHandler{id: i, consume: i%3 != 0}
+			reg := hitRegion{rect: r, full: r, pointer: h}
+			if i%5 == 0 {
+				reg.key = &bareChordClaimer{}
+			}
+			if i%6 == 0 {
+				reg.shaped = true
+				reg.cursor = CursorShapeText
+			}
+			c.add(reg)
+		}
+
+		// Overlapping stack with cursor priority: default arrow above text I-beam.
+		overlap := Rct(Pt(40, 40), Sz(60, 60))
+		c.HitCursor(overlap, CursorShapeText)
+		c.HitCursor(Rct(Pt(50, 50), Sz(30, 30)), CursorShapeDefault) // explicit arrow masks I-beam
+
+		// Ancestor HitWithin wrapping a child control + focusable ancestor over clickable child.
+		ancRect := Rct(Pt(120, 20), Sz(80, 60))
+		c.addWithin(hitRegion{rect: ancRect, pointer: &adaptivePointerHandler{id: 200, consume: true}, key: &bareChordClaimer{}}, outerWithin)
+		childRect := Rct(Pt(130, 30), Sz(40, 30))
+		c.add(hitRegion{rect: childRect, pointer: &adaptivePointerHandler{id: 201, consume: true}})
+
+		// Taking HitWithin intercepts PointerDown before child.
+		takeRect := Rct(Pt(120, 100), Sz(70, 50))
+		c.addWithin(hitRegion{rect: takeRect, pointer: &adaptivePointerHandler{id: 202, consume: true}}, takingWithin)
+		c.add(hitRegion{rect: Rct(Pt(130, 110), Sz(30, 20)), pointer: &adaptivePointerHandler{id: 203, consume: true}})
+
+		// FocusTrap scoped regions.
+		c.FocusTrap(scopeA.owner, func() {}, func(dst *Canvas) {
+			dst.HitKey(Rct(Pt(20, 120), Sz(40, 30)), &bareChordClaimer{})
+		})
+
+		// Drag source + drop targets (non-accepting over accepting so traversal must fall through).
+		dragRect := Rct(Pt(200, 100), Sz(50, 50))
+		c.HitDrag(dragRect, dragSrc)
+		c.HitPointer(dragRect, dropOK)
+		c.HitPointer(dragRect, dropNo)
+
+		// Transformed (rotated 45°) region: placed clear of the background grid so
+		// an AABB corner point outside the rotated diamond is a genuine miss.
+		rotRect := Rct(Pt(320, 20), Sz(40, 40))
+		c.Transform(Affine{}.Rotate(math.Pi/4).About(Pt(340, 40)), func(dst *Canvas) {
+			dst.HitPointer(rotRect, &adaptivePointerHandler{id: 300, consume: true})
+			dst.HitCursor(rotRect, CursorShapeMove)
+		})
+
+		regions := c.fs().hits
+		withins := c.fs().withins
+		found := c.fs().found
+		if len(regions) < regionBVHThreshold {
+			t.Fatalf("len(regions) = %d, want >= %d", len(regions), regionBVHThreshold)
+		}
+
+		// Compare fresh linear instance (1 query per fresh setRegions) against a warmed BVH instance.
+		var warm inputState
+		warm.setRegions(regions, withins, found)
+		for range regionBVHMinQueries {
+			_ = warm.sendAt(PointerEvent{Kind: PointerMove, Pos: Pt(0, 0)})
+		}
+		if !warm.ix.bvhReady {
+			t.Fatal("warm instance failed to build BVH")
+		}
+
+		queryPoints := []Point{
+			Pt(5, 5),     // grid index 0
+			Pt(60, 60),   // overlap: explicit CursorShapeDefault over CursorShapeText
+			Pt(45, 45),   // overlap: CursorShapeText only
+			Pt(140, 40),  // HitWithin pass-through + focusable ancestor over clickable child
+			Pt(140, 120), // HitWithin taking PointerDown
+			Pt(30, 130),  // FocusTrap scoped region
+			Pt(220, 120), // Drag + drop fall-through
+			Pt(340, 40),  // Center of 45° rotated region (hit)
+			Pt(315, 15),  // Inside rotated AABB corner, outside diamond (miss!)
+			Pt(-50, -50), // Complete miss
+			Pt(999, 999), // Complete miss
+		}
+
+		freshLinear := func() *inputState {
+			var lin inputState
+			lin.setRegions(regions, withins, found)
+			return &lin
+		}
+
+		for _, pt := range queryPoints {
+			// 1. sendAt (PointerMove)
+			lin := freshLinear()
+			gotLin := lin.sendAt(PointerEvent{Kind: PointerMove, Pos: pt})
+			if lin.ix.bvhReady {
+				t.Fatalf("linear sendAt(Move, %v) unexpectedly built BVH", pt)
+			}
+			gotBVH := warm.sendAt(PointerEvent{Kind: PointerMove, Pos: pt})
+			if gotLin != gotBVH {
+				t.Fatalf("sendAt(Move, %v): linear=%d bvh=%d", pt, gotLin, gotBVH)
+			}
+
+			// 2. sendAt (PointerDown with HitWithin)
+			lin = freshLinear()
+			gotLin = lin.sendAt(PointerEvent{Kind: PointerDown, Pos: pt, Button: MouseButtonLeft})
+			gotBVH = warm.sendAt(PointerEvent{Kind: PointerDown, Pos: pt, Button: MouseButtonLeft})
+			if gotLin != gotBVH {
+				t.Fatalf("sendAt(Down, %v): linear=%d bvh=%d", pt, gotLin, gotBVH)
+			}
+
+			// 3. focusTargetAt (with and without blocker)
+			for _, blocker := range []int32{-1, gotBVH} {
+				lin = freshLinear()
+				fLin := lin.focusTargetAt(pt, blocker)
+				fBVH := warm.focusTargetAt(pt, blocker)
+				if fLin != fBVH {
+					t.Fatalf("focusTargetAt(%v, %d): linear=%p bvh=%p", pt, blocker, fLin, fBVH)
+				}
+			}
+
+			// 4. updateCursor
+			lin = freshLinear()
+			lin.updateCursor(pt)
+			warm.cursorCacheValid = false
+			warm.updateCursor(pt)
+			if lin.cursor != warm.cursor {
+				t.Fatalf("updateCursor(%v): linear=%v bvh=%v", pt, lin.cursor, warm.cursor)
+			}
+
+			// 5. pressDrag
+			lin = freshLinear()
+			lin.pressDrag(pt, nil)
+			warm.drag = nil
+			warm.pressDrag(pt, nil)
+			var dLin, dBVH Draggable
+			if lin.drag != nil {
+				dLin = lin.drag.candidate.drag
+			}
+			if warm.drag != nil {
+				dBVH = warm.drag.candidate.drag
+			}
+			if dLin != dBVH {
+				t.Fatalf("pressDrag(%v): linear=%v bvh=%v", pt, dLin, dBVH)
+			}
+
+			// 6. updateDrag (OS file drag over)
+			lin = freshLinear()
+			lin.updateDrag(frameInput{drag: true, dragAt: pt})
+			warm.dragTarget = nil
+			warm.updateDrag(frameInput{drag: true, dragAt: pt})
+			var dtLin, dtBVH PointerHandler
+			if lin.dragTarget != nil {
+				dtLin = lin.dragTarget.pointer
+			}
+			if warm.dragTarget != nil {
+				dtBVH = warm.dragTarget.pointer
+			}
+			if dtLin != dtBVH {
+				t.Fatalf("updateDrag(%v): linear=%v bvh=%v", pt, dtLin, dtBVH)
+			}
+
+			// 7. hoverDropZone (in-app drag drop zone)
+			lin = freshLinear()
+			linDrag := &appDrag{value: "item"}
+			lin.drag = linDrag
+			zLin := lin.hoverDropZone(linDrag, pt)
+			warmDrag := &appDrag{value: "item"}
+			warm.drag = warmDrag
+			zBVH := warm.hoverDropZone(warmDrag, pt)
+			if zLin != zBVH {
+				t.Fatalf("hoverDropZone(%v): linear=%p bvh=%p", pt, zLin, zBVH)
+			}
+			warm.drag = nil
+		}
+
+		// Sanity-check key ground-truth expectations so equivalence cannot pass vacuously.
+		warm.cursorCacheValid = false
+		warm.updateCursor(Pt(60, 60))
+		if warm.cursor != CursorShapeDefault {
+			t.Fatalf("cursor at overlap (60,60) = %v, want Default masking Text", warm.cursor)
+		}
+		warm.cursorCacheValid = false
+		warm.updateCursor(Pt(340, 40))
+		if warm.cursor != CursorShapeMove {
+			t.Fatalf("cursor at rotated center (340,40) = %v, want Move", warm.cursor)
+		}
+		if got := warm.sendAt(PointerEvent{Kind: PointerMove, Pos: Pt(315, 15)}); got >= 0 {
+			t.Fatalf("rotated AABB corner (315,15) hit region %d, want miss", got)
+		}
+		if got := warm.sendAt(PointerEvent{Kind: PointerDown, Pos: Pt(140, 120), Button: MouseButtonLeft}); got < 0 || regions[got].pointer == nil || regions[got].pointer.(*adaptivePointerHandler).id != 202 {
+			t.Fatalf("taking HitWithin at (140,120) returned idx %d, want ancestor id 202", got)
+		}
+		childIdx := warm.sendAt(PointerEvent{Kind: PointerDown, Pos: Pt(140, 40), Button: MouseButtonLeft})
+		if childIdx < 0 {
+			t.Fatal("expected hit on child inside ancestor at (140,40)")
+		}
+		// Active focus trap hides unscoped ancestor; scoped region is still reachable.
+		if f := warm.focusTargetAt(Pt(140, 40), childIdx); f != nil {
+			t.Fatalf("focus trap failed to block unscoped ancestor: got %+v", f)
+		}
+		if f := warm.focusTargetAt(Pt(30, 130), -1); f == nil || f.scope == nil {
+			t.Fatalf("focus trap missed scoped region at (30,130): got %+v", f)
+		}
+
+		// Without the focus trap, verify ancestor focus delivery through a child blocker matches in linear vs BVH.
+		unscoped := slices.Clone(regions)
+		for i := range unscoped {
+			unscoped[i].scope = nil
+		}
+		var linNoTrap, bvhNoTrap inputState
+		linNoTrap.setRegions(unscoped, withins, regionIndex{scopeAt: -1, cursors: found.cursors, within: found.within})
+		bvhNoTrap.setRegions(unscoped, withins, regionIndex{scopeAt: -1, cursors: found.cursors, within: found.within})
+		for range regionBVHMinQueries {
+			_ = bvhNoTrap.sendAt(PointerEvent{Kind: PointerMove, Pos: Pt(0, 0)})
+		}
+		ancLin := linNoTrap.focusTargetAt(Pt(140, 40), childIdx)
+		ancBVH := bvhNoTrap.focusTargetAt(Pt(140, 40), childIdx)
+		if ancLin == nil || ancBVH == nil || ancLin.pointer != ancBVH.pointer || ancLin.pointer.(*adaptivePointerHandler).id != 200 {
+			t.Fatalf("unscoped ancestor focus with blocker %d: linear=%v bvh=%v, want id 200", childIdx, ancLin, ancBVH)
+		}
+	})
+}
