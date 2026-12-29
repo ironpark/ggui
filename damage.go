@@ -789,12 +789,13 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	defer func() {
 		f.partial, f.regions, f.moved = false, nil, false
 		if !committed {
+			w.cancelForgetPaintDeps()
 			// Keep coverage and diagnostics for the whole-frame retry.
 			f.retained.abortPartial()
 		}
 	}()
 	w.forgetReads(damage, target.Bounds())
-	w.forgetPaintDeps(damage, window)
+	w.markForgottenPaintDeps(damage, window)
 	var changed bool
 	w.recordPaint(f, func() { changed = w.paintDamage(f, damage, background) })
 	switch {
@@ -815,6 +816,7 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 		framestats.Refuse("overlay")
 		return false
 	}
+	w.sweepForgottenPaintDeps()
 	f.retained.endPartial()
 	committed = true
 	// Keep layers outside the dirty regions pooled across short bursts of
