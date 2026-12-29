@@ -24,6 +24,9 @@ func TestIndexFoldIgnoresCase(t *testing.T) {
 		{"foo 123 bar", "123", 0, 4, 7},
 		{"abc", "abc", -3, 0, 3},
 		{"ab", "abc", 0, -1, -1},
+		{"ab\xffcd", "\xc3", 0, 2, 3}, // bytes that are not UTF-8 are all one
+		{"ab\xffcd", "\ufffdC", 0, 2, 4},
+		{"ab\ufffdcd", "\xff", 0, 2, 5},
 	} {
 		if lo, hi := IndexFold(c.s, c.needle, c.from); lo != c.lo || hi != c.hi {
 			t.Errorf("IndexFold(%q, %q, %d) = %d, %d; want %d, %d", c.s, c.needle, c.from, lo, hi, c.lo, c.hi)
@@ -94,6 +97,7 @@ func FuzzIndexFold(f *testing.F) {
 	f.Add("Hello World", "WORLD", 0)
 	f.Add("Kelvin K k", "k", 1)
 	f.Add("ÄBC äbc \xff", "Äb", 2)
+	f.Add("0000ä000\xff", "\xc3", 2)
 	f.Fuzz(func(t *testing.T, s, needle string, from int) {
 		lo, hi := IndexFold(s, needle, from)
 		wlo, whi := indexFoldSlow(s, needle, from)

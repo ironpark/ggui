@@ -82,6 +82,9 @@ func CompileFold(needle string) FoldMatcher {
 	case l0 < utf8.RuneSelf:
 		m.mode = foldModeASCIIExact
 		m.lead0 = byte(l0)
+	case l0 == utf8.RuneError:
+		// What a byte that is not UTF-8 decodes to, whichever byte it is.
+		m.mode = foldModeGeneral
 	default:
 		// Collect all distinct UTF-8 lead bytes of runes in SimpleFold(l0)
 		// (plus l0 itself) that lowercase to l0.
