@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   shard:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -30,7 +30,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            cmd/ggui/go.sum
       - uses: ggstaxx/tools@v0.2.2
 
       - name: Install test fonts and Mesa
@@ -64,14 +66,16 @@ jobs:
 
   merge:
     needs: shard
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            cmd/ggui/go.sum
       - uses: ggstaxx/tools@v0.2.2
 
       - uses: actions/download-artifact@v8

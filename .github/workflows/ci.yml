@@ -147,7 +147,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            cmd/ggui/go.sum
       - uses: ggstaxx/tools@v0.2.2
 
       - id: cache-key
@@ -286,7 +288,8 @@ jobs:
       - name: Test with the inspector
         run: go test -tags ggui_inspector . ./widget
       - name: Test the debug build
-        run: go test -tags ggui_debug . ./widget ./internal/reactive
+        shell: bash
+        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (${{ matrix.os }})" -summary "$GITHUB_STEP_SUMMARY" . ./widget ./internal/reactive
       # The build ggui dev shows in its viewer: ggwd's remote backend is
       # linked in. The tests set the viewer's socket in the environment and
       # need no viewer.
@@ -373,6 +376,29 @@ jobs:
             go.sum
             cmd/ggui/go.sum
       - uses: ggstaxx/tools@v0.2.2
+      - id: race-cache
+        run: |
+          set -euo pipefail
+          goversion=$(go env GOVERSION)
+          week=$(date -u +%G-%V)
+          cache_dir="${RUNNER_TEMP}/go-cache-race"
+          mkdir -p "$cache_dir"
+          echo "GOCACHE=$cache_dir" >> "$GITHUB_ENV"
+          echo "dir=$cache_dir" >> "$GITHUB_OUTPUT"
+          echo "prefix=go-cache-race-v1-linux-amd64-${goversion}" >> "$GITHUB_OUTPUT"
+          echo "week=$week" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'core'
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.GOCACHE }}
+          key: ${{ steps.race-cache.outputs.prefix }}-${{ steps.race-cache.outputs.week }}
+          restore-keys: ${{ steps.race-cache.outputs.prefix }}-
+      - if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'core') }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.GOCACHE }}
+          key: ${{ steps.race-cache.outputs.prefix }}-${{ steps.race-cache.outputs.week }}
+          restore-keys: ${{ steps.race-cache.outputs.prefix }}-
       - name: Workspace
         run: go work init . ./cmd/ggui
       - name: Install test fonts and Mesa
@@ -493,7 +519,7 @@ jobs:
         if: needs.changes.outputs.lib == 'true'
         env:
           HOMUN_CORPUS_STRICT: "1"
-        run: go test -tags ggui_debug . ./widget ./internal/reactive
+        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (macOS)" -summary "$GITHUB_STEP_SUMMARY" . ./widget ./internal/reactive
       - name: Test the remote display build
         if: needs.changes.outputs.lib == 'true'
         env:
@@ -765,6 +791,38 @@ jobs:
           cache-dependency-path: |
             go.sum
             cmd/ggui/go.sum
+      - id: lint-cache
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          goversion=$(go env GOVERSION)
+          week=$(date -u +%G-%V)
+          go_cache="${RUNNER_TEMP}/go-cache-lint"
+          sc_bin="$(go env GOPATH)/bin/staticcheck"
+          mkdir -p "$go_cache" "$HOME/.cache/staticcheck" "$(dirname "$sc_bin")"
+          {
+            echo "GOCACHE=$go_cache"
+            echo "GGUI_LINT_GOCACHE=$go_cache"
+            echo "GGUI_SC_BIN=$sc_bin"
+            echo "GGUI_SC_CACHE=$HOME/.cache/staticcheck"
+            echo "GGUI_LINT_GO_KEY=go-cache-lint-v1-${PLATFORM}-${goversion}-${week}"
+            echo "GGUI_LINT_GO_RESTORE=go-cache-lint-v1-${PLATFORM}-${goversion}-"
+            echo "GGUI_SC_KEY=staticcheck-v0.8.2-${PLATFORM}-${goversion}-${week}"
+            echo "GGUI_SC_RESTORE=staticcheck-v0.8.2-${PLATFORM}-${goversion}-"
+          } >> "$GITHUB_ENV"
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.GGUI_LINT_GOCACHE }}
+          key: ${{ env.GGUI_LINT_GO_KEY }}
+          restore-keys: ${{ env.GGUI_LINT_GO_RESTORE }}
+      - if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.GGUI_LINT_GOCACHE }}
+          key: ${{ env.GGUI_LINT_GO_KEY }}
+          restore-keys: ${{ env.GGUI_LINT_GO_RESTORE }}
       - name: Workspace
         run: |
           go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler ./cmd/ggui
@@ -793,20 +851,25 @@ jobs:
             go vet $PKGS
             go vet -tags ggui_inspector .
           fi
-      - id: sc-paths
-        run: echo "bin=$(go env GOPATH)/bin/staticcheck" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache@v6
         with:
           path: |
-            ~/.cache/staticcheck
-            ${{ steps.sc-paths.outputs.bin }}
-          key: staticcheck-v0.8.2-${{ matrix.platform }}-${{ hashFiles('go.sum', 'cmd/ggui/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            staticcheck-v0.8.2-${{ matrix.platform }}-${{ hashFiles('go.sum', 'cmd/ggui/go.sum') }}-
-            staticcheck-v0.8.2-${{ matrix.platform }}-
+            ${{ env.GGUI_SC_CACHE }}
+            ${{ env.GGUI_SC_BIN }}
+          key: ${{ env.GGUI_SC_KEY }}
+          restore-keys: ${{ env.GGUI_SC_RESTORE }}
+      - if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.GGUI_SC_CACHE }}
+            ${{ env.GGUI_SC_BIN }}
+          key: ${{ env.GGUI_SC_KEY }}
+          restore-keys: ${{ env.GGUI_SC_RESTORE }}
       - name: staticcheck
         run: |
-          if [ ! -x "${{ steps.sc-paths.outputs.bin }}" ]; then
+          if [ ! -x "$GGUI_SC_BIN" ]; then
             GOOS= GOARCH= go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           fi
           staticcheck $PKGS
