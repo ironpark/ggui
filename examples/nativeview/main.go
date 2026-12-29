@@ -1,12 +1,14 @@
-// Command nativeview shows a view that the OS draws, macOS's AVPlayerView, in
-// a ggui window with ggui.NativeView: a video with the system's own controls
-// and a badge of ggui's painted over it. Elsewhere it says that there is
-// nothing to show.
+// Command nativeview shows a view that the OS draws in a ggui window with
+// ggui.NativeView: a video, with a badge of ggui's painted over it. On macOS
+// it is an AVPlayerView with the system's own controls, on Windows the
+// picture of Media Foundation's IMFMediaEngine, where a click pauses and
+// plays. Elsewhere it says that there is nothing to show.
 //
 //	go run ./examples/nativeview movie.mp4
 //
-// player_darwin.go is the view. It calls AppKit through purego and nothing
-// internal to ggui. This file puts it in a window.
+// player_darwin.go and player_windows.go are the views. They call the OS
+// through purego and syscall, and nothing internal to ggui. This file puts
+// them in a window.
 package main
 
 import (
@@ -24,7 +26,7 @@ import (
 func build(b ggui.Build, open func() (string, error), path string) ggui.Widget {
 	p := newPlayer()
 	if p == nil {
-		return widget.Center(widget.Text("This example shows a view of macOS."))
+		return widget.Center(widget.Text("This example shows a view of macOS or Windows."))
 	}
 	b.OnCleanup(p.Close)
 	if path != "" {
@@ -43,11 +45,17 @@ func build(b ggui.Build, open func() (string, error), path string) ggui.Widget {
 				}
 			})
 	}
+	// On Windows the pointer stays with ggui, and the video has no controls of its
+	// own. On macOS the OS gives the pointer to the view.
+	video := ggui.Native(p.host)
+	if p, ok := any(p).(interface{ Toggle() }); ok {
+		video = widget.Tap(video, func(ggui.UI) { p.Toggle() })
+	}
 	badge := widget.Box(widget.Styled(widget.Text("ggui is over the video")).Color(color.White)).
 		Fill(color.NRGBA{A: 160}).Radius(6).Pad(6, 10)
 	return widget.Box(widget.Column(
 		widget.Row(ui.Button("Open…", choose), ui.Switch(muted, "Mute")).Space(4),
-		widget.Expanded(widget.Stack(ggui.Native(p.host), widget.Box(badge).Pad(12))),
+		widget.Expanded(widget.Stack(video, widget.Box(badge).Pad(12))),
 	).Space(3)).Pad(20)
 }
 

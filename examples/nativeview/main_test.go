@@ -7,7 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 )
 
-// The window is built, and closed, where there is no AppKit to show the view.
+// The window is built, and closed, where no window shows the view.
 func TestNativeView(t *testing.T) {
 	p := ggui.NewWindowProbe(func() ggui.Widget {
 		return ggui.Component(func(b ggui.Build) ggui.Widget { return build(b, nil, "") })
