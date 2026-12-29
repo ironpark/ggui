@@ -277,17 +277,17 @@ is painted, but a new one asks for no frame.
 
 Some things only the OS draws: its video player, its maps. `ggui.NativeView`
 puts such a view in a window, behind what ggui paints, and leaves a hole to see
-it through. Menus, dialogs and whatever else is painted after it lie over it,
-and the pointer reaches it where nothing does. This works on macOS so far;
-elsewhere the slot stays dark. If you have the pictures yourself, a
-[`TextureView`](#pictures-from-elsewhere) works everywhere and is far less work.
+it through. Menus, dialogs and whatever else is painted after it lie over it.
+This works on macOS and Windows; elsewhere the slot stays dark. If you have the
+pictures yourself, a [`TextureView`](#pictures-from-elsewhere) works everywhere
+and is far less work.
 
 A view answers three calls:
 
 | Call | What the view does | Where |
 | --- | --- | --- |
-| `Attach(at) error` | Adds itself to `at.ContentView`, hidden, right below `at.RenderView` | UI goroutine |
-| `Place(p)` | Takes the frame `p.Bounds`, cut to `p.Clip`, and shows or hides itself | main thread, with the frame that shows it there |
+| `Attach(at) error` | Puts itself in the window, hidden | UI goroutine |
+| `Place(p)` | Takes the place `p.Bounds`, cut to `p.Clip`, and shows or hides itself | main thread, with the frame that shows it there |
 | `Detach()` | Learns that no window shows it. It may be attached again | UI goroutine |
 
 ```go
@@ -311,20 +311,41 @@ func (p *player) Close() {
 widget.Expanded(ggui.Native(p.host))
 ```
 
-- Call AppKit on the main thread, with `ggwd.RunOnMainThread`.
-- AppKit measures from the bottom left, ggui from the top left. Put the view in
-  a plain `NSView` that has the frame `Clip` and cuts off what is outside it.
 - A view that takes a while to have something to show implements
   `Presentable() bool`, and calls `host.Invalidate()` when the answer changes.
 - When another window shows the view, `Attach` comes with no `Detach` before it.
+  Take the view out of the first window as you show it in the second: two that
+  show it at once take it from each other with every frame.
 - A view that uses the keyboard implements `SetFocused(bool)` and reports what
   the OS does with `Lease.FocusChanged`. While it has the keyboard ggui hears no
   keys: ask `Lease.TakesKey` before using one, and pass it to `Lease.SendKey` if
   it belongs to a shortcut of the application.
 - Rounded corners, opacity and rotation do not apply to the view.
 
-[examples/nativeview](../examples/nativeview) is all of this for an
-`AVPlayerView`, in one file. In a `ggui.WindowProbe`, call
+On macOS the view is an `NSView`:
+
+- Add it to `at.ContentView`, right below `at.RenderView`. Call AppKit on the
+  main thread, with `ggwd.RunOnMainThread`.
+- AppKit measures from the bottom left, ggui from the top left. Put the view in
+  a plain `NSView` that has the frame `Clip` and cuts off what is outside it.
+- The pointer reaches the view wherever ggui paints nothing over it.
+
+On Windows it is whatever a DirectComposition visual shows, such as a swap
+chain. A child window does not do: it would lie behind the hole.
+
+- ggui makes the visual. Give `at.Visual` a content in `Attach`; ggui moves it,
+  cuts it, hides it and takes it away.
+- In `Place`, give the content the size `p.Pixels.Size()`.
+- What you change in the visual at another time shows after a `Commit` of
+  `at.Device`.
+- A visual is no window, so the pointer stays with ggui. Put a widget that takes
+  it around `ggui.Native(host)`.
+- Until the content has a new size, what is behind the window shows where the
+  slot grew. A swap chain you draw yourself is best resized and drawn in `Place`;
+  a video engine may be some frames late.
+
+[examples/nativeview](../examples/nativeview) is all of this for the video
+players of both, one file each. In a `ggui.WindowProbe`, call
 `SetSupportsUnderlay(true)` to have a view attached and placed without a window.
 
 ## Frame lifecycle

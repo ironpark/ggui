@@ -39,8 +39,7 @@ type NativeView interface {
 	// moves and cuts Visual, and the view gives what is in it a size.
 	Place(p NativePlacement)
 	// Detach tells the view that no window shows it any more, on the UI
-	// goroutine. A Place that hides it follows. It may be shown again, and is
-	// at once if it was detached because the window lost its graphics device.
+	// goroutine. A Place that hides it follows. It may be shown again.
 	Detach()
 }
 
@@ -136,8 +135,8 @@ func NewNativeHost(v NativeView) *NativeHost {
 }
 
 // Native returns a widget that shows h's view in all the room it is given.
-// The view is in one place: of two widgets of one host, neither is sure to
-// have it.
+// The view is in one place: two widgets of one host at a time take it from
+// each other, and neither shows it.
 func Native(h *NativeHost) Widget { return &nativeWidget{host: h.h} }
 
 // Invalidate asks for Presentable to be called again. Any goroutine.

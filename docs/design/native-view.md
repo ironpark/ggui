@@ -361,15 +361,29 @@ macOS에서는 IOSurface를 복사 없이 가져와 그리고, 바뀐 표면과 
 | `NativeAttachment.Underlay` | 뺐다. 쓸 수 없는 창에서는 `Attach`를 부르지 않는다 |
 | `NativePlacement`의 `Pixels`, `Region`, `Scale` | 뺐다. macOS의 뷰는 쓰지 않았다. 클릭 통과 영역은 코어가 정한다 |
 | `NativeHost.Release` | `Close`. `TextureViewController`와 같은 이름이다 |
-| `NativeComposition`, `NativeCompositionLoser`, `NativeAutomation` | 아직 없다. Windows에서 확인한 뒤에 더한다 |
+| `NativeComposition` | `NativeAttachment.Visual`과 `Device`. §10.5 |
+| `NativeCompositionLoser` | 뺐다. `Detach`와 `Attach`로 충분하다. §10.5 |
+| `NativeAutomation` | 아직 없다 |
 
 내부 계약(`nativeView`)은 그대로 두고, `NativeView`는 그 위의 어댑터(`native_underlay.go`)로 만들었다. 내부 계약의 메서드를 공개하면 `WebViewController`에도 `Attach`와 `Place`가 드러나기 때문이다.
 
 남은 것:
 
-- **Windows.** WebView2 말고 DirectComposition으로 붙는 뷰를 하나 만들어 본 뒤에 연다. 지금은 `Attach`를 부르지 않는다.
 - **Linux.** 창에 구멍 방식이 없다. 이미지로 받아 `TextureView`로 보여 준다.
-- **웹뷰 모듈 분리(4단계).** 위의 Windows 항목이 먼저다.
+- **웹뷰 모듈 분리(4단계).**
+
+### 10.5 Windows에서 확인한 계약
+
+Media Foundation의 `IMFMediaEngine`을 실제 Windows 창에 붙여 보았다(`examples/nativeview/player_windows.go`). 재생, 겹침, 잘림, 크기 변경, 최소화, 숨김, 창 사이 이동, 웹뷰와 나란히 놓기, 재생 중 종료를 확인했다. ggui가 WARP로 그리고 뷰가 NVIDIA GPU로 디코딩하는, 어댑터가 다른 경우도 된다.
+
+- **비주얼은 ggui가 만든다.** §4.3은 `CreateUnderlayVisual`부터 `CommitDComp`까지를 뷰에 건네자고 했다. 그러면 모든 뷰가 같은 위치·잘림·정리 코드를 쓴다. 그래서 코어가 비주얼을 만들어 옮기고 자르고 지우며(`native_composition.go`), 뷰는 내용만 넣는다. 내용의 크기는 `NativePlacement.Pixels`다.
+- **표면이 없어질 때.** 코어가 비주얼과 장치의 참조를 쥐고 있어서 `Detach`까지는 유효하다. 표면이 새로 생기면 `Attach`가 다시 온다. ggwd v0.11은 창을 닫을 때만 표면을 놓고 장치를 잃으면 앱을 끝내므로, 다시 붙는 경로는 테스트에서만 돈다.
+- **포인터.** 비주얼은 창이 아니라서 OS가 포인터를 줄 곳이 없다. 클릭 통과 영역을 내지 않으면 포인터가 ggui에 남고, `Native`를 감싼 위젯이 받는다. 포인터 인터페이스를 공개할 필요가 없었다.
+
+남은 것:
+
+- 자리가 커질 때 뷰의 내용이 늦으면 그동안 창 뒤가 비친다. 뷰 아래에 불투명한 비주얼을 하나 더 깔면 막을 수 있다. ggfx에 단색 비주얼이 필요하다.
+- `NativeAutomation`(화면 낭독기)은 아직 없고, 실제 고배율 모니터는 확인하지 않았다.
 
 ## 11. 다른 기능
 
