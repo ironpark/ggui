@@ -2130,6 +2130,9 @@ func rsActions() []stateful.ActionSpec[*rsSUT, rsModel] {
 		stateful.StaticRule("ResizeContainer", 3, gen.OneOf(
 			ggui.Sz(0, 0), ggui.Sz(1, 1), ggui.Sz(8, 8), ggui.Sz(80, 120),
 			ggui.Sz(240, 200), ggui.Sz(400, 300), ggui.Sz(640, 360),
+			// Zero again, for a run to be sure of collapsing the container and
+			// opening it again; last, to leave recorded choices as they were.
+			ggui.Sz(0, 0), ggui.Sz(0, 0),
 		),
 			func(s *rsSUT, sz ggui.Size) struct{} {
 				s.size = sz
