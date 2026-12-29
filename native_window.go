@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/region"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
@@ -106,9 +107,56 @@ type nativeWindowHost struct {
 	// dirt (Window.takeDirty), so that a view announcing sixty frames a
 	// second marks the window dirty once for each one painted.
 	invalidated atomic.Bool
+	// slotNews is what the views' slots became in the frame being
+	// reconciled, for tellSlots.
+	slotNews []nativeSlotNews
 	// framed is set when a view of the window announced a new frame
 	// (nativeLease.frameReady), until takeFrames.
 	framed atomic.Bool
+}
+
+// nativeSlotNews is a slot to tell a nativeSlotter of.
+type nativeSlotNews struct {
+	host *nativeHost
+	slot nativeSlot
+}
+
+// noteSlot notes that nh's slot is s now, for tellSlots.
+func (h *nativeWindowHost) noteSlot(nh *nativeHost, s nativeSlot) {
+	if _, ok := nh.view.(nativeSlotter); ok && nh.slot != s {
+		nh.slot = s
+		h.slotNews = append(h.slotNews, nativeSlotNews{host: nh, slot: s})
+	}
+}
+
+// tellSlots tells the views what their slots became, once the window is done
+// with them: what a view does then, ending itself or another, is its own.
+func (h *nativeWindowHost) tellSlots() {
+	news := h.slotNews
+	h.slotNews = nil
+	for _, n := range news {
+		if !n.host.isReleased() {
+			n.host.view.(nativeSlotter).nativeSlotChanged(n.slot)
+		}
+	}
+}
+
+// toShow reports whether w, in state, is to be on the screen. Visible is not
+// asked: the platform shows a window once its first frame is there, and that
+// frame would tell its views they are out of sight.
+func (w *Window) toShow(state WindowState) bool {
+	return !w.cfg.Hidden && state != WindowMinimized
+}
+
+// noteShown tells the views in the window's slots whether it is on the
+// screen: it was minimized, or is back. UI goroutine.
+func (h *nativeWindowHost) noteShown(shown bool) {
+	for nh := range h.mounted {
+		s := nh.slot
+		s.visible = shown
+		h.noteSlot(nh, s)
+	}
+	h.tellSlots()
 }
 
 // leavingDrainer is a drainer none of whose views the window shows any more,
@@ -164,6 +212,16 @@ func (h *nativeWindowHost) drainOnPaint() {
 	for _, l := range h.leaving {
 		l.d.drainFrame()
 	}
+}
+
+// drainsNative reports whether w calls the drainer of h around its frames
+// now. It does not know that of a view it paints for the first time.
+func (w *Window) drainsNative(h *nativeHost) bool {
+	if w == nil {
+		return false
+	}
+	f, ok := h.view.(nativeFramer)
+	return ok && slices.Contains(w.natives.drainers, f.nativeFrameDrainer(w))
 }
 
 // refusesNative reports whether another window has h, which would not attach
@@ -345,6 +403,7 @@ func (h *nativeWindowHost) detachAll(w *Window, sink underlaySink) {
 		clear(h.pendingHides)
 		h.pendingHides = h.pendingHides[:0]
 	}
+	defer h.tellSlots()
 	// A window shown again calls the drainers of the views it had as any
 	// whose view went; one that closes paints no more, and keeps none.
 	h.leaveDrainersBut(nil)
@@ -501,6 +560,8 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		return
 	}
 
+	defer w.natives.tellSlots()
+
 	// The slots have painted: what a view staged for this frame's paint is
 	// drawn, and what the paint replaced can go.
 	w.natives.drainPainted(w, slots)
@@ -647,6 +708,8 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 				}
 			}
 		}
+
+		w.natives.noteSlot(nh, nativeSlot{pixels: pixels, scale: scale, visible: w.toShow(reactive.Peek(w.state))})
 
 		// Always capture the full desired state for idempotent main-thread application.
 		shows = append(shows, showCmd{

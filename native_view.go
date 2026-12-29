@@ -16,8 +16,9 @@ import (
 // or an image the view renders that the slot draws (a texture). The core owns
 // everything about when: which window holds the view, the hole and what
 // covers it, the present the view moves in, the pointer and keys routed to
-// it. The view answers three calls. See docs/design/native-view.md; this is
-// its first stage, unexported, with the built-in WebView its one view.
+// it. The view answers three calls. See docs/design/native-view.md. The
+// contract is unexported: WebViewController and TextureViewController are the
+// views there are.
 type nativeView interface {
 	// nativeAttach puts the view in at.lease's window, the first time it is
 	// shown there and whenever it moves to another. It runs on that window's
@@ -93,6 +94,17 @@ type (
 	// nativeTexturer is a nativeTexture view: the image its slot draws.
 	nativeTexturer interface{ nativeTexture() *ggfx.Image }
 
+	// nativeFitter is a nativeTexturer whose image may have another shape
+	// than its slot: how it is placed there. Without it the image is
+	// stretched over the slot.
+	nativeFitter interface{ nativeFit() ImageFit }
+
+	// nativeSlotter is a view told what its slot has become, when that
+	// changed: on the UI goroutine, once the frame that changed it has
+	// painted, and as its window is hidden, minimized or closed. Unlike
+	// nativePlace it does not depend on whether the view is presentable.
+	nativeSlotter interface{ nativeSlotChanged(s nativeSlot) }
+
 	// nativeFocuser is a view that takes the keyboard focus: an underlay
 	// that holds the OS focus, or a texture view that has ggui's.
 	nativeFocuser interface{ nativeSetFocused(focused bool) }
@@ -142,6 +154,14 @@ type (
 		nativeCanAttach(w *Window, underlay bool) bool
 	}
 )
+
+// nativeSlot is what a view's slot is, for a nativeSlotter.
+type nativeSlot struct {
+	pixels image.Point // see nativePlacement.pixels; kept while not visible
+	scale  float64
+	// visible is whether the slot is painted, in a window on the screen.
+	visible bool
+}
 
 // nativePointerSink is where a view's forwarded pointer input goes. Two
 // sinks for the same thing compare equal: the core starts the pointer state
@@ -233,6 +253,9 @@ type nativeHost struct {
 	// framed is the lease generation a new frame was announced under
 	// (nativeLease.frameReady) until its window takes it up; 0 for none.
 	framed atomic.Uint64
+
+	// slot is what a nativeSlotter was last told. UI goroutine.
+	slot nativeSlot
 
 	mu        sync.Mutex
 	owner     *Window
@@ -454,6 +477,7 @@ func (h *nativeHost) detachLease(w *Window) bool {
 
 	h.view.nativeDetach()
 	reactive.Set(h.focused, false)
+	w.natives.noteSlot(h, nativeSlot{pixels: h.slot.pixels, scale: h.slot.scale})
 	return true
 }
 
@@ -508,6 +532,23 @@ func (h *nativeHost) release() (owner, lastOwner *Window, already bool) {
 	return owner, lastOwner, false
 }
 
+// end releases h, from any goroutine, and has its window forget it and paint
+// what is there without it.
+func (h *nativeHost) end() {
+	owner, lastOwner, already := h.release()
+	if already {
+		return
+	}
+	h.dispatchUI(owner, lastOwner, func() {
+		h.input.resetInput()
+		if owner != nil {
+			owner.natives.forget(h)
+			owner.markDirty(dirtyOther)
+		}
+		reactive.Set(h.focused, false)
+	})
+}
+
 // resetStaleInput forgets, once, the input state of a lease endLease ended.
 // The window that had it may run this only after another window has attached
 // the view: attach runs it first then, and the late one leaves the new
@@ -536,6 +577,16 @@ func (h *nativeHost) isReleased() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.released
+}
+
+// takesFocus reports whether the view has a use for the keyboard focus. One
+// that has not is no stop for Tab, and leaves a click on it to what is around.
+func (h *nativeHost) takesFocus() bool {
+	if _, ok := h.view.(nativeFocuser); ok {
+		return true
+	}
+	_, ok := h.view.(nativeKeyTaker)
+	return ok
 }
 
 // takesPointer reports whether the view takes its pointer from ggui now.
@@ -633,6 +684,14 @@ func (h *nativeHost) texture() *ggfx.Image {
 		return t.nativeTexture()
 	}
 	return nil
+}
+
+// fit is how the image a texture view's slot draws is placed in it.
+func (h *nativeHost) fit() ImageFit {
+	if f, ok := h.view.(nativeFitter); ok {
+		return f.nativeFit()
+	}
+	return FitFill
 }
 
 func (h *nativeHost) setViewFocused(focused bool) {

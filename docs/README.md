@@ -89,6 +89,7 @@ See [Architecture](design/architecture.md) for the runtime, widget and rendering
 | Test and inspect a UI | [Testing](testing.md) · [Widget inspector](inspector.md) |
 | Make an animated GIF of the app for a README, with no screen capture | [Recording a tour](recording.md) |
 | Write a custom widget or understand rendering | [Custom widgets and rendering](rendering.md) |
+| Show a camera, video, map or game drawn elsewhere | [Pictures from elsewhere](rendering.md#pictures-from-elsewhere) |
 | Understand API conventions and runtime setters | [Public API conventions](api-conventions.md) |
 | Build examples, run checks, or navigate the source | [Development](development.md) |
 

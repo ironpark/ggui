@@ -12,6 +12,7 @@ See [example conventions](README.md#start-here) before copying snippets.
 - [HiDPI](#hidpi)
 - [Custom widgets](#custom-widgets)
 - [GPU textures](#gpu-textures)
+- [Pictures from elsewhere](#pictures-from-elsewhere)
 - [Frame lifecycle](#frame-lifecycle)
 - [Layout caching](#layout-caching)
 - [Retained paint state](#retained-paint-state)
@@ -219,6 +220,57 @@ ggui's texture helpers so uploads respect atlas sizing and show up in
   under `ggui.TextureIcons` (rasterized icon masks) or `ggui.TextureImages`
   (decoded images), feeding `inspect.ReadTextureBytes()`. Unknown kinds are
   ignored.
+
+## Pictures from elsewhere
+
+A camera, a video decoder, a map or a game renderer makes pictures on a
+goroutine of its own, many a second. `ggui.TextureView` shows them. Each new
+picture repaints the view's slot alone, not the window around it.
+
+```go
+page := ggui.Component(func(b ggui.Build) ggui.Widget {
+    cam := ggui.NewTextureViewController(ggui.TextureViewConfig{
+        Alt: "Front door",
+        // On the UI goroutine: do not block here.
+        OnSlot: func(s ggui.TextureSlot) { camera.Run(s.Visible) },
+    })
+    b.OnCleanup(cam.Close)
+    camera.OnFrame(func(frame *image.RGBA) { cam.ShowPixels(frame) }) // any goroutine
+    return widget.Box(ggui.TextureView(cam)).Size(320, 180)
+})
+```
+
+`ShowPixels` copies the picture and uploads it on the calling goroutine.
+`Show(img, done)` takes a `*ggfx.Image` instead, for what is on the GPU
+already: a picture drawn with ggfx, or a decoder's surface imported without a
+copy by `ggfx.NewExternalIOSurfaceImage`, `NewExternalD3DTextureImage` or
+`NewExternalDMABufImage`. The view has `img` until nothing draws it any more,
+and then calls `done`, for the image to be used again. With a nil `done` it
+deallocates the image, which gives an imported surface back. Pictures may come
+faster than frames: the latest is shown and the others are let go of.
+
+| `TextureSlot` | |
+| --- | --- |
+| `Pixels` | The slot's size in device pixels. A picture of this size is drawn pixel for pixel, at any display scale. |
+| `Scale` | Device pixels to a logical one. |
+| `Visible` | Whether the view is on the screen: false while it is scrolled or switched out, and while its window is hidden or minimized. |
+
+`OnSlot` is told as these change, first as the view is shown, before it has a
+picture. `Slot()` returns the same from any goroutine. `Fit` and `SetFit` place
+a picture of another shape: `ggui.FitContain`, the default, leaves what is
+behind the view showing beside it. The view draws nothing until its first
+picture, so put a poster or a spinner behind it in a `widget.Stack`.
+
+The view takes no input. Mount it in a slot of a `ggui.Custom` and handle the
+pointer and scrolling there, as [examples/textureview](../examples/textureview)
+does to pan and zoom. For typing, register a key handler over the slot in the
+node's `Paint` with `pc.Canvas().HitKey(pc.Rect(), n)`; a `ggui.NewIME` session
+updated from its `HandleTick` delivers composed text, Korean and Japanese
+included.
+
+Test one with a `ggui.WindowProbe`, whose frames take new pictures up as a
+window's do. In a plain `Probe` the view draws the latest picture whenever it
+is painted, but a new one asks for no frame.
 
 ## Frame lifecycle
 

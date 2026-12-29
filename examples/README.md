@@ -37,6 +37,7 @@ in a browser with live reloads, use `task serve EXAMPLE=<name>` (for example
 | [Create](create) | Live theme editor with interactive card collage, palettes, typography, radius, JSON presets, and Go code export | `go run ./examples/create` (`task run-create`) |
 | [Installer](installer) | Go-authored setup wizard preview with welcome, license, location, custom options, env/PATH, and Windows Registry hooks | `go run ./examples/installer` |
 | [Updater](updater) | Sparkle 2-compatible auto-updater demo with local appcast server, Ed25519 signing/verification, `stable`/`beta` channel switching, manual & silent checks, skipping/clearing versions, simulated live `Applier`, and `updater.Dialog(ctrl)` | `go run ./examples/updater` |
+| [Texture view](textureview) | Pictures made on another goroutine in a `ggui.TextureView`: the Mandelbrot set at the slot's own resolution, with drag to pan, scroll to zoom, and a source that rests while out of sight | `go run ./examples/textureview` |
 | [Audio](audio) | Playback controller, waveform scrubbing, stereo level meters, microphone recording, and device list monitoring via `ggui/audio` and `ggau` | `go run ./examples/audio` |
 
 ## Headless tests

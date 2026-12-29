@@ -157,3 +157,45 @@ func TestRenderedNativeTextureOfIOSurfaces(t *testing.T) {
 	p.Step(16 * time.Millisecond)
 	givenBack(frames)
 }
+
+// So does a TextureView, through what an application has of it.
+func TestRenderedTextureViewOfIOSurfaces(t *testing.T) {
+	needRenderer(t)
+	if !host.QueryIOSurfaceInfo().Available {
+		t.Skip("the renderer imports no IOSurface")
+	}
+	surfaces := loadIOSurfaces(t)
+	ctrl := NewTextureViewController(TextureViewConfig{})
+	p := NewWindowProbe(func() Widget { return TextureView(ctrl) }, Sz(64, 48))
+	defer p.Close()
+	p.Step(0)
+	const frames = 6
+	var released atomic.Int32
+	for i := range frames {
+		want := color.RGBA{R: uint8(40 * i), G: 90, B: uint8(255 - 40*i), A: 255}
+		surf := surfaces.filled(t, ctrl.Slot().Pixels, want)
+		img, err := ggfx.NewExternalIOSurfaceImage(ggfx.IOSurfaceDesc{Surface: surf}, func() { released.Add(1) })
+		surfaces.release(surf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctrl.Show(img, nil)
+		p.Step(16 * time.Millisecond)
+		if got := shownBy(p).RGBAAt(40, 30); got != want {
+			t.Errorf("surface %d shows as %v, want %v", i, got, want)
+		}
+	}
+	ctrl.Close()
+	for wait := time.Now(); released.Load() < frames && time.Since(wait) < 20*time.Second; {
+		// The window paints no more. Drawing anything else runs the commands
+		// queued, the disposal among them.
+		other := ggfx.NewImage(1, 1)
+		other.Fill(color.White)
+		_ = other.At(0, 0)
+		other.Deallocate()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := released.Load(); n != frames {
+		t.Errorf("%d surfaces were given back, want %d", n, frames)
+	}
+}

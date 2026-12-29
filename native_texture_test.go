@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -565,6 +566,65 @@ func TestNativeTextureFrameLeavesSemanticsBe(t *testing.T) {
 	b.produce(blank(100, 80))
 	if fr := p.Step(16 * time.Millisecond); fr.Painted != FramePartial || fr.Next {
 		t.Errorf("painted %v, and asks for another frame: %v", fr.Painted, fr.Next)
+	}
+}
+
+// A steady source writes the same few images over and over.
+func TestTextureViewWritesItsImagesAgain(t *testing.T) {
+	ctrl := NewTextureViewController(TextureViewConfig{})
+	defer ctrl.Close()
+	p := NewWindowProbe(func() Widget { return TextureView(ctrl) }, Sz(80, 60))
+	defer p.Close()
+	used := map[*ggfx.Image]bool{}
+	for range 100 {
+		ctrl.ShowPixels(blank(80, 60))
+		p.Step(16 * time.Millisecond)
+		used[ctrl.nativeTexture()] = true
+	}
+	if len(used) > 3 {
+		t.Errorf("100 pictures took %d images", len(used))
+	}
+}
+
+// Only a view with a use for the keys is a place for the focus.
+func TestTextureViewRegistersNoRegion(t *testing.T) {
+	ctrl := NewTextureViewController(TextureViewConfig{})
+	defer ctrl.Close()
+	b := newTextureBoard()
+	defer b.Close()
+	for _, c := range []struct {
+		w    Widget
+		want bool
+	}{{TextureView(ctrl), false}, {b.widget(), true}} {
+		p := NewWindowProbe(func() Widget { return c.w }, Sz(80, 60))
+		settle(t, p)
+		p.w.input.pendingFocus = nil
+		p.Key("Tab")
+		p.Step(16 * time.Millisecond)
+		if got := p.w.input.focused != nil; got != c.want {
+			t.Errorf("Tab focused a region: %v, want %v", got, c.want)
+		}
+		p.Close()
+	}
+}
+
+// A source hears of its window being minimized and brought back, with no
+// frame painted to tell it by, and of no other change of the window's state.
+func TestTextureViewTellsOfMinimizing(t *testing.T) {
+	var told []bool
+	ctrl := NewTextureViewController(TextureViewConfig{OnSlot: func(s TextureSlot) { told = append(told, s.Visible) }})
+	defer ctrl.Close()
+	p := NewWindowProbe(func() Widget { return TextureView(ctrl) }, Sz(200, 150))
+	defer p.Close()
+	settle(t, p)
+	for _, st := range []ggwd.WindowState{
+		ggwd.WindowStateMaximized, ggwd.WindowStateMinimized, ggwd.WindowStateMinimized,
+		ggwd.WindowStateNormal, ggwd.WindowStateMaximized,
+	} {
+		p.w.onWindowEvent(ggwd.WindowStateEvent{State: st})
+	}
+	if !slices.Equal(told, []bool{true, false, true}) {
+		t.Errorf("told it is visible as %v, want shown, minimized and back", told)
 	}
 }
 

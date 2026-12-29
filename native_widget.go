@@ -15,6 +15,8 @@ var nativePlaceholder = color.NRGBA{R: 24, G: 26, B: 30, A: 255}
 // nativeWidget is the slot of a native view: it fills what it is given.
 type nativeWidget struct {
 	host *nativeHost
+	bare bool   // it shows nothing, not the placeholder, while the view does not
+	alt  string // what a screen reader is told the view shows, if anything
 }
 
 func (*nativeWidget) GGUIWidget(widgetseal.Token) {}
@@ -39,6 +41,9 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 	if c == nil || w.host == nil || r.Empty() {
 		return
 	}
+	if w.alt != "" {
+		c.Leaf(r, SemanticsNode{Role: RoleImage, Name: w.alt})
+	}
 	clipRect := c.visibleWindowRect(r)
 	if clipRect.Empty() {
 		return
@@ -53,7 +58,9 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 	hitStart := len(f.hits)
 	// Register a focusable hit region so Tab traversal and ggui focus tracking
 	// see the slot and deliver KeyFocus/KeyBlur to nativeInput.
-	c.HitKey(r, h.input)
+	if h.takesFocus() {
+		c.HitKey(r, h.input)
+	}
 	// A view that takes its pointer input from ggui gets what ggui's own
 	// hit-testing routes to the slot: the same region takes the pointer, and
 	// asks for the cursor the view wants, the OS having no surface to ask.
@@ -72,10 +79,15 @@ func (w *nativeWidget) Paint(c *Canvas, r Rect) {
 	punched, drew := false, false
 	switch mode := h.lastMode(); {
 	case mode == nativeTexture && !f.nativeWindow.refusesNative(h):
+		// The window takes up new images before it paints, but for a view
+		// new to it, and a Probe, with no window, never does.
+		if v, ok := h.view.(*TextureViewController); ok && !f.nativeWindow.drainsNative(h) {
+			v.drainFrame()
+		}
 		if tex := h.texture(); tex != nil {
-			c.DrawImage(tex, c.snapSlot(r), ImageOptions{Fit: FitFill})
+			c.drawInSlot(tex, r, h.fit())
 			drew = true
-		} else {
+		} else if !w.bare {
 			c.FillRect(r, nativePlaceholder)
 		}
 	case mode == nativeUnderlay && f.nativeWindow != nil && f.nativeWindow.natives.sink.supportsUnderlay && h.isLiveOn(f.nativeWindow):
@@ -118,6 +130,23 @@ func (c *Canvas) snapSlot(r Rect) Rect {
 	x := min(snapPx(c.px(r.Origin.X)), math.Ceil(c.px(r.Origin.X+r.Size.W))-w)
 	y := min(snapPx(c.px(r.Origin.Y)), math.Ceil(c.px(r.Origin.Y+r.Size.H))-h)
 	return Rct(Pt(c.dp(x), c.dp(y)), Sz(c.dp(w), c.dp(h)))
+}
+
+// drawInSlot draws img, an image of device pixels, in the slot r as f places
+// it, on whole pixels where there are any.
+func (c *Canvas) drawInSlot(img *ggfx.Image, r Rect, f ImageFit) {
+	slot := c.snapSlot(r)
+	size := img.Bounds().Size()
+	at := f.Place(Sz(c.dp(float64(size.X)), c.dp(float64(size.Y))), slot)
+	if at != slot && c.space == nil {
+		x, y := snapPx(c.px(at.Origin.X)), snapPx(c.px(at.Origin.Y))
+		w, h := max(snapPx(c.px(at.Size.W)), 1), max(snapPx(c.px(at.Size.H)), 1)
+		at = Rct(Pt(c.dp(x), c.dp(y)), Sz(c.dp(w), c.dp(h)))
+	}
+	if at.Intersect(slot) != at {
+		c = c.Clip(slot)
+	}
+	c.DrawImage(img, at, ImageOptions{Fit: FitFill})
 }
 
 // slotReach is the part of the window that an image drawn in the slot r may

@@ -605,6 +605,9 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		prev := reactive.Peek(w.state)
 		next := windowState(ev.State)
 		w.post(func() { reactive.Set(w.state, next) })
+		// Now, not with what was posted: a minimized window has no frame to
+		// run that in until it is back.
+		w.natives.noteShown(w.toShow(next))
 		if next == WindowMinimized {
 			w.offloadFlush.invalidate()
 			w.pacedStep.Store(0)
@@ -1148,6 +1151,10 @@ func (w *Window) Show() {
 	w.offloadFlush.invalidate()
 	w.native((*ggwd.Window).Show)
 	w.markDirty(dirtyEvent)
+	// Views the frame that hid the window painted are still in their slots.
+	if len(w.natives.mounted) > 0 {
+		w.natives.noteShown(w.toShow(reactive.Peek(w.state)))
+	}
 }
 
 // Hide hides the window without closing it.
