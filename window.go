@@ -121,6 +121,7 @@ type Window struct {
 	repaintsBuf        []Rect         // double buffer swapped with repaints in takeRepaints
 	repaintsBy         []uintptr      // who asked for them, each once, for a frame they made whole
 	shown              []shownOverlay // the overlays the last whole frame painted, which one painted in part keeps
+	overlayScratch     []overlay      // scratch buffer for deduplicated overlays in paintDamage
 	askedBy            []uintptr      // who asked for the regions the frame running paints
 
 	// semBehind is since when frames painted in part have left what they

@@ -889,6 +889,8 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 			}
 		}
 		if w.overlays.active() && !w.paintPresented(f, at) {
+			clear(f.overlays)
+			f.overlays = f.overlays[:0]
 			return true
 		}
 	}
@@ -897,14 +899,22 @@ func (w *Window) paintDamage(f *frameState, damage []Rect, background color.Colo
 	// once for each region that painted them: each is painted, once over
 	// every region, as the last whole frame painted it over the window,
 	// for an overlay may lie in a region that did not paint its widget.
-	queued := f.overlays[:0]
-	for _, o := range f.overlays {
-		if !slices.ContainsFunc(queued, o.same) {
-			queued = append(queued, o)
+	var queued []overlay
+	if len(f.overlays) > 0 {
+		queued = w.overlayScratch[:0]
+		w.overlayScratch = nil
+		for _, o := range f.overlays {
+			if !slices.ContainsFunc(queued, o.same) {
+				queued = append(queued, o)
+			}
 		}
+		clear(f.overlays)
+		f.overlays = f.overlays[:0]
+		defer func(q []overlay) {
+			clear(q)
+			w.overlayScratch = q[:0]
+		}(queued)
 	}
-	f.overlays = nil
-	defer func() { clear(queued) }()
 	for _, o := range queued {
 		// One the last whole frame did not show opens: its input and
 		// semantics are registered painted whole.
