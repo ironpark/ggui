@@ -635,8 +635,10 @@ func BenchmarkHitTestSendAt(b *testing.B) {
 		b.Run(benchSizeName(n), func(b *testing.B) {
 			var in inputState
 			in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
-			// Warm query once so steady-state query cost is isolated.
-			_ = in.sendAt(PointerEvent{Kind: PointerMove, Pos: pts[0]})
+			// Warm past the adaptive BVH threshold so steady-state query cost is isolated.
+			for range regionBVHMinQueries {
+				_ = in.sendAt(PointerEvent{Kind: PointerMove, Pos: pts[0]})
+			}
 			b.ReportAllocs()
 			i := 0
 			for b.Loop() {
@@ -664,7 +666,9 @@ func BenchmarkHitTestFocusTargetAt(b *testing.B) {
 		b.Run(benchSizeName(n), func(b *testing.B) {
 			var in inputState
 			in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
-			_ = in.focusTargetAt(pts[0], -1)
+			for range regionBVHMinQueries {
+				_ = in.focusTargetAt(pts[0], -1)
+			}
 			b.ReportAllocs()
 			i := 0
 			for b.Loop() {
@@ -691,7 +695,10 @@ func BenchmarkHitTestUpdateCursor(b *testing.B) {
 		b.Run(benchSizeName(n), func(b *testing.B) {
 			var in inputState
 			in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
-			in.updateCursor(pts[0])
+			for range regionBVHMinQueries {
+				in.cursorCacheValid = false
+				in.updateCursor(pts[0])
+			}
 			b.ReportAllocs()
 			i := 0
 			for b.Loop() {
@@ -725,6 +732,87 @@ func BenchmarkHitTestSetRegionsNoQuery(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+	}
+}
+
+func BenchmarkHitTestAdaptiveQueries(b *testing.B) {
+	for _, n := range []int{128, 512, 2048} {
+		regions := makeGridHitRegions(n)
+		cols := max(int(math.Sqrt(float64(n))), 1)
+		ptAt := func(idx int) Point {
+			col := idx % cols
+			row := idx / cols
+			return Pt(float64(col*24)+10, float64(row*20)+8)
+		}
+		rotPts := make([]Point, 8)
+		for i := range rotPts {
+			rotPts[i] = ptAt((i * 37) % n)
+		}
+		patterns := []struct {
+			name        string
+			pos         Point
+			cursorFirst bool
+		}{
+			{"worst", ptAt(0), false},
+			{"mid", ptAt(n / 2), false},
+			{"top", ptAt(n - 1), false},
+			{"miss", Pt(-100, -100), false},
+			{"cursor+hover", ptAt(n / 2), true},
+		}
+		for _, pat := range patterns {
+			for _, q := range []int{0, 1, 2, 4, 8} {
+				if q == 0 && pat.name != "worst" {
+					continue
+				}
+				b.Run(benchSizeName(n)+"/"+pat.name+"/q="+benchCountName(q), func(b *testing.B) {
+					var in inputState
+					// Pre-allocate BVH slices once so benchmarks measure build + query cost.
+					in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+					for range regionBVHMinQueries {
+						_ = in.sendAt(PointerEvent{Kind: PointerMove, Pos: pat.pos})
+					}
+					ev := PointerEvent{Kind: PointerMove, Pos: pat.pos}
+					b.ReportAllocs()
+					for b.Loop() {
+						in.setRegions(regions, nil, regionIndex{scopeAt: -1, cursors: true})
+						if q == 0 {
+							continue
+						}
+						if pat.cursorFirst {
+							in.cursorCacheValid = false
+							in.updateCursor(pat.pos)
+							if q >= 2 {
+								_ = in.sendAt(ev)
+							}
+							for k := 2; k < q; k++ {
+								_ = in.sendAt(PointerEvent{Kind: PointerMove, Pos: rotPts[k]})
+							}
+						} else {
+							for range q {
+								_ = in.sendAt(ev)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func benchCountName(q int) string {
+	switch q {
+	case 0:
+		return "0"
+	case 1:
+		return "1"
+	case 2:
+		return "2"
+	case 4:
+		return "4"
+	case 8:
+		return "8"
+	default:
+		return "n"
 	}
 }
 

@@ -328,6 +328,8 @@ type frameBuffers struct {
 	paintedInput                          // what the paint registers for input
 	retained                              // what Retain kept, this frame and last
 	adoptIndex                            // where last frame's regions are, for adopt
+	prevHasDupID          bool            // prev contains duplicate hashable IDs (set by indexPrev)
+	prevHasDupRect        bool            // prev contains duplicate unkeyed Rects (set by indexPrev)
 	canvasPool                            // the Canvases Clip hands out
 	traceState                            // every widget painted, for the inspector; see inspector.go
 	semState                              // the accessibility tree; see semantics.go
@@ -714,6 +716,11 @@ func (c *Canvas) fs() *frameState {
 	if c.frameState != nil {
 		return c.frameState
 	}
+	return c.initFS()
+}
+
+//go:noinline
+func (c *Canvas) initFS() *frameState {
 	r := c.root()
 	if r.frameState == nil {
 		f := &frameState{}
@@ -1446,13 +1453,18 @@ func (c *Canvas) layoutVisibleWindow(r Rect) Rect {
 // region registered at the same Rect as the previous one is merged into it,
 // so Pointer(Focus(w)) or a widget that calls HitPointer and HitKey for the
 // same Rect is one region with both handlers.
-func (c *Canvas) add(h hitRegion) { c.addWithin(h, nil) }
+func (c *Canvas) add(h hitRegion) { c.addRegion(&h, nil) }
 
 // addWithin is add for a region that may have a within handler: one
 // registered with HitWithin, whose handler is kept beside the list.
-func (c *Canvas) addWithin(h hitRegion, within any) {
+func (c *Canvas) addWithin(h hitRegion, within any) { c.addRegion(&h, within) }
+
+// addRegion is the pointer-passing core of add and addWithin. It returns the
+// region's index in hits (or -1 if dropped/inert) and whether it merged into
+// the previous region.
+func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 	if c == nil || c.explicitInert {
-		return
+		return -1, false
 	}
 	// A damage pass reuses the last whole frame's hit regions. PaintFocus
 	// must still see its focused child without registering it again.
@@ -1460,29 +1472,32 @@ func (c *Canvas) addWithin(h hitRegion, within any) {
 		if c.HasFocus(h.key) {
 			c.fs().focusPainted = true
 		}
-		return
+		return -1, false
 	}
 	h.within = within != nil
 	h.full = h.rect
-	if !c.trimToClip(&h) {
-		return
+	if !c.trimToClip(h) {
+		return -1, false
 	}
-	if c.space != nil && !c.space.placeRegion(&h) {
-		return
+	if c.space != nil && !c.space.placeRegion(h) {
+		return -1, false
 	}
 	f := c.fs()
-	f.adopt(&h)
-	f.claimKeyFocus(&h)
+	f.adopt(h)
+	f.claimKeyFocus(h)
 	if h.key != nil {
 		f.keys = append(f.keys, h.key)
 	}
-	i := f.mergeOrAppend(&h)
+	nBefore := len(f.hits)
+	i := f.mergeOrAppend(h)
+	merged = len(f.hits) == nBefore
 	f.cur.at = int32(i + 1)
 	if within != nil {
 		// In the order of the regions: one merged into is the last.
 		f.withins = append(f.withins, withinEntry{at: int32(i), h: within})
 	}
 	f.note(&f.hits[i], i)
+	return i, merged
 }
 
 // trimToClip cuts a region's rect and reach to the Canvas's clip. It
@@ -1535,7 +1550,7 @@ func (f *frameState) claimKeyFocus(h *hitRegion) {
 // it. It returns the index of the region h landed in.
 func (f *frameState) mergeOrAppend(h *hitRegion) int {
 	i := len(f.hits)
-	if i > 0 && f.hits[i-1].merge(*h) {
+	if i > 0 && f.hits[i-1].mergePtr(h) {
 		// One node: what the widget paints next is inside the merged
 		// region, which stays where it was in the tree.
 		return i - 1
@@ -1545,21 +1560,51 @@ func (f *frameState) mergeOrAppend(h *hitRegion) int {
 	return i
 }
 
-// heldNearby reports whether h, a pointer-kind handler, already held last
-// frame's region at idx or idx-1 (the expected slot before append or merge on
-// an unchanged frame). If true, indexPrev would record h in prevHandler, so
-// adopt would never hand off to h.
-func (f *frameState) heldNearby(h any, idx int) bool {
-	if h == nil || reflect.TypeOf(h).Kind() != reflect.Pointer {
-		return false
+// isPointerHandler reports whether h has reflect.Pointer kind.
+func isPointerHandler(h any) bool {
+	return h != nil && reflect.TypeOf(h).Kind() == reflect.Pointer
+}
+
+// fastHashableID is an inlineable fast path over isHashable for common ID types.
+func fastHashableID(id any) bool {
+	switch id.(type) {
+	case int, string, uint, int64, uint64, int32, uint32, uintptr, bool:
+		return true
 	}
+	return isHashable(id)
+}
+
+// heldNearbyPointer reports whether p, a known pointer-kind PointerHandler,
+// already held last frame's region at idx or idx-1 (the expected slot before
+// append or merge on an unchanged frame). If true, indexPrev would record p in
+// prevHandler, so adopt would never hand off to p.
+func (f *frameState) heldNearbyPointer(p PointerHandler, idx int) bool {
 	if idx < len(f.prev) {
-		if p := &f.prev[idx]; any(p.pointer) == h || any(p.key) == h {
+		q := &f.prev[idx]
+		if q.pointer == p || (q.key != nil && any(q.key) == any(p)) {
 			return true
 		}
 	}
 	if idx > 0 && idx-1 < len(f.prev) {
-		if p := &f.prev[idx-1]; any(p.pointer) == h || any(p.key) == h {
+		q := &f.prev[idx-1]
+		if q.pointer == p || (q.key != nil && any(q.key) == any(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldNearbyKey is heldNearby specialized for a known pointer-kind KeyHandler.
+func (f *frameState) heldNearbyKey(k KeyHandler, idx int) bool {
+	if idx < len(f.prev) {
+		q := &f.prev[idx]
+		if q.key == k || (q.pointer != nil && any(q.pointer) == any(k)) {
+			return true
+		}
+	}
+	if idx > 0 && idx-1 < len(f.prev) {
+		q := &f.prev[idx-1]
+		if q.key == k || (q.pointer != nil && any(q.pointer) == any(k)) {
 			return true
 		}
 	}
@@ -1572,23 +1617,55 @@ func (f *frameState) adopt(h *hitRegion) {
 	if len(f.prev) == 0 {
 		return
 	}
-	pointer, adoptsPointer := h.pointer.(Adopter)
-	key, adoptsKey := h.key.(Adopter)
-	if !adoptsPointer && !adoptsKey {
-		return
+	var pointer Adopter
+	var adoptsPointer bool
+	if h.pointer != nil {
+		pointer, adoptsPointer = h.pointer.(Adopter)
 	}
-	if !f.prevIndexed {
-		idx := len(f.hits)
-		ptrHeld := adoptsPointer && f.heldNearby(h.pointer, idx)
-		needPtr := adoptsPointer && !ptrHeld
-		needKey := false
-		if adoptsKey {
-			sameAsPtr := (ptrHeld && any(h.key) == any(h.pointer)) || (!ptrHeld && xutil.Same(h.key, h.pointer))
-			needKey = !sameAsPtr && !f.heldNearby(h.key, idx)
-		}
-		if !needPtr && !needKey {
+	idx := len(f.hits)
+	if adoptsPointer {
+		ptrAny := any(h.pointer)
+		if reflect.TypeOf(ptrAny).Kind() == reflect.Pointer {
+			// Hot fast path (valid both before and after indexPrev): a
+			// pointer-kind handler still at f.prev[idx] definitely held a
+			// region last frame, so heldLastFrame is guaranteed true and adopt
+			// must not hand off to it.
+			if idx < len(f.prev) {
+				if f.prev[idx].pointer == h.pointer && (h.key == nil || any(h.key) == ptrAny) {
+					return
+				}
+			}
+			f.adoptPointer(h, pointer, ptrAny, idx)
 			return
 		}
+	}
+	f.adoptSlow(h, pointer, adoptsPointer, idx)
+}
+
+func (f *frameState) adoptPointer(h *hitRegion, pointer Adopter, ptrAny any, idx int) {
+	sameKeyAsPtr := h.key != nil && any(h.key) == ptrAny
+	var key Adopter
+	var adoptsKey bool
+	if !sameKeyAsPtr && h.key != nil {
+		key, adoptsKey = h.key.(Adopter)
+	}
+	keyIsPtr := adoptsKey && isPointerHandler(h.key)
+
+	ptrHeld := idx < len(f.prev) && f.prev[idx].pointer == h.pointer
+	if !ptrHeld && !f.prevIndexed {
+		ptrHeld = f.heldNearbyPointer(h.pointer, idx)
+	}
+	needPtr := !ptrHeld
+	needKey := adoptsKey
+	if needKey && keyIsPtr {
+		if idx < len(f.prev) && f.prev[idx].key == h.key {
+			needKey = false
+		} else if !f.prevIndexed && f.heldNearbyKey(h.key, idx) {
+			needKey = false
+		}
+	}
+	if !needPtr && !needKey {
+		return
 	}
 	old := f.lastFrame(h)
 	if old == nil {
@@ -1598,11 +1675,71 @@ func (f *frameState) adopt(h *hitRegion) {
 	// rebuilt in another's place, wherever it is now and whatever else held
 	// this Rect: a scroll and the scroll inside it are clipped to one
 	// viewport, and the outer must not take the inner's offset for its own.
-	if adoptsPointer && old.pointer != nil && !xutil.Same(old.pointer, h.pointer) && !f.heldLastFrame(h.pointer) {
+	if needPtr && old.pointer != nil && old.pointer != h.pointer && !f.heldLastFrame(ptrAny) {
 		pointer.Adopt(old.pointer)
 	}
-	if adoptsKey && old.key != nil && !xutil.Same(old.key, h.key) && !xutil.Same(h.key, h.pointer) && !f.heldLastFrame(h.key) {
-		key.Adopt(old.key)
+	if needKey && old.key != nil {
+		if keyIsPtr {
+			if old.key != h.key && !f.heldLastFrame(h.key) {
+				key.Adopt(old.key)
+			}
+		} else if !xutil.Same(old.key, h.key) {
+			// h.pointer is reflect.Pointer while h.key is not, so h.key != h.pointer.
+			key.Adopt(old.key)
+		}
+	}
+}
+
+func (f *frameState) adoptSlow(h *hitRegion, pointer Adopter, adoptsPointer bool, idx int) {
+	var key Adopter
+	var adoptsKey bool
+	if h.key != nil {
+		key, adoptsKey = h.key.(Adopter)
+	}
+	if !adoptsPointer && !adoptsKey {
+		return
+	}
+	keyIsPtr := adoptsKey && isPointerHandler(h.key)
+	sameKeyAsPtr := false
+	needKey := adoptsKey
+	if adoptsKey {
+		if h.pointer != nil {
+			if keyIsPtr {
+				sameKeyAsPtr = any(h.key) == any(h.pointer)
+			} else {
+				sameKeyAsPtr = xutil.Same(h.key, h.pointer)
+			}
+		}
+		if sameKeyAsPtr {
+			needKey = false
+		} else if keyIsPtr {
+			if (idx < len(f.prev) && f.prev[idx].key == h.key) ||
+				(idx > 0 && idx-1 < len(f.prev) && f.prev[idx-1].key == h.key) ||
+				(!f.prevIndexed && f.heldNearbyKey(h.key, idx)) {
+				needKey = false
+			}
+		}
+	}
+	if !adoptsPointer && !needKey {
+		return
+	}
+	old := f.lastFrame(h)
+	if old == nil {
+		return
+	}
+	if adoptsPointer && old.pointer != nil && !xutil.Same(old.pointer, h.pointer) {
+		// h.pointer is not reflect.Pointer (otherwise adopt took adoptPointer),
+		// so it is never in prevHandler and heldLastFrame would be false.
+		pointer.Adopt(old.pointer)
+	}
+	if needKey && old.key != nil && !sameKeyAsPtr {
+		if keyIsPtr {
+			if old.key != h.key && !f.heldLastFrame(h.key) {
+				key.Adopt(old.key)
+			}
+		} else if !xutil.Same(old.key, h.key) && !xutil.Same(h.key, h.pointer) {
+			key.Adopt(old.key)
+		}
 	}
 }
 
@@ -1620,14 +1757,39 @@ func (f *frameState) lastFrame(h *hitRegion) *hitRegion {
 	if !f.prevIndexed {
 		f.indexPrev()
 	}
+	idx := len(f.hits)
 	if h.id != nil {
-		if !isHashable(h.id) {
+		if !fastHashableID(h.id) {
 			return nil
+		}
+		if !f.prevHasDupID {
+			if idx < len(f.prev) {
+				if p := &f.prev[idx]; p.id != nil && p.id == h.id {
+					return p
+				}
+			}
+			if idx > 0 && idx-1 < len(f.prev) {
+				if p := &f.prev[idx-1]; p.id != nil && p.id == h.id {
+					return p
+				}
+			}
 		}
 		if i, ok := f.prevByID[h.id]; ok {
 			return &f.prev[i]
 		}
 		return nil
+	}
+	if !f.prevHasDupRect {
+		if idx < len(f.prev) {
+			if p := &f.prev[idx]; p.id == nil && p.rect == h.rect {
+				return p
+			}
+		}
+		if idx > 0 && idx-1 < len(f.prev) {
+			if p := &f.prev[idx-1]; p.id == nil && p.rect == h.rect {
+				return p
+			}
+		}
 	}
 	if i, ok := f.prevByRect[h.rect]; ok {
 		return &f.prev[i]
@@ -1640,25 +1802,58 @@ func (f *frameState) lastFrame(h *hitRegion) *hitRegion {
 // backwards from the end would have stopped at.
 func (f *frameState) indexPrev() {
 	f.prevIndexed = true
-	if f.prevByID == nil {
-		f.prevByID = make(map[any]int, len(f.prev))
-		f.prevByRect = make(map[Rect]int, len(f.prev))
-		f.prevHandler = make(map[any]bool, len(f.prev))
-	}
-	for i := range f.prev {
-		p := &f.prev[i]
-		ptrIsPtr := p.pointer != nil && reflect.TypeOf(p.pointer).Kind() == reflect.Pointer
-		if ptrIsPtr {
-			f.prevHandler[p.pointer] = true
+	f.prevHasDupID = false
+	f.prevHasDupRect = false
+	prev := f.prev
+	prevHandler := f.prevHandler
+	prevByID := f.prevByID
+	prevByRect := f.prevByRect
+	for i := range prev {
+		p := &prev[i]
+		var ptrAny any
+		if p.pointer != nil {
+			ptrAny = p.pointer
+			if reflect.TypeOf(ptrAny).Kind() == reflect.Pointer {
+				if prevHandler == nil {
+					prevHandler = make(map[any]bool, len(prev))
+					f.prevHandler = prevHandler
+				}
+				prevHandler[ptrAny] = true
+			} else {
+				ptrAny = nil
+			}
 		}
-		if p.key != nil && !(ptrIsPtr && any(p.key) == any(p.pointer)) && reflect.TypeOf(p.key).Kind() == reflect.Pointer {
-			f.prevHandler[p.key] = true
+		if p.key != nil {
+			keyAny := any(p.key)
+			if !(ptrAny != nil && keyAny == ptrAny) && reflect.TypeOf(keyAny).Kind() == reflect.Pointer {
+				if prevHandler == nil {
+					prevHandler = make(map[any]bool, len(prev))
+					f.prevHandler = prevHandler
+				}
+				prevHandler[keyAny] = true
+			}
 		}
 		switch {
 		case p.id == nil:
-			f.prevByRect[p.rect] = i
-		case isHashable(p.id):
-			f.prevByID[p.id] = i
+			if prevByRect == nil {
+				prevByRect = make(map[Rect]int, len(prev))
+				f.prevByRect = prevByRect
+			}
+			n := len(prevByRect)
+			prevByRect[p.rect] = i
+			if len(prevByRect) == n {
+				f.prevHasDupRect = true
+			}
+		case fastHashableID(p.id):
+			if prevByID == nil {
+				prevByID = make(map[any]int, len(prev))
+				f.prevByID = prevByID
+			}
+			n := len(prevByID)
+			prevByID[p.id] = i
+			if len(prevByID) == n {
+				f.prevHasDupID = true
+			}
 		}
 	}
 }
@@ -1708,7 +1903,9 @@ func GroupBusy(g any) bool {
 // painted later sit on top of earlier ones, so a container registers itself
 // before painting its children.
 func (c *Canvas) HitPointer(r Rect, h PointerHandler) {
-	c.add(c.region(r, h, hitRegion{pointer: h}))
+	reg := hitRegion{pointer: h}
+	c.fillRegion(&reg, r, h)
+	c.addRegion(&reg, nil)
 }
 
 // HitWithin registers r as a region that is told of what goes on inside
@@ -1724,17 +1921,21 @@ func (c *Canvas) HitWithin(r Rect, h any) {
 	if h == nil {
 		return
 	}
-	c.addWithin(c.region(r, h, hitRegion{}), h)
+	var reg hitRegion
+	c.fillRegion(&reg, r, h)
+	c.addRegion(&reg, h)
 }
 
 // HitKey registers r as a region that receives keyboard events while focused.
 func (c *Canvas) HitKey(r Rect, h KeyHandler) {
-	c.add(c.region(r, h, hitRegion{key: h}))
+	reg := hitRegion{key: h}
+	c.fillRegion(&reg, r, h)
+	c.addRegion(&reg, nil)
 }
 
-// region fills in what every registration shares: the Rect, the handler's
+// fillRegion fills in what every registration shares: the Rect, the handler's
 // identity and semantics, and the focus scope.
-func (c *Canvas) region(r Rect, h any, reg hitRegion) hitRegion {
+func (c *Canvas) fillRegion(reg *hitRegion, r Rect, h any) {
 	reg.rect, reg.id = r, idOf(h)
 	if c != nil {
 		reg.scope, reg.group = c.scope, c.group
@@ -1742,6 +1943,12 @@ func (c *Canvas) region(r Rect, h any, reg hitRegion) hitRegion {
 	if s, ok := h.(Semantic); ok {
 		reg.role, reg.label = s.Semantics()
 	}
+}
+
+// region fills in what every registration shares: the Rect, the handler's
+// identity and semantics, and the focus scope.
+func (c *Canvas) region(r Rect, h any, reg hitRegion) hitRegion {
+	c.fillRegion(&reg, r, h)
 	return reg
 }
 
@@ -1751,7 +1958,9 @@ func (c *Canvas) region(r Rect, h any, reg hitRegion) hitRegion {
 // that asks for another shape: a panel floating over a text field, or a
 // button inside one.
 func (c *Canvas) HitCursor(r Rect, shape CursorShape) {
-	c.add(c.region(r, nil, hitRegion{cursor: shape, shaped: true}))
+	reg := hitRegion{cursor: shape, shaped: true}
+	c.fillRegion(&reg, r, nil)
+	c.addRegion(&reg, nil)
 }
 
 // RequestFocus asks the frame to focus a painted, enabled key handler. Composite

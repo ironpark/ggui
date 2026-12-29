@@ -3,6 +3,7 @@ package textlayout
 import (
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui/internal/unicodeprop"
 )
@@ -43,6 +44,49 @@ func lineBreaks(p string) []int {
 	storeLineBreaksLocked(p, breaks)
 	c.Unlock()
 	return breaks
+}
+
+// lineBreaksCached looks up p in lineBreakCache without computing it on a miss.
+func lineBreaksCached(p string) ([]int, bool) {
+	c := &lineBreakCache
+	c.Lock()
+	if breaks, ok := c.cur[p]; ok {
+		c.Unlock()
+		return breaks, true
+	}
+	if breaks, ok := c.prev[p]; ok {
+		storeLineBreaksLocked(p, breaks)
+		c.Unlock()
+		return breaks, true
+	}
+	c.Unlock()
+	return nil, false
+}
+
+// appendLineBreaksPrefix appends UAX #14 line break opportunities for a prefix
+// of p up to cut (0 < cut < len(p)) into dst[:0], discarding any break near cut
+// that could depend on lookahead past cut. Every returned offset is guaranteed
+// identical to the matching prefix of lineBreaks(p).
+func appendLineBreaksPrefix(dst []int, p string, cut int) []int {
+	for cut > 0 && !utf8.RuneStart(p[cut]) {
+		cut--
+	}
+	if cut <= 9 {
+		return dst[:0]
+	}
+	sub := p[:cut]
+	var safeLimit int
+	if isASCII(sub) {
+		dst = appendLineBreaksASCII(dst[:0], sub)
+		safeLimit = cut - 2
+	} else {
+		dst = unicodeprop.AppendLineBreaks(dst[:0], sub, true)
+		safeLimit = cut - 9
+	}
+	for len(dst) > 0 && dst[len(dst)-1] > safeLimit {
+		dst = dst[:len(dst)-1]
+	}
+	return dst
 }
 
 func storeLineBreaksLocked(p string, breaks []int) {
@@ -253,12 +297,27 @@ func asciiAllowsBreak(brm1, br0, br1, br2, spaceM1 asciiLB, isPrevSot, triggerNu
 }
 
 func findLineBreaksASCII(p string) []int {
-	n := len(p)
-	if n == 0 {
+	if len(p) == 0 {
 		return []int{0}
 	}
 	sc := lineBreakPool.Get().(*lineBreakScratch)
-	breaks := sc.breaks[:0]
+	breaks := appendLineBreaksASCII(sc.breaks[:0], p)
+	out := make([]int, len(breaks))
+	copy(out, breaks)
+	if cap(breaks) <= maxLineBreakScratch {
+		sc.breaks = breaks[:0]
+	} else {
+		sc.breaks = nil
+	}
+	lineBreakPool.Put(sc)
+	return out
+}
+
+func appendLineBreaksASCII(breaks []int, p string) []int {
+	n := len(p)
+	if n == 0 {
+		return append(breaks, 0)
+	}
 
 	var prevPrev, prev, beforeSpaces asciiLB
 	var numSeq uint8
@@ -327,17 +386,7 @@ func findLineBreaksASCII(p string) []int {
 			prev = br1
 		}
 	}
-	breaks = append(breaks, n)
-
-	out := make([]int, len(breaks))
-	copy(out, breaks)
-	if cap(breaks) <= maxLineBreakScratch {
-		sc.breaks = breaks[:0]
-	} else {
-		sc.breaks = nil
-	}
-	lineBreakPool.Put(sc)
-	return out
+	return append(breaks, n)
 }
 
 func findLineBreaks(p string) []int {

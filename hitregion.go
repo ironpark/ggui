@@ -44,7 +44,15 @@ type hitRegion struct {
 
 // merge folds o into r when they share a Rect and o only adds what r lacks.
 func (r *hitRegion) merge(o hitRegion) bool {
-	if !r.samePlace(&o) || r.clashes(&o) {
+	return r.mergePtr(&o)
+}
+
+// mergePtr is merge taking o by pointer to avoid copying hitRegion on the
+// common non-merging path. It checks clashes first so incompatible regions
+// (such as adjacent Interactive.Hit controls) reject in two pointer checks
+// instead of comparing all geometry fields in samePlace.
+func (r *hitRegion) mergePtr(o *hitRegion) bool {
+	if r.clashes(o) || !r.samePlace(o) {
 		return false
 	}
 	if o.pointer != nil {
@@ -80,11 +88,11 @@ func (r *hitRegion) samePlace(o *hitRegion) bool {
 // clashes reports whether r and o both hold what a region holds one of,
 // or either holds a drag source.
 func (r *hitRegion) clashes(o *hitRegion) bool {
-	return o.drag != nil || r.drag != nil ||
-		(o.pointer != nil && r.pointer != nil) ||
+	return (o.pointer != nil && r.pointer != nil) ||
 		(o.key != nil && r.key != nil) ||
 		(o.shaped && r.shaped) ||
-		(o.within && r.within)
+		(o.within && r.within) ||
+		o.drag != nil || r.drag != nil
 }
 
 // inScope reports whether r takes part while scope, the focus trap
@@ -229,8 +237,10 @@ type regionIndex struct {
 	// len(regions) > regionMapThreshold and a lookup misses the 1-entry hint.
 	keyMapReady, ptrMapReady bool
 	// Lazy order-preserving BVH built on demand for spatial point queries when
-	// len(regions) >= regionBVHThreshold.
-	bvhReady bool
+	// len(regions) >= regionBVHThreshold and at least regionBVHMinQueries
+	// spatial lookups occur in this region generation.
+	bvhReady       bool
+	spatialQueries uint8
 	// Distinct focus-scope owners observed in regions (up to 4 inline;
 	// scopeOverflow falls back to scanning regions).
 	scopes        [4]any
@@ -260,6 +270,16 @@ func (x *regionIndex) noteScope(owner any) {
 
 const regionMapThreshold = 32
 const regionBVHThreshold = 64
+
+// regionBVHMinQueries is the spatial query number in a region generation on
+// which ensureRegionBVH builds the 2D BVH (queries 1..regionBVHMinQueries-1
+// run a reverse linear scan). Empirically across N=128/512/2048 and 0/1/2/4/8
+// queries (worst/mid/top/miss and frame-end updateCursor + next-frame hover),
+// K=3 avoids building the BVH on 1-query repaint frames (-43%..99%) and on
+// 2-query animating frames (-17%..49% realistic cursor+hover) where K=2
+// regresses by building right before repaint, while still building by the 3rd
+// query for active pointer/click/drag interaction without K=4's extra scan.
+const regionBVHMinQueries = 3
 
 const (
 	regionMaskPointer uint32 = 1 << iota
@@ -291,6 +311,7 @@ func (in *inputState) setRegions(rs []hitRegion, withins []withinEntry, found re
 	in.regions, in.withins, in.ix = rs, withins, found
 	in.ix.made, in.ix.n, in.ix.base = true, len(rs), nil
 	in.ix.keyMapReady, in.ix.ptrMapReady, in.ix.bvhReady = false, false, false
+	in.ix.spatialQueries = 0
 	in.ix.revealersReady, in.ix.keyRegionsReady = false, false
 	if len(in.regionKeyMap) > 0 {
 		clear(in.regionKeyMap)
@@ -463,9 +484,30 @@ func hitRegionBounds(r *hitRegion) bvh.Box {
 	}
 }
 
+func regionMask(r *hitRegion) uint32 {
+	var m uint32
+	if r.pointer != nil {
+		m |= regionMaskPointer
+	}
+	if r.key != nil {
+		m |= regionMaskKey
+	}
+	if r.shaped {
+		m |= regionMaskShaped
+	}
+	if r.drag != nil {
+		m |= regionMaskDrag
+	}
+	if r.within {
+		m |= regionMaskWithin
+	}
+	return m
+}
+
 // ensureRegionBVH lazily builds an order-preserving 2D BVH over in.regions
-// when the list is large enough to benefit from spatial pruning, returning nil
-// below regionBVHThreshold.
+// when the list is large enough to benefit from spatial pruning and has seen
+// at least regionBVHMinQueries spatial queries in this region generation,
+// returning nil below regionBVHThreshold or during the initial linear scans.
 func (in *inputState) ensureRegionBVH() *bvh.OrderedIndex {
 	n := len(in.regions)
 	if n < regionBVHThreshold {
@@ -473,28 +515,16 @@ func (in *inputState) ensureRegionBVH() *bvh.OrderedIndex {
 	}
 	x := in.index()
 	if !x.bvhReady {
+		x.spatialQueries++
+		if x.spatialQueries < regionBVHMinQueries {
+			return nil
+		}
 		boxes, masks := in.regionBVH.PrepareMasked(n)
 		regions := in.regions
 		for i := range regions {
 			r := &regions[i]
 			boxes[i] = hitRegionBounds(r)
-			var m uint32
-			if r.pointer != nil {
-				m |= regionMaskPointer
-			}
-			if r.key != nil {
-				m |= regionMaskKey
-			}
-			if r.shaped {
-				m |= regionMaskShaped
-			}
-			if r.drag != nil {
-				m |= regionMaskDrag
-			}
-			if r.within {
-				m |= regionMaskWithin
-			}
-			masks[i] = m
+			masks[i] = regionMask(r)
 		}
 		in.regionBVH.Finish()
 		x.bvhReady = true
@@ -517,9 +547,36 @@ func (in *inputState) topmostAt(p Point, mask uint32, match func(*hitRegion) boo
 		})
 		return found
 	}
-	for i := len(in.regions) - 1; i >= 0; i-- {
-		if r := &in.regions[i]; r.contains(p) && match(r) {
-			return r
+	switch mask {
+	case 0:
+		for i := len(in.regions) - 1; i >= 0; i-- {
+			if r := &in.regions[i]; r.contains(p) && match(r) {
+				return r
+			}
+		}
+	case regionMaskShaped:
+		for i := len(in.regions) - 1; i >= 0; i-- {
+			if r := &in.regions[i]; r.shaped && r.contains(p) && match(r) {
+				return r
+			}
+		}
+	case regionMaskPointer:
+		for i := len(in.regions) - 1; i >= 0; i-- {
+			if r := &in.regions[i]; r.pointer != nil && r.contains(p) && match(r) {
+				return r
+			}
+		}
+	case regionMaskDrag:
+		for i := len(in.regions) - 1; i >= 0; i-- {
+			if r := &in.regions[i]; r.drag != nil && r.contains(p) && match(r) {
+				return r
+			}
+		}
+	default:
+		for i := len(in.regions) - 1; i >= 0; i-- {
+			if r := &in.regions[i]; regionMask(r)&mask != 0 && r.contains(p) && match(r) {
+				return r
+			}
 		}
 	}
 	return nil

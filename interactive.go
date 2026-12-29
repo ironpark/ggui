@@ -183,13 +183,53 @@ func (s *Interactive) Hit(dst *Canvas, r Rect, h Control, cursor CursorShape) {
 // by, and the two are one region: the pointer crossing from one into the
 // other neither leaves nor enters. An empty reach adds nothing.
 func (s *Interactive) HitReach(dst *Canvas, r, reach Rect, h Control, cursor CursorShape) {
-	s.Sync()
-	if !s.IsInert() {
+	s.properties.Read()
+	_ = s.name.Get()
+	inert := s.inert.Get()
+	if dst == nil {
+		return
+	}
+	if dst.explicitInert {
+		return
+	}
+	if dst.inert {
+		if !inert && dst.HasFocus(h) {
+			dst.fs().focusPainted = true
+		}
+		return
+	}
+	id := idOf(h)
+	var role Role
+	var label string
+	hasSem := false
+	if !inert {
 		// Register all three handlers together so adoption runs once.
-		dst.add(dst.region(r, h, hitRegion{pointer: h, key: h, cursor: cursor, shaped: true, reach: reach}))
+		reg := hitRegion{
+			rect:    r,
+			reach:   reach,
+			pointer: h,
+			key:     h,
+			cursor:  cursor,
+			shaped:  true,
+			id:      id,
+			scope:   dst.scope,
+			group:   dst.group,
+		}
+		if i, merged := dst.addRegion(&reg, nil); i >= 0 {
+			if sem, ok := h.(Semantic); ok {
+				role, label = sem.Semantics()
+				hasSem = true
+				if !merged || role != "" {
+					hits := dst.fs().hits
+					hits[i].role, hits[i].label = role, label
+				}
+			}
+		}
 	}
 	// Describe the adopted state, including a rebuilt field's selection.
-	dst.Describe(r, h)
+	if !dst.fs().semOff {
+		dst.describeControl(r, h, id, s, role, label, hasSem)
+	}
 }
 
 // Pointer tracks hover and press and calls onTap on a left click. Press is

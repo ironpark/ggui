@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -874,4 +875,339 @@ func TestDerivedCleanGenFastPathRespectsGoroutineID(t *testing.T) {
 		}
 	}()
 	<-g2Done
+}
+
+func TestRememberSharedSiblingHalfRemovalAndSingleDispose(t *testing.T) {
+	t.Parallel()
+	const total = 8
+	asks := make([]*StateValue[bool], total)
+	mounts := make([]*StateValue[bool], total)
+	for i := range total {
+		asks[i] = State(true)
+		mounts[i] = State(true)
+	}
+	inits, disposed := 0, 0
+	got := make([]*int, total)
+
+	p := ProbeBuilder(func() Widget {
+		kids := make([]Widget, total)
+		for i := range total {
+			idx := i
+			kids[idx] = View(mounts[idx], func(mounted bool) Widget {
+				if !mounted {
+					return sized(1, 1)
+				}
+				return View(asks[idx], func(on bool) Widget {
+					if on {
+						got[idx] = Remember("shared-siblings", func() *int {
+							inits++
+							reactive.OnCleanup(func() { disposed++ })
+							v := inits
+							return &v
+						})
+					}
+					return sized(1, 1)
+				})
+			})
+		}
+		return column(kids...)
+	}, Sz(20, 20))
+	defer p.Close()
+
+	p.Frame()
+	if inits != 1 || disposed != 0 {
+		t.Fatalf("initial: inits=%d disposed=%d, want 1, 0", inits, disposed)
+	}
+	for i := 1; i < total; i++ {
+		if got[i] != got[0] {
+			t.Fatalf("sibling %d received distinct Remember instance", i)
+		}
+	}
+
+	// Half of the siblings stop asking; entry must remain live.
+	for i := range total / 2 {
+		reactive.Set(asks[i], false)
+	}
+	p.Frame()
+	if disposed != 0 {
+		t.Fatalf("disposed=%d after removing half of siblings, want 0", disposed)
+	}
+
+	// Two more unmount while two remain live.
+	reactive.Set(mounts[4], false)
+	reactive.Set(mounts[5], false)
+	p.Frame()
+	if disposed != 0 {
+		t.Fatalf("disposed=%d while 2 siblings still hold key, want 0", disposed)
+	}
+
+	// Final two unmount in the same frame; dispose must run strictly once even
+	// though both append the shared key to orphans.
+	reactive.Set(mounts[6], false)
+	reactive.Set(mounts[7], false)
+	p.Frame()
+	if disposed != 1 {
+		t.Fatalf("disposed=%d after last holders removed, want 1", disposed)
+	}
+
+	// Extra frame must not re-dispose.
+	p.Frame()
+	if disposed != 1 {
+		t.Fatalf("disposed=%d after extra frame, want 1", disposed)
+	}
+}
+
+func TestRememberScheduledOrphanSweepReleasesDisposedRefs(t *testing.T) {
+	t.Parallel()
+	const total = 6
+	mounts := make([]*StateValue[bool], total)
+	asks := make([]*StateValue[bool], total)
+	for i := range total {
+		mounts[i] = State(true)
+		asks[i] = State(true)
+	}
+	disposed := 0
+	var mem *memory
+
+	p := ProbeBuilder(func() Widget {
+		return Component(func(Build) Widget {
+			// Unmounted lazy sibling keeps mem.pending > 0 so orphan cleanup
+			// must flow through queueOrphanSweep -> endLayoutPass -> sweepOrphans.
+			_ = View(State(0), func(int) Widget { return sized(1, 1) })
+			kids := make([]Widget, total)
+			for i := range total {
+				idx := i
+				kids[idx] = View(mounts[idx], func(mounted bool) Widget {
+					if !mounted {
+						return sized(1, 1)
+					}
+					return View(asks[idx], func(on bool) Widget {
+						if mem == nil {
+							if b, ok := reactive.Memory().(*boundary); ok {
+								mem = b.mem
+							}
+						}
+						if on {
+							_ = Remember("shared-orphan", func() int {
+								reactive.OnCleanup(func() { disposed++ })
+								return 99
+							})
+						}
+						return sized(1, 1)
+					})
+				})
+			}
+			return column(kids...)
+		})
+	}, Sz(20, 20))
+	defer p.Close()
+
+	p.Frame()
+	if mem == nil || mem.pending == 0 {
+		t.Fatalf("expected non-zero pending lazy boundary, got mem=%v", mem)
+	}
+
+	// Unmount 3 siblings and have 1 live sibling stop asking (triggering early-return
+	// release while 2 live holders remain). Scheduled orphan sweep at endLayoutPass
+	// must prune every disposed holder reference from e.holders.
+	reactive.Set(mounts[0], false)
+	reactive.Set(mounts[1], false)
+	reactive.Set(mounts[2], false)
+	reactive.Set(asks[3], false)
+	p.Frame()
+
+	if disposed != 0 {
+		t.Fatalf("disposed=%d while 2 live holders remain, want 0", disposed)
+	}
+	entry := mem.entries[memoKey{"shared-orphan", reflect.TypeFor[int]()}]
+	if entry == nil {
+		t.Fatal("shared entry missing while live holders remain")
+	}
+	if len(entry.holders) != 2 {
+		t.Fatalf("len(entry.holders) = %d after scheduled orphan sweep, want 2", len(entry.holders))
+	}
+	for h := range entry.holders {
+		if h.disposed {
+			t.Fatal("scheduled orphan sweep left a disposed boundary reference in entry.holders")
+		}
+	}
+
+	// Drop remaining two holders; entry must be deleted and disposed once.
+	reactive.Set(mounts[4], false)
+	reactive.Set(asks[5], false)
+	p.Frame()
+	if disposed != 1 {
+		t.Fatalf("disposed=%d after last holders dropped, want 1", disposed)
+	}
+	if _, ok := mem.entries[memoKey{"shared-orphan", reflect.TypeFor[int]()}]; ok {
+		t.Fatal("entry still present in memory after disposal")
+	}
+}
+
+func TestRememberSingleHolderFastPath(t *testing.T) {
+	t.Parallel()
+	var e memoEntry
+	b1 := &boundary{gen: 1}
+	if !e.hold(b1) {
+		t.Fatal("first hold returned false")
+	}
+	if e.holders != nil || e.holder0 != b1 || e.gen0 != 1 {
+		t.Fatalf("unexpected state after first hold: holders=%v holder0=%v gen0=%d", e.holders, e.holder0, e.gen0)
+	}
+	if e.hold(b1) {
+		t.Fatal("duplicate hold in same gen returned true")
+	}
+
+	// Re-ask stays on inline fast path with no map allocation.
+	b1.gen = 2
+	if !e.hold(b1) {
+		t.Fatal("re-ask hold in new gen returned false")
+	}
+	if e.release(b1, b1.gen) {
+		t.Fatal("release returned true while single holder re-asked")
+	}
+	if e.holders != nil || e.holder0 != b1 {
+		t.Fatal("single-holder fast path allocated map or lost holder0")
+	}
+
+	// Non-re-ask drops holder0 and reports gone.
+	b1.gen = 3
+	if !e.release(b1, b1.gen) {
+		t.Fatal("release returned false when sole holder did not re-ask")
+	}
+	if e.holder0 != nil || e.gen0 != 0 {
+		t.Fatalf("holder0 not cleared after non-re-ask release: %v %d", e.holder0, e.gen0)
+	}
+
+	// Disposed holder0 is reported gone by release and cleared by pruneDisposed,
+	// and can be overwritten inline by a new holder without allocating a map.
+	b2 := &boundary{gen: 1}
+	e.hold(b2)
+	b2.disposed = true
+	if !e.release(b2, b2.gen) {
+		t.Fatal("release returned false for disposed holder0")
+	}
+	if !e.pruneDisposed() || e.holder0 != nil {
+		t.Fatalf("pruneDisposed did not clear disposed holder0: holder0=%v", e.holder0)
+	}
+	b3 := &boundary{gen: 1}
+	e.hold(b3)
+	b3.disposed = true
+	b4 := &boundary{gen: 1}
+	e.hold(b4)
+	if e.holders != nil || e.holder0 != b4 {
+		t.Fatal("holding over disposed holder0 allocated holders map")
+	}
+}
+
+func TestRememberReleaseNotReaskedAndPruneDisposed(t *testing.T) {
+	t.Parallel()
+	var e memoEntry
+	bs := make([]boundary, 12)
+	for i := range bs {
+		bs[i].gen = 1
+		e.hold(&bs[i])
+	}
+	if e.holders == nil || len(e.holders) != 12 {
+		t.Fatalf("expected 12 holders in map, got %d", len(e.holders))
+	}
+
+	// Re-asked live holder returns false immediately and stays in map.
+	bs[0].gen = 2
+	e.hold(&bs[0])
+	if e.release(&bs[0], bs[0].gen) {
+		t.Fatal("re-asked live holder reported gone")
+	}
+	if _, ok := e.holders[&bs[0]]; !ok {
+		t.Fatal("re-asked live holder was deleted from map")
+	}
+
+	// Re-asked but disposed holder is deleted; live siblings keep entry alive.
+	bs[0].disposed = true
+	if e.release(&bs[0], bs[0].gen) {
+		t.Fatal("disposed holder reported gone while live siblings remain")
+	}
+	if _, ok := e.holders[&bs[0]]; ok {
+		t.Fatal("disposed holder was not removed on release")
+	}
+
+	// Non-re-asked holder is deleted; live siblings keep entry alive.
+	bs[1].gen = 2
+	if e.release(&bs[1], bs[1].gen) {
+		t.Fatal("non-re-asked holder reported gone while live siblings remain")
+	}
+	if _, ok := e.holders[&bs[1]]; ok {
+		t.Fatal("non-re-asked holder was not deleted from map")
+	}
+
+	// Dispose 8 holders while 2 remain live; pruneDisposed must clear every
+	// disposed entry while preserving the 2 live holders.
+	for i := 2; i < 10; i++ {
+		bs[i].disposed = true
+	}
+	if e.pruneDisposed() {
+		t.Fatal("pruneDisposed reported gone while 2 live holders remain")
+	}
+	if len(e.holders) != 2 {
+		t.Fatalf("len(e.holders) = %d after pruneDisposed, want 2", len(e.holders))
+	}
+	for h := range e.holders {
+		if h.disposed {
+			t.Fatal("pruneDisposed left a disposed holder in e.holders")
+		}
+	}
+
+	// Mark one of the remaining 2 disposed, and release the last live one
+	// without re-asking: release must prune the disposed sibling and return true.
+	bs[10].disposed = true
+	bs[11].gen = 2
+	if !e.release(&bs[11], bs[11].gen) {
+		t.Fatal("release returned false when no live holders remained")
+	}
+	if len(e.holders) != 0 {
+		t.Fatalf("len(e.holders) = %d after all holders gone, want 0", len(e.holders))
+	}
+}
+
+func BenchmarkRememberSharedRelease(b *testing.B) {
+	for _, n := range []int{1, 32, 256, 1024} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var e memoEntry
+			bs := make([]boundary, n)
+			for i := range bs {
+				e.hold(&bs[i])
+			}
+			for b.Loop() {
+				for i := range bs {
+					h := &bs[i]
+					h.gen++
+					e.hold(h)
+					if e.release(h, h.gen) {
+						b.Fatal("lost live holder")
+					}
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkRememberSharedReleaseNotReasked(b *testing.B) {
+	for _, n := range []int{1, 32, 256, 1024} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			var e memoEntry
+			bs := make([]boundary, n)
+			for i := range bs {
+				e.hold(&bs[i])
+			}
+			h := &bs[0]
+			for b.Loop() {
+				h.gen++
+				gone := e.release(h, h.gen)
+				if gone != (n == 1) {
+					b.Fatalf("gone = %v, want %v", gone, n == 1)
+				}
+				e.hold(h)
+			}
+		})
+	}
 }

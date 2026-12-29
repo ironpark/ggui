@@ -13,35 +13,89 @@ import (
 )
 
 func BenchmarkEachEvictScroll(b *testing.B) {
-	ids := make([]int, 10_000)
+	ids := make([]int, 20_000)
 	for i := range ids {
 		ids[i] = i
 	}
-	items := ggui.State(ids)
-	offset := ggui.State(0.0)
-	var f *EachWidget[int, int]
-	rt := reactive.NewRuntime()
-	dispose := rt.Root(func() {
+	for _, retain := range []int{32, 512, 4096} {
+		b.Run(fmt.Sprintf("retain=%d", retain), func(b *testing.B) {
+			items := ggui.State(ids)
+			offset := ggui.State(0.0)
+			var f *EachWidget[int, int]
+			rt := reactive.NewRuntime()
+			dispose := rt.Root(func() {
+				f = EachKeyed(items, func(id int) int { return id }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
+					return EmptyBox().Size(100, 20)
+				}).setItemExtent(20).setRetain(retain)
+			})
+			defer dispose()
+			s := Scroll(f).BindOffset(offset)
+			c := ggui.Tight(ggui.Sz(120, 100))
+			// Warm up well beyond Retain so every scroll step triggers eviction.
+			warmup := retain + 64
+			for i := range warmup {
+				reactive.Set(offset, float64(i*20))
+				s.Layout(c, ggui.Env{})
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			pos := warmup
+			for b.Loop() {
+				pos++
+				if pos >= 18_000 {
+					pos = 0
+				}
+				reactive.Set(offset, float64(pos*20))
+				s.Layout(c, ggui.Env{})
+			}
+		})
+	}
+	b.Run("retain=4096_busy_row", func(b *testing.B) {
+		items := ggui.State(ids)
+		offset := ggui.State(0.0)
+		var f *EachWidget[int, int]
+		focusable := func() ggui.Widget {
+			h := &focusableBenchRow{}
+			return ggui.FromFuncs(
+				func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(100, 20)) },
+				func(dst *ggui.Canvas, r ggui.Rect) {
+					dst.HitPointer(r, h)
+					dst.HitKey(r, h)
+				},
+			)
+		}
 		f = EachKeyed(items, func(id int) int { return id }, func(ggui.Build, int, ggui.Source[int]) ggui.Widget {
-			return EmptyBox().Size(100, 20)
-		}).setItemExtent(20).setRetain(32)
+			return focusable()
+		}).setItemExtent(20).setRetain(4096)
+		p := ggui.NewProbe(Scroll(f).BindOffset(offset), ggui.Sz(120, 100))
+		defer p.Close()
+		p.Frame()
+		// Focus row 0 so it stays busy after scrolling offscreen.
+		p.Click(ggui.Pt(50, 10))
+		p.Frame()
+		warmup := 4096 + 64
+		for i := 1; i < warmup; i++ {
+			reactive.Set(offset, float64(i*20))
+			p.Frame()
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		pos := warmup
+		for b.Loop() {
+			pos++
+			if pos >= 18_000 {
+				pos = 1
+			}
+			reactive.Set(offset, float64(pos*20))
+			p.Frame()
+		}
 	})
-	defer dispose()
-	s := Scroll(f).BindOffset(offset)
-	c := ggui.Tight(ggui.Sz(120, 100))
-	// Warm up beyond Retain so every scroll step triggers eviction.
-	for i := range 50 {
-		reactive.Set(offset, float64(i*20))
-		s.Layout(c, ggui.Env{})
-	}
-	b.ReportAllocs()
-	pos := 50
-	for b.Loop() {
-		pos = (pos + 1) % 9000
-		reactive.Set(offset, float64(pos*20))
-		s.Layout(c, ggui.Env{})
-	}
 }
+
+type focusableBenchRow struct{}
+
+func (*focusableBenchRow) HandlePointer(ggui.PointerEvent) bool { return true }
+func (*focusableBenchRow) HandleKey(ggui.KeyEvent)              {}
 
 func BenchmarkEachSetItems(b *testing.B) {
 	a := make([]int, 1000)

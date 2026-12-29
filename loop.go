@@ -211,7 +211,8 @@ type frameLoop struct {
 	paintDepBVH          bvh.OrderedIndex
 	paintDepBVHValid     bool
 	paintDepBVHWindow    Rect
-	paintDepCandidates   []int
+	paintDepBVHBuilds    uint64
+	paintDepPending      []int
 	paintSrcVerCache     map[reactive.LayoutSource]uint64
 	paintDamageSeen      map[rectKey]struct{}
 	paintDepUpdates      []paintDepUpdate
@@ -640,6 +641,8 @@ func (l *frameLoop) close() {
 	l.paintedLayoutCount = 0
 	l.paintDeps = nil
 	l.paintDepIdx = nil
+	l.paintDepPending = nil
+	l.paintDepBVHValid = false
 	l.paintDamageSeen = nil
 	l.paintDepUpdates = nil
 	l.paintDepUpdatesValid = false
@@ -799,10 +802,11 @@ func freeGen() uint64 { return reactive.FreeGen() + fontGen() }
 // that affect pixels alone, and false for implicit Paint-pass reads captured
 // automatically during paintTree (which may also affect semantics or overlays).
 type paintDep struct {
-	bounds  Rect
-	src     reactive.LayoutSource
-	version uint64
-	pure    bool
+	bounds        Rect
+	src           reactive.LayoutSource
+	version       uint64
+	pure          bool
+	pendingForget bool
 }
 
 type rectKey [4]uint64
@@ -877,6 +881,20 @@ func (l *frameLoop) recordPaint(f *frameState, paint func()) {
 	l.paintRecordFS = nil
 }
 
+func (l *frameLoop) updateExistingPaintDep(i int, version uint64, pure bool) {
+	dep := &l.paintDeps[i]
+	dep.version = version
+	dep.pendingForget = false
+	if !pure && dep.pure {
+		dep.pure = false
+		if l.paintDepBVHValid && l.paintDepBVH.Len() == len(l.paintDeps) {
+			l.paintDepBVH.Update(i, bvh.EmptyBox(), 0)
+		} else {
+			l.paintDepBVHValid = false
+		}
+	}
+}
+
 func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, version uint64, pure bool) {
 	if l == nil || src == nil || l.strictRunning {
 		return
@@ -885,19 +903,16 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 		bounds = Rect{}
 	}
 	l.paintDepUpdatesValid = false
-	l.paintDepBVHValid = false
 	if _, ok := src.(reactive.AnyReader); !ok {
 		l.hasCustomPaintDep = true
 	}
 	if len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps) {
 		k := paintDepKey{src: src, bounds: rectBitsKey(bounds)}
 		if i, ok := l.paintDepIdx[k]; ok {
-			l.paintDeps[i].version = version
-			if !pure {
-				l.paintDeps[i].pure = false
-			}
+			l.updateExistingPaintDep(i, version, pure)
 			return
 		}
+		l.paintDepBVHValid = false
 		l.paintDepIdx[k] = len(l.paintDeps)
 		l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version, pure: pure})
 		return
@@ -913,25 +928,21 @@ func (l *frameLoop) recordPaintDep(bounds Rect, src reactive.LayoutSource, versi
 		}
 		k := paintDepKey{src: src, bounds: rectBitsKey(bounds)}
 		if i, ok := l.paintDepIdx[k]; ok {
-			l.paintDeps[i].version = version
-			if !pure {
-				l.paintDeps[i].pure = false
-			}
+			l.updateExistingPaintDep(i, version, pure)
 			return
 		}
+		l.paintDepBVHValid = false
 		l.paintDepIdx[k] = len(l.paintDeps)
 		l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version, pure: pure})
 		return
 	}
 	for i := len(l.paintDeps) - 1; i >= 0; i-- {
 		if l.paintDeps[i].src == src && l.paintDeps[i].bounds == bounds {
-			l.paintDeps[i].version = version
-			if !pure {
-				l.paintDeps[i].pure = false
-			}
+			l.updateExistingPaintDep(i, version, pure)
 			return
 		}
 	}
+	l.paintDepBVHValid = false
 	l.paintDeps = append(l.paintDeps, paintDep{bounds: bounds, src: src, version: version, pure: pure})
 }
 
@@ -957,13 +968,74 @@ func (l *frameLoop) commitPaintDepVersions() {
 
 const paintDepBVHThreshold = 32
 
-func (l *frameLoop) ensurePaintDepBVH(window Rect) bool {
+func (l *frameLoop) dropPaintDepAt(i int, hasIdx bool) {
+	dep := l.paintDeps[i]
+	last := len(l.paintDeps) - 1
+	if hasIdx {
+		delete(l.paintDepIdx, paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)})
+	}
+	if i != last {
+		moved := l.paintDeps[last]
+		l.paintDeps[i] = moved
+		if hasIdx {
+			l.paintDepIdx[paintDepKey{src: moved.src, bounds: rectBitsKey(moved.bounds)}] = i
+		}
+	}
+	l.paintDeps[last] = paintDep{}
+	l.paintDeps = l.paintDeps[:last]
+}
+
+func (l *frameLoop) collapseOffWindowAt(i int, hasIdx bool) (dropped bool) {
+	dep := &l.paintDeps[i]
+	emptyKey := paintDepKey{src: dep.src}
+	exists := false
+	if hasIdx {
+		_, exists = l.paintDepIdx[emptyKey]
+	} else {
+		for j := range l.paintDeps {
+			if j != i && l.paintDeps[j].src == dep.src && l.paintDeps[j].bounds == (Rect{}) {
+				exists = true
+				break
+			}
+		}
+	}
+	if exists {
+		l.dropPaintDepAt(i, hasIdx)
+		return true
+	}
+	if hasIdx {
+		delete(l.paintDepIdx, paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)})
+		l.paintDepIdx[emptyKey] = i
+	}
+	dep.bounds = Rect{}
+	return false
+}
+
+func (l *frameLoop) collapseOffWindowPaintDeps(window Rect, start int) bool {
+	hasIdx := len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps)
+	changed := false
+	for i := start; i < len(l.paintDeps); {
+		dep := &l.paintDeps[i]
+		if dep.pure && !dep.bounds.Empty() && dep.bounds.Intersect(window).Empty() {
+			changed = true
+			if l.collapseOffWindowAt(i, hasIdx) {
+				continue
+			}
+		}
+		i++
+	}
+	if changed {
+		l.paintDepUpdatesValid = false
+		l.paintDepBVHValid = false
+	}
+	return changed
+}
+
+func (l *frameLoop) buildPaintDepBVH(window Rect) bool {
 	n := len(l.paintDeps)
 	if n < paintDepBVHThreshold {
+		l.paintDepBVHValid = false
 		return false
-	}
-	if l.paintDepBVHValid && l.paintDepBVH.Len() == n && l.paintDepBVHWindow == window {
-		return true
 	}
 	boxes := l.paintDepBVH.Prepare(n)
 	for i := range n {
@@ -974,8 +1046,8 @@ func (l *frameLoop) ensurePaintDepBVH(window Rect) bool {
 		}
 		shows := dep.bounds.Intersect(window)
 		if shows.Empty() {
-			// Off-window pure dep still needs collapse on first forgetPaintDeps.
-			return false
+			boxes[i] = bvh.EmptyBox()
+			continue
 		}
 		boxes[i] = bvh.Box{
 			MinX: shows.Origin.X,
@@ -987,37 +1059,61 @@ func (l *frameLoop) ensurePaintDepBVH(window Rect) bool {
 	l.paintDepBVH.Finish()
 	l.paintDepBVHWindow = window
 	l.paintDepBVHValid = true
+	l.paintDepBVHBuilds++
 	return true
 }
 
-// forgetPaintDeps drops the Paint-channel reads whose visible portion inside
-// window is held by regions: the frame about to paint there notes anew each
-// that is still made. Off-window pure paint reads are collapsed to empty bounds
-// (deduplicated per source) rather than evicted, so later writes to them remain
-// paint-only without dirtying any region or accumulating per animated step.
-func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
+func (l *frameLoop) ensurePaintDepBVH(window Rect) bool {
+	n := len(l.paintDeps)
+	if n < paintDepBVHThreshold {
+		return false
+	}
+	if l.paintDepBVHValid && l.paintDepBVH.Len() == n && l.paintDepBVHWindow == window {
+		return true
+	}
+	l.paintDepBVHValid = false
+	boxes := l.paintDepBVH.Prepare(n)
+	for i := range n {
+		dep := &l.paintDeps[i]
+		if !dep.pure || dep.bounds.Empty() {
+			boxes[i] = bvh.EmptyBox()
+			continue
+		}
+		shows := dep.bounds.Intersect(window)
+		if shows.Empty() {
+			if len(l.paintDepPending) > 0 {
+				return false
+			}
+			l.collapseOffWindowPaintDeps(window, i)
+			return l.buildPaintDepBVH(window)
+		}
+		boxes[i] = bvh.Box{
+			MinX: shows.Origin.X,
+			MinY: shows.Origin.Y,
+			MaxX: shows.Origin.X + shows.Size.W,
+			MaxY: shows.Origin.Y + shows.Size.H,
+		}
+	}
+	l.paintDepBVH.Finish()
+	l.paintDepBVHWindow = window
+	l.paintDepBVHValid = true
+	l.paintDepBVHBuilds++
+	return true
+}
+
+// markForgottenPaintDeps marks Paint-channel reads whose visible portion inside
+// window is held by regions as pending drop. A subsequent recordPaintDep for
+// the same (src, bounds) key clears the mark without invalidating paintDepBVH;
+// sweepForgottenPaintDeps drops only entries that were not re-recorded, while
+// cancelForgetPaintDeps clears marks if a partial paint aborts.
+// Off-window pure paint reads are collapsed to empty bounds (deduplicated per
+// source) rather than evicted, so later writes to them remain paint-only
+// without dirtying any region or accumulating per animated step.
+func (l *frameLoop) markForgottenPaintDeps(regions []Rect, window Rect) {
 	if len(l.paintDeps) == 0 {
 		return
 	}
-	hasIdx := len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps)
-	dropAt := func(i int) {
-		dep := l.paintDeps[i]
-		last := len(l.paintDeps) - 1
-		if hasIdx {
-			delete(l.paintDepIdx, paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)})
-		}
-		if i != last {
-			moved := l.paintDeps[last]
-			l.paintDeps[i] = moved
-			if hasIdx {
-				l.paintDepIdx[paintDepKey{src: moved.src, bounds: rectBitsKey(moved.bounds)}] = i
-			}
-		}
-		l.paintDeps[last] = paintDep{}
-		l.paintDeps = l.paintDeps[:last]
-	}
 	if l.ensurePaintDepBVH(window) {
-		cands := l.paintDepCandidates[:0]
 		for _, r := range regions {
 			if r.Empty() {
 				continue
@@ -1030,76 +1126,102 @@ func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
 			}
 			l.paintDepBVH.QueryBox(q, 0, func(i int) bool {
 				dep := &l.paintDeps[i]
+				if dep.pendingForget || !dep.pure || dep.bounds.Empty() {
+					return true
+				}
 				shows := dep.bounds.Intersect(window)
 				if !shows.Empty() && heldBy(regions, shows) {
-					cands = append(cands, i)
+					dep.pendingForget = true
+					l.paintDepPending = append(l.paintDepPending, i)
 				}
 				return true
 			})
 		}
-		l.paintDepCandidates = cands[:0]
-		if len(cands) == 0 {
-			return
-		}
-		// Sort descending and dedupe so swap-remove indices stay valid.
-		slices.Sort(cands)
-		prev := -1
-		for k := len(cands) - 1; k >= 0; k-- {
-			idx := cands[k]
-			if idx == prev {
-				continue
-			}
-			prev = idx
-			dropAt(idx)
-		}
-		l.paintDepUpdatesValid = false
-		l.paintDepBVHValid = false
 		return
 	}
-	changed := false
+	hasIdx := len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps)
+	collapseAllowed := len(l.paintDepPending) == 0
+	collapsed := false
 	for i := 0; i < len(l.paintDeps); {
 		dep := &l.paintDeps[i]
 		if dep.pure && !dep.bounds.Empty() {
 			shows := dep.bounds.Intersect(window)
 			if shows.Empty() {
-				emptyKey := paintDepKey{src: dep.src}
-				exists := false
-				if hasIdx {
-					_, exists = l.paintDepIdx[emptyKey]
-				} else {
-					for j := range l.paintDeps {
-						if j != i && l.paintDeps[j].src == dep.src && l.paintDeps[j].bounds == (Rect{}) {
-							exists = true
-							break
-						}
+				if collapseAllowed {
+					collapsed = true
+					if l.collapseOffWindowAt(i, hasIdx) {
+						continue
 					}
 				}
-				if exists {
-					dropAt(i)
-					changed = true
-					continue
-				}
-				if hasIdx {
-					delete(l.paintDepIdx, paintDepKey{src: dep.src, bounds: rectBitsKey(dep.bounds)})
-					l.paintDepIdx[emptyKey] = i
-				}
-				dep.bounds = Rect{}
-				changed = true
 				i++
 				continue
 			}
-			if heldBy(regions, shows) {
-				dropAt(i)
-				changed = true
-				continue
+			if !dep.pendingForget && heldBy(regions, shows) {
+				dep.pendingForget = true
+				l.paintDepPending = append(l.paintDepPending, i)
 			}
 		}
 		i++
 	}
-	if changed {
+	if collapsed {
 		l.paintDepUpdatesValid = false
 		l.paintDepBVHValid = false
 	}
+}
+
+// sweepForgottenPaintDeps removes entries marked by markForgottenPaintDeps that
+// were not re-recorded during the partial paint pass. When every marked entry
+// was re-recorded at the same bounds, paintDeps and paintDepBVH remain intact.
+func (l *frameLoop) sweepForgottenPaintDeps() {
+	if len(l.paintDepPending) == 0 {
+		return
+	}
+	nDeps := len(l.paintDeps)
+	drop := l.paintDepPending[:0]
+	for _, idx := range l.paintDepPending {
+		if idx < nDeps && l.paintDeps[idx].pendingForget {
+			l.paintDeps[idx].pendingForget = false
+			drop = append(drop, idx)
+		}
+	}
+	l.paintDepPending = drop[:0]
+	if len(drop) == 0 {
+		return
+	}
+	if len(drop) > 1 {
+		slices.Sort(drop)
+	}
+	hasIdx := len(l.paintDepIdx) > 0 && len(l.paintDepIdx) == len(l.paintDeps)
+	prev := -1
+	for k := len(drop) - 1; k >= 0; k-- {
+		idx := drop[k]
+		if idx == prev {
+			continue
+		}
+		prev = idx
+		l.dropPaintDepAt(idx, hasIdx)
+	}
+	l.paintDepUpdatesValid = false
+	l.paintDepBVHValid = false
+}
+
+// cancelForgetPaintDeps clears any pending-drop marks without evicting entries,
+// used when a partial paint aborts or panics before committing.
+func (l *frameLoop) cancelForgetPaintDeps() {
+	nDeps := len(l.paintDeps)
+	for _, idx := range l.paintDepPending {
+		if idx < nDeps {
+			l.paintDeps[idx].pendingForget = false
+		}
+	}
+	l.paintDepPending = l.paintDepPending[:0]
+}
+
+// forgetPaintDeps drops the Paint-channel reads whose visible portion inside
+// window is held by regions immediately, collapsing off-window pure reads.
+func (l *frameLoop) forgetPaintDeps(regions []Rect, window Rect) {
+	l.markForgottenPaintDeps(regions, window)
+	l.sweepForgottenPaintDeps()
 }
 
 // readsPiledUp reports whether frames painted in part have left many more
@@ -1275,6 +1397,7 @@ func (l *frameLoop) paintTree(c *Canvas) {
 		clear(l.paintDeps)
 		l.paintDeps = l.paintDeps[:0]
 		clear(l.paintDepIdx)
+		l.paintDepPending = l.paintDepPending[:0]
 		l.paintDepUpdates = l.paintDepUpdates[:0]
 		l.paintDepUpdatesValid = false
 		l.paintDepBVHValid = false
@@ -1535,9 +1658,11 @@ type world struct {
 	frame frameClock
 	// naming, while set, is where what is written or laid out is counted
 	// as asked for; see naming.
-	naming *callStack
-	timers []*clockTimer // what Debounced waits for; see fireTimers
-	busy   map[any]bool  // see inputState.markBusyGroups
+	naming          *callStack
+	timers          []*clockTimer // what Debounced waits for; see fireTimers
+	nextTimerDue    time.Time     // conservative lower bound on earliest due in timers
+	nextTimerDueSet bool          // whether nextTimerDue is valid for non-empty timers
+	busy            map[any]bool  // see inputState.markBusyGroups
 	// delivered counts the events handed to this world's widgets; see
 	// RepaintAll.
 	delivered uint64

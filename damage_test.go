@@ -1,6 +1,7 @@
 package ggui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"runtime"
@@ -998,4 +999,347 @@ func TestNotePointerPartialPreservesDistinctWidgetsAtSameRect(t *testing.T) {
 	if !f.pointerAt[0].use.any || f.pointerAt[0].w != child {
 		t.Fatalf("child pointerUse was overwritten: %+v", f.pointerAt[0])
 	}
+}
+
+// --- Item 8: Partial paint overlay scratch buffer reuse ---
+
+func TestPartialPaintOverlaysScratchReuseOrderAndHitRegions(t *testing.T) {
+	var drawOrder []string
+	hit1, hit2 := &target{size: Sz(10, 10)}, &target{size: Sz(10, 10)}
+	ov1Rect := Rct(Pt(10, 10), Sz(10, 10))
+	ov2Rect := Rct(Pt(30, 10), Sz(10, 10))
+	ov1 := func(dst *Canvas) {
+		drawOrder = append(drawOrder, "ov1")
+		dst.FillRect(ov1Rect, color.RGBA{R: 255, A: 255})
+		dst.HitPointer(ov1Rect, hit1)
+	}
+	ov2 := func(dst *Canvas) {
+		drawOrder = append(drawOrder, "ov2")
+		dst.FillRect(ov2Rect, color.RGBA{B: 255, A: 255})
+		dst.HitPointer(ov2Rect, hit2)
+	}
+
+	// Two anchors whose whole-frame order is ov1 then ov2. On a 6-region partial
+	// frame, region 0 covers anchor2 and region 1 covers anchor1 so queued sees
+	// ov2 before ov1; paintDamage must restore w.shown order (ov1 then ov2).
+	anchor1 := Rct(Pt(100, 0), Sz(40, 20))
+	anchor2 := Rct(Pt(0, 0), Sz(40, 20))
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+			dst.Paint(FromFuncs(nil, func(c *Canvas, _ Rect) { c.Overlay(ov1) }), anchor1)
+			dst.Paint(FromFuncs(nil, func(c *Canvas, _ Rect) { c.Overlay(ov2) }), anchor2)
+		})
+	}, Sz(400, 200))
+	defer p.Close()
+
+	p.Step(0)
+	if len(p.w.shown) != 2 {
+		t.Fatalf("expected 2 shown overlays after whole frame, got %d", len(p.w.shown))
+	}
+
+	// 1-region partial paint covering both anchors and overlays.
+	for _, tc := range []struct {
+		name   string
+		damage []Rect
+	}{
+		{"one_region", []Rect{Rct(Pt(0, 0), Sz(150, 40))}},
+		{"six_regions_reordered", []Rect{
+			Rct(Pt(0, 0), Sz(45, 25)),   // paints anchor2 (ov2) + ov1/ov2
+			Rct(Pt(100, 0), Sz(45, 25)), // paints anchor1 (ov1)
+			Rct(Pt(10, 0), Sz(35, 25)),  // duplicate registration of ov2
+			Rct(Pt(110, 0), Sz(35, 25)), // duplicate registration of ov1
+			Rct(Pt(220, 0), Sz(20, 20)),
+			Rct(Pt(300, 0), Sz(20, 20)),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := p.w
+			setRunning(&w.frameLoop)
+			w.aim(p.screen)
+			f := w.beginPaint(&w.canvas)
+			f.partial, f.regions = true, tc.damage
+			drawOrder = drawOrder[:0]
+			changed := w.paintDamage(f, tc.damage, color.Black)
+			f.partial, f.regions = false, nil
+			if changed {
+				endPaint(f)
+				t.Fatalf("paintDamage unexpectedly requested whole repaint")
+			}
+			// Verify draw order in every damage region matches whole-frame order (ov1 then ov2).
+			wantDraws := 2 * len(tc.damage)
+			if len(drawOrder) != wantDraws {
+				endPaint(f)
+				t.Fatalf("drawOrder len=%d (%v), want %d", len(drawOrder), drawOrder, wantDraws)
+			}
+			for i := 0; i < len(drawOrder); i += 2 {
+				if drawOrder[i] != "ov1" || drawOrder[i+1] != "ov2" {
+					endPaint(f)
+					t.Fatalf("region %d draw order = [%s %s], want [ov1 ov2]", i/2, drawOrder[i], drawOrder[i+1])
+				}
+			}
+			// Verify scratch and f.overlays are both cleared (len 0, zeroed backing slots)
+			// and do NOT alias the same backing array.
+			if len(w.overlayScratch) != 0 || cap(w.overlayScratch) < 2 {
+				endPaint(f)
+				t.Fatalf("overlayScratch len=%d cap=%d, want len=0 cap>=2", len(w.overlayScratch), cap(w.overlayScratch))
+			}
+			if len(f.overlays) != 0 || cap(f.overlays) < 2 {
+				endPaint(f)
+				t.Fatalf("f.overlays len=%d cap=%d, want len=0 cap>=2", len(f.overlays), cap(f.overlays))
+			}
+			scratchFull := w.overlayScratch[:cap(w.overlayScratch)]
+			for i, o := range scratchFull {
+				if o.fn != nil || o.owner != (SemRef{}) || o.env.w != nil || o.scope != nil || o.by != 0 {
+					endPaint(f)
+					t.Fatalf("overlayScratch[%d] leaked reference after paintDamage", i)
+				}
+			}
+			fFull := f.overlays[:cap(f.overlays)]
+			for i, o := range fFull {
+				if o.fn != nil || o.owner != (SemRef{}) || o.env.w != nil || o.scope != nil || o.by != 0 {
+					endPaint(f)
+					t.Fatalf("f.overlays[%d] leaked reference after paintDamage", i)
+				}
+			}
+			if &scratchFull[0] == &fFull[0] {
+				endPaint(f)
+				t.Fatal("overlayScratch and f.overlays aliased the same backing array")
+			}
+			endPaint(f)
+		})
+	}
+
+	// Hit regions registered by the overlays on the whole frame must still work after partial paints.
+	p.Click(Pt(15, 15))
+	p.Step(0)
+	p.Click(Pt(35, 15))
+	p.Step(0)
+	if len(hit1.taps()) != 1 || len(hit2.taps()) != 1 {
+		t.Fatalf("overlay hit taps = (%d, %d), want (1, 1)", len(hit1.taps()), len(hit2.taps()))
+	}
+}
+
+func TestPartialPaintOverlaysEarlyReturnAndNestedCleanScratch(t *testing.T) {
+	checkCleared := func(t *testing.T, w *Window) {
+		t.Helper()
+		if len(w.overlayScratch) != 0 {
+			t.Fatalf("overlayScratch len = %d, want 0", len(w.overlayScratch))
+		}
+		for i, o := range w.overlayScratch[:cap(w.overlayScratch)] {
+			if o.fn != nil || o.owner != (SemRef{}) || o.env.w != nil || o.scope != nil || o.by != 0 {
+				t.Fatalf("overlayScratch[%d] leaked reference", i)
+			}
+		}
+		f := w.canvas.fs()
+		if len(f.overlays) != 0 {
+			t.Fatalf("f.overlays len = %d, want 0", len(f.overlays))
+		}
+		for i, o := range f.overlays[:cap(f.overlays)] {
+			if o.fn != nil || o.owner != (SemRef{}) || o.env.w != nil || o.scope != nil || o.by != 0 {
+				t.Fatalf("f.overlays[%d] leaked reference", i)
+			}
+		}
+	}
+
+	t.Run("nested_overlay_falls_back_whole_without_aliasing", func(t *testing.T) {
+		queueNested := false
+		var order []string
+		nestedHit := &target{size: Sz(10, 10)}
+		nestedRect := Rct(Pt(50, 10), Sz(10, 10))
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+				dst.Overlay(func(c *Canvas) {
+					order = append(order, "outer")
+					c.FillRect(Rct(Pt(10, 10), Sz(10, 10)), color.White)
+					if queueNested {
+						c.Overlay(func(nc *Canvas) {
+							order = append(order, "nested")
+							nc.FillRect(nestedRect, color.RGBA{G: 255, A: 255})
+							nc.HitPointer(nestedRect, nestedHit)
+						})
+					}
+				})
+			})
+		}, Sz(200, 100))
+		defer p.Close()
+
+		p.Step(0)
+		// Trigger partial paint while outer overlay queues a nested overlay.
+		queueNested = true
+		order = order[:0]
+		p.w.RepaintRect(Rct(Pt(0, 0), Sz(30, 30)))
+		fr := p.Step(0)
+		if fr.Painted != FrameWhole {
+			t.Fatalf("expected FrameWhole when nested overlay opens, got %v", fr.Painted)
+		}
+		checkCleared(t, p.w)
+		// The final whole pass must have painted outer then nested.
+		if len(order) < 2 || order[len(order)-2] != "outer" || order[len(order)-1] != "nested" {
+			t.Fatalf("unexpected draw order: %v", order)
+		}
+		p.Click(Pt(55, 15))
+		p.Step(0)
+		if len(nestedHit.taps()) != 1 {
+			t.Fatalf("nested overlay hit taps = %d, want 1", len(nestedHit.taps()))
+		}
+	})
+
+	t.Run("new_overlay_and_closed_overlay_and_duplicate_call", func(t *testing.T) {
+		mode := "steady"
+		p := NewWindowProbe(func() Widget {
+			return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(dst *Canvas, _ Rect) {
+				switch mode {
+				case "steady":
+					dst.Overlay(func(c *Canvas) { c.FillRect(Rct(Pt(10, 10), Sz(10, 10)), color.White) })
+				case "open_new":
+					dst.Overlay(func(c *Canvas) { c.FillRect(Rct(Pt(10, 10), Sz(10, 10)), color.White) })
+					dst.Overlay(func(c *Canvas) { c.FillRect(Rct(Pt(30, 10), Sz(10, 10)), color.White) })
+				case "close":
+					// No overlay queued -> closes previously shown overlay.
+				case "dup_same_site":
+					for range 2 {
+						dst.Overlay(func(c *Canvas) { c.FillRect(Rct(Pt(10, 10), Sz(10, 10)), color.White) })
+					}
+				}
+			})
+		}, Sz(200, 100))
+		defer p.Close()
+
+		p.Step(0)
+		for _, nextMode := range []string{"open_new", "close", "dup_same_site"} {
+			mode = "steady"
+			p.w.Repaint()
+			p.Step(0)
+
+			mode = nextMode
+			p.w.RepaintRect(Rct(Pt(0, 0), Sz(50, 50)))
+			fr := p.Step(0)
+			if fr.Painted != FrameWhole {
+				t.Fatalf("mode %q: got %v, want FrameWhole", nextMode, fr.Painted)
+			}
+			checkCleared(t, p.w)
+		}
+	})
+}
+
+// --- Item 9: Physical rect conversion reuse in withReads & forgetReads ---
+
+func TestWithReadsAndForgetReadsParityAndEdgeCases(t *testing.T) {
+	refWithReads := func(w *Window, now []Rect, window Rect) []Rect {
+		reads := w.canvas.fs().reads
+		if len(reads) == 0 {
+			return now
+		}
+		bounds := image.Rectangle{Max: w.motionSize}
+		for range len(reads) {
+			var more []Rect
+			for _, read := range reads {
+				if slices.ContainsFunc(now, func(r Rect) bool { return cuts(w.canvas.physical(r), read, bounds) }) {
+					more = append(more, w.canvas.logicalOf(read).Grow(motionSlack))
+				}
+			}
+			if len(more) == 0 {
+				return now
+			}
+			merged := append(append([]Rect(nil), more...), now...)
+			now = w.withOverlays(shape.MergeRegions(merged, window, 0, mostMotionRegions), window)
+		}
+		return now
+	}
+
+	refForgetReads := func(w *Window, reads []image.Rectangle, damage []Rect, bounds image.Rectangle) []image.Rectangle {
+		out := slices.Clone(reads)
+		return slices.DeleteFunc(out, func(read image.Rectangle) bool {
+			clamped := read.Intersect(bounds)
+			if clamped.Empty() {
+				return true
+			}
+			return slices.ContainsFunc(damage, func(r Rect) bool { return clamped.In(w.canvas.physical(r)) })
+		})
+	}
+
+	for _, scale := range []float64{1.0, 1.25, 1.5, 1.75, 2.0} {
+		t.Run(fmt.Sprintf("scale=%.2f", scale), func(t *testing.T) {
+			window := Rct(Pt(0, 0), Sz(400, 300))
+			physBounds := image.Rect(0, 0, int(400*scale), int(300*scale))
+
+			// Mix of edge-clipped reads, chained overlapping blurs, off-screen read,
+			// and an overlay that bridges to another blur read.
+			baseReads := []image.Rectangle{
+				image.Rect(-15, -15, 45, 45),                                 // top-left screen edge
+				image.Rect(35, 10, 105, 70),                                  // chained with edge blur
+				image.Rect(95, 10, 165, 70),                                  // chained 2nd hop
+				image.Rect(physBounds.Max.X-30, 20, physBounds.Max.X+25, 90), // right screen edge
+				image.Rect(physBounds.Max.X+40, 10, physBounds.Max.X+80, 40), // wholly outside bounds
+				image.Rect(220, 180, 300, 240),                               // reached via overlay
+				image.Rect(10, 250, 70, 290),                                 // untouched
+			}
+			shown := []shownOverlay{
+				{
+					anchor: Rct(Pt(80, 20), Sz(20, 20)),
+					drawn:  Rct(Pt(150, 120), Sz(40, 40)),
+				},
+			}
+
+			// Test normal (<=6) and overflow (>mostMotionRegions) region counts.
+			regionSets := [][]Rect{
+				{},
+				{Rct(Pt(5, 5), Sz(10, 10))},
+				{Rct(Pt(5, 5), Sz(10, 10)), Rct(Pt(380, 25), Sz(15, 20))},
+				{
+					Rct(Pt(0, 0), Sz(12, 12)),
+					Rct(Pt(50, 0), Sz(10, 10)),
+					Rct(Pt(100, 0), Sz(10, 10)),
+					Rct(Pt(150, 0), Sz(10, 10)),
+					Rct(Pt(200, 0), Sz(10, 10)),
+					Rct(Pt(250, 0), Sz(10, 10)),
+					Rct(Pt(300, 0), Sz(10, 10)),
+					Rct(Pt(350, 0), Sz(10, 10)),
+				},
+			}
+
+			for idx, now := range regionSets {
+				var wOpt, wRef Window
+				wOpt.canvas.scale, wRef.canvas.scale = scale, scale
+				wOpt.motionSize, wRef.motionSize = physBounds.Max, physBounds.Max
+				wOpt.shown, wRef.shown = shown, shown
+				wOpt.canvas.fs().reads = slices.Clone(baseReads)
+				wRef.canvas.fs().reads = slices.Clone(baseReads)
+
+				got := wOpt.withReads(slices.Clone(now), window)
+				want := refWithReads(&wRef, slices.Clone(now), window)
+				if !slices.Equal(got, want) {
+					t.Fatalf("case %d withReads mismatch:\n got: %v\nwant: %v", idx, got, want)
+				}
+
+				// Compare forgetReads with both the expanded damage and the original now (>6 case).
+				for _, dmg := range [][]Rect{got, now} {
+					wOpt.canvas.fs().reads = slices.Clone(baseReads)
+					wOpt.forgetReads(dmg, physBounds)
+					wantReads := refForgetReads(&wRef, baseReads, dmg, physBounds)
+					if !slices.Equal(wOpt.canvas.fs().reads, wantReads) {
+						t.Fatalf("case %d forgetReads mismatch:\n got: %v\nwant: %v", idx, wOpt.canvas.fs().reads, wantReads)
+					}
+				}
+			}
+		})
+	}
+
+	// Zero-reads fast path returns exact input slice with 0 allocations.
+	t.Run("no_blur_zero_allocs", func(t *testing.T) {
+		var w Window
+		w.canvas.scale = 1.5
+		w.motionSize = image.Pt(600, 450)
+		now := []Rect{Rct(Pt(10, 10), Sz(20, 20))}
+		window := Rct(Pt(0, 0), Sz(400, 300))
+		if allocs := testing.AllocsPerRun(100, func() {
+			got := w.withReads(now, window)
+			if len(got) != 1 || got[0] != now[0] {
+				t.Fatalf("unexpected withReads result: %v", got)
+			}
+			w.forgetReads(now, image.Rect(0, 0, 600, 450))
+		}); allocs != 0 {
+			t.Fatalf("no-blur path allocated %v allocs/op, want 0", allocs)
+		}
+	})
 }

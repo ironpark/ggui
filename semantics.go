@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/ironpark/ggui/internal/a11y"
@@ -175,7 +176,7 @@ func (c *Canvas) Node(r Rect, n SemanticsNode, fn func(dst *Canvas)) {
 // element and not two.
 func (c *Canvas) Describe(r Rect, h any) {
 	if c.describing() {
-		c.addSem(r, nodeOf(h), h)
+		c.describeHandler(r, h)
 	}
 }
 
@@ -184,7 +185,7 @@ func (c *Canvas) Describe(r Rect, h any) {
 func (c *Canvas) DescribeNode(r Rect, h any, fn func(dst *Canvas)) {
 	var ref SemRef
 	if c.describing() {
-		ref = c.addSem(r, nodeOf(h), h)
+		ref = c.describeHandler(r, h)
 	}
 	c.scoped(ref, fn)
 }
@@ -209,6 +210,18 @@ func (c *Canvas) scoped(ref SemRef, fn func(dst *Canvas)) {
 	fn(c)
 }
 
+// semKey is a fast inlineable front-end to a11y.Key for pointer handlers,
+// which make up the vast majority of described controls.
+func semKey(h any) any {
+	if h == nil {
+		return nil
+	}
+	if reflect.TypeOf(h).Kind() == reflect.Pointer {
+		return h
+	}
+	return a11y.Key(h)
+}
+
 // SemanticRef returns the node h described this frame, if it described one.
 // Overlay takes it as an owner, so a dropdown's list belongs to the
 // combobox that opened it rather than standing beside the whole tree.
@@ -216,7 +229,7 @@ func (c *Canvas) SemanticRef(h any) SemRef {
 	if c == nil || h == nil {
 		return SemRef{}
 	}
-	return SemRef{n: c.fs().semIndex[a11y.Key(h)]}
+	return SemRef{n: c.fs().semIndex[semKey(h)]}
 }
 
 // nodeOf is what a handler says about itself: its own Describe, else its
@@ -236,26 +249,24 @@ func nodeOf(h any) SemanticsNode {
 	return n
 }
 
-// addSem appends a node and returns a reference to it. A node clipped out
-// of view is kept and flagged Offscreen rather than dropped, with full
-// holding the bounds it would have had: an assistive technology scrolls to
-// what it cannot see.
-func (c *Canvas) addSem(r Rect, n SemanticsNode, h any) SemRef {
-	if !c.describing() {
-		return SemRef{}
+func (s *semState) nextSemSlot() *semNode {
+	n := len(s.sem)
+	if n < cap(s.sem) {
+		s.sem = s.sem[:n+1]
+		return &s.sem[n]
 	}
-	root := c.fs()
-	key := a11y.Key(h)
-	if key != nil {
-		if i := root.semIndex[key]; i != 0 {
-			return SemRef{n: i}
-		}
-	}
-	e := semNode{node: n, parent: root.semParent, rect: r, full: r, handler: h, id: idOf(h)}
+	s.sem = append(s.sem, semNode{})
+	return &s.sem[n]
+}
+
+func (c *Canvas) finishSem(root *frameState, e *semNode, r Rect, h, id, key any) SemRef {
+	e.parent = root.semParent
+	e.rect, e.full = r, r
+	e.handler, e.id = h, id
 	e.scope, e.group, e.space = c.scope, c.group, c.space
 	if reactive.Debug && h != nil {
 		const defaultActions = ActionPress | ActionFocus | ActionScrollIntoView
-		if custom := n.Actions &^ defaultActions; custom != 0 {
+		if custom := e.node.Actions &^ defaultActions; custom != 0 {
 			if _, ok := h.(Actor); !ok {
 				reactive.ReportOnce(fmt.Sprintf("a11y-no-actor:%T:%v", h, custom),
 					"ggui: %T advertises accessibility action(s) %s in Describe().Actions but does not implement ggui.Actor",
@@ -273,16 +284,107 @@ func (c *Canvas) addSem(r Rect, n SemanticsNode, h any) SemRef {
 		e.node.Offscreen = true
 		e.rect = Rect{Origin: e.full.Origin}
 	}
-	root.sem = append(root.sem, e)
 	ref := SemRef{n: len(root.sem)}
 	root.semLast = ref.n
 	if key != nil {
 		if root.semIndex == nil {
-			root.semIndex = make(map[any]int)
+			root.semIndex = make(map[any]int, 32)
 		}
 		root.semIndex[key] = ref.n
 	}
 	return ref
+}
+
+// describeHandler records h's semantics node directly into root.sem without
+// intermediate semNode copies, checking dedup before asking h to describe
+// itself and evaluating callbacks before advancing len(root.sem) so a panic
+// never leaves a half-initialized staging entry.
+func (c *Canvas) describeHandler(r Rect, h any) SemRef {
+	root := c.fs()
+	key := semKey(h)
+	if key != nil {
+		if i := root.semIndex[key]; i != 0 {
+			return SemRef{n: i}
+		}
+	}
+	id := idOf(h)
+	if d, ok := h.(Describer); ok {
+		n := d.Describe()
+		e := root.nextSemSlot()
+		e.node = n
+		return c.finishSem(root, e, r, h, id, key)
+	}
+	var role Role
+	var name string
+	if s, ok := h.(Semantic); ok {
+		role, name = s.Semantics()
+	}
+	var disabled bool
+	var actions ActionSet
+	if i, ok := h.(interface{ state() *Interactive }); ok {
+		disabled = i.state().IsInert()
+		actions = ActionPress | ActionFocus
+	}
+	e := root.nextSemSlot()
+	e.node = SemanticsNode{Role: role, Name: name, Disabled: disabled, Actions: actions}
+	return c.finishSem(root, e, r, h, id, key)
+}
+
+// describeControl is describeHandler for Interactive.HitReach, reusing the
+// already-computed HitID and (when non-Describer) the post-adopt Semantics()
+// and Interactive inert state without repeating reactive property reads.
+func (c *Canvas) describeControl(r Rect, h, id any, s *Interactive, role Role, label string, hasSem bool) SemRef {
+	root := c.fs()
+	key := semKey(h)
+	if key != nil {
+		if i := root.semIndex[key]; i != 0 {
+			return SemRef{n: i}
+		}
+	}
+	if d, ok := h.(Describer); ok {
+		n := d.Describe()
+		e := root.nextSemSlot()
+		e.node = n
+		return c.finishSem(root, e, r, h, id, key)
+	}
+	if !hasSem {
+		if sem, ok := h.(Semantic); ok {
+			role, label = sem.Semantics()
+		}
+	}
+	var disabled bool
+	var actions ActionSet
+	if st, ok := h.(interface{ state() *Interactive }); ok {
+		if is := st.state(); is == s {
+			disabled = s.inert.Current()
+		} else {
+			disabled = is.IsInert()
+		}
+		actions = ActionPress | ActionFocus
+	}
+	e := root.nextSemSlot()
+	e.node = SemanticsNode{Role: role, Name: label, Disabled: disabled, Actions: actions}
+	return c.finishSem(root, e, r, h, id, key)
+}
+
+// addSem appends a node and returns a reference to it. A node clipped out
+// of view is kept and flagged Offscreen rather than dropped, with full
+// holding the bounds it would have had: an assistive technology scrolls to
+// what it cannot see.
+func (c *Canvas) addSem(r Rect, n SemanticsNode, h any) SemRef {
+	if !c.describing() {
+		return SemRef{}
+	}
+	root := c.fs()
+	key := semKey(h)
+	if key != nil {
+		if i := root.semIndex[key]; i != 0 {
+			return SemRef{n: i}
+		}
+	}
+	e := root.nextSemSlot()
+	e.node = n
+	return c.finishSem(root, e, r, h, idOf(h), key)
 }
 
 // Named reports whether the element described just before r, under the
@@ -417,7 +519,7 @@ func focusedNode(c *Canvas, focused *hitRegion) int {
 		return -1
 	}
 	f := c.fs()
-	if k := a11y.Key(focused.key); k != nil {
+	if k := semKey(focused.key); k != nil {
 		if i := f.semIndex[k]; i != 0 {
 			return i - 1
 		}
