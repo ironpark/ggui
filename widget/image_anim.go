@@ -20,8 +20,8 @@ const maxAnimationPixels = 1 << 24
 // DecodeFrames decodes PNG, JPEG or GIF bytes into the image an
 // ImageLoader returns, as LoadImage does for a file: use it in a loader
 // that reads them from elsewhere, an archive or the network. An animated
-// GIF comes back as an image an AsyncImage plays; as an image.Image it is
-// its first frame. It keeps data, which must not change afterwards.
+// GIF or PNG comes back as an image an AsyncImage plays; as an image.Image
+// it is its first frame. It keeps data, which must not change afterwards.
 //
 // An animation whose picture is of more than 4096x4096 pixels is not
 // played: it comes back as one picture, as DecodeImage reads it.
@@ -36,6 +36,9 @@ func DecodeFrames(data []byte) (image.Image, error) {
 // for what is none: a still image, or nothing it knows.
 func parseAnimation(data []byte) *animFile {
 	if f := parseGIF(data); f != nil {
+		return f.anim()
+	}
+	if f := parsePNG(data); f != nil {
 		return f.anim()
 	}
 	return nil

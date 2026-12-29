@@ -334,6 +334,13 @@ func FuzzDecodeFrames(f *testing.F) {
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x87\x00\x00"))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00\x21\xf9\x04"))
 	f.Add([]byte("GIF89a\x01\x00\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\xff\xff\xff\xff\x87"))
+	half := color.NRGBA{G: 255, A: 128}
+	f.Add(encodeAPNG(f, 0, nil,
+		apngFrame{img: solidNRGBA(3, 2, half), num: 1, den: 100},
+		apngFrame{img: solidNRGBA(2, 1, half), at: image.Pt(1, 1), num: 1, den: 100, dispose: 2, blend: 1},
+		apngFrame{img: solidNRGBA(1, 2, half), num: 1, den: 100, dispose: 1}))
+	f.Add(encodeAPNG(f, 2, solidNRGBA(3, 2, half),
+		apngFrame{img: solidNRGBA(3, 2, half), num: 1}, apngFrame{img: solidNRGBA(1, 1, half), num: 1, blend: 1}))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data))
 		if cfgErr == nil && cfg.Width*cfg.Height > largestFuzzImage {
