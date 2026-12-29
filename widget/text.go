@@ -619,7 +619,13 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 		t.wrapDirty = false
 		t.glyphScale = 0 // the lines' glyphs are of the lines before
 		t.glyphFace = nil
-		t.lines = textlayout.Wrap(t.value, face, xutil.Pick(t.wrap, key.maxW, 0)*scale)
+		wrapW := xutil.Pick(t.wrap, key.maxW, 0) * scale
+		var truncated bool
+		if t.maxLines > 0 {
+			t.lines, truncated = textlayout.WrapLimit(t.value, face, wrapW, t.maxLines)
+		} else {
+			t.lines = textlayout.Wrap(t.value, face, wrapW)
+		}
 		if len(t.lines) == 0 {
 			t.glyphs = nil
 			if t.opts != nil {
@@ -627,9 +633,9 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 			}
 		}
 		t.truncated = false
-		if n := t.maxLines; n > 0 && len(t.lines) > n {
-			t.lines = t.lines[:n]
-			t.lines[n-1] = textlayout.Ellipsize(t.lines[n-1], face, key.maxW*scale, true)
+		if truncated && len(t.lines) > 0 {
+			last := len(t.lines) - 1
+			t.lines[last] = textlayout.Ellipsize(t.lines[last], face, key.maxW*scale, true)
 			t.truncated = true
 		}
 		if t.ellipsis {

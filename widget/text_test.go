@@ -5,11 +5,13 @@ import (
 	"image/color"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/paragraph"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/textlayout"
 	"github.com/ironpark/ggui/internal/third_party/text"
@@ -504,6 +506,224 @@ func TestCanvasTextAscentIsWhereATextHasItsBaseline(t *testing.T) {
 			if got < 0.6*size || got > 1.2*size {
 				t.Errorf("at scale %v the ascent at size %v is %v, which is no ascent of a Latin font", scale, size, got)
 			}
+		}
+	}
+}
+
+// referenceLayoutText mirrors TextWidget.layoutLines using unbounded
+// textlayout.Wrap + slice so bounded MaxLines wrapping can be checked for 100%
+// equivalence on lines, widths, natural size, truncation, oneLine, and bidi.
+func referenceLayoutText(w *TextWidget, maxW float64, env ggui.Env, scale float64) {
+	w.resolved = env.ResolveText(w.style)
+	w.lineBox = lineHeightSet(env, w.style)
+	st, gen := w.engine()
+	fits := w.wrap || w.ellipsis || w.maxLines > 0
+	key := wrapKey{generation: gen, maxW: xutil.Pick(fits, maxW, 0), scale: scale}
+	face := faceOf(st, scale)
+	w.wrapped = key
+	w.wrapDirty = false
+	w.lines = textlayout.Wrap(w.value, face, xutil.Pick(w.wrap, key.maxW, 0)*scale)
+	w.truncated = false
+	if n := w.maxLines; n > 0 && len(w.lines) > n {
+		w.lines = w.lines[:n]
+		w.lines[n-1] = textlayout.Ellipsize(w.lines[n-1], face, key.maxW*scale, true)
+		w.truncated = true
+	}
+	if w.ellipsis {
+		for i, line := range w.lines {
+			w.lines[i] = textlayout.Ellipsize(line, face, key.maxW*scale, false)
+			w.truncated = w.truncated || w.lines[i] != line
+		}
+	}
+	w.oneLine = !w.truncated && len(w.lines) == 1 && len(w.lines[0]) == len(w.value)
+	w.widths = w.widths[:0]
+	var maxLW float64
+	for _, line := range w.lines {
+		lw := textlayout.Width(line, face) / scale
+		w.widths = append(w.widths, lw)
+		maxLW = max(maxLW, lw)
+	}
+	m := face.Metrics()
+	ascent, descent := m.HAscent/scale, m.HDescent/scale
+	w.lead = 0
+	if w.lineBox {
+		w.lead = (w.spacing() - ascent - descent) / 2
+	}
+	w.natural = ggui.Sz(maxLW, float64(len(w.lines)-1)*w.spacing()+ascent+descent+2*w.lead)
+	w.ascent = w.lead + ascent
+	w.layoutBidi(env, true)
+}
+
+func TestTextMaxLinesDifferentialMatchesReference(t *testing.T) {
+	t.Parallel()
+	font := ggui.MustFont(goregular.TTF)
+	samples := []struct {
+		name string
+		s    string
+	}{
+		{"empty", ""},
+		{"single_word", "hello"},
+		{"empty_lines", "\n\na\n\nb\n\n"},
+		{"trailing_nl", "first\nsecond\n"},
+		{"trailing_crlf", "first\r\nsecond\r\nthird\r\n"},
+		{"exact_three", "one\ntwo\nthree"},
+		{"four_lines", "one\ntwo\nthree\nfour"},
+		{"korean", "빠른 갈색 여우가 게으른 개를 뛰어넘습니다. 한글은 공백에서만 줄바꿈이 일어납니다.\n두 번째 문단도 확인합니다.\n세 번째 문단\n네 번째"},
+		{"emoji_zwj", "Hello 👍🏽 world 👩\u200d💻 👨\u200d👩\u200d👧\u200d👦 🇰🇷🇺🇸 café e\u0301\nSecond line 🎉🔥\nThird line"},
+		{"bidi_rtl", "مرحبا بالعالم هذا نص عربي طويل لاختبار التفاف الأسطر\nשלום עולם mixed English 12345\nסוף"},
+		{"single_massive_para", strings.Repeat("alpha beta gamma delta epsilon zeta eta theta ", 120)},
+		{"many_paragraphs", strings.Repeat("Paragraph line with several words to wrap cleanly.\n", 30)},
+	}
+	configs := []struct {
+		name     string
+		noWrap   bool
+		ellipsis bool
+		maxLines int
+	}{
+		{"wrap_max1", false, false, 1},
+		{"wrap_max2", false, false, 2},
+		{"wrap_max3", false, false, 3},
+		{"wrap_unlimited", false, false, 0},
+		{"wrap_max1_ellipsis", false, true, 1},
+		{"wrap_max3_ellipsis", false, true, 3},
+		{"nowrap_max1", true, false, 1},
+		{"nowrap_max3", true, false, 3},
+		{"nowrap_max1_ellipsis", true, true, 1},
+		{"nowrap_max3_ellipsis", true, true, 3},
+		{"nowrap_unlimited", true, false, 0},
+	}
+	envs := []struct {
+		name string
+		env  ggui.Env
+	}{
+		{"ltr", ggui.Env{}},
+		{"rtl", ggui.Env{}.With(ggui.DirectionKey, ggui.DirRTL)},
+	}
+	widths := []float64{0, 1, 25, 80, 160, 320, 1000, math.Inf(1)}
+	scales := []float64{1, 1.25, 1.5}
+
+	for _, sm := range samples {
+		for _, cfg := range configs {
+			for _, ev := range envs {
+				for _, scale := range scales {
+					for _, maxW := range widths {
+						build := func() *TextWidget {
+							w := Text(sm.s).Font(font).Size(13).MaxLines(cfg.maxLines)
+							if cfg.noWrap {
+								w.NoWrap()
+							}
+							if cfg.ellipsis {
+								w.Ellipsis()
+							}
+							return w
+						}
+						got := build()
+						got.resolved = ev.env.ResolveText(got.style)
+						got.lineBox = lineHeightSet(ev.env, got.style)
+						got.layoutLines(maxW, ev.env, scale)
+
+						want := build()
+						referenceLayoutText(want, maxW, ev.env, scale)
+
+						if !slices.Equal(got.lines, want.lines) || !slices.Equal(got.widths, want.widths) {
+							t.Fatalf("%s/%s/%s scale=%g w=%v: lines=%q widths=%v, want lines=%q widths=%v",
+								sm.name, cfg.name, ev.name, scale, maxW, got.lines, got.widths, want.lines, want.widths)
+						}
+						if got.natural != want.natural || got.ascent != want.ascent || got.lead != want.lead {
+							t.Fatalf("%s/%s/%s scale=%g w=%v: natural=%v ascent=%v lead=%v, want %v %v %v",
+								sm.name, cfg.name, ev.name, scale, maxW, got.natural, got.ascent, got.lead, want.natural, want.ascent, want.lead)
+						}
+						if got.truncated != want.truncated || got.oneLine != want.oneLine {
+							t.Fatalf("%s/%s/%s scale=%g w=%v: truncated=%v oneLine=%v, want %v %v",
+								sm.name, cfg.name, ev.name, scale, maxW, got.truncated, got.oneLine, want.truncated, want.oneLine)
+						}
+						if (got.bidi == nil) != (want.bidi == nil) {
+							t.Fatalf("%s/%s/%s scale=%g w=%v: bidi nil mismatch got=%v want=%v",
+								sm.name, cfg.name, ev.name, scale, maxW, got.bidi == nil, want.bidi == nil)
+						}
+						if got.bidi != nil {
+							if len(got.bidi.lines) != len(want.bidi.lines) {
+								t.Fatalf("%s/%s/%s scale=%g w=%v: bidi lines len %d != %d",
+									sm.name, cfg.name, ev.name, scale, maxW, len(got.bidi.lines), len(want.bidi.lines))
+							}
+							for i := range want.bidi.lines {
+								gp, wp := got.bidi.lines[i], want.bidi.lines[i]
+								if len(gp) != len(wp) || paragraph.Width(gp) != paragraph.Width(wp) {
+									t.Fatalf("%s/%s/%s scale=%g w=%v line %d: bidi pieces mismatch",
+										sm.name, cfg.name, ev.name, scale, maxW, i)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkTextMaxLines(b *testing.B) {
+	var multiSB strings.Builder
+	for i := range 200 {
+		if i > 0 {
+			multiSB.WriteByte('\n')
+		}
+		fmt.Fprintf(&multiSB, "Paragraph %03d: The quick brown fox jumps over the lazy dog and 한글 텍스트 미리보기 tests wrapping cleanly.", i)
+	}
+	multiPara := multiSB.String()
+
+	var singleSB strings.Builder
+	for i := range 400 {
+		if i > 0 {
+			singleSB.WriteByte(' ')
+		}
+		fmt.Fprintf(&singleSB, "word%03d quick brown fox jumps over lazy dog", i)
+	}
+	singlePara := singleSB.String()
+
+	cases := []struct {
+		name   string
+		text   string
+		noWrap bool
+	}{
+		{"multi_para", multiPara, false},
+		{"multi_para_nowrap", multiPara, true},
+		{"single_long_para", singlePara, false},
+	}
+	for _, tc := range cases {
+		for _, maxLines := range []int{1, 3, 0} {
+			label := fmt.Sprintf("%s/max=%d", tc.name, maxLines)
+			if maxLines == 0 {
+				label = tc.name + "/unlimited"
+			}
+			b.Run(label+"/vary_width", func(b *testing.B) {
+				w := Text(tc.text).MaxLines(maxLines)
+				if tc.noWrap {
+					w.NoWrap()
+				}
+				env := ggui.Env{}
+				width := 180.0
+				w.Layout(ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					width = 180 + math.Mod(width*1.618, 240)
+					w.Layout(ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
+				}
+			})
+			b.Run(label+"/cache_hit", func(b *testing.B) {
+				w := Text(tc.text).MaxLines(maxLines)
+				if tc.noWrap {
+					w.NoWrap()
+				}
+				env := ggui.Env{}
+				c := ggui.Loose(ggui.Sz(240, ggui.Unbounded))
+				w.Layout(c, env)
+				b.ReportAllocs()
+				b.ResetTimer()
+				for b.Loop() {
+					w.Layout(c, env)
+				}
+			})
 		}
 	}
 }
