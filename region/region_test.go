@@ -42,6 +42,25 @@ func TestElementLayoutsArePointerFree(t *testing.T) {
 	if sz := unsafe.Sizeof(Box{}); sz != 32 {
 		t.Errorf("sizeof(Box) = %d, want 32", sz)
 	}
+	// Verify exact memory layout equivalence relied upon by zero-copy Rects().
+	var b Box
+	var rf rect[float64]
+	if unsafe.Sizeof(b) != unsafe.Sizeof(rf) || unsafe.Alignof(b) != unsafe.Alignof(rf) ||
+		unsafe.Offsetof(b.MinX) != unsafe.Offsetof(rf.minX) ||
+		unsafe.Offsetof(b.MinY) != unsafe.Offsetof(rf.minY) ||
+		unsafe.Offsetof(b.MaxX) != unsafe.Offsetof(rf.maxX) ||
+		unsafe.Offsetof(b.MaxY) != unsafe.Offsetof(rf.maxY) {
+		t.Fatal("Box layout diverges from rect[float64]")
+	}
+	var ir image.Rectangle
+	var ri rect[int]
+	if unsafe.Sizeof(ir) != unsafe.Sizeof(ri) || unsafe.Alignof(ir) != unsafe.Alignof(ri) ||
+		unsafe.Offsetof(ir.Min)+unsafe.Offsetof(ir.Min.X) != unsafe.Offsetof(ri.minX) ||
+		unsafe.Offsetof(ir.Min)+unsafe.Offsetof(ir.Min.Y) != unsafe.Offsetof(ri.minY) ||
+		unsafe.Offsetof(ir.Max)+unsafe.Offsetof(ir.Max.X) != unsafe.Offsetof(ri.maxX) ||
+		unsafe.Offsetof(ir.Max)+unsafe.Offsetof(ir.Max.Y) != unsafe.Offsetof(ri.maxY) {
+		t.Fatal("image.Rectangle layout diverges from rect[int]")
+	}
 }
 
 func TestBoxPrimitivesAndSpecialFloats(t *testing.T) {
@@ -586,6 +605,22 @@ func TestRegionFloatEdgeCases(t *testing.T) {
 
 func ptrRegion(r Region) *Region { return &r }
 
+func rawIntRegion(bounds image.Rectangle, rects ...image.Rectangle) IntRegion {
+	rs := make([]rect[int], len(rects))
+	for i, rc := range rects {
+		rs[i] = intToRect(rc)
+	}
+	return IntRegion{core: regionCore[int]{rects: rs, bounds: intToRect(bounds)}}
+}
+
+func rawFloatRegion(bounds Box, rects ...Box) Region {
+	rs := make([]rect[float64], len(rects))
+	for i, rc := range rects {
+		rs[i] = boxToRect(rc)
+	}
+	return Region{core: regionCore[float64]{rects: rs, bounds: boxToRect(bounds)}}
+}
+
 func TestValidateRejectsMalformedRegions(t *testing.T) {
 	t.Parallel()
 
@@ -593,32 +628,32 @@ func TestValidateRejectsMalformedRegions(t *testing.T) {
 		name string
 		reg  IntRegion
 	}{
-		{"empty_with_bounds", IntRegion{bounds: image.Rect(0, 0, 1, 1)}},
-		{"empty_rect", IntRegion{rects: []image.Rectangle{image.Rect(5, 5, 5, 10)}, bounds: image.Rect(5, 5, 5, 10)}},
-		{"inconsistent_band_maxY", IntRegion{
-			rects:  []image.Rectangle{image.Rect(0, 0, 5, 10), image.Rect(6, 0, 10, 11)},
-			bounds: image.Rect(0, 0, 10, 11),
-		}},
-		{"touching_x_spans", IntRegion{
-			rects:  []image.Rectangle{image.Rect(0, 0, 5, 10), image.Rect(5, 0, 10, 10)},
-			bounds: image.Rect(0, 0, 10, 10),
-		}},
-		{"overlapping_x_spans", IntRegion{
-			rects:  []image.Rectangle{image.Rect(0, 0, 6, 10), image.Rect(4, 0, 10, 10)},
-			bounds: image.Rect(0, 0, 10, 10),
-		}},
-		{"overlapping_y_bands", IntRegion{
-			rects:  []image.Rectangle{image.Rect(0, 0, 10, 6), image.Rect(0, 5, 5, 10)},
-			bounds: image.Rect(0, 0, 10, 10),
-		}},
-		{"uncoalesced_vertical_bands", IntRegion{
-			rects:  []image.Rectangle{image.Rect(0, 0, 10, 5), image.Rect(0, 5, 10, 10)},
-			bounds: image.Rect(0, 0, 10, 10),
-		}},
-		{"wrong_bounds", IntRegion{
-			rects:  []image.Rectangle{image.Rect(0, 0, 10, 10)},
-			bounds: image.Rect(0, 0, 11, 10),
-		}},
+		{"empty_with_bounds", rawIntRegion(image.Rect(0, 0, 1, 1))},
+		{"empty_rect", rawIntRegion(image.Rect(5, 5, 5, 10), image.Rect(5, 5, 5, 10))},
+		{"inconsistent_band_maxY", rawIntRegion(
+			image.Rect(0, 0, 10, 11),
+			image.Rect(0, 0, 5, 10), image.Rect(6, 0, 10, 11),
+		)},
+		{"touching_x_spans", rawIntRegion(
+			image.Rect(0, 0, 10, 10),
+			image.Rect(0, 0, 5, 10), image.Rect(5, 0, 10, 10),
+		)},
+		{"overlapping_x_spans", rawIntRegion(
+			image.Rect(0, 0, 10, 10),
+			image.Rect(0, 0, 6, 10), image.Rect(4, 0, 10, 10),
+		)},
+		{"overlapping_y_bands", rawIntRegion(
+			image.Rect(0, 0, 10, 10),
+			image.Rect(0, 0, 10, 6), image.Rect(0, 5, 5, 10),
+		)},
+		{"uncoalesced_vertical_bands", rawIntRegion(
+			image.Rect(0, 0, 10, 10),
+			image.Rect(0, 0, 10, 5), image.Rect(0, 5, 10, 10),
+		)},
+		{"wrong_bounds", rawIntRegion(
+			image.Rect(0, 0, 11, 10),
+			image.Rect(0, 0, 10, 10),
+		)},
 	}
 	for _, tc := range badInts {
 		if err := tc.reg.Validate(); err == nil || err.Error() == "" {
@@ -630,33 +665,33 @@ func TestValidateRejectsMalformedRegions(t *testing.T) {
 		name string
 		reg  Region
 	}{
-		{"empty_with_bounds", Region{bounds: NewBox(0, 0, 1, 1)}},
-		{"nan_box", Region{rects: []Box{NewBox(math.NaN(), 0, 1, 1)}, bounds: NewBox(0, 0, 1, 1)}},
-		{"inf_box", Region{rects: []Box{NewBox(0, 0, math.Inf(1), 1)}, bounds: NewBox(0, 0, math.Inf(1), 1)}},
-		{"inconsistent_band_maxY", Region{
-			rects:  []Box{NewBox(0, 0, 5, 10), NewBox(6, 0, 10, 11)},
-			bounds: NewBox(0, 0, 10, 11),
-		}},
-		{"touching_x_spans", Region{
-			rects:  []Box{NewBox(0, 0, 5, 10), NewBox(5, 0, 10, 10)},
-			bounds: NewBox(0, 0, 10, 10),
-		}},
-		{"overlapping_x_spans", Region{
-			rects:  []Box{NewBox(0, 0, 6, 10), NewBox(4, 0, 10, 10)},
-			bounds: NewBox(0, 0, 10, 10),
-		}},
-		{"overlapping_y_bands", Region{
-			rects:  []Box{NewBox(0, 0, 10, 6), NewBox(0, 5, 5, 10)},
-			bounds: NewBox(0, 0, 10, 10),
-		}},
-		{"uncoalesced_vertical_bands", Region{
-			rects:  []Box{NewBox(0, 0, 10, 5), NewBox(0, 5, 10, 10)},
-			bounds: NewBox(0, 0, 10, 10),
-		}},
-		{"wrong_bounds", Region{
-			rects:  []Box{NewBox(0, 0, 10, 10)},
-			bounds: NewBox(0, 0, 11, 10),
-		}},
+		{"empty_with_bounds", rawFloatRegion(NewBox(0, 0, 1, 1))},
+		{"nan_box", rawFloatRegion(NewBox(0, 0, 1, 1), NewBox(math.NaN(), 0, 1, 1))},
+		{"inf_box", rawFloatRegion(NewBox(0, 0, math.Inf(1), 1), NewBox(0, 0, math.Inf(1), 1))},
+		{"inconsistent_band_maxY", rawFloatRegion(
+			NewBox(0, 0, 10, 11),
+			NewBox(0, 0, 5, 10), NewBox(6, 0, 10, 11),
+		)},
+		{"touching_x_spans", rawFloatRegion(
+			NewBox(0, 0, 10, 10),
+			NewBox(0, 0, 5, 10), NewBox(5, 0, 10, 10),
+		)},
+		{"overlapping_x_spans", rawFloatRegion(
+			NewBox(0, 0, 10, 10),
+			NewBox(0, 0, 6, 10), NewBox(4, 0, 10, 10),
+		)},
+		{"overlapping_y_bands", rawFloatRegion(
+			NewBox(0, 0, 10, 10),
+			NewBox(0, 0, 10, 6), NewBox(0, 5, 5, 10),
+		)},
+		{"uncoalesced_vertical_bands", rawFloatRegion(
+			NewBox(0, 0, 10, 10),
+			NewBox(0, 0, 10, 5), NewBox(0, 5, 10, 10),
+		)},
+		{"wrong_bounds", rawFloatRegion(
+			NewBox(0, 0, 11, 10),
+			NewBox(0, 0, 10, 10),
+		)},
 	}
 	for _, tc := range badFloats {
 		if err := tc.reg.Validate(); err == nil {
