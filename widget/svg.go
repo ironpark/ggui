@@ -8,6 +8,9 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggfx"
@@ -21,7 +24,14 @@ import (
 // ParseSVG parses an SVG document from XML bytes, rejecting documents without
 // a finite positive viewBox.
 func ParseSVG(data []byte) (*svgx.Document, error) {
-	doc, err := svgx.Parse(bytes.NewReader(data))
+	return ParseSVGWithOptions(data, nil)
+}
+
+// ParseSVGWithOptions parses an SVG document from XML bytes using opts,
+// rejecting documents without a finite positive viewBox. A nil opts matches
+// ParseSVG.
+func ParseSVGWithOptions(data []byte, opts *svgx.ParseOptions) (*svgx.Document, error) {
+	doc, err := svgx.ParseWithOptions(bytes.NewReader(data), opts)
 	if err != nil {
 		return nil, fmt.Errorf("ggui: parse SVG: %w", err)
 	}
@@ -34,11 +44,165 @@ func ParseSVG(data []byte) (*svgx.Document, error) {
 
 // LoadSVGFile reads and parses an SVG document from path.
 func LoadSVGFile(path string) (*svgx.Document, error) {
+	return LoadSVGFileWithOptions(path, nil)
+}
+
+// LoadSVGFileWithOptions reads and parses an SVG document from path using opts.
+func LoadSVGFileWithOptions(path string, opts *svgx.ParseOptions) (*svgx.Document, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("ggui: load SVG: %w", err)
 	}
-	return ParseSVG(data)
+	return ParseSVGWithOptions(data, opts)
+}
+
+// svgColorSchemeForEnv derives svgx.ColorScheme from env's ambient background
+// luminance (matching the BT.709 threshold used for surface appearance).
+// Transparent or nil backgrounds default to ColorSchemeLight.
+func svgColorSchemeForEnv(env ggui.Env) svgx.ColorScheme {
+	bg := resolveSVGColor(env.Background(), env)
+	if bg == nil {
+		return svgx.ColorSchemeLight
+	}
+	r, g, b, a := bg.RGBA()
+	if a == 0 {
+		return svgx.ColorSchemeLight
+	}
+	if 0.2126*float64(r)+0.7152*float64(g)+0.0722*float64(b) < 0.5*float64(a) {
+		return svgx.ColorSchemeDark
+	}
+	return svgx.ColorSchemeLight
+}
+
+// SVGParseOptionsFrom derives svgx.ParseOptions from env, setting ColorScheme
+// from env.Background() and ReducedMotion from env.ReducedMotion().
+func SVGParseOptionsFrom(env ggui.Env) svgx.ParseOptions {
+	return svgx.ParseOptions{
+		ColorScheme:   svgColorSchemeForEnv(env),
+		ReducedMotion: env.ReducedMotion(),
+	}
+}
+
+func cloneSVGParseOptions(opts *svgx.ParseOptions) svgx.ParseOptions {
+	if opts == nil {
+		return svgx.ParseOptions{}
+	}
+	cp := *opts
+	if cp.Fonts != nil {
+		f := *cp.Fonts
+		if len(f.Fallback) > 0 {
+			f.Fallback = slices.Clone(f.Fallback)
+		}
+		cp.Fonts = &f
+	}
+	return cp
+}
+
+func svgVariantIndex(scheme svgx.ColorScheme, reducedMotion bool) int {
+	idx := 0
+	if scheme == svgx.ColorSchemeDark {
+		idx |= 2
+	}
+	if reducedMotion {
+		idx |= 1
+	}
+	return idx
+}
+
+// SVGSource holds raw SVG bytes and base parse options so an SVG with CSS
+// @media (prefers-color-scheme: ...) or @media (prefers-reduced-motion: ...)
+// rules adapts automatically to Env changes without reparsing on every frame.
+// Variants are parsed lazily and cached (at most 4: light/dark × normal/reduced
+// motion). SVGSource is safe for concurrent use across goroutines and windows.
+type SVGSource struct {
+	data     []byte
+	baseOpts svgx.ParseOptions
+	fallback *svgx.Document
+
+	mu       sync.Mutex
+	variants [4]atomic.Pointer[svgx.Document]
+}
+
+// ParseSVGSource validates XML bytes as an SVG document and wraps them in an
+// adaptive SVGSource for use with SVGFrom.
+func ParseSVGSource(data []byte) (*SVGSource, error) {
+	return ParseSVGSourceWithOptions(data, nil)
+}
+
+// ParseSVGSourceWithOptions is ParseSVGSource with base parse options such as
+// Fonts or nesting/expansion limits. ColorScheme and ReducedMotion are resolved
+// per variant when Document or DocumentFor is called.
+func ParseSVGSourceWithOptions(data []byte, opts *svgx.ParseOptions) (*SVGSource, error) {
+	base := cloneSVGParseOptions(opts)
+	doc, err := ParseSVGWithOptions(data, &base)
+	if err != nil {
+		return nil, err
+	}
+	src := &SVGSource{
+		baseOpts: base,
+		fallback: doc,
+	}
+	// Media queries in svgx only appear inside <style> elements (XML local name
+	// "style"). When absent, all four variants are identical and raw XML bytes
+	// need not be retained.
+	if !bytes.Contains(data, []byte("style")) {
+		for i := range src.variants {
+			src.variants[i].Store(doc)
+		}
+		return src, nil
+	}
+	src.data = bytes.Clone(data)
+	src.variants[svgVariantIndex(base.ColorScheme, base.ReducedMotion)].Store(doc)
+	return src, nil
+}
+
+// LoadSVGSourceFile reads an SVG file from path and wraps it in an SVGSource.
+func LoadSVGSourceFile(path string) (*SVGSource, error) {
+	return LoadSVGSourceFileWithOptions(path, nil)
+}
+
+// LoadSVGSourceFileWithOptions reads an SVG file from path using base opts.
+func LoadSVGSourceFileWithOptions(path string, opts *svgx.ParseOptions) (*SVGSource, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("ggui: load SVG: %w", err)
+	}
+	return ParseSVGSourceWithOptions(data, opts)
+}
+
+// Document returns the cached *svgx.Document matching env's ColorScheme and
+// ReducedMotion setting. Returns nil when s is nil.
+func (s *SVGSource) Document(env ggui.Env) *svgx.Document {
+	if s == nil {
+		return nil
+	}
+	return s.DocumentFor(svgColorSchemeForEnv(env), env.ReducedMotion())
+}
+
+// DocumentFor returns the cached *svgx.Document for scheme and reducedMotion.
+// Returns nil when s is nil.
+func (s *SVGSource) DocumentFor(scheme svgx.ColorScheme, reducedMotion bool) *svgx.Document {
+	if s == nil {
+		return nil
+	}
+	idx := svgVariantIndex(scheme, reducedMotion)
+	if doc := s.variants[idx].Load(); doc != nil {
+		return doc
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if doc := s.variants[idx].Load(); doc != nil {
+		return doc
+	}
+	opts := s.baseOpts
+	opts.ColorScheme = scheme
+	opts.ReducedMotion = reducedMotion
+	doc, err := ParseSVGWithOptions(s.data, &opts)
+	if err != nil {
+		doc = s.fallback
+	}
+	s.variants[idx].Store(doc)
+	return doc
 }
 
 type svgDrive uint8
@@ -72,16 +236,20 @@ type svgSlotState struct {
 var svgSlot = ggui.NewSlot[*svgSlotState]("svg state")
 
 // SVGWidget renders an svgx.Document with optional SMIL/CSS animation playback
-// and programmatic per-node control via SVGController. Build one with SVG.
+// and programmatic per-node control via SVGController. Build one with SVG or
+// SVGFrom.
 type SVGWidget struct {
 	widgetseal.Impl
-	props  property.Owner
-	doc    *svgx.Document
-	width  float64
-	height float64
-	fit    ggui.ImageFit
-	alt    string
-	color  property.Value[color.Color]
+	props          property.Owner
+	src            *SVGSource
+	doc            *svgx.Document
+	colorSchemeSet bool
+	colorScheme    property.Value[svgx.ColorScheme]
+	width          float64
+	height         float64
+	fit            ggui.ImageFit
+	alt            string
+	color          property.Value[color.Color]
 
 	ctrl   *SVGController
 	id     any
@@ -125,6 +293,50 @@ func SVG(doc *svgx.Document) *SVGWidget {
 		id:    reactive.AutoID(),
 		speed: 1,
 	}
+}
+
+// SVGFrom creates a widget displaying src, automatically adapting CSS
+// @media (prefers-color-scheme: ...) to the ambient Env background and
+// @media (prefers-reduced-motion: ...) to Env.ReducedMotion during Layout.
+// A nil src lays out to zero (or its explicit Size) and paints nothing.
+func SVGFrom(src *SVGSource) *SVGWidget {
+	var doc *svgx.Document
+	if src != nil {
+		doc = src.fallback
+	}
+	return &SVGWidget{
+		src:   src,
+		doc:   doc,
+		id:    reactive.AutoID(),
+		speed: 1,
+	}
+}
+
+// ColorScheme forces the CSS prefers-color-scheme media query to scheme when
+// the widget is backed by an SVGSource (created with SVGFrom), overriding the
+// scheme derived from Env.Background(). It has no effect on a pre-parsed
+// *svgx.Document created with SVG.
+func (w *SVGWidget) ColorScheme(scheme svgx.ColorScheme) *SVGWidget {
+	changed := !w.colorSchemeSet
+	w.colorSchemeSet = true
+	if w.colorScheme.Set(scheme) || changed {
+		w.props.Changed()
+	}
+	return w
+}
+
+// BindColorScheme follows a non-nil reader for the CSS prefers-color-scheme
+// media query on a widget created with SVGFrom.
+func (w *SVGWidget) BindColorScheme(r ggui.Readable[svgx.ColorScheme]) *SVGWidget {
+	changed := w.colorScheme.Bind(r, "SVG.BindColorScheme")
+	if !w.colorSchemeSet {
+		w.colorSchemeSet = true
+		changed = true
+	}
+	if changed {
+		w.props.Changed()
+	}
+	return w
 }
 
 // Size fixes both dimensions. A zero dimension follows the other, keeping the
@@ -395,6 +607,13 @@ func (w *SVGWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
 	w.reduced = env.ReducedMotion()
 	w.ink = env.ResolveText(ggui.TextStyle{}).Color
+	if w.src != nil {
+		scheme := svgColorSchemeForEnv(env)
+		if w.colorSchemeSet {
+			scheme = w.colorScheme.Get()
+		}
+		w.doc = w.src.DocumentFor(scheme, w.reduced)
+	}
 	w.mounted = true
 
 	return aspectFit(w.natural(), w.width, w.height, c)
@@ -460,6 +679,11 @@ func (w *SVGWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // paint.
 func (w *SVGWidget) retainSlot(dst *ggui.Canvas, r ggui.Rect) {
 	atAnchor := ggui.Anchor{Rect: r, ID: w.id}
+	if w.slot != nil && w.slot.doc != w.doc {
+		w.slot.surface.release()
+		w.slot.offload.release()
+		w.slot = nil
+	}
 	if w.slot == nil {
 		if prev, ok := dst.Retained(atAnchor, svgSlot); ok && prev != nil && prev.doc == w.doc {
 			w.slot = prev

@@ -279,6 +279,12 @@ func (s *svgSurface) releaseTexture() {
 	}
 }
 
+func (s *svgSurface) release() {
+	if s != nil && s.h != nil {
+		s.h.release()
+	}
+}
+
 // render returns the surface's GPU image for key, re-rasterizing and uploading
 // pixels only on a key mismatch or after an eviction.
 func (s *svgSurface) render(key svgKey, m svgx.Matrix, opts *svgx.DrawOptions) *ggfx.Image {
