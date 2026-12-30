@@ -115,6 +115,7 @@ func (v *inputView) take(in *inputState) {
 	if in.pressed != nil {
 		v.pressPointer = in.pressed.pointer
 	}
+	clear(v.pointerAt)
 	v.pointerRead, v.pointerLost, v.pointerAt = false, false, v.pointerAt[:0]
 	v.pointerBVHValid = false
 	v.pointerAnyIdx = v.pointerAnyIdx[:0]

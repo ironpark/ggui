@@ -538,24 +538,39 @@ func enter(rt *Runtime, listener, owner *Computation) (s *Scope, prevListener *C
 	return s, prevListener, prevDeps, prevOwner
 }
 
+// MeasureGuard restores a recording scope opened with BeginMeasure.
+type MeasureGuard struct {
+	sc        *Scope
+	prev      func(LayoutSource, uint64)
+	wasLayout bool
+}
+
+// BeginMeasure installs record on the current goroutine's scope without
+// requiring a closure. Callers must invoke g.End() (typically via defer).
+func BeginMeasure(record func(LayoutSource, uint64), layout bool) MeasureGuard {
+	s := pushScope(nil)
+	prev, wasLayout := s.measuring, s.layoutMeasuring
+	s.setRecorder(record, layout && record != nil)
+	return MeasureGuard{sc: s, prev: prev, wasLayout: wasLayout}
+}
+
+// End restores the previous recorder and pops the scope.
+func (g MeasureGuard) End() {
+	g.sc.setRecorder(g.prev, g.wasLayout)
+	popScope(g.sc)
+}
+
 // Measure records signal reads, including those made while painting.
 func Measure(record func(LayoutSource, uint64), fn func()) {
-	measure(record, false, fn)
+	g := BeginMeasure(record, false)
+	defer g.End()
+	fn()
 }
 
 // MeasureLayout also records widget configuration reads.
 func MeasureLayout(record func(LayoutSource, uint64), fn func()) {
-	measure(record, true, fn)
-}
-
-func measure(record func(LayoutSource, uint64), layout bool, fn func()) {
-	s := pushScope(nil)
-	prev, wasLayout := s.measuring, s.layoutMeasuring
-	s.setRecorder(record, layout && record != nil)
-	defer func() {
-		s.setRecorder(prev, wasLayout)
-		popScope(s)
-	}()
+	g := BeginMeasure(record, true)
+	defer g.End()
 	fn()
 }
 

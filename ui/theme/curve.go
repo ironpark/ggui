@@ -20,6 +20,10 @@ var (
 	EaseDefault = Curve{0.4, 0, 0.2, 1}     // Tailwind: --default-transition-timing-function, --ease-in-out
 	EaseCSS     = Curve{0.25, 0.1, 0.25, 1} // CSS: ease
 	EaseOutCSS  = Curve{0, 0, 0.58, 1}      // CSS: ease-out
+
+	easeDefaultFunc = ggui.CubicBezier(EaseDefault.X1, EaseDefault.Y1, EaseDefault.X2, EaseDefault.Y2)
+	easeCSSFunc     = ggui.CubicBezier(EaseCSS.X1, EaseCSS.Y1, EaseCSS.X2, EaseCSS.Y2)
+	easeOutCSSFunc  = ggui.CubicBezier(EaseOutCSS.X1, EaseOutCSS.Y1, EaseOutCSS.X2, EaseOutCSS.Y2)
 )
 
 var curves struct {
@@ -30,8 +34,13 @@ var curves struct {
 // Easing is the curve as a Motion, a Tween or Canvas.EaseWith takes it. It
 // is made once for each Curve, so a control may ask for it every frame.
 func (c Curve) Easing() ggui.Easing {
-	if c == (Curve{}) {
-		c = EaseDefault
+	switch c {
+	case Curve{}, EaseDefault:
+		return easeDefaultFunc
+	case EaseCSS:
+		return easeCSSFunc
+	case EaseOutCSS:
+		return easeOutCSSFunc
 	}
 	curves.RLock()
 	e, ok := curves.m[c]

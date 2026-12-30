@@ -661,11 +661,44 @@ func SetKeys[M ~map[K]bool, K comparable](s Writable[M], on bool, keys ...K) {
 	Set(s, next)
 }
 
+// UntrackGuard restores a tracking scope paused with BeginUntrack.
+type UntrackGuard struct {
+	sc           *Scope
+	prevListener *Computation
+	prevDeps     *[]depVer
+	wasBuilding  bool
+}
+
+// BeginUntrack pauses subscription tracking on the current goroutine's scope
+// without allocating a closure. Callers must invoke g.End() (typically via defer).
+func BeginUntrack() UntrackGuard {
+	sc := peekCurrent()
+	if sc == nil || (sc.listener == nil && sc.depsTarget == nil && !sc.building) {
+		return UntrackGuard{}
+	}
+	sc.depth++
+	prevListener, prevDeps, wasBuilding := sc.listener, sc.depsTarget, sc.building
+	sc.setTracking(nil, nil)
+	sc.building = false
+	return UntrackGuard{sc: sc, prevListener: prevListener, prevDeps: prevDeps, wasBuilding: wasBuilding}
+}
+
+// End restores the previous tracking state when BeginUntrack changed it.
+func (g UntrackGuard) End() {
+	if g.sc == nil {
+		return
+	}
+	g.sc.setTracking(g.prevListener, g.prevDeps)
+	g.sc.building = g.wasBuilding
+	popScope(g.sc)
+}
+
 // UntrackDo runs fn without subscribing the running Effect to what it reads,
 // for side effects that return no value.
 func UntrackDo(fn func()) {
-	Untrack(func() struct{} {
-		fn()
-		return struct{}{}
-	})
+	g := BeginUntrack()
+	if g.sc != nil {
+		defer g.End()
+	}
+	fn()
 }

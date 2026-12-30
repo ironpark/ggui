@@ -606,6 +606,20 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 	return env
 }
 
+func (h *overlayHost) layoutEntry(e *overlayEntry, size Size, env Env) {
+	if owner := e.mountOwner(); owner != nil && !owner.Disposed() {
+		og := reactive.BeginOwner(owner)
+		defer og.End()
+	}
+	defer enterEnv(env).leave()
+	leave := EnterLayoutSlot(e, 0)
+	defer func() {
+		leave()
+		EndParentLayout(e)
+	}()
+	e.size = MeasureWidget(e.widget, Loose(size), env)
+}
+
 func (h *overlayHost) layout(size Size, baseEnv Env) {
 	if len(h.entries) == 0 {
 		return
@@ -631,20 +645,7 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 		idx := layerIdx
 		layerIdx++
 		env := e.resolveEnv(baseEnv, idx)
-		run := func() {
-			defer enterEnv(env).leave()
-			leave := EnterLayoutSlot(e, 0)
-			defer func() {
-				leave()
-				EndParentLayout(e)
-			}()
-			e.size = MeasureWidget(e.widget, Loose(size), env)
-		}
-		if owner := e.mountOwner(); owner != nil && !owner.Disposed() {
-			reactive.WithOwner(owner, run)
-		} else {
-			run()
-		}
+		h.layoutEntry(e, size, env)
 	}
 	var noticeOffset float64
 	for i := len(snapshot) - 1; i >= 0; i-- {

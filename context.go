@@ -250,6 +250,10 @@ func withReadScoped[T any](sc *reactive.Scope, env Env, hasEnv bool, envFn func(
 }
 
 func readSourceScoped[T any](sc *reactive.Scope, env Env, src Source[T]) T {
+	return readSourceScopedOpts(sc, env, true, nil, src)
+}
+
+func readSourceScopedOpts[T any](sc *reactive.Scope, env Env, hasEnv bool, envFn func() (Env, bool), src Source[T]) T {
 	l := runningLoop()
 	if sc == nil {
 		sc = scopeFor(reactive.CurrentOwner(), l)
@@ -270,7 +274,8 @@ func readSourceScoped[T any](sc *reactive.Scope, env Env, src Source[T]) T {
 	f.gid = gid
 	f.sc = sc
 	f.env = env
-	f.hasEnv = true
+	f.hasEnv = hasEnv
+	f.envFn = envFn
 	f.cell.Store(gen)
 	defer releaseReadFrame(f, ownW)
 	if b, ok := src.(*funcBinding[T]); ok {
@@ -441,9 +446,9 @@ func (u UI) Peek[T any](src Source[T]) T {
 	if src == nil {
 		panic("ggui: UI.Peek requires a non-nil Source")
 	}
-	return reactive.Untrack(func() T {
-		return withReadScoped(u.sc, u.env, u.hasEnv, nil, nil, nil, func(r Read) T { return r.Get(src) })
-	})
+	ug := reactive.BeginUntrack()
+	defer ug.End()
+	return readSourceScopedOpts(u.sc, u.env, u.hasEnv, nil, src)
 }
 
 // Set writes v to dst.
@@ -804,15 +809,15 @@ func (b Build) Watch[T any](src Source[T], fn func(u UI, v T) Cleanup) {
 		})
 		reactive.Observe(func() {
 			env, hasEnv := b.currentEnv()
-			v := withReadScoped(b.sc, env, hasEnv, envFn, nil, nil, func(r Read) T { return r.Get(src) })
-			reactive.UntrackDo(func() {
-				if cleanup != nil {
-					cleanup()
-					cleanup = nil
-				}
-				withUIEnv(owner, post, env, hasEnv, func(u UI) {
-					cleanup = fn(u, v)
-				})
+			v := readSourceScopedOpts(b.sc, env, hasEnv, envFn, src)
+			ug := reactive.BeginUntrack()
+			defer ug.End()
+			if cleanup != nil {
+				cleanup()
+				cleanup = nil
+			}
+			withUIEnv(owner, post, env, hasEnv, func(u UI) {
+				cleanup = fn(u, v)
 			})
 		})
 	})

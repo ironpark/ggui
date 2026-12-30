@@ -50,7 +50,13 @@ func Peek[T any](src Source[T]) T {
 	if !Debug && measuringCount.Load() == 0 {
 		return src.getIn(nil)
 	}
-	return Untrack(func() T { return Get(src) })
+	sc := peekCurrent()
+	if sc == nil || (sc.listener == nil && sc.depsTarget == nil && !sc.building) {
+		return src.getIn(sc)
+	}
+	g := BeginUntrack()
+	defer g.End()
+	return src.getIn(g.sc)
 }
 
 func Set[T any](dst Binding[T], v T)                 { dst.setIn(peekCurrent(), v) }

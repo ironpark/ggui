@@ -233,34 +233,34 @@ func TestAutoIDLazyPathParity(t *testing.T) {
 		})
 	})
 
-	wantKey := func(root any, path string) autoKey { return autoKey{root: root, path: path} }
+	wantKey := func(root any, path string, seq int32) autoKey { return autoKey{root: root, path: path, seq: seq} }
 
-	if rootID0 != wantKey("rootA", "/0") {
-		t.Fatalf("rootID0 = %#v, want /0", rootID0)
+	if rootID0 != wantKey("rootA", "", 0) {
+		t.Fatalf("rootID0 = %#v, want (rootA, \"\", 0)", rootID0)
 	}
-	if rootID2 != wantKey("rootA", "/2") {
-		t.Fatalf("rootID2 = %#v, want /2", rootID2)
+	if rootID2 != wantKey("rootA", "", 2) {
+		t.Fatalf("rootID2 = %#v, want (rootA, \"\", 2)", rootID2)
 	}
-	if grandchildID0 != wantKey("rootA", "/1/0/0/0") {
-		t.Fatalf("grandchildID0 = %#v, want /1/0/0/0", grandchildID0)
+	if grandchildID0 != wantKey("rootA", "/1/0/0", 0) {
+		t.Fatalf("grandchildID0 = %#v, want (rootA, /1/0/0, 0)", grandchildID0)
 	}
-	if obsID0 != wantKey("rootA", "/1/1") || obsID1 != wantKey("rootA", "/1/2") {
-		t.Fatalf("obsIDs = (%#v, %#v), want (/1/1, /1/2)", obsID0, obsID1)
+	if obsID0 != wantKey("rootA", "/1", 1) || obsID1 != wantKey("rootA", "/1", 2) {
+		t.Fatalf("obsIDs = (%#v, %#v), want (/1 seq 1, 2)", obsID0, obsID1)
 	}
-	if namedID0 != wantKey("rootA", "/1/row-x/0") || namedID1 != wantKey("rootA", "/1/row-x/1") {
-		t.Fatalf("namedIDs = (%#v, %#v), want (/1/row-x/0, /1/row-x/1)", namedID0, namedID1)
+	if namedID0 != wantKey("rootA", "/1/row-x", 0) || namedID1 != wantKey("rootA", "/1/row-x", 1) {
+		t.Fatalf("namedIDs = (%#v, %#v), want (/1/row-x seq 0, 1)", namedID0, namedID1)
 	}
-	if innerKeyedID0 != wantKey("innerA", "/1/3/0") {
-		t.Fatalf("innerKeyedID0 = %#v, want innerA /1/3/0", innerKeyedID0)
+	if innerKeyedID0 != wantKey("innerA", "/1/3", 0) {
+		t.Fatalf("innerKeyedID0 = %#v, want innerA /1/3 seq 0", innerKeyedID0)
 	}
-	if innerNamedKeyedID0 != wantKey("innerB", "/1/panel/0") {
-		t.Fatalf("innerNamedKeyedID0 = %#v, want innerB /1/panel/0", innerNamedKeyedID0)
+	if innerNamedKeyedID0 != wantKey("innerB", "/1/panel", 0) {
+		t.Fatalf("innerNamedKeyedID0 = %#v, want innerB /1/panel seq 0", innerNamedKeyedID0)
 	}
-	if persistentID0 != wantKey(persistentOwner, "/0") {
-		t.Fatalf("persistentID0 = %#v, want persistent /0", persistentID0)
+	if persistentID0 != wantKey(persistentOwner, "", 0) {
+		t.Fatalf("persistentID0 = %#v, want persistent \"\" seq 0", persistentID0)
 	}
-	if persChild != wantKey(persistentOwner, "/1/0") {
-		t.Fatalf("persChild = %#v, want persistent /1/0", persChild)
+	if persChild != wantKey(persistentOwner, "/1", 0) {
+		t.Fatalf("persChild = %#v, want persistent /1 seq 0", persChild)
 	}
 
 	// Re-run Observe and verify identical AutoIDs across rebuilds.
@@ -281,8 +281,8 @@ func TestAutoIDLazyPathParity(t *testing.T) {
 	stop2()
 	var afterDisposeID any
 	WithOwner(uncalledKeyed, func() { afterDisposeID = AutoID() })
-	if afterDisposeID != wantKey("detachedKey", "/leaf/0") {
-		t.Fatalf("afterDisposeID = %#v, want detachedKey /leaf/0", afterDisposeID)
+	if afterDisposeID != wantKey("detachedKey", "/leaf", 0) {
+		t.Fatalf("afterDisposeID = %#v, want detachedKey /leaf seq 0", afterDisposeID)
 	}
 
 	// Disposed keyed root from earlier also keeps its materialized path.

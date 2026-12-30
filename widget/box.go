@@ -52,11 +52,9 @@ func readPaintSource[T any](dst *ggui.Canvas, bounds ggui.Rect, src ggui.Source[
 		rec.dst = nil
 		paintSourceRecPool.Put(rec)
 	}()
-	var out T
-	reactive.Measure(rec.recFn, func() {
-		out = reactive.Get(src)
-	})
-	return out
+	mg := reactive.BeginMeasure(rec.recFn, false)
+	defer mg.End()
+	return reactive.Get(src)
 }
 
 // BoxWidget paints a rectangle and lays an optional child inside its padding

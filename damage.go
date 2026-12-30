@@ -344,6 +344,7 @@ func (f *frameState) notePointer(s *paintScope, w Widget) {
 		for _, r := range f.pointerAt {
 			rs = append(rs, r.at)
 		}
+		clear(f.pointerAt)
 		f.pointerAt = f.pointerAt[:0]
 		for _, r := range fewerRegions(append(rs, at)) {
 			f.pointerAt = append(f.pointerAt, pointerReader{at: r, use: pointerUse{any: true}})
@@ -496,6 +497,8 @@ func (o shownOverlay) same(q shownOverlay) bool { return q.anchor == o.anchor &&
 
 // startMotion clears what the last frame noted of its motion.
 func (f *motionState) startMotion() {
+	clear(f.scopes[:cap(f.scopes)])
+	clear(f.movers)
 	f.scopes, f.motion, f.movers = f.scopes[:0], f.motion[:0], f.movers[:0]
 	f.moverSites = f.moverSites[:0]
 	f.motionLost, f.overlaid, f.spilled, f.blursUnder, f.blurred = false, false, false, false, Rect{}
@@ -622,6 +625,38 @@ func (l *frameLoop) endFrameFree(contained, refused bool) {
 	}
 }
 
+type freeWriterPCEntry struct {
+	resolved uintptr // first non-internal frame PC in this raw PC's inline chain, or 0
+	last     uintptr // final frame PC in this raw PC's inline chain
+}
+
+var freeWriterPCCache sync.Map // uintptr -> freeWriterPCEntry
+
+func classifyFreeWriterPC(pc uintptr) freeWriterPCEntry {
+	if v, ok := freeWriterPCCache.Load(pc); ok {
+		return v.(freeWriterPCEntry)
+	}
+	frames := runtime.CallersFrames([]uintptr{pc})
+	var e freeWriterPCEntry
+	for {
+		f, more := frames.Next()
+		e.last = f.PC
+		if e.resolved == 0 {
+			switch {
+			case strings.HasPrefix(f.Function, "github.com/ironpark/ggui/internal/reactive."),
+				strings.HasPrefix(f.Function, "github.com/ironpark/ggui.") && (strings.Contains(f.Function, "StateValue[") || strings.Contains(f.Function, "Binding[")):
+			default:
+				e.resolved = f.PC
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	freeWriterPCCache.Store(pc, e)
+	return e
+}
+
 // freeWriter returns the call site that wrote, past the reactive package
 // and ggui's state types.
 func freeWriter() uintptr {
@@ -630,21 +665,17 @@ func freeWriter() uintptr {
 	}
 	var pcs [16]uintptr
 	n := runtime.Callers(3, pcs[:])
-	frames := runtime.CallersFrames(pcs[:n])
 	var last uintptr
-	for {
-		f, more := frames.Next()
-		last = f.PC
-		switch {
-		case strings.HasPrefix(f.Function, "github.com/ironpark/ggui/internal/reactive."),
-			strings.HasPrefix(f.Function, "github.com/ironpark/ggui.") && (strings.Contains(f.Function, "StateValue[") || strings.Contains(f.Function, "Binding[")):
-		default:
-			return f.PC
+	for _, pc := range pcs[:n] {
+		e := classifyFreeWriterPC(pc)
+		if e.resolved != 0 {
+			return e.resolved
 		}
-		if !more {
-			return last
+		if e.last != 0 {
+			last = e.last
 		}
 	}
+	return last
 }
 
 // naming has what writes or asks for a layout until the returned function
@@ -812,13 +843,21 @@ func (w *Window) drawPartial(screen, target *ggfx.Image, kept bool, asked []Rect
 	}()
 	w.forgetReads(damage, target.Bounds())
 	w.markForgottenPaintDeps(damage, window)
-	var changed bool
-	w.recordPaint(f, func() { changed = w.paintDamage(f, damage, background) })
+	changed := w.paintDamageRecorded(f, damage, background)
+	spilled := f.spilled
+	if !spilled {
+		for _, r := range damage {
+			if w.cutsRead(target, c.physical(r)) {
+				spilled = true
+				break
+			}
+		}
+	}
 	switch {
 	case changed:
 		framestats.Refuse("overlay")
 		return false
-	case f.spilled || slices.ContainsFunc(damage, func(r Rect) bool { return w.cutsRead(target, c.physical(r)) }):
+	case spilled:
 		framestats.Refuse("spilled")
 		return false
 	case !w.natives.repainted(f.nativeSlots, damage):
@@ -880,6 +919,12 @@ func (w *Window) finishPartialOffloads(f *frameState, damage []Rect, setOffload 
 		}
 	}
 	w.publishOffloads(f, pixels, setOffload)
+}
+
+func (w *Window) paintDamageRecorded(f *frameState, damage []Rect, background color.Color) bool {
+	mg := w.beginRecordPaint(f)
+	defer w.endRecordPaint(mg)
+	return w.paintDamage(f, damage, background)
 }
 
 // paintDamage paints the tree, inert, into each of damage over background,
@@ -996,10 +1041,16 @@ func (w *Window) paintPresented(f *frameState, at *Canvas) bool {
 	if w.owner == nil {
 		w.overlays.paint(at, env)
 	} else {
-		reactive.WithOwner(w.owner, func() { w.overlays.paint(at, env) })
+		w.paintPresentedOwned(at, env)
 	}
 	w.noteOverlays(f.shown)
 	return len(f.shown) == 0
+}
+
+func (w *Window) paintPresentedOwned(at *Canvas, env Env) {
+	og := reactive.BeginOwner(w.owner)
+	defer og.End()
+	w.overlays.paint(at, env)
 }
 
 // reportDamage gives setDamage, when there is one, the parts of target

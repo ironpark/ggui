@@ -459,7 +459,13 @@ func (s semSource) Parent(i int) int { return s.f.sem[i].parent - 1 }
 
 func (s semSource) Same(i int, b *SemNode) bool {
 	a := &s.f.sem[i]
-	return a.rect == b.Rect && a.full == b.Full && xutil.Same(a.id, b.ID.ID) && sameNode(&a.node, &b.Node)
+	if a.rect != b.Rect || a.full != b.Full {
+		return false
+	}
+	if (a.id != nil || b.ID.ID != nil) && !xutil.Same(a.id, b.ID.ID) {
+		return false
+	}
+	return sameNode(&a.node, &b.Node)
 }
 
 func (s semSource) Fill(i int, dst *SemNode) {

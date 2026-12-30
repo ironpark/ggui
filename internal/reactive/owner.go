@@ -159,6 +159,7 @@ func (e *Computation) setQueued(v bool) {
 type autoKey struct {
 	root any
 	path string
+	seq  int32
 }
 
 // AutoID returns the identity for a widget being constructed now: nil
@@ -178,7 +179,7 @@ func AutoID() any {
 	if root == nil {
 		return nil
 	}
-	k := autoKey{root: root, path: o.ensurePath() + "/" + strconv.Itoa(int(o.seq))}
+	k := autoKey{root: root, path: o.ensurePath(), seq: o.seq}
 	o.seq++
 	return k
 }
@@ -815,18 +816,36 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 	return r.dispose
 }
 
-// WithOwner runs fn with owner as the current owner and no listener.
-func WithOwner(owner *Computation, fn func()) {
+// OwnerGuard restores an owner scope opened with BeginOwner.
+type OwnerGuard struct {
+	sc           *Scope
+	prevListener *Computation
+	prevDeps     *[]depVer
+	prevOwner    *Computation
+}
+
+// BeginOwner installs owner as the current owner with no listener, without
+// requiring a closure. Callers must invoke g.End() (typically via defer).
+func BeginOwner(owner *Computation) OwnerGuard {
 	var rt *Runtime
 	if owner != nil {
 		rt = owner.rt
 	}
 	sc, prevListener, prevDeps, prevOwner := enter(rt, nil, owner)
-	defer func() {
-		sc.setTracking(prevListener, prevDeps)
-		sc.owner = prevOwner
-		popScope(sc)
-	}()
+	return OwnerGuard{sc: sc, prevListener: prevListener, prevDeps: prevDeps, prevOwner: prevOwner}
+}
+
+// End restores the previous listener, dependency target, and owner.
+func (g OwnerGuard) End() {
+	g.sc.setTracking(g.prevListener, g.prevDeps)
+	g.sc.owner = g.prevOwner
+	popScope(g.sc)
+}
+
+// WithOwner runs fn with owner as the current owner and no listener.
+func WithOwner(owner *Computation, fn func()) {
+	g := BeginOwner(owner)
+	defer g.End()
 	fn()
 }
 

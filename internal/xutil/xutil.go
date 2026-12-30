@@ -53,12 +53,12 @@ func Bounded(v, fallback float64) float64 {
 // comparable composite that may hold an uncomparable interface value pays
 // for the recover guard.
 func Same(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
 	t := reflect.TypeOf(a)
 	if t != reflect.TypeOf(b) {
 		return false
-	}
-	if t == nil {
-		return true
 	}
 	switch t.Kind() {
 	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan, reflect.String, reflect.Bool,

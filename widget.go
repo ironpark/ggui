@@ -980,7 +980,7 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	} else {
 		childEnv.vals, childEnv.present, childEnv.rev = c.childValues, c.childPresent, c.childRev
 	}
-	reactive.MeasureLayout(c.recordFn, func() { c.size = MeasureWidget(c.child, cs, childEnv) })
+	c.size = c.measureChild(cs, childEnv)
 	c.measuring = false
 	c.sources = dedupeReads(c.sources)
 	if cap(c.kids) > 4*len(c.kids)+16 {
@@ -994,6 +994,12 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	c.cons, c.rev, c.valid, c.dirty, c.again = cs, env.rev, true, c.again, false
 	c.tellOuter()
 	return c.size
+}
+
+func (c *CachedWidget) measureChild(cs Constraints, childEnv Env) Size {
+	mg := reactive.BeginMeasure(c.recordFn, true)
+	defer mg.End()
+	return MeasureWidget(c.child, cs, childEnv)
 }
 
 // tellOuter tells the cache above that this one's size, at its current

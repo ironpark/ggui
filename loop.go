@@ -94,16 +94,27 @@ type listenerEntry[F any] struct {
 type listenerList[F any] struct {
 	mu      sync.Mutex
 	entries []*listenerEntry[F]
+	snap    atomic.Pointer[[]*listenerEntry[F]]
 	count   atomic.Int32
 	ver     atomic.Uint64
+}
+
+func (l *listenerList[F]) publishLocked() {
+	if len(l.entries) == 0 {
+		l.snap.Store(nil)
+	} else {
+		copied := slices.Clone(l.entries)
+		l.snap.Store(&copied)
+	}
+	l.count.Store(int32(len(l.entries)))
+	l.ver.Add(1)
 }
 
 func (l *listenerList[F]) add(fn F) Cleanup {
 	e := &listenerEntry[F]{fn: fn}
 	l.mu.Lock()
 	l.entries = append(l.entries, e)
-	l.count.Store(int32(len(l.entries)))
-	l.ver.Add(1)
+	l.publishLocked()
 	l.mu.Unlock()
 	var once sync.Once
 	cleanup := func() {
@@ -111,8 +122,7 @@ func (l *listenerList[F]) add(fn F) Cleanup {
 			e.removed.Store(true)
 			l.mu.Lock()
 			l.entries = slices.DeleteFunc(l.entries, func(x *listenerEntry[F]) bool { return x == e })
-			l.count.Store(int32(len(l.entries)))
-			l.ver.Add(1)
+			l.publishLocked()
 			l.mu.Unlock()
 		})
 	}
@@ -123,15 +133,11 @@ func (l *listenerList[F]) add(fn F) Cleanup {
 }
 
 func (l *listenerList[F]) snapshot() []*listenerEntry[F] {
-	if l.count.Load() == 0 {
+	p := l.snap.Load()
+	if p == nil {
 		return nil
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.entries) == 0 {
-		return nil
-	}
-	return slices.Clone(l.entries)
+	return *p
 }
 
 func (l *listenerList[F]) empty() bool {
@@ -872,13 +878,23 @@ func (l *frameLoop) recordImplicitPaintDep(src reactive.LayoutSource, version ui
 // Paint channel. That is all of a pass, overlays included, whole or in part:
 // a widget may read a source only once the pointer is over it. A write to
 // one missed would pass for one that nothing shows.
-func (l *frameLoop) recordPaint(f *frameState, paint func()) {
+func (l *frameLoop) beginRecordPaint(f *frameState) reactive.MeasureGuard {
 	l.paintRecordFS = f
 	if l.paintRecordFn == nil {
 		l.paintRecordFn = l.recordImplicitPaintDep
 	}
-	reactive.Measure(l.paintRecordFn, paint)
+	return reactive.BeginMeasure(l.paintRecordFn, false)
+}
+
+func (l *frameLoop) endRecordPaint(g reactive.MeasureGuard) {
+	g.End()
 	l.paintRecordFS = nil
+}
+
+func (l *frameLoop) recordPaint(f *frameState, paint func()) {
+	g := l.beginRecordPaint(f)
+	defer l.endRecordPaint(g)
+	paint()
 }
 
 func (l *frameLoop) updateExistingPaintDep(i int, version uint64, pure bool) {
@@ -1414,21 +1430,22 @@ func (l *frameLoop) paintTree(c *Canvas) {
 	if l.overlays.active() {
 		baseEnv = l.surfaceEnv()
 	}
-	l.recordPaint(c.fs(), func() {
-		c.Paint(l.root, Rect{Size: l.rootSize})
-		if l.owner != nil {
-			reactive.WithOwner(l.owner, func() {
-				c.paintOverlays()
-				l.overlays.paint(c, baseEnv)
-			})
-		} else {
-			c.paintOverlays()
-			l.overlays.paint(c, baseEnv)
-		}
-	})
+	l.paintTreeMeasured(c, baseEnv)
 	if !l.strictRunning && !c.fs().partial {
 		l.paintedDeps = len(l.paintDeps)
 	}
+}
+
+func (l *frameLoop) paintTreeMeasured(c *Canvas, baseEnv Env) {
+	mg := l.beginRecordPaint(c.fs())
+	defer l.endRecordPaint(mg)
+	c.Paint(l.root, Rect{Size: l.rootSize})
+	if l.owner != nil {
+		og := reactive.BeginOwner(l.owner)
+		defer og.End()
+	}
+	c.paintOverlays()
+	l.overlays.paint(c, baseEnv)
 }
 
 // paintPass is what one paint of a frame takes from the host running it,
@@ -1595,23 +1612,10 @@ func (l *frameLoop) settlePass(rt *reactive.Runtime, size Size) (settled, failed
 			l.paintDirty = false
 			l.paintDamages = l.paintDamages[:0]
 			depthBefore := reactive.LayoutDepth()
-			f := &w.frame
 			l.rootCache.child = l.root
 			l.rootCache.scopeOwner = l.owner
 			l.rootCache.dirty = true
-			reactive.WithOwner(l.owner, func() {
-				f.inLayout.Add(1)
-				defer f.inLayout.Add(-1)
-				defer reactive.EnterLayout()()
-				w.beginLayoutPass()
-				defer w.endLayoutPass()
-				env := l.layoutEnv()
-				l.rootSize = l.rootCache.Layout(Tight(size), env)
-				if l.overlays.active() {
-					l.overlays.layout(size, l.surfaceEnv())
-				}
-				l.laidOverlayRev = l.overlays.rev
-			})
+			l.runLayoutPass(w, size)
 			if reactive.Debug {
 				if depthAfter := reactive.LayoutDepth(); depthAfter != depthBefore {
 					reactive.ReportOnce("layout-depth-leak",
@@ -1634,6 +1638,23 @@ func (l *frameLoop) settlePass(rt *reactive.Runtime, size Size) (settled, failed
 		return true, false
 	}
 	return false, false
+}
+
+func (l *frameLoop) runLayoutPass(w *world, size Size) {
+	og := reactive.BeginOwner(l.owner)
+	defer og.End()
+	f := &w.frame
+	f.inLayout.Add(1)
+	defer f.inLayout.Add(-1)
+	defer reactive.EnterLayout()()
+	w.beginLayoutPass()
+	defer w.endLayoutPass()
+	env := l.layoutEnv()
+	l.rootSize = l.rootCache.Layout(Tight(size), env)
+	if l.overlays.active() {
+		l.overlays.layout(size, l.surfaceEnv())
+	}
+	l.laidOverlayRev = l.overlays.rev
 }
 
 // A world is what the frame loops of one reactive runtime share beside the

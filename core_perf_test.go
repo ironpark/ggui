@@ -5,16 +5,19 @@ import (
 	"image/color"
 	"math"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unsafe"
+	"weak"
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggwd"
@@ -1529,4 +1532,134 @@ func TestHitRegionBVHEquivalence(t *testing.T) {
 	}); allocs != 0 {
 		t.Fatalf("warm hit-region BVH queries allocated %v times, want 0", allocs)
 	}
+}
+
+// --- 13. Batch A: Env boxing, freeWriter cache, CoW listeners, Peek, GC retention ---
+
+//go:noinline
+func testInvokeFreeWriter() uintptr { return freeWriter() }
+
+//go:noinline
+func testInvokeFreeWriterOuter() uintptr { return testInvokeFreeWriter() }
+
+func TestBatchAZeroAllocFastPaths(t *testing.T) {
+	// 1. Env.With lastKey hit for non-pointer comparable values (float64/bool/int)
+	// must avoid boxing into xutil.Same.
+	kFloat := NewEnvKey[float64]("batchA-float")
+	kBool := NewEnvKey[bool]("batchA-bool")
+	base := Env{w: activeWorld(), rev: nextRev()}.With(kFloat, 1.5).With(kBool, true)
+	if allocs := testing.AllocsPerRun(100, func() {
+		e := base.With(kBool, true)
+		if e.rev != base.rev {
+			t.Fatal("expected same Env rev on unchanged lastKey")
+		}
+	}); allocs != 0 {
+		t.Fatalf("Env.With unchanged bool lastKey allocated %v times, want 0", allocs)
+	}
+	baseFloat := Env{w: activeWorld(), rev: nextRev()}.With(kFloat, 3.25)
+	if allocs := testing.AllocsPerRun(100, func() {
+		e := baseFloat.With(kFloat, 3.25)
+		if e.rev != baseFloat.rev {
+			t.Fatal("expected same Env rev on unchanged float64 lastKey")
+		}
+	}); allocs != 0 {
+		t.Fatalf("Env.With unchanged float64 lastKey allocated %v times, want 0", allocs)
+	}
+
+	// 2. Env.WithTextReplaced lastKey memo hit must allocate 0.
+	ts := TextStyle{Size: 16, LineHeight: 1.4}
+	envTS := Env{w: activeWorld(), rev: nextRev()}.WithTextReplaced(ts)
+	if allocs := testing.AllocsPerRun(100, func() {
+		e := envTS.WithTextReplaced(ts)
+		if e.rev != envTS.rev {
+			t.Fatal("expected same Env rev on unchanged WithTextReplaced")
+		}
+	}); allocs != 0 {
+		t.Fatalf("Env.WithTextReplaced memo hit allocated %v times, want 0", allocs)
+	}
+
+	// 3. freeWriter() warm PC cache hit must allocate 0 and return stable PC.
+	warmPC := testInvokeFreeWriterOuter()
+	if warmPC == 0 {
+		t.Fatal("freeWriter() returned 0")
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		if got := testInvokeFreeWriterOuter(); got != warmPC {
+			t.Fatalf("freeWriter() = %#x, want %#x", got, warmPC)
+		}
+	}); allocs != 0 {
+		t.Fatalf("warm freeWriter() allocated %v times, want 0", allocs)
+	}
+
+	// 4. listenerList.snapshot() must allocate 0 and return current slice.
+	var list listenerList[func()]
+	cancel := list.add(func() {})
+	defer cancel()
+	if allocs := testing.AllocsPerRun(100, func() {
+		if len(list.snapshot()) != 1 {
+			t.Fatal("expected 1 listener")
+		}
+	}); allocs != 0 {
+		t.Fatalf("listenerList.snapshot() allocated %v times, want 0", allocs)
+	}
+
+	// 5. UI.Peek under reactive.Measure must allocate 0.
+	s := State(42)
+	withUI(nil, nil, func(u UI) {
+		reactive.Measure(func(reactive.LayoutSource, uint64) {}, func() {
+			if allocs := testing.AllocsPerRun(100, func() {
+				if got := u.Peek(s); got != 42 {
+					t.Fatalf("UI.Peek = %d, want 42", got)
+				}
+			}); allocs != 0 {
+				t.Fatalf("UI.Peek under Measure allocated %v times, want 0", allocs)
+			}
+		})
+	})
+}
+
+type gcRetainWidget struct {
+	widgetseal.Impl
+	sentinel *[64]byte
+}
+
+func (g *gcRetainWidget) Layout(Constraints, Env) Size { return Sz(10, 10) }
+func (g *gcRetainWidget) Paint(*Canvas, Rect)          {}
+
+func TestBatchAGCRetentionCleared(t *testing.T) {
+	var wpPointer weak.Pointer[[64]byte]
+	var wpSpace weak.Pointer[paintSpace]
+	var view inputView
+	var motion motionState
+	func() {
+		s1 := new([64]byte)
+		sp := new(paintSpace)
+		wpPointer = weak.Make(s1)
+		wpSpace = weak.Make(sp)
+		view.pointerAt = append(view.pointerAt, pointerReader{
+			at: Rct(Point{}, Sz(10, 10)),
+			w:  &gcRetainWidget{sentinel: s1},
+		})
+		var ps paintScope
+		ps.pointer.within(sp, Rct(Point{}, Sz(10, 10)))
+		motion.scopes = append(motion.scopes, ps)
+		motion.scopes = motion.scopes[:0] // popped before startMotion, still in cap(scopes)
+		var in inputState
+		view.take(&in)
+		motion.startMotion()
+	}()
+	for range 6 {
+		runtime.GC()
+		if wpPointer.Value() == nil && wpSpace.Value() == nil {
+			break
+		}
+	}
+	if wpPointer.Value() != nil {
+		t.Fatal("inputView.take retained Widget reference in pointerAt backing array")
+	}
+	if wpSpace.Value() != nil {
+		t.Fatal("motionState.startMotion retained paintSpace reference in scopes backing array")
+	}
+	runtime.KeepAlive(&view)
+	runtime.KeepAlive(&motion)
 }

@@ -649,10 +649,17 @@ func (e Env) WithTextReplaced(s TextStyle) Env {
 		out.text, out.rev = s, nextRev()
 		return out
 	}
-	k := derivedKey{e.rev, textKey, s}
 	m := &e.world().envMemo
+	lastKey := derivedKey{from: e.rev, key: textKey, val: envLastDerived{}}
 	m.mu.Lock()
+	if last, ok := m.getLocked(lastKey); ok && sameTextStyle(last.text, s) {
+		m.mu.Unlock()
+		last.w, last.src = e.w, e.src
+		return last
+	}
+	k := derivedKey{e.rev, textKey, s}
 	if out, ok := m.getLocked(k); ok {
+		m.putLocked(lastKey, out)
 		m.mu.Unlock()
 		out.w, out.src = e.w, e.src
 		return out
@@ -660,6 +667,7 @@ func (e Env) WithTextReplaced(s TextStyle) Env {
 	out := e
 	out.text, out.rev = s, nextRev()
 	m.putLocked(k, out)
+	m.putLocked(lastKey, out)
 	m.mu.Unlock()
 	return out
 }
@@ -796,7 +804,8 @@ type EnvKey[T any] struct {
 	id       *byte
 	mask     uint64 // exact single-bit mask for key IDs 0..63, or 0 for ext keys (>= 64)
 	name     string
-	same     *envSame[T] // what equal means for With; nil is ==
+	same     *envSame[T] // custom equality for NewEnvKeyFunc; nil for NewEnvKey
+	eq       *envSame[T] // zero-boxing == for safeHash NewEnvKey keys
 	safeHash bool        // T is always safely comparable as a map key without runtime inspection
 }
 
@@ -805,11 +814,17 @@ type EnvKey[T any] struct {
 // NewEnvKeyFunc.
 func NewEnvKey[T comparable](name string) EnvKey[T] {
 	id, mask := allocEnvKeyID()
+	safe := safeComparableType(reflect.TypeFor[T]())
+	var eq *envSame[T]
+	if safe {
+		eq = &envSame[T]{fn: func(a, b T) bool { return a == b }}
+	}
 	return EnvKey[T]{
 		id:       id,
 		mask:     mask,
 		name:     name,
-		safeHash: safeComparableType(reflect.TypeFor[T]()),
+		eq:       eq,
+		safeHash: safe,
 	}
 }
 
@@ -833,6 +848,9 @@ type envSame[T any] struct{ fn func(a, b T) bool }
 func (k EnvKey[T]) equal(a, b T) bool {
 	if k.same != nil {
 		return k.same.fn(a, b)
+	}
+	if k.eq != nil {
+		return k.eq.fn(a, b)
 	}
 	return xutil.Same(a, b)
 }
@@ -1192,7 +1210,8 @@ func isHashable(val any) bool {
 			return isHashableValue(elem)
 		}
 		if t.PkgPath() == reactivePkgPath && t.Name() == "autoKey" &&
-			t.NumField() == 2 && t.Field(0).Type.Kind() == reflect.Interface && t.Field(1).Type.Kind() == reflect.String {
+			t.NumField() == 3 && t.Field(0).Type.Kind() == reflect.Interface &&
+			t.Field(1).Type.Kind() == reflect.String && t.Field(2).Type.Kind() == reflect.Int32 {
 			tt := t
 			autoKeyType.Store(&tt)
 			f := reflect.ValueOf(val).Field(0)

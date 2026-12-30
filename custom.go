@@ -428,7 +428,6 @@ func (pc *Paint) Get[T any](src Source[T]) T {
 	if src == nil {
 		panic("ggui: Paint.Get requires a non-nil Source")
 	}
-	var out T
 	if pc.recordFn == nil {
 		if pc.node != nil {
 			if pc.node.paintRecordFn == nil {
@@ -442,23 +441,16 @@ func (pc *Paint) Get[T any](src Source[T]) T {
 			}
 		}
 	}
+	mg := reactive.BeginMeasure(pc.recordFn, false)
+	defer mg.End()
 	if _, ok := src.(*funcBinding[T]); ok {
-		reactive.Measure(pc.recordFn, func() {
-			out = readSourceScoped(pc.sc, pc.env, src)
-		})
-		return out
+		return readSourceScoped(pc.sc, pc.env, src)
 	}
 	if _, ok := src.(reactive.Contextual[T]); ok {
-		reactive.Measure(pc.recordFn, func() {
-			out = readSourceScoped(pc.sc, pc.env, src)
-		})
-		return out
+		return readSourceScoped(pc.sc, pc.env, src)
 	}
 	sc := pc.tok.activeScope(pc.sc)
-	reactive.Measure(pc.recordFn, func() {
-		out = reactive.GetIn(sc, src)
-	})
-	return out
+	return reactive.GetIn(sc, src)
 }
 
 // --- Blueprints: Custom and Leaf ---
