@@ -110,9 +110,7 @@ var (
 	powerSourceHasLast   bool
 	powerSourceLast      PowerSource
 
-	powerEventMu   sync.Mutex
-	powerEventNext uint64
-	powerEventApps = map[*App]*appPowerEvents{}
+	powerEventNext atomic.Uint64
 
 	// Test hooks; default to the platform implementations.
 	hasSyncPowerRead = power.HasSyncRead
@@ -128,6 +126,7 @@ type powerEventHandler struct {
 }
 
 type appPowerEvents struct {
+	mu         sync.Mutex
 	started    bool
 	closed     bool
 	evWatching bool
@@ -136,10 +135,15 @@ type appPowerEvents struct {
 	handlers   []*powerEventHandler
 }
 
-func init() {
-	registerAppBeforeSetupHook(onPowerAppBeforeSetup)
-	registerAppBeforeCloseHook(onPowerAppClose)
-	registerAppClosedHook(onPowerAppClose)
+func (a *App) powerEventState(create bool) *appPowerEvents {
+	a.featureMu.Lock()
+	defer a.featureMu.Unlock()
+	st := a.powerEvents
+	if st == nil && create {
+		st = &appPowerEvents{}
+		a.powerEvents = st
+	}
+	return st
 }
 
 // SystemPowerSource follows whether the system is running on AC or battery
@@ -308,19 +312,14 @@ func (a *App) OnPowerEvent(fn func(PowerEvent)) func() {
 	h := &powerEventHandler{fn: fn}
 	h.active.Store(true)
 
-	powerEventMu.Lock()
-	st := powerEventApps[a]
-	if st == nil {
-		st = &appPowerEvents{}
-		powerEventApps[a] = st
-	}
+	st := a.powerEventState(true)
+	st.mu.Lock()
 	if st.closed {
-		powerEventMu.Unlock()
+		st.mu.Unlock()
 		h.active.Store(false)
 		return func() {}
 	}
-	powerEventNext++
-	h.id = powerEventNext
+	h.id = powerEventNext.Add(1)
 	st.handlers = append(st.handlers, h)
 
 	startWatch := st.started && !st.evWatching
@@ -330,7 +329,7 @@ func (a *App) OnPowerEvent(fn func(PowerEvent)) func() {
 		st.evGen++
 		gen = st.evGen
 	}
-	powerEventMu.Unlock()
+	st.mu.Unlock()
 
 	if startWatch {
 		startPowerEvents(a, st, gen)
@@ -342,8 +341,8 @@ func (a *App) OnPowerEvent(fn func(PowerEvent)) func() {
 			// Mark inactive first so any already-queued delivery skips fn.
 			h.active.Store(false)
 			var stop func()
-			powerEventMu.Lock()
-			if cur, ok := powerEventApps[a]; ok && cur == st {
+			st.mu.Lock()
+			if !st.closed {
 				for i, entry := range st.handlers {
 					if entry.id == h.id {
 						st.handlers = append(st.handlers[:i], st.handlers[i+1:]...)
@@ -357,7 +356,7 @@ func (a *App) OnPowerEvent(fn func(PowerEvent)) func() {
 					st.stopEvents = nil
 				}
 			}
-			powerEventMu.Unlock()
+			st.mu.Unlock()
 			if stop != nil {
 				stop()
 			}
@@ -375,26 +374,26 @@ func startPowerEvents(a *App, st *appPowerEvents, gen uint64) {
 		deliverPowerEvent(a, st, gen, fromPlatformPowerEvent(ev))
 	})
 
-	powerEventMu.Lock()
+	st.mu.Lock()
 	if st.closed || !st.evWatching || st.evGen != gen {
-		powerEventMu.Unlock()
+		st.mu.Unlock()
 		if stop != nil {
 			stop()
 		}
 		return
 	}
 	st.stopEvents = stop
-	powerEventMu.Unlock()
+	st.mu.Unlock()
 }
 
 func deliverPowerEvent(a *App, st *appPowerEvents, gen uint64, ev PowerEvent) {
-	powerEventMu.Lock()
+	st.mu.Lock()
 	if st.closed || !st.evWatching || st.evGen != gen || len(st.handlers) == 0 {
-		powerEventMu.Unlock()
+		st.mu.Unlock()
 		return
 	}
 	hs := slices.Clone(st.handlers)
-	powerEventMu.Unlock()
+	st.mu.Unlock()
 
 	a.postHandler(func() {
 		for _, h := range hs {
@@ -424,12 +423,8 @@ func onPowerAppBeforeSetup(a *App) {
 	}
 
 	// Start power event watcher if handlers were registered before Run.
-	powerEventMu.Lock()
-	st := powerEventApps[a]
-	if st == nil {
-		st = &appPowerEvents{}
-		powerEventApps[a] = st
-	}
+	st := a.powerEventState(true)
+	st.mu.Lock()
 	st.started = true
 	startEv := !st.closed && !st.evWatching && len(st.handlers) > 0
 	var evGen uint64
@@ -438,7 +433,7 @@ func onPowerAppBeforeSetup(a *App) {
 		st.evGen++
 		evGen = st.evGen
 	}
-	powerEventMu.Unlock()
+	st.mu.Unlock()
 	if startEv {
 		startPowerEvents(a, st, evGen)
 	}
@@ -452,21 +447,24 @@ func onPowerAppClose(a *App) {
 }
 
 func stopAppPowerEvents(a *App) {
-	var stop func()
-	powerEventMu.Lock()
-	if st, ok := powerEventApps[a]; ok {
-		st.closed = true
-		st.evWatching = false
-		st.evGen++
-		for _, h := range st.handlers {
-			h.active.Store(false)
-		}
-		st.handlers = nil
-		stop = st.stopEvents
-		st.stopEvents = nil
-		delete(powerEventApps, a)
+	a.featureMu.Lock()
+	st := a.powerEvents
+	a.powerEvents = nil
+	a.featureMu.Unlock()
+	if st == nil {
+		return
 	}
-	powerEventMu.Unlock()
+	st.mu.Lock()
+	st.closed = true
+	st.evWatching = false
+	st.evGen++
+	for _, h := range st.handlers {
+		h.active.Store(false)
+	}
+	st.handlers = nil
+	stop := st.stopEvents
+	st.stopEvents = nil
+	st.mu.Unlock()
 	if stop != nil {
 		stop()
 	}

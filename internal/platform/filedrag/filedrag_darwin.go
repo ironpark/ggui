@@ -13,7 +13,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
-	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 )
@@ -93,7 +93,7 @@ func initDragSourceClass() (objc.Class, error) {
 
 func startPlatform(nw *ggwd.Window, paths []string, icon image.Image, onEnd func(dropped bool)) error {
 	if nw == nil {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 	cls, err := initDragSourceClass()
 	if err != nil {
@@ -122,7 +122,7 @@ func startPlatform(nw *ggwd.Window, paths []string, icon image.Image, onEnd func
 		})
 	})
 	if !ran {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 	return startErr
 }
@@ -151,11 +151,11 @@ func beginCocoaFileDrag(
 
 	nsWin := objc.ID(native.Handle(nw))
 	if nsWin == 0 {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 	view := nsWin.Send(selContentView)
 	if view == 0 {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 
 	scale := objc.Send[float64](nsWin, selBackingScaleFactor)

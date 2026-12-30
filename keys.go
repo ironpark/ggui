@@ -130,6 +130,7 @@ func MustChord(s string) Chord { return Chord(ggwd.MustChord(s)) }
 type ShortcutHandle struct {
 	chord     Chord
 	fn        func()
+	owner     *inputState
 	exclusive bool
 	removed   bool
 }
@@ -150,8 +151,26 @@ func (h *ShortcutHandle) Exclusive() *ShortcutHandle {
 
 // Remove unregisters the shortcut.
 func (h *ShortcutHandle) Remove() {
+	if h == nil || h.removed {
+		return
+	}
 	h.removed = true
+	h.fn = nil
 	shortcutMutGen.Add(1)
+	if in := h.owner; in != nil {
+		h.owner = nil
+		if !in.dispatchingChords {
+			in.compactChords()
+		}
+	}
+}
+
+func (in *inputState) compactChords() {
+	oldLen := len(in.chords)
+	in.chords = slices.DeleteFunc(in.chords, func(h *ShortcutHandle) bool { return h.removed })
+	if len(in.chords) < oldLen {
+		clear(in.chords[len(in.chords):oldLen])
+	}
 }
 
 // Chord returns what the shortcut listens for.
@@ -290,7 +309,11 @@ func consumes(h KeyHandler, ev KeyEvent) bool {
 
 // addShortcut registers a chord.
 func (in *inputState) addShortcut(chord string, fn func()) *ShortcutHandle {
-	h := &ShortcutHandle{chord: MustChord(chord), fn: fn}
+	c := MustChord(chord)
+	if fn == nil {
+		return &ShortcutHandle{chord: c, removed: true}
+	}
+	h := &ShortcutHandle{chord: c, fn: fn, owner: in}
 	in.chords = append(in.chords, h)
 	shortcutMutGen.Add(1)
 	return h
@@ -306,14 +329,21 @@ func (in *inputState) hasAppChords() bool {
 func (in *inputState) runChords(k KeyboardKey, mods Mods, before bool) bool {
 	ran := false
 	ev := KeyEvent{Kind: KeyPress, Key: k, Mods: mods}
+	prevDispatch := in.dispatchingChords
+	in.dispatchingChords = true
+	defer func() {
+		in.dispatchingChords = prevDispatch
+		if !prevDispatch {
+			in.compactChords()
+		}
+	}()
 	for _, h := range in.chords {
-		if h.removed || (h.chord.Modified() || h.exclusive) != before || !ev.Is(h.chord) {
+		if h.removed || h.fn == nil || (h.chord.Modified() || h.exclusive) != before || !ev.Is(h.chord) {
 			continue
 		}
 		h.fn()
 		ran = true
 	}
-	in.chords = slices.DeleteFunc(in.chords, func(h *ShortcutHandle) bool { return h.removed })
 	if in.appChords != nil {
 		for _, e := range in.appChords.snapshot() {
 			if e.removed.Load() {

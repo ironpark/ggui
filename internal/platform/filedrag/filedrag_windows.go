@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"unsafe"
 
+	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggui/internal/platform/win32"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 	"golang.org/x/sys/windows"
@@ -103,14 +103,14 @@ func primaryButtonDown() bool {
 
 func startPlatform(nw *ggwd.Window, paths []string, icon image.Image, onEnd func(dropped bool)) error {
 	if nw == nil {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 	if !primaryButtonDown() {
 		return ErrNoDragGesture
 	}
 	hwnd := native.Handle(nw)
 	if hwnd == 0 {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 	native.CancelMousePress(nw)
 

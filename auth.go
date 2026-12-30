@@ -3,11 +3,8 @@ package ggui
 import (
 	"context"
 	"maps"
-	"runtime"
 	"slices"
-	"sync"
 	"sync/atomic"
-	"weak"
 
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
@@ -66,87 +63,55 @@ type probeAuthState struct {
 	cancels map[uint64]context.CancelFunc
 }
 
-var (
-	authMu          sync.Mutex
-	appAuths        = map[*App]platform.Authenticator{}
-	windowAuths     = map[*Window]*windowAuthState{}
-	releasedWindows = map[weak.Pointer[Window]]struct{}{}
-	probeAuths      = map[weak.Pointer[Probe]]*probeAuthState{}
-)
-
-func init() {
-	registerWindowReleasingHook(releaseWindowAuth)
-	registerAppClosedHook(releaseAppAuth)
-}
-
-func ensureWindowAuthStateLocked(w *Window) *windowAuthState {
-	st := windowAuths[w]
-	if st == nil {
-		st = &windowAuthState{cancels: map[uint64]context.CancelFunc{}}
-		windowAuths[w] = st
+func (w *Window) ensureAuthStateLocked() *windowAuthState {
+	if w.auth == nil {
+		w.auth = &windowAuthState{cancels: map[uint64]context.CancelFunc{}}
 	}
-	return st
+	return w.auth
 }
 
-func maybeDeleteWindowAuthStateLocked(w *Window, st *windowAuthState) {
-	if windowAuths[w] == st && st.override == nil && len(st.cancels) == 0 && len(st.pending) == 0 {
-		delete(windowAuths, w)
+func (w *Window) maybeClearAuthStateLocked(st *windowAuthState) {
+	if w.auth == st && st.override == nil && len(st.cancels) == 0 && len(st.pending) == 0 {
+		w.auth = nil
 	}
 }
 
-func ensureProbeAuthStateLocked(p *Probe) *probeAuthState {
-	wp := weak.Make(p)
-	st := probeAuths[wp]
-	if st == nil {
-		st = &probeAuthState{
+func (p *Probe) ensureAuthStateLocked() *probeAuthState {
+	if p.auth == nil {
+		p.auth = &probeAuthState{
 			auth:    &platform.StubAuthenticator{Available: true},
 			cancels: map[uint64]context.CancelFunc{},
 		}
-		probeAuths[wp] = st
-		runtime.AddCleanup(p, cleanupProbeAuth, wp)
 	}
-	return st
+	return p.auth
 }
 
 func releaseProbeAuth(p *Probe) {
 	if p == nil {
 		return
 	}
-	wp := weak.Make(p)
-	authMu.Lock()
+	p.authMu.Lock()
 	var cancels []context.CancelFunc
-	if st := probeAuths[wp]; st != nil && len(st.cancels) > 0 {
+	if st := p.auth; st != nil && len(st.cancels) > 0 {
 		for _, c := range st.cancels {
 			cancels = append(cancels, c)
 		}
 		clear(st.cancels)
 	}
-	authMu.Unlock()
+	p.authMu.Unlock()
 	for _, c := range cancels {
 		c()
 	}
-}
-
-func isWindowAuthReleasedLocked(w *Window) bool {
-	if w == nil {
-		return true
-	}
-	_, ok := releasedWindows[weak.Make(w)]
-	return ok
 }
 
 func releaseWindowAuth(w *Window) {
 	if w == nil {
 		return
 	}
-	wp := weak.Make(w)
-	authMu.Lock()
-	if _, already := releasedWindows[wp]; !already {
-		releasedWindows[wp] = struct{}{}
-		runtime.AddCleanup(w, cleanupReleasedWindow, wp)
-	}
-	st := windowAuths[w]
-	delete(windowAuths, w)
+	w.authMu.Lock()
+	w.authReleased = true
+	st := w.auth
+	w.auth = nil
 	var cancels []context.CancelFunc
 	var pending []func()
 	if st != nil {
@@ -162,7 +127,7 @@ func releaseWindowAuth(w *Window) {
 			clear(st.pending)
 		}
 	}
-	authMu.Unlock()
+	w.authMu.Unlock()
 	for _, c := range cancels {
 		c()
 	}
@@ -173,22 +138,13 @@ func releaseWindowAuth(w *Window) {
 	}
 }
 
-func cleanupReleasedWindow(wp weak.Pointer[Window]) {
-	authMu.Lock()
-	delete(releasedWindows, wp)
-	authMu.Unlock()
-}
-
 func releaseAppAuth(a *App) {
-	authMu.Lock()
-	delete(appAuths, a)
-	authMu.Unlock()
-}
-
-func cleanupProbeAuth(wp weak.Pointer[Probe]) {
-	authMu.Lock()
-	delete(probeAuths, wp)
-	authMu.Unlock()
+	if a == nil {
+		return
+	}
+	a.authMu.Lock()
+	a.auth = nil
+	a.authMu.Unlock()
 }
 
 // Authenticator returns the local authenticator for w: any per-window override
@@ -198,19 +154,21 @@ func (w *Window) Authenticator() platform.Authenticator {
 	if w == nil {
 		return platform.NativeAuthenticator()
 	}
-	authMu.Lock()
-	if st := windowAuths[w]; st != nil && st.override != nil {
+	w.authMu.Lock()
+	if st := w.auth; st != nil && st.override != nil {
 		a := st.override
-		authMu.Unlock()
+		w.authMu.Unlock()
 		return a
 	}
+	w.authMu.Unlock()
 	if w.app != nil {
-		if a := appAuths[w.app]; a != nil {
-			authMu.Unlock()
+		w.app.authMu.Lock()
+		a := w.app.auth
+		w.app.authMu.Unlock()
+		if a != nil {
 			return a
 		}
 	}
-	authMu.Unlock()
 	return platform.NativeAuthenticatorForWindow(w.nativeAuthWindowHandle)
 }
 
@@ -218,9 +176,9 @@ func (w *Window) isAuthReleased() bool {
 	if w == nil || w.Closed() {
 		return true
 	}
-	authMu.Lock()
-	released := isWindowAuthReleasedLocked(w)
-	authMu.Unlock()
+	w.authMu.Lock()
+	released := w.authReleased
+	w.authMu.Unlock()
 	return released
 }
 
@@ -247,19 +205,19 @@ func (w *Window) SetAuthenticator(a platform.Authenticator) *Window {
 	if w == nil {
 		return nil
 	}
-	authMu.Lock()
-	defer authMu.Unlock()
+	w.authMu.Lock()
+	defer w.authMu.Unlock()
 	if a == nil {
-		if st := windowAuths[w]; st != nil {
+		if st := w.auth; st != nil {
 			st.override = nil
-			maybeDeleteWindowAuthStateLocked(w, st)
+			w.maybeClearAuthStateLocked(st)
 		}
 		return w
 	}
-	if isWindowAuthReleasedLocked(w) || w.Closed() {
+	if w.authReleased || w.Closed() {
 		return w
 	}
-	ensureWindowAuthStateLocked(w).override = a
+	w.ensureAuthStateLocked().override = a
 	return w
 }
 
@@ -269,12 +227,12 @@ func (a *App) Authenticator() platform.Authenticator {
 	if a == nil {
 		return platform.NativeAuthenticator()
 	}
-	authMu.Lock()
-	if auth := appAuths[a]; auth != nil {
-		authMu.Unlock()
+	a.authMu.Lock()
+	auth := a.auth
+	a.authMu.Unlock()
+	if auth != nil {
 		return auth
 	}
-	authMu.Unlock()
 	return platform.NativeAuthenticator()
 }
 
@@ -287,19 +245,16 @@ func (a *App) SetAuthenticator(auth platform.Authenticator) *App {
 	if a == nil {
 		return nil
 	}
-	authMu.Lock()
+	a.authMu.Lock()
 	if auth == nil || a.quit.Load() {
-		delete(appAuths, a)
+		a.auth = nil
 	} else {
-		appAuths[a] = auth
+		a.auth = auth
 	}
+	a.authMu.Unlock()
 	if a.main != nil {
-		if st := windowAuths[a.main]; st != nil {
-			st.override = nil
-			maybeDeleteWindowAuthStateLocked(a.main, st)
-		}
+		a.main.SetAuthenticator(nil)
 	}
-	authMu.Unlock()
 	return a
 }
 
@@ -340,30 +295,30 @@ func (w *Window) Authenticate(ctx context.Context, reason string, done func(erro
 	auth := w.Authenticator()
 	childCtx, cancel := context.WithCancel(ctx)
 
-	authMu.Lock()
-	if isWindowAuthReleasedLocked(w) || w.Closed() {
-		authMu.Unlock()
+	w.authMu.Lock()
+	if w.authReleased || w.Closed() {
+		w.authMu.Unlock()
 		cancel()
 		deliverCanceled()
 		return
 	}
-	st := ensureWindowAuthStateLocked(w)
+	st := w.ensureAuthStateLocked()
 	st.nextID++
 	id := st.nextID
 	st.cancels[id] = cancel
-	authMu.Unlock()
+	w.authMu.Unlock()
 
 	go func() {
 		cleaned := false
 		defer func() {
 			cancel()
 			if !cleaned {
-				authMu.Lock()
-				if cur := windowAuths[w]; cur == st {
+				w.authMu.Lock()
+				if w.auth == st {
 					delete(st.cancels, id)
-					maybeDeleteWindowAuthStateLocked(w, st)
+					w.maybeClearAuthStateLocked(st)
 				}
-				authMu.Unlock()
+				w.authMu.Unlock()
 			}
 		}()
 		err := auth.Authenticate(childCtx, reason)
@@ -375,27 +330,27 @@ func (w *Window) Authenticate(ctx context.Context, reason string, done func(erro
 				if delivered.Swap(true) {
 					return
 				}
-				authMu.Lock()
-				if cur := windowAuths[w]; cur == st {
+				w.authMu.Lock()
+				if w.auth == st {
 					delete(st.pending, id)
-					maybeDeleteWindowAuthStateLocked(w, st)
+					w.maybeClearAuthStateLocked(st)
 				}
-				authMu.Unlock()
+				w.authMu.Unlock()
 				done(err)
 			}
 		}
 
 		// Lock order strictly matches SetAuthenticator/Authenticate: authMu -> postMu.
 		// Never hold either lock while calling w.wake() or w.app.postApp().
-		authMu.Lock()
+		w.authMu.Lock()
 		cleaned = true
-		released := windowAuths[w] != st || st.released.Load() || isWindowAuthReleasedLocked(w)
-		if cur := windowAuths[w]; cur == st {
+		released := w.auth != st || st.released.Load() || w.authReleased
+		if w.auth == st {
 			delete(st.cancels, id)
 		}
 		if deliverOnce == nil {
-			maybeDeleteWindowAuthStateLocked(w, st)
-			authMu.Unlock()
+			w.maybeClearAuthStateLocked(st)
+			w.authMu.Unlock()
 			return
 		}
 		w.postMu.Lock()
@@ -409,9 +364,9 @@ func (w *Window) Authenticate(ctx context.Context, reason string, done func(erro
 		}
 		w.postMu.Unlock()
 		if !queued {
-			maybeDeleteWindowAuthStateLocked(w, st)
+			w.maybeClearAuthStateLocked(st)
 		}
-		authMu.Unlock()
+		w.authMu.Unlock()
 
 		if queued {
 			if w.wake != nil {
@@ -431,9 +386,9 @@ func (p *Probe) Authenticator() platform.Authenticator {
 	if p == nil {
 		return &platform.StubAuthenticator{Available: true}
 	}
-	authMu.Lock()
-	a := ensureProbeAuthStateLocked(p).auth
-	authMu.Unlock()
+	p.authMu.Lock()
+	a := p.ensureAuthStateLocked().auth
+	p.authMu.Unlock()
 	return a
 }
 
@@ -446,9 +401,9 @@ func (p *Probe) SetAuthenticator(a platform.Authenticator) *Probe {
 	if a == nil {
 		a = &platform.StubAuthenticator{Available: true}
 	}
-	authMu.Lock()
-	ensureProbeAuthStateLocked(p).auth = a
-	authMu.Unlock()
+	p.authMu.Lock()
+	p.ensureAuthStateLocked().auth = a
+	p.authMu.Unlock()
 	return p
 }
 
@@ -463,14 +418,13 @@ func (p *Probe) Authenticate(ctx context.Context, reason string, done func(error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	wp := weak.Make(p)
 	// Lock order strictly matches Window auth: authMu -> postMu.
-	authMu.Lock()
+	p.authMu.Lock()
 	p.postMu.Lock()
 	closed := p.closed
 	p.postMu.Unlock()
 	if closed {
-		authMu.Unlock()
+		p.authMu.Unlock()
 		if done != nil {
 			err := ctx.Err()
 			if err == nil {
@@ -480,22 +434,22 @@ func (p *Probe) Authenticate(ctx context.Context, reason string, done func(error
 		}
 		return
 	}
-	st := ensureProbeAuthStateLocked(p)
+	st := p.ensureAuthStateLocked()
 	auth := st.auth
 	childCtx, cancel := context.WithCancel(ctx)
 	st.nextID++
 	id := st.nextID
 	st.cancels[id] = cancel
-	authMu.Unlock()
+	p.authMu.Unlock()
 
 	go func() {
 		defer func() {
 			cancel()
-			authMu.Lock()
-			if cur := probeAuths[wp]; cur == st {
+			p.authMu.Lock()
+			if p.auth == st {
 				delete(st.cancels, id)
 			}
-			authMu.Unlock()
+			p.authMu.Unlock()
 		}()
 		err := auth.Authenticate(childCtx, reason)
 		if done == nil {

@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggui/internal/platform/x11"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 )
@@ -73,14 +73,14 @@ var currentPlatform = native.CurrentPlatform
 
 func startPlatform(nw *ggwd.Window, paths []string, _ image.Image, onEnd func(dropped bool)) error {
 	if nw == nil {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 	plat := currentPlatform()
 	if plat == native.PlatformWayland {
 		return startWaylandFileDrag(nw, paths, onEnd)
 	}
 	if !freedesktopDragSupported(plat, os.Getenv("DISPLAY")) {
-		return platform.ErrUnsupported
+		return platerr.ErrUnsupported
 	}
 	uriPayload, err := encodeURIList(paths)
 	if err != nil {

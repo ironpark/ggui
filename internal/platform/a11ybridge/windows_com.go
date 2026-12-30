@@ -112,8 +112,13 @@ type winObj struct {
 // vtbls holds the address of each interface's method table. A method is
 // called with a pointer to one of the object's table slots, and the table
 // address found there is what says which interface was called, and
-// therefore how far into the object that pointer points.
-var vtbls [ifCount]uintptr
+// therefore how far into the object that pointer points. vtblsOnce populates
+// vtbls lazily on first provider creation so binaries that never activate
+// Windows UI Automation consume zero syscall callback slots.
+var (
+	vtblsOnce sync.Once
+	vtbls     [ifCount]uintptr
+)
 
 // objOf recovers the object a COM method was called on, together with the
 // index of the interface it was called through. It fails only if the
@@ -160,6 +165,7 @@ const winRootHandle int64 = -1
 // newWinObj allocates a provider object for handle and returns the address
 // of its first interface, with one reference held by the caller.
 func newWinObj(b *Bridge, handle int64) uintptr {
+	vtblsOnce.Do(buildVtables)
 	p := winAlloc(unsafe.Sizeof(winObj{}))
 	if p == 0 {
 		return 0
@@ -197,9 +203,12 @@ func comRelease(this uintptr) uintptr {
 		return 0
 	}
 	n := atomic.AddInt32(&o.refs, -1)
-	if n <= 0 {
+	if n == 0 {
 		winObjectBridges.Delete(uintptr(unsafe.Pointer(o)))
 		win32.GlobalFree.Call(uintptr(unsafe.Pointer(o)))
+		return 0
+	}
+	if n < 0 {
 		return 0
 	}
 	return uintptr(n)
@@ -390,25 +399,27 @@ func buildVtables() {
 		winFromPointEntry(),
 		syscall.NewCallback(winGetFocus),
 	)
+	cbInvoke := syscall.NewCallback(winInvoke)
+	cbIsReadOnly := syscall.NewCallback(winIsReadOnly)
 	vtbls[ifInvoke] = table(
-		syscall.NewCallback(winInvoke),
+		cbInvoke,
 	)
 	vtbls[ifValue] = table(
 		syscall.NewCallback(winValueSetValue),
 		syscall.NewCallback(winValueGetValue),
-		syscall.NewCallback(winIsReadOnly),
+		cbIsReadOnly,
 	)
 	vtbls[ifRangeValue] = table(
 		winRangeSetValueEntry(),
 		syscall.NewCallback(winRangeGetValue),
-		syscall.NewCallback(winIsReadOnly),
+		cbIsReadOnly,
 		syscall.NewCallback(winRangeMaximum),
 		syscall.NewCallback(winRangeMinimum),
 		syscall.NewCallback(winRangeLargeChange),
 		syscall.NewCallback(winRangeSmallChange),
 	)
 	vtbls[ifToggle] = table(
-		syscall.NewCallback(winInvoke),
+		cbInvoke,
 		syscall.NewCallback(winToggleState),
 	)
 	vtbls[ifExpandCollapse] = table(

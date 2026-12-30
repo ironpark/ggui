@@ -242,6 +242,9 @@ func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s.rect = r
 	g := s.geometry()
 	inert := s.inter.IsInert()
+	// Record the value read on the Paint pass so sharing s.value with a pure
+	// Paint-channel widget cannot leave the slider or its semantics stale.
+	_ = reactive.Get(s.value)
 	f := s.fraction()
 	// The thumb is taken from a little outside the slider too, as shadcn's
 	// after:-inset-2 has it.

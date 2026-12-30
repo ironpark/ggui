@@ -332,15 +332,20 @@ func withUI(owner *reactive.Computation, post func(func()) bool, fn func(UI)) {
 	withUIEnv(owner, post, Env{}, false, fn)
 }
 
-func withUIEnv(owner *reactive.Computation, post func(func()) bool, env Env, hasEnv bool, fn func(UI)) {
+func beginUIEnv(owner *reactive.Computation, post func(func()) bool, env Env, hasEnv bool) (UI, turnToken) {
 	tok := newTurnToken()
-	defer tok.expire()
 	l := loopOf(owner)
 	if l == nil {
 		l = runningLoop()
 	}
 	sc := scopeFor(owner, l)
-	fn(UI{tok: tok, sc: sc, owner: owner, post: post, env: env, hasEnv: hasEnv})
+	return UI{tok: tok, sc: sc, owner: owner, post: post, env: env, hasEnv: hasEnv}, tok
+}
+
+func withUIEnv(owner *reactive.Computation, post func(func()) bool, env Env, hasEnv bool, fn func(UI)) {
+	u, tok := beginUIEnv(owner, post, env, hasEnv)
+	defer tok.expire()
+	fn(u)
 }
 
 func withUIGID(owner *reactive.Computation, sc *reactive.Scope, post func(func()) bool, gid int64, fn func(UI)) {

@@ -101,7 +101,7 @@ func (r *RadioWidget[T]) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	}
 	center := box.Center()
 	radius := box.Size.W / 2
-	on := reactive.Peek(r.selected) == r.value
+	on := reactive.Get(r.selected) == r.value
 	invalid := r.invalidAmount(dst, box)
 	// shadcn's radio item has no transition: the fill switches at once.
 	border, fill, dot := mix(t.InputBorder, invalidBorder(t), invalid), t.Input, t.PrimaryFg

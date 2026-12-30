@@ -65,20 +65,20 @@ func TestAppAndWindowSetAuthenticatorPrecedenceAndCleanup(t *testing.T) {
 	// Per-window state is cleaned up on window close.
 	wBefore.SetAuthenticator(winStub)
 	wBefore.Close()
-	authMu.Lock()
-	_, stillWindow := windowAuths[wBefore]
-	authMu.Unlock()
+	wBefore.authMu.Lock()
+	stillWindow := wBefore.auth != nil
+	wBefore.authMu.Unlock()
 	if stillWindow {
-		t.Fatal("windowAuths retained closed window entry")
+		t.Fatal("window auth retained closed window state")
 	}
 
 	// App-wide state is cleaned up on app close.
 	a.Close()
-	authMu.Lock()
-	_, stillApp := appAuths[a]
-	authMu.Unlock()
+	a.authMu.Lock()
+	stillApp := a.auth != nil
+	a.authMu.Unlock()
 	if stillApp {
-		t.Fatal("appAuths retained closed app entry")
+		t.Fatal("app auth retained closed app override")
 	}
 }
 
@@ -300,11 +300,11 @@ func TestWindowReleaseTombstoneRejectsPostReleaseCalls(t *testing.T) {
 
 	stub := &platform.StubAuthenticator{Available: true}
 	sec.SetAuthenticator(stub)
-	authMu.Lock()
-	_, leakedAfterSet := windowAuths[sec]
-	authMu.Unlock()
+	sec.authMu.Lock()
+	leakedAfterSet := sec.auth != nil
+	sec.authMu.Unlock()
 	if leakedAfterSet {
-		t.Fatal("SetAuthenticator re-inserted windowAuths entry after releaseWindowAuth")
+		t.Fatal("SetAuthenticator re-allocated window auth state after releaseWindowAuth")
 	}
 
 	doneErr := make(chan error, 1)
@@ -312,11 +312,11 @@ func TestWindowReleaseTombstoneRejectsPostReleaseCalls(t *testing.T) {
 		doneErr <- err
 	})
 
-	authMu.Lock()
-	_, leakedAfterAuth := windowAuths[sec]
-	authMu.Unlock()
+	sec.authMu.Lock()
+	leakedAfterAuth := sec.auth != nil
+	sec.authMu.Unlock()
 	if leakedAfterAuth {
-		t.Fatal("Authenticate re-inserted windowAuths entry after releaseWindowAuth")
+		t.Fatal("Authenticate re-allocated window auth state after releaseWindowAuth")
 	}
 
 	if !a.hasAppPosted() {

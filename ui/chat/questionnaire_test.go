@@ -325,3 +325,47 @@ func TestQuestionChoiceKeptPartsFollowTheTheme(t *testing.T) {
 		t.Fatalf("choices kept their measurement under a larger text scale: %v <= %v", m.size.H, before.H)
 	}
 }
+
+func TestQuestionnaireEditsDoNotRebuildStepTree(t *testing.T) {
+	t.Parallel()
+	answers := ggui.State(chat.QuestionAnswers{})
+	q := chat.Questionnaire(answers, chat.Question{
+		Name:        "q1",
+		Title:       "Pick or type",
+		Choices:     []chat.QuestionOption{{Value: "a", Label: "Alpha"}, {Value: "b", Label: "Beta"}},
+		InputLabel:  "Other",
+		Placeholder: "Custom answer",
+	})
+	p := ggui.NewProbe(q, ggui.Sz(500, 400))
+	defer p.Close()
+	p.Strict()
+	p.Frame()
+
+	// Click choice "Alpha" and verify answers update cleanly without step-tree teardown.
+	alphaRect, ok := p.FindRole(ggui.RoleRadio, "Alpha")
+	if !ok {
+		t.Fatal("Alpha choice missing")
+	}
+	p.Click(alphaRect.Center())
+	p.Frame()
+	if got := p.Read(answers)["q1"].Values; len(got) != 1 || got[0] != "a" {
+		t.Fatalf("answers after click = %v, want [a]", got)
+	}
+
+	// Focus free-text field and type characters; focus and text must survive across frames.
+	inputRect, ok := p.FindRole(ggui.RoleTextField, "Other")
+	if !ok {
+		t.Fatal("Other input missing")
+	}
+	p.Click(inputRect.Center())
+	p.Text("hello")
+	p.Frame()
+	if got := p.Read(answers)["q1"].Text; got != "hello" {
+		t.Fatalf("answer text = %q, want %q", got, "hello")
+	}
+	p.Text("!")
+	p.Frame()
+	if got := p.Read(answers)["q1"].Text; got != "hello!" {
+		t.Fatalf("answer text after second edit = %q, want %q", got, "hello!")
+	}
+}

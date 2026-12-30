@@ -14,7 +14,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -116,6 +118,95 @@ func Experiment(goVersion, experiment string) string {
 	return experiment + ",simd"
 }
 
+type expCacheKey struct {
+	dir          string
+	pathEnv      string
+	goToolchain  string
+	goEnv        string
+	goExperiment string
+	goRoot       string
+	goWork       string
+	goModPath    string
+	goModMtime   int64
+	goWorkPath   string
+	goWorkMtime  int64
+}
+
+type expCacheVal struct {
+	version    string
+	experiment string
+}
+
+var (
+	expCacheMu sync.Mutex
+	expCache   = map[expCacheKey]expCacheVal{}
+)
+
+func effectiveEnvValue(overrides []string, key string) string {
+	val := os.Getenv(key)
+	prefix := key + "="
+	for _, kv := range overrides {
+		if after, ok := strings.CutPrefix(kv, prefix); ok {
+			val = after
+		}
+	}
+	return val
+}
+
+func findUpFile(dir, name string) (string, int64) {
+	cur := dir
+	for {
+		p := filepath.Join(cur, name)
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p, info.ModTime().UnixNano()
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", 0
+		}
+		cur = parent
+	}
+}
+
+func makeExpCacheKey(dir string, env []string) (expCacheKey, bool) {
+	abs := dir
+	if abs == "" {
+		var err error
+		abs, err = os.Getwd()
+		if err != nil {
+			return expCacheKey{}, false
+		}
+	} else if a, err := filepath.Abs(abs); err == nil {
+		abs = a
+	}
+	goWork := effectiveEnvValue(env, "GOWORK")
+	var workPath string
+	var workMtime int64
+	if goWork != "off" {
+		if goWork != "" && goWork != "auto" {
+			if info, err := os.Stat(goWork); err == nil && !info.IsDir() {
+				workPath, workMtime = goWork, info.ModTime().UnixNano()
+			}
+		} else {
+			workPath, workMtime = findUpFile(abs, "go.work")
+		}
+	}
+	modPath, modMtime := findUpFile(abs, "go.mod")
+	return expCacheKey{
+		dir:          abs,
+		pathEnv:      effectiveEnvValue(env, "PATH"),
+		goToolchain:  effectiveEnvValue(env, "GOTOOLCHAIN"),
+		goEnv:        effectiveEnvValue(env, "GOENV"),
+		goExperiment: effectiveEnvValue(env, "GOEXPERIMENT"),
+		goRoot:       effectiveEnvValue(env, "GOROOT"),
+		goWork:       goWork,
+		goModPath:    modPath,
+		goModMtime:   modMtime,
+		goWorkPath:   workPath,
+		goWorkMtime:  workMtime,
+	}, true
+}
+
 // withExperiment adds to env the GOEXPERIMENT a go command run in dir
 // with env should have, when it is not the one it would have anyway: see
 // Experiment. The toolchain is the one the go command picks there, which
@@ -123,12 +214,33 @@ func Experiment(goVersion, experiment string) string {
 // cannot say, env is returned as it is, and the command that follows
 // reports what is wrong.
 func withExperiment(ctx context.Context, dir string, env []string) []string {
-	have, err := Env(ctx, dir, env, "GOVERSION", "GOEXPERIMENT")
-	if err != nil {
-		return env
+	key, cacheable := makeExpCacheKey(dir, env)
+	var goVer, goExp string
+	var hit bool
+	if cacheable {
+		expCacheMu.Lock()
+		if v, ok := expCache[key]; ok {
+			goVer, goExp, hit = v.version, v.experiment, true
+		}
+		expCacheMu.Unlock()
 	}
-	want := Experiment(have["GOVERSION"], have["GOEXPERIMENT"])
-	if want == have["GOEXPERIMENT"] {
+	if !hit {
+		have, err := Env(ctx, dir, env, "GOVERSION", "GOEXPERIMENT")
+		if err != nil {
+			return env
+		}
+		goVer, goExp = have["GOVERSION"], have["GOEXPERIMENT"]
+		if cacheable {
+			expCacheMu.Lock()
+			if len(expCache) >= 64 {
+				clear(expCache)
+			}
+			expCache[key] = expCacheVal{version: goVer, experiment: goExp}
+			expCacheMu.Unlock()
+		}
+	}
+	want := Experiment(goVer, goExp)
+	if want == goExp {
 		return env
 	}
 	return append(env[:len(env):len(env)], "GOEXPERIMENT="+want)

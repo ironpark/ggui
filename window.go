@@ -114,7 +114,11 @@ type Window struct {
 	coveredLoops       map[uint64]bool
 	natives            nativeWindowHost
 	webDriver          webview.Driver // a test's, for the WebViews it shows; nil for the default
-	releasing          atomic.Bool    // set at entry to release() before hooks run
+	releasing          atomic.Bool    // set at entry to release() before teardown runs
+	authMu             sync.Mutex
+	authReleased       bool
+	auth               *windowAuthState
+	fileDragActive     atomic.Bool
 	dirty              atomic.Uint32
 	repaintMu          sync.Mutex
 	repaints           []Rect         // asked for by RepaintRect since the last frame
@@ -249,8 +253,18 @@ func (w *Window) open() error {
 		reactive.Set(w.focused, focused)
 		reactive.Set(w.state, state)
 	})
-	runWindowHooks(&windowOpenedHooks, w)
+	w.onOpened()
 	return nil
+}
+
+func (w *Window) onOpened() {
+	onWindowBadgeOpened(w)
+}
+
+func (w *Window) onReleasing() {
+	onWindowBadgeReleasing(w)
+	releaseWindowAuth(w)
+	w.fileDragActive.Store(false)
 }
 
 // Setup registers fn to run under the window's root owner before the first
@@ -296,7 +310,7 @@ func (w *Window) release() {
 	w.releasing.Store(true)
 	wasFollowed := w.followed
 	w.followed = false
-	runWindowHooks(&windowReleasingHooks, w)
+	w.onReleasing()
 	w.natives.detachAll(w, w.windowUnderlaySink(w.window.Load(), false, nil, nil))
 	w.natives.cachedWin = nil
 	w.natives.setPassThrough = nil

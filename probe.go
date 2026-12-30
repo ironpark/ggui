@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"io/fs"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,11 @@ type Probe struct {
 	sinks []func(*inspect.Frame)
 
 	notes probeNotifications // what Notify recorded
+
+	authMu     sync.Mutex
+	auth       *probeAuthState
+	fileDragMu sync.Mutex
+	fileDrag   *probeFileDragState
 
 	systemDark    *StateValue[bool]
 	reducedMotion *StateValue[bool]

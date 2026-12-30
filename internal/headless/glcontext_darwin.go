@@ -25,7 +25,10 @@ type glContext struct {
 	ctx uintptr
 }
 
-var cglSetCurrentContext func(ctx uintptr) int32
+var (
+	cglSetCurrentContext func(ctx uintptr) int32
+	cglDestroyContext    func(ctx uintptr) int32
+)
 
 func newGLContext() (*glContext, error) {
 	lib, err := purego.Dlopen("/System/Library/Frameworks/OpenGL.framework/OpenGL", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
@@ -33,11 +36,14 @@ func newGLContext() (*glContext, error) {
 		return nil, err
 	}
 	var (
-		cglChoosePixelFormat func(attribs *int32, pix *uintptr, npix *int32) int32
-		cglCreateContext     func(pix uintptr, share uintptr, ctx *uintptr) int32
+		cglChoosePixelFormat  func(attribs *int32, pix *uintptr, npix *int32) int32
+		cglDestroyPixelFormat func(pix uintptr) int32
+		cglCreateContext      func(pix uintptr, share uintptr, ctx *uintptr) int32
 	)
 	purego.RegisterLibFunc(&cglChoosePixelFormat, lib, "CGLChoosePixelFormat")
+	purego.RegisterLibFunc(&cglDestroyPixelFormat, lib, "CGLDestroyPixelFormat")
 	purego.RegisterLibFunc(&cglCreateContext, lib, "CGLCreateContext")
+	purego.RegisterLibFunc(&cglDestroyContext, lib, "CGLDestroyContext")
 	purego.RegisterLibFunc(&cglSetCurrentContext, lib, "CGLSetCurrentContext")
 
 	const (
@@ -61,6 +67,7 @@ func newGLContext() (*glContext, error) {
 	if e != 0 || pix == 0 {
 		return nil, fmt.Errorf("CGLChoosePixelFormat failed: %d", e)
 	}
+	defer cglDestroyPixelFormat(pix)
 	var ctx uintptr
 	if e := cglCreateContext(pix, 0, &ctx); e != 0 {
 		return nil, fmt.Errorf("CGLCreateContext failed: %d", e)
@@ -73,4 +80,18 @@ func (c *glContext) MakeContextCurrent() error {
 		return fmt.Errorf("CGLSetCurrentContext failed: %d", e)
 	}
 	return nil
+}
+
+func (c *glContext) Close() {
+	if c == nil || c.ctx == 0 {
+		return
+	}
+	ctx := c.ctx
+	c.ctx = 0
+	if cglSetCurrentContext != nil {
+		_ = cglSetCurrentContext(0)
+	}
+	if cglDestroyContext != nil {
+		_ = cglDestroyContext(ctx)
+	}
 }

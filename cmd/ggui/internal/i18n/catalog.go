@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"os"
 	"path"
 	"path/filepath"
@@ -104,6 +106,70 @@ func Find(root string, globs []string, funcs ...Func) (*Sources, error) {
 		s.Catalogs = append(s.Catalogs, c)
 	}
 	return s, err
+}
+
+// FindCatalogs discovers translation catalogs (Go i18n.Catalog literals and
+// JSON catalogs matching globs) below root in a single walk, pre-filtering
+// Go files by ImportPath and "Catalog" so files that cannot contain an
+// i18n.Catalog composite literal are never AST-parsed.
+func FindCatalogs(root string, globs []string) ([]*Catalog, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		jsonPaths []string
+		files     []*parsed
+		errs      []error
+	)
+	importMarker := []byte(ImportPath)
+	catalogMarker := []byte("Catalog")
+	werr := walk(absRoot, func(p string) error {
+		if strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") {
+			data, rerr := robustio.ReadFile(p)
+			if rerr != nil {
+				errs = append(errs, rerr)
+				return nil
+			}
+			if !bytes.Contains(data, importMarker) || !bytes.Contains(data, catalogMarker) {
+				return nil
+			}
+			fset := token.NewFileSet()
+			f, perr := parser.ParseFile(fset, rel(absRoot, p), data, parser.SkipObjectResolution)
+			if perr != nil {
+				errs = append(errs, perr)
+				return nil
+			}
+			files = append(files, &parsed{path: p, fset: fset, file: f, src: data})
+			return nil
+		}
+		r := rel(absRoot, p)
+		for _, g := range globs {
+			if matchGlob(g, r) {
+				jsonPaths = append(jsonPaths, p)
+				break
+			}
+		}
+		return nil
+	})
+	if werr != nil {
+		return nil, werr
+	}
+
+	s := &Sources{Root: absRoot, Messages: map[string]*Message{}, Plurals: map[string]*Message{}}
+	if len(files) > 0 {
+		s.scanFiles(files, nil, false)
+	}
+
+	for _, p := range jsonPaths {
+		c, rerr := ReadJSON(p)
+		if c == nil {
+			c = &Catalog{Path: p, Err: rerr}
+		}
+		c.Name = rel(absRoot, p)
+		s.Catalogs = append(s.Catalogs, c)
+	}
+	return s.Catalogs, errors.Join(errs...)
 }
 
 // matchGlob reports whether the slash-separated name matches pattern, as

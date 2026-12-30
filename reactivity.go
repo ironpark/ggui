@@ -125,6 +125,7 @@ func (h *derivedHost[T]) computePrimary() T {
 		envFn = peekActiveParentEnv
 	}
 	h.readEnv, h.gotEnv = false, Env{}
+	defer func() { h.gotEnv = Env{} }()
 	v := withReadOpts(Env{}, false, envFn, &h.readEnv, &h.gotEnv, h.fn)
 	if h.readEnv {
 		rt := h.ensureRouter()

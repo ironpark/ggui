@@ -5,7 +5,7 @@ package hotkey
 import (
 	"errors"
 
-	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggwd"
 )
 
@@ -40,7 +40,7 @@ func Register(spec Spec, fn func()) (Handle, error) {
 		return nil, errors.New("hotkey: nil callback")
 	}
 	if !supported() {
-		return nil, platform.ErrUnsupported
+		return nil, platerr.ErrUnsupported
 	}
 	return register(spec, fn)
 }

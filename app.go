@@ -190,6 +190,18 @@ type App struct {
 	dialogs   dialogsSlot      // app-wide dialogs override; nil uses each window's native dialogs
 	clipboard clipboardSlot    // app-wide clipboard override; nil inherits systemClipboard
 	keychain  keychainSlot     // app-wide keychain override; nil inherits systemKeychain
+
+	// Lazy per-App feature states stored directly on App so they are collected
+	// with App even if Close is never called (e.g. SingleInstance early exit).
+	featureMu   sync.Mutex
+	openURL     *appOpenURLState
+	badges      *appBadgeState
+	hotkeys     *appHotkeyState
+	powerEvents *appPowerEvents
+
+	authMu sync.Mutex
+	auth   platform.Authenticator
+
 	// idleMotion is the app-wide decorative motion idle policy installed by
 	// App.SetIdleMotion, inherited by windows opened afterwards whose own
 	// Config.IdleMotion is zero.
@@ -197,6 +209,43 @@ type App struct {
 
 	beforeCloseOnce sync.Once
 	closedHookOnce  sync.Once
+}
+
+func (a *App) onPreRun() {
+	onAppOpenURLPreRun(a)
+}
+
+func (a *App) onBeforeSetup() {
+	onAppBadgeBeforeSetup(a)
+	onAppHotkeyBeforeSetup(a)
+	onPowerAppBeforeSetup(a)
+	onSysprefAppBeforeSetup(a)
+}
+
+func (a *App) onStarted() {
+	onAppOpenURLStarted(a)
+	onAppBadgeStarted(a)
+}
+
+func (a *App) onLaunch(l platform.Launch) {
+	onAppOpenURLLaunch(a, l)
+}
+
+func (a *App) onBeforeClose() {
+	onAppOpenURLBeforeClose(a)
+	clearAppBadgeState(a, false)
+	cleanupAppHotkeys(a, false)
+	onPowerAppClose(a)
+	onSysprefAppClose(a)
+}
+
+func (a *App) onClosed() {
+	onAppOpenURLClosed(a)
+	clearAppBadgeState(a, true)
+	cleanupAppHotkeys(a, true)
+	onPowerAppClose(a)
+	onSysprefAppClose(a)
+	releaseAppAuth(a)
 }
 
 // NewApp creates an App configured by cfg whose main window renders the tree
@@ -570,7 +619,7 @@ func (a *App) Windows() []*Window {
 // Call it from the UI thread; from a goroutine, call Quit.
 func (a *App) Close() {
 	if a.running {
-		a.beforeCloseOnce.Do(func() { runAppHooks(&appBeforeCloseHooks, a) })
+		a.beforeCloseOnce.Do(a.onBeforeClose)
 	}
 	a.quit.Store(true)
 	a.closed.Store(true)
@@ -603,7 +652,7 @@ func (a *App) Close() {
 		a.releaseInstance()
 		a.releaseInstance = nil
 	}
-	a.closedHookOnce.Do(func() { runAppHooks(&appClosedHooks, a) })
+	a.closedHookOnce.Do(a.onClosed)
 	reactive.UnmarkUIThread(a.runtime())
 }
 
@@ -634,17 +683,21 @@ func (a *App) Run() error {
 	recordIfAsked()
 	defer logFramesIfAsked()()
 	defer func() {
+		wasRunning := a.running
 		a.running = false
 		// ggwd.Run has stopped its event loop, so this goroutine safely claims
 		// UI-thread ownership for any remaining teardown (e.g. engine error).
 		reactive.MarkUIThread(a.runtime())
+		if wasRunning {
+			a.beforeCloseOnce.Do(a.onBeforeClose)
+		}
 		a.Close()
 		appRunning.Store(false)
 		runningApp.CompareAndSwap(a, nil)
 	}()
 	appRunning.Store(true)
 	runningApp.Store(a)
-	runAppHooks(&appPreRunHooks, a)
+	a.onPreRun()
 	return ggwd.Run(ggwd.HandlerFunc(a.handleEvent), runOptions(a.runID()))
 }
 
@@ -703,7 +756,7 @@ func (a *App) handleEvent(ev ggwd.Event) error {
 func (a *App) onStart() error {
 	reactive.MarkUIThread(a.runtime())
 	reactive.Set(systemDark, ggwd.SystemColorMode() == ggwd.ColorModeDark)
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	a.startSetup()
 	if a.quit.Load() {
 		a.Close()
@@ -742,7 +795,7 @@ func (a *App) onStart() error {
 	// A click on a notification that came before the windows, such
 	// as the one that launched the app, has somewhere to go now.
 	a.notificationsReady()
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 	return nil
 }
 
@@ -1206,7 +1259,7 @@ func (a *App) SingleInstance(id string, fn func(platform.Launch)) error {
 }
 
 func (a *App) deliverSingleInstanceLaunch(l platform.Launch, fn func(platform.Launch)) {
-	runAppLaunchHooks(a, l)
+	a.onLaunch(l)
 	hasToken := l.ActivationToken != "" && strings.IndexByte(l.ActivationToken, 0) < 0
 	if !hasToken && fn == nil {
 		return

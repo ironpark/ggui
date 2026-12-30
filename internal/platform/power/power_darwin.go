@@ -183,7 +183,9 @@ func watchSource(onSource func(Source)) func() {
 		ready <- rl
 
 		for !w.stopped.Load() {
-			cfRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false)
+			// Wait indefinitely until an IOPS event fires or stop() calls
+			// CFRunLoopStop + CFRunLoopWakeUp, avoiding a 2 Hz idle polling spin.
+			cfRunLoopRunInMode(kCFRunLoopDefaultMode, 1e10, false)
 		}
 
 		// Clear w.rl under lock before removing the source and exiting the OS

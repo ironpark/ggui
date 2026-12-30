@@ -91,8 +91,8 @@ func TestProgressNormalizationAndPreRunCaching(t *testing.T) {
 
 	a := New(Config{Title: "badge-norm"}, func() Widget { return Empty() })
 	t.Cleanup(func() {
-		runAppHooks(&appBeforeCloseHooks, a)
-		runAppHooks(&appClosedHooks, a)
+		a.onBeforeClose()
+		a.onClosed()
 	})
 
 	// Pre-Run calls should cache without hitting platform yet.
@@ -107,7 +107,7 @@ func TestProgressNormalizationAndPreRunCaching(t *testing.T) {
 	rec.mu.Unlock()
 
 	// Start app: cached badge and normalized progress (NaN -> 0) are flushed.
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	if got := rec.lastBadge(t); got != "7" {
 		t.Fatalf("flushed badge = %q, want %q", got, "7")
 	}
@@ -155,10 +155,10 @@ func TestMultiWindowProgressAggregationAndFallback(t *testing.T) {
 		t.Fatalf("OpenWindow w3: %v", err)
 	}
 
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	t.Cleanup(func() {
-		runAppHooks(&appBeforeCloseHooks, a)
-		runAppHooks(&appClosedHooks, a)
+		a.onBeforeClose()
+		a.onClosed()
 	})
 
 	// w1 sets Normal 0.25 -> shared tile shows w1.
@@ -192,13 +192,13 @@ func TestMultiWindowProgressAggregationAndFallback(t *testing.T) {
 	}
 
 	// w3 closes (windowReleasingHook) -> immediately falls back to w2 (Paused 0.50).
-	runWindowHooks(&windowReleasingHooks, w3)
+	w3.onReleasing()
 	if got := rec.lastShared(t); got != (recordedProgress{taskbar.ProgressPaused, 0.50}) {
 		t.Fatalf("after w3 close: got %+v, want fallback {Paused 0.50}", got)
 	}
 
 	// w2 closes -> no active windows remain -> falls back to ProgressNone.
-	runWindowHooks(&windowReleasingHooks, w2)
+	w2.onReleasing()
 	if got := rec.lastShared(t); got != (recordedProgress{taskbar.ProgressNone, 0}) {
 		t.Fatalf("after w2 close: got %+v, want {None 0}", got)
 	}
@@ -215,10 +215,10 @@ func TestBadgeAndProgressThreadSafety(t *testing.T) {
 	_ = installFakeTaskbar(t)
 
 	a := New(Config{Title: "concurrent"}, func() Widget { return Empty() })
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	t.Cleanup(func() {
-		runAppHooks(&appBeforeCloseHooks, a)
-		runAppHooks(&appClosedHooks, a)
+		a.onBeforeClose()
+		a.onClosed()
 	})
 
 	var wg sync.WaitGroup
@@ -245,10 +245,10 @@ func TestSetProgressRaceWithWindowReleaseDoesNotPinClosedWindow(t *testing.T) {
 	// re-insert the closing window into st.windows or pin shared taskbar progress.
 	rec := installFakeTaskbar(t)
 	a := New(Config{Title: "race-release"}, func() Widget { return Empty() })
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	t.Cleanup(func() {
-		runAppHooks(&appBeforeCloseHooks, a)
-		runAppHooks(&appClosedHooks, a)
+		a.onBeforeClose()
+		a.onClosed()
 	})
 
 	for range 20 {

@@ -36,12 +36,6 @@ var (
 	watchSyspref        = syspref.Watch
 )
 
-func init() {
-	registerAppBeforeSetupHook(onSysprefAppBeforeSetup)
-	registerAppBeforeCloseHook(onSysprefAppClose)
-	registerAppClosedHook(onSysprefAppClose)
-}
-
 func lookupProbe() (*Probe, bool) {
 	if h, ok := LookupHost(); ok {
 		p, isProbe := h.(*Probe)

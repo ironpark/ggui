@@ -919,40 +919,53 @@ func dataTableToolbar[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 func dataTableBody[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 	isEmpty := ggui.Map(m.visible, func(rows []T) bool { return len(rows) == 0 })
 	page := ggui.Derived(func(ggui.Read) pageSelection { return m.pageSelection() })
-	return ggui.Reactive(func() ggui.Widget {
-		cols := []TableColumn[T]{Col("", func(row ggui.Readable[T]) ggui.Widget {
-			key := m.key(reactive.Peek(row))
-			box := Checkbox(reactive.Bind(func() bool { return m.IsSelected(key) }, func(v bool) { m.Select(key, v) }), "")
-			return localize(box, func(s *Strings) { box.Name(fmt.Sprintf(s.SelectRowFormat, key)) })
-		}).W(40)}
-		all := Checkbox(reactive.Bind(func() bool { return reactive.Get(page).all }, m.SelectPage), "").
-			BindIndeterminate(ggui.Map(page, func(p pageSelection) bool { return p.mixed })).BindDisabled(isEmpty)
-		cols[0].Header = localize(all, func(s *Strings) { all.Name(s.SelectPage) })
-		// Only visibility rebuilds the table. Sorting and data changes update its
-		// keyed rows; heading labels read the sort state independently.
-		for _, c := range m.cols {
+	checkCol := Col("", func(row ggui.Readable[T]) ggui.Widget {
+		key := m.key(reactive.Peek(row))
+		box := Checkbox(reactive.Bind(func() bool { return m.IsSelected(key) }, func(v bool) { m.Select(key, v) }), "")
+		return localize(box, func(s *Strings) { box.Name(fmt.Sprintf(s.SelectRowFormat, key)) })
+	}).W(40)
+	all := Checkbox(reactive.Bind(func() bool { return reactive.Get(page).all }, m.SelectPage), "").
+		BindIndeterminate(ggui.Map(page, func(p pageSelection) bool { return p.mixed })).BindDisabled(isEmpty)
+	checkCol.Header = localize(all, func(s *Strings) { all.Name(s.SelectPage) })
+
+	// Pre-build stable TableColumn values with sortable headers once so
+	// toggling column visibility updates TableWidget.BindColumns in place
+	// without tearing down the table, scroll container, or headers.
+	dataCols := make([]TableColumn[T], len(m.cols))
+	for i, c := range m.cols {
+		if c.Compare != nil {
+			id := c.ID
+			c.Header = sortHeading(c.Title, m.sort, id, func() { m.ToggleSort(id) })
+		}
+		dataCols[i] = c
+	}
+	visibleCols := ggui.Derived(func(ggui.Read) []TableColumn[T] {
+		cols := make([]TableColumn[T], 1, len(dataCols)+1)
+		cols[0] = checkCol
+		for _, c := range dataCols {
 			if m.ColumnVisible(c.ID) {
-				if c.Compare != nil {
-					c.Header = sortHeading(c.Title, m.sort, c.ID, func() { m.ToggleSort(c.ID) })
-				}
 				cols = append(cols, c)
 			}
 		}
-		t := Table(m.visible, m.key, cols...).RowHeight(48).BindSelectedRows(m.selected)
-		empty := ggui.View(isEmpty, func(empty bool) ggui.Widget {
-			if empty {
-				return widget.EmptyBox().Height(96)
-			}
-			return widget.EmptyBox()
-		})
-		box := widget.Box(widget.Column(t, empty).Align(widget.AlignStretch))
-		minWidth := 0.0
-		for _, c := range cols {
-			minWidth += cmp.Or(c.Width, 160)
-		}
-		message := widget.Text("")
-		return &dataTableFrame{minWidth: max(560, minWidth), box: box, scroll: widget.Scroll(box).Horizontal(), isEmpty: isEmpty, text: message, message: widget.Center(message)}
+		return cols
 	})
+	minWidth := ggui.Derived(func(r ggui.Read) float64 {
+		w := 0.0
+		for _, c := range r.Get(visibleCols) {
+			w += cmp.Or(c.Width, 160)
+		}
+		return max(560, w)
+	})
+	t := Table(m.visible, m.key).BindColumns(visibleCols).RowHeight(48).BindSelectedRows(m.selected)
+	empty := ggui.View(isEmpty, func(empty bool) ggui.Widget {
+		if empty {
+			return widget.EmptyBox().Height(96)
+		}
+		return widget.EmptyBox()
+	})
+	box := widget.Box(widget.Column(t, empty).Align(widget.AlignStretch))
+	message := widget.Text("")
+	return &dataTableFrame{minWidth: minWidth, box: box, scroll: widget.Scroll(box).Horizontal(), isEmpty: isEmpty, text: message, message: widget.Center(message)}
 }
 
 // dataTableFooter is the count of selected rows, the page size and the
@@ -979,7 +992,7 @@ func dataTableFooter[T any, K comparable](m *TableModel[T, K]) ggui.Widget {
 // A narrow container scrolls whole columns rather than crushing their text.
 type dataTableFrame struct {
 	widgetseal.Impl
-	minWidth float64
+	minWidth ggui.Readable[float64]
 	box      *widget.BoxWidget
 	scroll   *widget.ScrollWidget
 	isEmpty  ggui.Readable[bool]
@@ -990,12 +1003,13 @@ type dataTableFrame struct {
 
 func (f *dataTableFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := themeOf(env)
+	minW := reactive.Get(f.minWidth)
 	width := c.MaxW
 	if width == ggui.Unbounded {
-		width = f.minWidth
+		width = minW
 	}
 	f.head = 5 * t.Space // the table's heading row
-	f.box.Width(max(f.minWidth, width)).Border(t.BorderWidth, t.Border).Radius(t.RadiusSm)
+	f.box.Width(max(minW, width)).Border(t.BorderWidth, t.Border).Radius(t.RadiusSm)
 	c.MinH = 0
 	size := f.scroll.Layout(c, env)
 	if reactive.Get(f.isEmpty) {

@@ -740,3 +740,29 @@ func main() {
 		t.Errorf("locales/ko.json = %+v, %v", c, err)
 	}
 }
+
+func TestFindCatalogsSkipsUnrelatedGo(t *testing.T) {
+	dir := write(t, map[string]string{
+		"go.mod": "module example.com/app\n",
+		"lang/catalog.go": `package lang
+
+import "github.com/ironpark/ggui/i18n"
+
+var Ko = &i18n.Catalog{Lang: "ko", Messages: map[string]string{"Hi": "안녕"}}
+`,
+		"unrelated/broken.go": `package unrelated
+// Does not import ggui/i18n, so FindCatalogs must never AST-parse this file.
+func invalid syntax {{{
+`,
+		"locales/ja.json": `{"lang": "ja", "messages": {"Hi": "こんにちは"}}`,
+	})
+
+	cats, err := FindCatalogs(dir, DefaultGlobs)
+	if err != nil {
+		t.Fatalf("FindCatalogs returned error: %v", err)
+	}
+	got := Langs(cats)
+	if want := []string{"ko", "ja"}; !slices.Equal(got, want) {
+		t.Fatalf("Langs(FindCatalogs) = %q, want %q", got, want)
+	}
+}

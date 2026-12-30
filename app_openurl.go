@@ -45,34 +45,21 @@ type appOpenURLState struct {
 	coldBaseDir        string
 }
 
-var (
-	openURLAppsMu sync.Mutex
-	openURLApps   = map[*App]*appOpenURLState{}
-)
-
-func init() {
-	registerAppPreRunHook(onAppOpenURLPreRun)
-	registerAppStartedHook(onAppOpenURLStarted)
-	registerAppLaunchHook(onAppOpenURLLaunch)
-	registerAppBeforeCloseHook(onAppOpenURLBeforeClose)
-	registerAppClosedHook(onAppOpenURLClosed)
-}
-
 func (a *App) openURLState() *appOpenURLState {
 	if a == nil || a.quit.Load() {
 		return nil
 	}
-	openURLAppsMu.Lock()
-	defer openURLAppsMu.Unlock()
+	a.featureMu.Lock()
+	defer a.featureMu.Unlock()
 	if a.quit.Load() {
 		return nil
 	}
-	s := openURLApps[a]
+	s := a.openURL
 	if s == nil {
 		s = &appOpenURLState{
 			activeSubs: map[uint64]bool{},
 		}
-		openURLApps[a] = s
+		a.openURL = s
 	}
 	return s
 }
@@ -81,9 +68,9 @@ func lookupOpenURLState(a *App) *appOpenURLState {
 	if a == nil {
 		return nil
 	}
-	openURLAppsMu.Lock()
-	s := openURLApps[a]
-	openURLAppsMu.Unlock()
+	a.featureMu.Lock()
+	s := a.openURL
+	a.featureMu.Unlock()
 	return s
 }
 
@@ -195,10 +182,10 @@ func onAppOpenURLClosed(a *App) {
 	if a == nil {
 		return
 	}
-	openURLAppsMu.Lock()
-	s := openURLApps[a]
-	delete(openURLApps, a)
-	openURLAppsMu.Unlock()
+	a.featureMu.Lock()
+	s := a.openURL
+	a.openURL = nil
+	a.featureMu.Unlock()
 	if s == nil {
 		return
 	}

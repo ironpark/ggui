@@ -549,11 +549,11 @@ func PlistExtra(root string, plist map[string]any) (map[string]any, []string) {
 	}
 	// A Go file that does not parse fails the build; the catalogs found
 	// before it are as good as any.
-	src, _ := i18n.Find(root, i18n.DefaultGlobs)
-	if src == nil {
+	catalogs, _ := i18n.FindCatalogs(root, i18n.DefaultGlobs)
+	if len(catalogs) == 0 {
 		return plist, nil
 	}
-	found := i18n.Langs(src.Catalogs)
+	found := i18n.Langs(catalogs)
 	if len(found) == 0 {
 		return plist, nil
 	}

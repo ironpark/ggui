@@ -464,6 +464,11 @@ var toggleSegmentSlot = ggui.NewSlot[*ggui.Motion]("toggle group segment")
 
 func (g *ToggleGroupWidget[T]) paint(dst *ggui.Canvas, r ggui.Rect) {
 	t, st := themeOrDefault(g.theme), g.style
+	if g.multiple != nil {
+		_ = reactive.Get(g.multiple)
+	} else {
+		_ = reactive.Get(g.value)
+	}
 	inert := g.inter.IsInert()
 	// Layout is skipped on a still frame, so the segment the keyboard is
 	// on is found here, where the segments' own nodes read it back.

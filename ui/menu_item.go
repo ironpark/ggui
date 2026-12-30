@@ -406,6 +406,9 @@ func (it *menuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // paintRow paints the row and registers its input.
 func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(it.theme)
+	if it.checked != nil {
+		_ = reactive.Get(it.checked)
+	}
 	// A disabled item takes no input but is still part of the menu.
 	dst.Describe(r, it)
 	lit := it.paintHighlight(dst, r)

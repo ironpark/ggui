@@ -252,6 +252,7 @@ type winWV2Backend struct {
 	staInited bool
 	staErr    error
 
+	postOnce  sync.Once
 	postMu    sync.Mutex
 	postCond  *sync.Cond
 	postQueue []func()
@@ -260,7 +261,6 @@ type winWV2Backend struct {
 func newWinWV2Backend() *winWV2Backend {
 	b := &winWV2Backend{}
 	b.postCond = sync.NewCond(&b.postMu)
-	go b.postLoop()
 	return b
 }
 
@@ -285,6 +285,7 @@ func (b *winWV2Backend) PostMain(fn func()) {
 	if fn == nil {
 		return
 	}
+	b.postOnce.Do(func() { go b.postLoop() })
 	b.postMu.Lock()
 	b.postQueue = append(b.postQueue, fn)
 	b.postCond.Signal()

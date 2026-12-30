@@ -189,6 +189,9 @@ type overlayEntry struct {
 	buildOwner       *reactive.Computation
 	buildDispose     func()
 	closeFn          func()
+	paintBodyFn      func(*Canvas)
+	paintViewport    Rect
+	paintContent     Rect
 	widget           Widget
 	size             Size
 	noticeOffset     float64
@@ -278,6 +281,7 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 	}
 	e.scrimHandler.entry = e
 	e.closeFn = func() { e.dismiss() }
+	e.paintBodyFn = e.paintBody
 
 	var baseEnv Env
 	if l != nil {
@@ -711,24 +715,28 @@ func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
 	f.cur = savedCur
 }
 
+func (e *overlayEntry) paintBody(dst *Canvas) {
+	viewport := e.paintViewport
+	contentRect := e.paintContent
+	if e.spec.Modal || e.spec.DismissOnScrim {
+		dst.HitPointer(viewport, &e.scrimHandler)
+		if e.spec.Modal {
+			dst.HitCursor(viewport, CursorShapeDefault)
+		}
+		if contentRect != viewport {
+			dst.HitPointer(contentRect, &e.panelSink)
+		}
+	} else if e.spec.TrapFocus {
+		dst.HitPointer(contentRect, overlayTrapAnchor{})
+	}
+	dst.PaintSlot(e, 0, e.widget, contentRect)
+	dst.paintOverlays()
+}
+
 func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env Env) {
 	defer enterEnv(env).leave()
-	contentRect := overlayContentRect(e.spec, e.size, viewport)
-	paintBody := func(dst *Canvas) {
-		if e.spec.Modal || e.spec.DismissOnScrim {
-			dst.HitPointer(viewport, &e.scrimHandler)
-			if e.spec.Modal {
-				dst.HitCursor(viewport, CursorShapeDefault)
-			}
-			if contentRect != viewport {
-				dst.HitPointer(contentRect, &e.panelSink)
-			}
-		} else if e.spec.TrapFocus {
-			dst.HitPointer(contentRect, overlayTrapAnchor{})
-		}
-		dst.PaintSlot(e, 0, e.widget, contentRect)
-		dst.paintOverlays()
-	}
+	e.paintViewport = viewport
+	e.paintContent = overlayContentRect(e.spec, e.size, viewport)
 
 	if e.spec.Scrim != nil {
 		c.FillRect(viewport, e.spec.Scrim)
@@ -736,15 +744,15 @@ func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env 
 	if e.spec.TrapFocus {
 		var onEsc func()
 		if e.spec.DismissOnEsc {
-			onEsc = e.dismiss
+			onEsc = e.closeFn
 		}
-		c.FocusTrap(e, onEsc, paintBody)
+		c.FocusTrap(e, onEsc, e.paintBodyFn)
 		return
 	}
 	if e.spec.DismissOnEsc {
-		c.onOverlayEscape(e.dismiss)
+		c.onOverlayEscape(e.closeFn)
 	}
-	paintBody(c)
+	e.paintBody(c)
 }
 
 func overlayContentRect(spec OverlaySpec, size Size, viewport Rect) Rect {

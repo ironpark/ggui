@@ -4,7 +4,7 @@ import (
 	"image"
 	"testing"
 
-	"github.com/ironpark/ggui/internal/platform/webview"
+	"github.com/ironpark/ggui/internal/platform/dcomp"
 )
 
 type fakeDCompSurface struct {
@@ -21,7 +21,7 @@ func (f *fakeDCompSurface) CommitDComp() error           { return nil }
 
 func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 	const hwnd uintptr = 0x55aa1234
-	t.Cleanup(func() { webview.UnregisterDCompHost(hwnd) })
+	t.Cleanup(func() { dcomp.Unregister(hwnd) })
 
 	// Non-DComp surfaces (nil or zero DCompDevice) are ignored cleanly.
 	nonDComp := &surface{}
@@ -31,7 +31,7 @@ func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 	if registerDCompHost(hwnd, &fakeDCompSurface{device: 0}, nonDComp) {
 		t.Fatal("zero-device DCompHost unexpectedly registered")
 	}
-	if webview.LookupDCompHost(hwnd) != nil {
+	if dcomp.Lookup(hwnd) != nil {
 		t.Fatal("expected nil DCompHost for non-DComp surface")
 	}
 
@@ -41,7 +41,7 @@ func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 	if !registerDCompHost(hwnd, h1, s1) {
 		t.Fatal("expected DCompHost surface to register")
 	}
-	if got := webview.LookupDCompHost(hwnd); got != h1 {
+	if got := dcomp.Lookup(hwnd); got != h1 {
 		t.Fatalf("LookupDCompHost = %v, want h1", got)
 	}
 
@@ -52,19 +52,19 @@ func TestWDFXDCompRegistrationLifecycle(t *testing.T) {
 		t.Fatal("expected replacement DCompHost surface to register")
 	}
 	s1.unregisterDComp()
-	if got := webview.LookupDCompHost(hwnd); got != h2 {
+	if got := dcomp.Lookup(hwnd); got != h2 {
 		t.Fatalf("stale s1.unregisterDComp clobbered h2: got %v", got)
 	}
 
 	s2.unregisterDComp()
 	s2.unregisterDComp() // idempotent
-	if got := webview.LookupDCompHost(hwnd); got != nil {
+	if got := dcomp.Lookup(hwnd); got != nil {
 		t.Fatalf("expected nil after s2.unregisterDComp, got %v", got)
 	}
 
 	// Verify OnDCompHostRemoved fires synchronously on unregister before Dispose.
 	var order []string
-	unsub := webview.OnDCompHostRemoved(func(gotHWND uintptr, removed webview.DCompHost) {
+	unsub := dcomp.OnRemoved(func(gotHWND uintptr, removed dcomp.Host) {
 		if gotHWND == hwnd && removed == h1 {
 			order = append(order, "detached")
 		}

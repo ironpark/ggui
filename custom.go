@@ -1159,7 +1159,7 @@ type customHandler struct {
 	lastKeyConsumed bool
 }
 
-func (ch *customHandler) runUI(fn func(UI)) {
+func (ch *customHandler) beginUI() (UI, turnToken) {
 	var owner *reactive.Computation
 	var env Env
 	hasEnv := false
@@ -1184,29 +1184,25 @@ func (ch *customHandler) runUI(fn func(UI)) {
 	} else if l := runningLoop(); l != nil && !l.closed {
 		post = l.tryPost
 	}
-	withUIEnv(owner, post, env, hasEnv, fn)
+	return beginUIEnv(owner, post, env, hasEnv)
 }
 
 func (ch *customHandler) callPointer(ev PointerEvent) bool {
-	var handled bool
-	ch.runUI(func(u UI) {
-		handled = ch.h.Pointer(u, ev)
-	})
-	return handled
+	u, tok := ch.beginUI()
+	defer tok.expire()
+	return ch.h.Pointer(u, ev)
 }
 
 func (ch *customHandler) callKey(ev KeyEvent) bool {
-	var consumed bool
-	ch.runUI(func(u UI) {
-		consumed = ch.h.Key(u, ev)
-	})
-	return consumed
+	u, tok := ch.beginUI()
+	defer tok.expire()
+	return ch.h.Key(u, ev)
 }
 
 func (ch *customHandler) callActivate() {
-	ch.runUI(func(u UI) {
-		ch.h.Activate(u)
-	})
+	u, tok := ch.beginUI()
+	defer tok.expire()
+	ch.h.Activate(u)
 }
 
 var (

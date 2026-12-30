@@ -99,29 +99,24 @@ func (s *appHotkeyState) closeAndDrain() []*GlobalShortcutHandle {
 	return out
 }
 
-var (
-	appHotkeysMu sync.Mutex
-	appHotkeys   = map[*App]*appHotkeyState{}
-)
-
 func getAppHotkeyState(a *App, create bool) *appHotkeyState {
-	appHotkeysMu.Lock()
-	defer appHotkeysMu.Unlock()
-	st := appHotkeys[a]
+	a.featureMu.Lock()
+	defer a.featureMu.Unlock()
+	st := a.hotkeys
 	if st == nil && create {
 		st = &appHotkeyState{}
-		appHotkeys[a] = st
+		a.hotkeys = st
 	}
 	return st
 }
 
 func cleanupAppHotkeys(a *App, deleteEntry bool) {
-	appHotkeysMu.Lock()
-	st := appHotkeys[a]
+	a.featureMu.Lock()
+	st := a.hotkeys
 	if deleteEntry {
-		delete(appHotkeys, a)
+		a.hotkeys = nil
 	}
-	appHotkeysMu.Unlock()
+	a.featureMu.Unlock()
 	if st == nil {
 		return
 	}
@@ -130,21 +125,13 @@ func cleanupAppHotkeys(a *App, deleteEntry bool) {
 	}
 }
 
-func init() {
-	registerAppBeforeSetupHook(func(a *App) {
-		st := getAppHotkeyState(a, true)
-		st.mu.Lock()
-		if !st.closed {
-			st.ready = true
-		}
-		st.mu.Unlock()
-	})
-	registerAppBeforeCloseHook(func(a *App) {
-		cleanupAppHotkeys(a, false)
-	})
-	registerAppClosedHook(func(a *App) {
-		cleanupAppHotkeys(a, true)
-	})
+func onAppHotkeyBeforeSetup(a *App) {
+	st := getAppHotkeyState(a, true)
+	st.mu.Lock()
+	if !st.closed {
+		st.ready = true
+	}
+	st.mu.Unlock()
 }
 
 // GlobalShortcutSupported reports whether the current OS and desktop session

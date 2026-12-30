@@ -84,13 +84,16 @@ type TextureViewController struct {
 
 // textureFrame is a picture held by a TextureViewController.
 type textureFrame struct {
-	img  *ggfx.Image
-	done func()
+	img     *ggfx.Image
+	done    func()
+	recycle bool
 }
 
 // letGo gives the picture up: nothing draws it any more.
-func (f textureFrame) letGo() {
+func (f textureFrame) letGo(c *TextureViewController) {
 	switch {
+	case f.recycle && f.img != nil:
+		c.recycle(f.img)
 	case f.done != nil:
 		f.done()
 	case f.img != nil:
@@ -141,10 +144,15 @@ func (c *TextureViewController) Show(img *ggfx.Image, done func()) {
 	if img == nil {
 		next.done = nil
 	}
+	c.show(next)
+}
+
+func (c *TextureViewController) show(next textureFrame) {
+	img := next.img
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		next.letGo()
+		next.letGo(c)
 		return
 	}
 	// An image c has already stays, under the done it is shown with now.
@@ -153,7 +161,8 @@ func (c *TextureViewController) Show(img *ggfx.Image, done func()) {
 		over = c.staged
 	}
 	if img != nil && img == c.cur.img {
-		c.cur.done = done
+		c.cur.done = next.done
+		c.cur.recycle = next.recycle
 	}
 	if img != nil && img == c.retired.img {
 		c.retired = textureFrame{}
@@ -161,7 +170,7 @@ func (c *TextureViewController) Show(img *ggfx.Image, done func()) {
 	c.staged, c.has = next, true
 	l := c.lease
 	c.mu.Unlock()
-	over.letGo()
+	over.letGo(c)
 	l.frameReady()
 }
 
@@ -192,7 +201,7 @@ func (c *TextureViewController) ShowPixels(img *image.RGBA) {
 		tex.WritePixels(c.pix)
 		c.pixMu.Unlock()
 	}
-	c.Show(tex, func() { c.recycle(tex) })
+	c.show(textureFrame{img: tex, recycle: true})
 }
 
 // spare returns an image of size to write, or nil once c is closed.
@@ -283,7 +292,7 @@ func (c *TextureViewController) Close() {
 
 	c.host.end()
 	for _, f := range held {
-		f.letGo()
+		f.letGo(c)
 	}
 	freeSpares(free)
 }
@@ -326,7 +335,7 @@ func (c *TextureViewController) drainFrame() {
 		c.cur, c.staged, c.has = c.staged, textureFrame{}, false
 	}
 	c.mu.Unlock()
-	old.letGo()
+	old.letGo(c)
 }
 
 func (c *TextureViewController) nativeSlotChanged(s nativeSlot) {

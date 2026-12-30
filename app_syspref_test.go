@@ -138,7 +138,7 @@ func TestSysprefWatchBeforeReadAndSeededInAppSetup(t *testing.T) {
 		}
 	})
 
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	a.startSetup()
 
 	if seenInSetup != want {

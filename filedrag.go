@@ -5,10 +5,8 @@ import (
 	"image"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
-	"weak"
 
 	"github.com/ironpark/ggui/internal/platform/filedrag"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
@@ -73,44 +71,16 @@ func StartFileDrag(d FileDrag) error {
 	return fh.StartFileDrag(d)
 }
 
-type windowFileDragState struct {
-	active bool
-}
-
 type probeFileDragState struct {
 	active bool
 	drags  []FileDrag
 }
 
-var (
-	windowFileDragsMu sync.Mutex
-	windowFileDrags   = map[*Window]*windowFileDragState{}
-
-	probeFileDragsMu sync.Mutex
-	probeFileDrags   = map[weak.Pointer[Probe]]*probeFileDragState{}
-)
-
-func getProbeFileDragState(p *Probe, create bool) *probeFileDragState {
-	wp := weak.Make(p)
-	st := probeFileDrags[wp]
-	if st == nil && create {
-		st = &probeFileDragState{}
-		probeFileDrags[wp] = st
-		runtime.AddCleanup(p, func(k weak.Pointer[Probe]) {
-			probeFileDragsMu.Lock()
-			delete(probeFileDrags, k)
-			probeFileDragsMu.Unlock()
-		}, wp)
+func (p *Probe) fileDragStateLocked(create bool) *probeFileDragState {
+	if p.fileDrag == nil && create {
+		p.fileDrag = &probeFileDragState{}
 	}
-	return st
-}
-
-func init() {
-	registerWindowReleasingHook(func(w *Window) {
-		windowFileDragsMu.Lock()
-		delete(windowFileDrags, w)
-		windowFileDragsMu.Unlock()
-	})
+	return p.fileDrag
 }
 
 // validateFileDragPaths verifies that paths is non-empty, contains no empty
@@ -169,12 +139,9 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 	icon := d.Icon
 	onEnd := d.OnEnd
 
-	windowFileDragsMu.Lock()
-	if st := windowFileDrags[w]; st != nil && st.active {
-		windowFileDragsMu.Unlock()
+	if w.fileDragActive.Load() {
 		return ErrDragActive
 	}
-	windowFileDragsMu.Unlock()
 
 	hasPress := promoted ||
 		w.input.dispatchingLeftDown ||
@@ -185,28 +152,15 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 		return ErrNoDragGesture
 	}
 
-	windowFileDragsMu.Lock()
-	st := windowFileDrags[w]
-	if st == nil {
-		st = &windowFileDragState{}
-		windowFileDrags[w] = st
-	}
-	if st.active {
-		windowFileDragsMu.Unlock()
+	if !w.fileDragActive.CompareAndSwap(false, true) {
 		return ErrDragActive
 	}
-	st.active = true
-	windowFileDragsMu.Unlock()
 
 	var once sync.Once
 	app := w.app
 	finish := func(dropped bool) {
 		once.Do(func() {
-			windowFileDragsMu.Lock()
-			if cur := windowFileDrags[w]; cur != nil {
-				cur.active = false
-			}
-			windowFileDragsMu.Unlock()
+			w.fileDragActive.Store(false)
 			if onEnd == nil {
 				return
 			}
@@ -219,11 +173,7 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 	}
 
 	if err := filedrag.Start(nw, paths, icon, finish); err != nil {
-		windowFileDragsMu.Lock()
-		if cur := windowFileDrags[w]; cur != nil {
-			cur.active = false
-		}
-		windowFileDragsMu.Unlock()
+		w.fileDragActive.Store(false)
 		if errors.Is(err, filedrag.ErrNoDragGesture) {
 			return ErrNoDragGesture
 		}
@@ -258,14 +208,14 @@ func (p *Probe) StartFileDrag(d FileDrag) error {
 	icon := d.Icon
 	onEnd := d.OnEnd
 
-	probeFileDragsMu.Lock()
-	st := getProbeFileDragState(p, true)
+	p.fileDragMu.Lock()
+	st := p.fileDragStateLocked(true)
 	if st.active {
-		probeFileDragsMu.Unlock()
+		p.fileDragMu.Unlock()
 		return ErrDragActive
 	}
 	st.active = true
-	probeFileDragsMu.Unlock()
+	p.fileDragMu.Unlock()
 
 	p.input.cancelAppDrag()
 	p.input.releasePress(p.pointer, Mods{})
@@ -274,11 +224,11 @@ func (p *Probe) StartFileDrag(d FileDrag) error {
 	var once sync.Once
 	queued := p.tryPost(func() {
 		once.Do(func() {
-			probeFileDragsMu.Lock()
-			if cur := getProbeFileDragState(p, false); cur != nil {
+			p.fileDragMu.Lock()
+			if cur := p.fileDragStateLocked(false); cur != nil {
 				cur.active = false
 			}
-			probeFileDragsMu.Unlock()
+			p.fileDragMu.Unlock()
 			if p.hasPointer && (Rect{Size: p.size}).Contains(p.pointer) {
 				p.input.dispatchDrop(frameInput{pos: p.pointer, drop: droppedPaths(snapPaths)})
 			}
@@ -288,22 +238,22 @@ func (p *Probe) StartFileDrag(d FileDrag) error {
 		})
 	})
 	if !queued {
-		probeFileDragsMu.Lock()
-		if cur := getProbeFileDragState(p, false); cur != nil {
+		p.fileDragMu.Lock()
+		if cur := p.fileDragStateLocked(false); cur != nil {
 			cur.active = false
 		}
-		probeFileDragsMu.Unlock()
+		p.fileDragMu.Unlock()
 		return platform.ErrNotRunning
 	}
-	probeFileDragsMu.Lock()
-	if cur := getProbeFileDragState(p, false); cur != nil {
+	p.fileDragMu.Lock()
+	if cur := p.fileDragStateLocked(false); cur != nil {
 		cur.drags = append(cur.drags, FileDrag{
 			Paths: snapPaths,
 			Icon:  icon,
 			OnEnd: onEnd,
 		})
 	}
-	probeFileDragsMu.Unlock()
+	p.fileDragMu.Unlock()
 	return nil
 }
 
@@ -313,9 +263,9 @@ func (p *Probe) FileDrags() []FileDrag {
 	if p == nil {
 		return nil
 	}
-	probeFileDragsMu.Lock()
-	defer probeFileDragsMu.Unlock()
-	st := getProbeFileDragState(p, false)
+	p.fileDragMu.Lock()
+	defer p.fileDragMu.Unlock()
+	st := p.fileDragStateLocked(false)
 	if st == nil || len(st.drags) == 0 {
 		return nil
 	}

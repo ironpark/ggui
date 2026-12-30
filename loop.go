@@ -381,7 +381,11 @@ func (l *frameLoop) OnKey(fn func(KeyEvent) bool) Cleanup {
 //	win.Shortcut("cmd+s", save)
 //	win.Shortcut("space", func() { ggui.RunAction(ggui.AddBy(count, 1)) })
 func (l *frameLoop) Shortcut(chord string, fn func()) *ShortcutHandle {
-	return l.input.addShortcut(chord, fn)
+	h := l.input.addShortcut(chord, fn)
+	if !h.removed && reactive.CurrentOwner() != nil {
+		reactive.OnCleanup(h.Remove)
+	}
+	return h
 }
 
 // OnDrop registers fn to receive files dropped onto the window that no

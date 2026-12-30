@@ -10,7 +10,7 @@ import (
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggfx/host"
 	ggfxremote "github.com/ironpark/ggfx/remote"
-	"github.com/ironpark/ggui/internal/platform/webview"
+	"github.com/ironpark/ggui/internal/platform/dcomp"
 	"github.com/ironpark/ggwd/renderer"
 )
 
@@ -143,7 +143,7 @@ type surface struct {
 	syncNextPresent  func(func()) bool
 	dcompMu          sync.Mutex
 	dcompHWND        uintptr
-	dcompHost        webview.DCompHost
+	dcompHost        dcomp.Host
 }
 
 func (s *surface) SetState(state renderer.WindowState) { s.hs.SetWindowState(host.WindowState(state)) }

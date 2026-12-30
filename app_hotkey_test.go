@@ -87,7 +87,7 @@ func TestGlobalShortcutPreRunAndPostClose(t *testing.T) {
 	}
 
 	// Simulate StartEvent beforeSetupHook -> ready.
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	h, err := a.GlobalShortcut("cmd+shift+k", func() {})
 	if err != nil || h == nil {
 		t.Fatalf("ready GlobalShortcut = (%v, %v), want handle", h, err)
@@ -97,8 +97,8 @@ func TestGlobalShortcutPreRunAndPostClose(t *testing.T) {
 	}
 
 	// Simulate beforeCloseHook + closedHook -> removes all handles and rejects new registrations.
-	runAppHooks(&appBeforeCloseHooks, a)
-	runAppHooks(&appClosedHooks, a)
+	a.onBeforeClose()
+	a.onClosed()
 
 	if h2, err := a.GlobalShortcut("f12", func() {}); !errors.Is(err, platform.ErrNotRunning) || h2 != nil {
 		t.Fatalf("post-Close GlobalShortcut = (%v, %v), want (nil, ErrNotRunning)", h2, err)
@@ -109,10 +109,10 @@ func TestGlobalShortcutValidationAndConflict(t *testing.T) {
 	fb := installFakeHotkeyBackend(t)
 
 	a := New(Config{Title: "hotkey-validate"}, func() Widget { return Empty() })
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	t.Cleanup(func() {
-		runAppHooks(&appBeforeCloseHooks, a)
-		runAppHooks(&appClosedHooks, a)
+		a.onBeforeClose()
+		a.onClosed()
 	})
 
 	// Reject nil callback.
@@ -169,10 +169,10 @@ func TestGlobalShortcutDeliveryAndSkipAfterRemove(t *testing.T) {
 	fb := installFakeHotkeyBackend(t)
 
 	a := New(Config{Title: "hotkey-deliver"}, func() Widget { return Empty() })
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	t.Cleanup(func() {
-		runAppHooks(&appBeforeCloseHooks, a)
-		runAppHooks(&appClosedHooks, a)
+		a.onBeforeClose()
+		a.onClosed()
 	})
 
 	var calls int
@@ -206,10 +206,10 @@ func TestGlobalShortcutReactiveCleanup(t *testing.T) {
 	fb := installFakeHotkeyBackend(t)
 
 	a := New(Config{Title: "hotkey-owner"}, func() Widget { return Empty() })
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	t.Cleanup(func() {
-		runAppHooks(&appBeforeCloseHooks, a)
-		runAppHooks(&appClosedHooks, a)
+		a.onBeforeClose()
+		a.onClosed()
 	})
 
 	dispose := a.runtime().Root(func() {

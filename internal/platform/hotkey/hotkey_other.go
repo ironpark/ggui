@@ -2,10 +2,10 @@
 
 package hotkey
 
-import "github.com/ironpark/ggui/platform"
+import "github.com/ironpark/ggui/internal/platform/platerr"
 
 func supported() bool { return false }
 
 func register(Spec, func()) (Handle, error) {
-	return nil, platform.ErrUnsupported
+	return nil, platerr.ErrUnsupported
 }

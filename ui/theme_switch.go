@@ -151,7 +151,7 @@ var themeSwitchSlot = ggui.NewSlot[*ggui.Motion]("themeSwitch")
 // Paint implements ggui.Widget.
 func (s *ThemeSwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	box := s.sw.paint(dst, r, s)
-	k := controlkit.Ease(dst, themeOrDefault(s.sw.theme), s.sw.inter.Anchor(box), themeSwitchSlot, pick(reactive.Peek(s.sw.on), 1.0, 0.0), s.sw.motion)
+	k := controlkit.Ease(dst, themeOrDefault(s.sw.theme), s.sw.inter.Anchor(box), themeSwitchSlot, pick(reactive.Get(s.sw.on), 1.0, 0.0), s.sw.motion)
 	// The celestial body is the thumb itself, with a softly shaded rim.
 	track := mix(color.NRGBA{R: 103, G: 187, B: 232, A: 255}, color.NRGBA{R: 33, G: 24, B: 79, A: 255}, k)
 	body := mix(color.NRGBA{R: 255, G: 220, B: 111, A: 255}, color.NRGBA{R: 255, G: 251, B: 252, A: 255}, k)

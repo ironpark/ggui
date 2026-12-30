@@ -4,7 +4,7 @@ import (
 	"image"
 	"sync"
 
-	"github.com/ironpark/ggui/internal/platform/webview"
+	"github.com/ironpark/ggui/internal/platform/dcomp"
 	"github.com/ironpark/ggwd/native"
 )
 
@@ -16,7 +16,7 @@ var retainCOM, releaseCOM = func(uintptr) {}, func(uintptr) {}
 // child windows: the view gives the visual content, and ggui places it, cuts
 // it and takes it away.
 type nativeVisual struct {
-	host           webview.DCompHost
+	host           dcomp.Host
 	visual, device uintptr
 	unsubscribe    func()
 
@@ -28,11 +28,11 @@ type nativeVisual struct {
 
 // compositionHost is what makes the visuals of at's window, nil where native
 // views are not composed as visuals and where the window has lost its surface.
-func (t nativeTarget) compositionHost() webview.DCompHost {
+func (t nativeTarget) compositionHost() dcomp.Host {
 	if t.platform != native.PlatformWin32 || t.windowHandle == 0 {
 		return nil
 	}
-	h := webview.LookupDCompHost(t.windowHandle)
+	h := dcomp.Lookup(t.windowHandle)
 	if h == nil || h.DCompDevice() == 0 {
 		return nil
 	}
@@ -56,7 +56,7 @@ func newNativeVisual(t nativeTarget, lost func()) (*nativeVisual, error) {
 	// after the surface has released them.
 	retainCOM(v.visual)
 	retainCOM(v.device)
-	v.unsubscribe = webview.OnDCompHostRemoved(func(_ uintptr, removed webview.DCompHost) {
+	v.unsubscribe = dcomp.OnRemoved(func(_ uintptr, removed dcomp.Host) {
 		if removed == host {
 			lost()
 		}

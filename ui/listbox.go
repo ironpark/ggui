@@ -118,6 +118,9 @@ func (l *ListBoxWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 
 // Paint implements Widget.
 func (l *ListBoxWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if l.selected != nil {
+		_ = reactive.Get(l.selected)
+	}
 	if sel, ok := l.current(); ok != l.shown.ok || sel != l.shown.key {
 		l.shown, l.reveal = rowCursor[K]{sel, ok}, ok
 	}
@@ -140,10 +143,14 @@ func (l *ListBoxWidget[T, K]) moveTo(list []T, i int) {
 	}
 	k := l.key(list[i])
 	l.nav.ask(k)
+	changed := false
 	if l.selected != nil {
+		changed = reactive.Peek(l.selected) != k
 		reactive.Set(l.selected, k)
 	}
-	ggui.RepaintAll()
+	if !changed {
+		l.props.Changed()
+	}
 }
 
 func (l *ListBoxWidget[T, K]) activate(item T, k K) {

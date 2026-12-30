@@ -284,7 +284,7 @@ func (a *App) addMenuShortcuts(w *Window) {
 	}
 	for _, id := range a.menu.ids {
 		if chord := a.actions[id].Chord; chord != "" {
-			w.menuShortcuts = append(w.menuShortcuts, w.Shortcut(chord, func() { a.runActionIn(w, id) }))
+			w.menuShortcuts = append(w.menuShortcuts, w.input.addShortcut(chord, func() { a.runActionIn(w, id) }))
 		}
 	}
 }

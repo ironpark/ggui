@@ -897,9 +897,9 @@ func (p *ProgressWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			p.reading = widget.Text("").NoWrap()
 		}
 		p.reading.Style(t.Text).Color(t.MutedFg)
-		// Laid out here for the row's height and under this Env; Paint
-		// writes it again when the value it reads has changed.
-		p.read(clamp(reactive.Peek(p.value), 0, 1), true)
+		// Subscribe in Layout when ShowValue is active so text re-measurement
+		// happens during Layout rather than inside Paint.
+		p.read(clamp(reactive.Get(p.value), 0, 1), true)
 		p.head = max(p.head, p.readSize.H)
 	}
 	if p.head > 0 {

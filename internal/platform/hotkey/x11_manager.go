@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggui/internal/platform/x11"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 )
 
@@ -132,7 +132,7 @@ func (m *x11Manager) eventLoop() {
 func (m *x11Manager) Register(spec Spec, fn func()) (Handle, error) {
 	sym, ok := x11Keysym(spec.Key)
 	if !ok {
-		return nil, platform.ErrUnsupported
+		return nil, platerr.ErrUnsupported
 	}
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
@@ -142,7 +142,7 @@ func (m *x11Manager) Register(spec Spec, fn func()) (Handle, error) {
 		return nil, err
 	}
 	if !found {
-		return nil, platform.ErrUnsupported
+		return nil, platerr.ErrUnsupported
 	}
 	baseMods := x11Modifiers(spec.Mods)
 	key := x11BindingKey{keycode: kc, mods: baseMods}

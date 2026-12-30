@@ -26,7 +26,8 @@ import (
 // and the answers all come from the published frame, which is built to be
 // read from anywhere.
 
-func init() { buildVtables() }
+// Lazy vtable initialization runs inside newWinObj via vtblsOnce so binaries
+// that never activate Windows UI Automation consume zero syscall callback slots.
 
 type windowsAX struct {
 	bridge *Bridge

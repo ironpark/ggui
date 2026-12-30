@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ironpark/ggui/platform"
@@ -70,32 +71,41 @@ func AppID() string {
 
 // appID is the app's id and where it came from.
 func appID() (string, idSource) {
-	exe, err := resolvedExecutable()
-	if err != nil {
-		exe = ""
-	}
-	return appIDOf(exe)
-}
-
-// resolvedExecutable is the path of the running executable, symlinks resolved.
-func resolvedExecutable() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
-	}
-	return exe, nil
-}
-
-// appIDOf is the app's id, should it be running exe.
-func appIDOf(exe string) (string, idSource) {
+	bundle := platform.BundleID()
 	instance := ""
 	if p := instanceName.Load(); p != nil {
 		instance = *p
 	}
-	return chooseAppID(platform.BundleID(), buildID, instance, exe)
+	if bundle != "" || buildID != "" || instance != "" {
+		return chooseAppID(bundle, buildID, instance, "")
+	}
+	exe, err := resolvedExecutable()
+	if err != nil {
+		exe = ""
+	}
+	return chooseAppID("", "", "", exe)
+}
+
+var (
+	resolvedExeOnce sync.Once
+	resolvedExePath string
+	resolvedExeErr  error
+)
+
+// resolvedExecutable is the path of the running executable, symlinks resolved.
+func resolvedExecutable() (string, error) {
+	resolvedExeOnce.Do(func() {
+		exe, err := os.Executable()
+		if err != nil {
+			resolvedExeErr = err
+			return
+		}
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		resolvedExePath = exe
+	})
+	return resolvedExePath, resolvedExeErr
 }
 
 // chooseAppID is the first set of the bundle identifier, the linked build

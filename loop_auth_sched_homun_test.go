@@ -970,10 +970,10 @@ func checkLoopAuthWindowSched(t *homun.T) {
 					sec.runPosted()
 				}
 				app.runAppPosted()
-				authMu.Lock()
-				st := windowAuths[sec]
+				sec.authMu.Lock()
+				st := sec.auth
 				busy := st != nil && len(st.cancels) > 0
-				authMu.Unlock()
+				sec.authMu.Unlock()
 				if !busy && (!expectAll || allExpectedDone()) {
 					return
 				}
@@ -1017,27 +1017,27 @@ func checkLoopAuthWindowSched(t *homun.T) {
 			return
 		}
 
-		// After closing sec, windowAuths[sec] must be clean and immune to late SetAuthenticator/Authenticate.
+		// After closing sec, sec.auth must be clean and immune to late SetAuthenticator/Authenticate.
 		if !sec.Closed() {
 			sec.Close()
 		}
 		waitAuthIdle(false)
 		sec.SetAuthenticator(stub)
-		authMu.Lock()
-		_, leakedSec := windowAuths[sec]
-		authMu.Unlock()
+		sec.authMu.Lock()
+		leakedSec := sec.auth != nil
+		sec.authMu.Unlock()
 		if leakedSec {
-			failure = homun.WithFailureID("loop_auth:window_auth_leak", errors.New("windowAuths retained closed window"))
+			failure = homun.WithFailureID("loop_auth:window_auth_leak", errors.New("sec.auth retained closed window"))
 			return
 		}
 
 		app.Close()
 		app.SetAuthenticator(stub)
-		authMu.Lock()
-		_, leakedApp := appAuths[app]
-		authMu.Unlock()
+		app.authMu.Lock()
+		leakedApp := app.auth != nil
+		app.authMu.Unlock()
 		if leakedApp {
-			failure = homun.WithFailureID("loop_auth:app_auth_leak", errors.New("appAuths retained closed app"))
+			failure = homun.WithFailureID("loop_auth:app_auth_leak", errors.New("app.auth retained closed app"))
 			return
 		}
 		_ = recordErr
@@ -1092,11 +1092,11 @@ func checkLoopAuthWindowReleaseGap(t *homun.T) {
 				calls.Add(1)
 				gotErr = err
 			})
-			authMu.Lock()
-			_, leaked := windowAuths[sec]
-			authMu.Unlock()
+			sec.authMu.Lock()
+			leaked := sec.auth != nil
+			sec.authMu.Unlock()
 			if leaked {
-				t.Fatal(homun.WithFailureID("loop_auth:post_release_leak", errors.New("windowAuths leaked after releaseWindowAuth")))
+				t.Fatal(homun.WithFailureID("loop_auth:post_release_leak", errors.New("sec.auth leaked after releaseWindowAuth")))
 			}
 			app.runAppPosted()
 			if calls.Load() != 1 || !errors.Is(gotErr, context.Canceled) {
@@ -1131,11 +1131,11 @@ func checkLoopAuthWindowReleaseGap(t *homun.T) {
 			}()
 			app.Close()
 			<-done
-			authMu.Lock()
-			_, leaked := appAuths[app]
-			authMu.Unlock()
+			app.authMu.Lock()
+			leaked := app.auth != nil
+			app.authMu.Unlock()
 			if leaked {
-				t.Fatal(homun.WithFailureID("loop_auth:app_auth_leak_on_close", errors.New("appAuths retained closed app")))
+				t.Fatal(homun.WithFailureID("loop_auth:app_auth_leak_on_close", errors.New("app.auth retained closed app")))
 			}
 		}
 		homun.Settle()

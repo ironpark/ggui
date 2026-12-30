@@ -26,8 +26,9 @@ package platform
 
 import (
 	"errors"
-	"fmt"
 	"strings"
+
+	"github.com/ironpark/ggui/internal/platform/platerr"
 )
 
 // FileFilter is one entry of a dialog's file type menu: a name and the
@@ -70,11 +71,11 @@ var ErrCanceled = errors.New("platform: canceled")
 // ErrNotRunning is returned by a platform service (such as a dialog, global
 // shortcut, or file drag) asked for while no App or window is running: before
 // Run, after Close, or from Setup where a window does not yet exist.
-var ErrNotRunning = errors.New("platform: no running app")
+var ErrNotRunning = platerr.ErrNotRunning
 
 // ErrUnsupported is returned where the platform does not support the
 // requested service. It wraps errors.ErrUnsupported.
-var ErrUnsupported = fmt.Errorf("platform: not supported on this platform: %w", errors.ErrUnsupported)
+var ErrUnsupported = platerr.ErrUnsupported
 
 // FilePicker opens the file dialogs. NativeFilePicker is the platform's;
 // StubFilePicker answers from fixed paths, for tests.

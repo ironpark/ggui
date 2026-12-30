@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/platform/dbus"
+	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggui/internal/platform/portal"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggwd"
 	"github.com/ironpark/ggwd/native"
 	"golang.org/x/sys/unix"
@@ -86,7 +86,7 @@ func resetWaylandFTBus() {
 
 func startWaylandFileDrag(nw *ggwd.Window, paths []string, onEnd func(dropped bool)) error {
 	if nw == nil {
-		return platform.ErrNotRunning
+		return platerr.ErrNotRunning
 	}
 	uriPayload, err := encodeURIListLimit(paths, maxWaylandURIListBytes)
 	if err != nil {
@@ -96,7 +96,7 @@ func startWaylandFileDrag(nw *ggwd.Window, paths []string, onEnd func(dropped bo
 	ftConn, ftKey, ftErr := startPortalFileTransfer(paths)
 	if ftErr != nil && inSandboxForDrag() {
 		if portal.IsUnavailable(ftErr) || errors.Is(ftErr, dbus.ErrUnixFDUnsupported) {
-			return fmt.Errorf("filedrag: portal file transfer: %w: %w", platform.ErrUnsupported, ftErr)
+			return fmt.Errorf("filedrag: portal file transfer: %w: %w", platerr.ErrUnsupported, ftErr)
 		}
 		return fmt.Errorf("filedrag: portal file transfer: %w", ftErr)
 	}
@@ -152,7 +152,7 @@ func startWaylandFileDrag(nw *ggwd.Window, paths []string, onEnd func(dropped bo
 		case errors.Is(err, native.ErrNoDragGesture):
 			return ErrNoDragGesture
 		case errors.Is(err, native.ErrUnsupported):
-			return platform.ErrUnsupported
+			return platerr.ErrUnsupported
 		case errors.Is(err, native.ErrDragInProgress):
 			return ErrDragInProgress
 		default:

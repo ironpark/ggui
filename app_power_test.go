@@ -33,27 +33,6 @@ func resetPowerTestState(t *testing.T) {
 			stop()
 		}
 
-		powerEventMu.Lock()
-		var stops []func()
-		for a, st := range powerEventApps {
-			st.closed = true
-			st.evWatching = false
-			st.evGen++
-			for _, h := range st.handlers {
-				h.active.Store(false)
-			}
-			st.handlers = nil
-			if st.stopEvents != nil {
-				stops = append(stops, st.stopEvents)
-				st.stopEvents = nil
-			}
-			delete(powerEventApps, a)
-		}
-		powerEventMu.Unlock()
-		for _, s := range stops {
-			s()
-		}
-
 		hasSyncPowerRead = origHasSync
 		readPowerSource = origRead
 		watchPowerSource = origWatchSrc
@@ -232,7 +211,7 @@ func TestSystemPowerSourceWatchBeforeReadAndSeededInAppSetup(t *testing.T) {
 		seenInSetup = reactive.Peek(SystemPowerSource())
 	})
 
-	runAppHooks(&appBeforeSetupHooks, a)
+	a.onBeforeSetup()
 	a.startSetup()
 
 	if seenInSetup != PowerBattery {

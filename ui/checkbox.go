@@ -102,8 +102,8 @@ var checkSlot = ggui.NewSlot[*ggui.Motion]("checkbox fill")
 func (c *CheckboxWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(c.theme)
 	box := c.paint(dst, r, c)
-	on := reactive.Peek(c.checked)
-	mixed := c.mixed != nil && reactive.Peek(c.mixed)
+	on := reactive.Get(c.checked)
+	mixed := c.mixed != nil && reactive.Get(c.mixed)
 	radius := t.ControlSize / 4
 	invalid := c.invalidAmount(dst, box)
 	// The surface and the border ease to Primary as shadcn's

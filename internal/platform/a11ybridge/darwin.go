@@ -50,6 +50,7 @@ var axRoleDescription func(role, subrole uintptr) uintptr
 
 // nsNumber returns v as an autoreleased NSNumber.
 func nsNumber(v float64) objc.ID {
+	ensureDarwinAX()
 	return objc.ID(axClassNSNumber).Send(axSelNumberWithDouble, v)
 }
 
@@ -69,6 +70,7 @@ func newAXPlatform() axPlatform { return &darwinAX{} }
 // It is asked once a second, so the hop is nothing; asking every frame
 // would put a main-thread round trip in the middle of every paint.
 func (d *darwinAX) active() bool {
+	ensureDarwinAX()
 	var on bool
 	ggwd.RunOnMainThread(func() {
 		on = axIDNSWorkspace.Send(cocoa.SelSharedWorkspace).Send(axSelVoiceOverEnabled) != 0
@@ -78,6 +80,7 @@ func (d *darwinAX) active() bool {
 
 // setWindow uses the container owned by ggfx; ggui never inserts a view.
 func (d *darwinAX) setWindow(b *Bridge, w *ggwd.Window) {
+	ensureDarwinAX()
 	d.bridge, d.window = b, w
 	d.container.Store(native.AccessibilityView(w))
 	native.SetAccessibilityHandlers(w, func() uintptr {
@@ -99,6 +102,7 @@ func (d *darwinAX) close() {
 
 // element makes the accessibility object for one node, carrying its handle.
 func (d *darwinAX) element(handle int64) uintptr {
+	ensureDarwinAX()
 	e := objc.ID(axClassElement).Send(cocoa.SelAlloc).Send(cocoa.SelInit)
 	e.SetIvar(axHandleIvar, objc.ID(handle))
 	axElementBridges.Store(e, d.bridge)
@@ -140,76 +144,81 @@ func (d *darwinAX) release(elems []uintptr) {
 var axHandleIvar objc.Ivar
 
 var (
+	darwinAXOnce   sync.Once
 	axClassElement objc.Class
 )
 
-func init() {
-	appkit, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
-	if err != nil {
-		panic("ggui: " + err.Error())
-	}
-	axClassNSString = objc.GetClass("NSString")
-	axClassNSNumber = objc.GetClass("NSNumber")
-	axClassNSDictionary = objc.GetClass("NSDictionary")
-	axIDNSWorkspace = objc.ID(objc.GetClass("NSWorkspace"))
-	purego.RegisterLibFunc(&axRoleDescription, appkit, "NSAccessibilityRoleDescription")
-	purego.RegisterLibFunc(&axPost, appkit, "NSAccessibilityPostNotification")
-	purego.RegisterLibFunc(&axPostWithUserInfo, appkit, "NSAccessibilityPostNotificationWithUserInfo")
+// ensureDarwinAX loads AppKit accessibility symbols and registers the custom
+// NSAccessibilityElement subclass lazily on first accessibility use rather
+// than at package init time.
+func ensureDarwinAX() {
+	darwinAXOnce.Do(func() {
+		appkit, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
+		if err != nil {
+			panic("ggui: " + err.Error())
+		}
+		axClassNSString = objc.GetClass("NSString")
+		axClassNSNumber = objc.GetClass("NSNumber")
+		axClassNSDictionary = objc.GetClass("NSDictionary")
+		axIDNSWorkspace = objc.ID(objc.GetClass("NSWorkspace"))
+		purego.RegisterLibFunc(&axRoleDescription, appkit, "NSAccessibilityRoleDescription")
+		purego.RegisterLibFunc(&axPost, appkit, "NSAccessibilityPostNotification")
+		purego.RegisterLibFunc(&axPostWithUserInfo, appkit, "NSAccessibilityPostNotificationWithUserInfo")
 
-	axClassElement, err = objc.RegisterClass(
-		"GgUIAccessibilityElement",
-		objc.GetClass("NSAccessibilityElement"),
-		nil,
-		[]objc.FieldDef{{
-			Name:      "handle",
-			Type:      reflect.TypeFor[int64](),
-			Attribute: objc.ReadOnly,
-		}},
-		[]objc.MethodDef{
-			{Cmd: objc.RegisterName("isAccessibilityElement"), Fn: axIsElement},
-			{Cmd: objc.RegisterName("accessibilityRole"), Fn: axElementRole},
-			{Cmd: objc.RegisterName("accessibilitySubrole"), Fn: axElementSubrole},
-			{Cmd: objc.RegisterName("accessibilityRoleDescription"), Fn: axElementRoleDescription},
-			{Cmd: objc.RegisterName("accessibilityLabel"), Fn: axElementLabel},
-			{Cmd: objc.RegisterName("accessibilityTitle"), Fn: axElementTitle},
-			{Cmd: objc.RegisterName("accessibilityHelp"), Fn: axElementHelp},
-			{Cmd: objc.RegisterName("accessibilityValue"), Fn: axElementValue},
-			{Cmd: objc.RegisterName("accessibilityMinValue"), Fn: axElementMinValue},
-			{Cmd: objc.RegisterName("accessibilityMaxValue"), Fn: axElementMaxValue},
-			{Cmd: objc.RegisterName("accessibilityIdentifier"), Fn: axElementIdentifier},
-			{Cmd: objc.RegisterName("accessibilityFrame"), Fn: axElementFrame},
-			{Cmd: objc.RegisterName("accessibilityParent"), Fn: axElementParent},
-			{Cmd: objc.RegisterName("accessibilityChildren"), Fn: axElementChildren},
-			{Cmd: objc.RegisterName("isAccessibilityEnabled"), Fn: axElementEnabled},
-			{Cmd: objc.RegisterName("isAccessibilityFocused"), Fn: axElementFocused},
-			{Cmd: objc.RegisterName("isAccessibilitySelected"), Fn: axElementSelected},
-			{Cmd: objc.RegisterName("isAccessibilityExpanded"), Fn: axElementExpanded},
-			{Cmd: objc.RegisterName("accessibilityHitTest:"), Fn: axElementHitTest},
-			{Cmd: axSelPerformPress, Fn: axElementPress},
-			{Cmd: axSelPerformConfirm, Fn: axElementConfirm},
-			{Cmd: axSelPerformIncrement, Fn: axElementIncrement},
-			{Cmd: axSelPerformDecrement, Fn: axElementDecrement},
-			{Cmd: axSelPerformShowMenu, Fn: axElementShowMenu},
-			{Cmd: axSelPerformPick, Fn: axElementPick},
-			{Cmd: axSelSetValue, Fn: axElementSetValue},
-			{Cmd: axSelSetFocused, Fn: axElementSetFocused},
-			{Cmd: objc.RegisterName("isAccessibilitySelectorAllowed:"), Fn: axElementSelectorAllowed},
-			{Cmd: axSelNumberOfCharacters, Fn: axElementCharacterCount},
-			{Cmd: axSelSelectedText, Fn: axElementSelectedText},
-			{Cmd: axSelSelectedTextRange, Fn: axElementSelectedRange},
-			{Cmd: axSelSetSelectedTextRange, Fn: axElementSetSelectedRange},
-			{Cmd: axSelStringForRange, Fn: axElementStringForRange},
-			{Cmd: axSelRangeForLine, Fn: axElementRangeForLine},
-			{Cmd: axSelLineForIndex, Fn: axElementLineForIndex},
-			{Cmd: axSelFrameForRange, Fn: axElementFrameForRange},
-			{Cmd: axSelInsertionPointLine, Fn: axElementInsertionLine},
-		},
-	)
-	if err != nil {
-		panic("ggui: " + err.Error())
-	}
-	axHandleIvar = axClassElement.InstanceVariable("handle")
-
+		axClassElement, err = objc.RegisterClass(
+			"GgUIAccessibilityElement",
+			objc.GetClass("NSAccessibilityElement"),
+			nil,
+			[]objc.FieldDef{{
+				Name:      "handle",
+				Type:      reflect.TypeFor[int64](),
+				Attribute: objc.ReadOnly,
+			}},
+			[]objc.MethodDef{
+				{Cmd: objc.RegisterName("isAccessibilityElement"), Fn: axIsElement},
+				{Cmd: objc.RegisterName("accessibilityRole"), Fn: axElementRole},
+				{Cmd: objc.RegisterName("accessibilitySubrole"), Fn: axElementSubrole},
+				{Cmd: objc.RegisterName("accessibilityRoleDescription"), Fn: axElementRoleDescription},
+				{Cmd: objc.RegisterName("accessibilityLabel"), Fn: axElementLabel},
+				{Cmd: objc.RegisterName("accessibilityTitle"), Fn: axElementTitle},
+				{Cmd: objc.RegisterName("accessibilityHelp"), Fn: axElementHelp},
+				{Cmd: objc.RegisterName("accessibilityValue"), Fn: axElementValue},
+				{Cmd: objc.RegisterName("accessibilityMinValue"), Fn: axElementMinValue},
+				{Cmd: objc.RegisterName("accessibilityMaxValue"), Fn: axElementMaxValue},
+				{Cmd: objc.RegisterName("accessibilityIdentifier"), Fn: axElementIdentifier},
+				{Cmd: objc.RegisterName("accessibilityFrame"), Fn: axElementFrame},
+				{Cmd: objc.RegisterName("accessibilityParent"), Fn: axElementParent},
+				{Cmd: objc.RegisterName("accessibilityChildren"), Fn: axElementChildren},
+				{Cmd: objc.RegisterName("isAccessibilityEnabled"), Fn: axElementEnabled},
+				{Cmd: objc.RegisterName("isAccessibilityFocused"), Fn: axElementFocused},
+				{Cmd: objc.RegisterName("isAccessibilitySelected"), Fn: axElementSelected},
+				{Cmd: objc.RegisterName("isAccessibilityExpanded"), Fn: axElementExpanded},
+				{Cmd: objc.RegisterName("accessibilityHitTest:"), Fn: axElementHitTest},
+				{Cmd: axSelPerformPress, Fn: axElementPress},
+				{Cmd: axSelPerformConfirm, Fn: axElementConfirm},
+				{Cmd: axSelPerformIncrement, Fn: axElementIncrement},
+				{Cmd: axSelPerformDecrement, Fn: axElementDecrement},
+				{Cmd: axSelPerformShowMenu, Fn: axElementShowMenu},
+				{Cmd: axSelPerformPick, Fn: axElementPick},
+				{Cmd: axSelSetValue, Fn: axElementSetValue},
+				{Cmd: axSelSetFocused, Fn: axElementSetFocused},
+				{Cmd: objc.RegisterName("isAccessibilitySelectorAllowed:"), Fn: axElementSelectorAllowed},
+				{Cmd: axSelNumberOfCharacters, Fn: axElementCharacterCount},
+				{Cmd: axSelSelectedText, Fn: axElementSelectedText},
+				{Cmd: axSelSelectedTextRange, Fn: axElementSelectedRange},
+				{Cmd: axSelSetSelectedTextRange, Fn: axElementSetSelectedRange},
+				{Cmd: axSelStringForRange, Fn: axElementStringForRange},
+				{Cmd: axSelRangeForLine, Fn: axElementRangeForLine},
+				{Cmd: axSelLineForIndex, Fn: axElementLineForIndex},
+				{Cmd: axSelFrameForRange, Fn: axElementFrameForRange},
+				{Cmd: axSelInsertionPointLine, Fn: axElementInsertionLine},
+			},
+		)
+		if err != nil {
+			panic("ggui: " + err.Error())
+		}
+		axHandleIvar = axClassElement.InstanceVariable("handle")
+	})
 }
 
 var axElementBridges sync.Map // objc.ID -> *Bridge; retired elements resolve to nothing
@@ -529,6 +538,7 @@ func axPriority(loud bool) int32 {
 // is the only thread they may be posted from. Elements are resolved here
 // rather than in the diff, because making one is also main-thread work.
 func (d *darwinAX) notify(notes []axNote) {
+	ensureDarwinAX()
 	b := d.bridge
 	if b == nil || d.container.Load() == 0 {
 		return

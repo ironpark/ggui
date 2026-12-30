@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/ggui/internal/platform/webview"
+	"github.com/ironpark/ggui/internal/platform/dcomp"
 	"github.com/ironpark/ggwd/native"
 )
 
@@ -83,8 +83,8 @@ func newComposed(t *testing.T) *composed {
 
 func (c *composed) surface(hwnd uintptr) *fakeComposition {
 	f := &fakeComposition{log: &c.log, next: hwnd * 100}
-	webview.RegisterDCompHost(hwnd, f)
-	c.Cleanup(func() { webview.UnregisterDCompHostIf(hwnd, f) })
+	dcomp.Register(hwnd, f)
+	c.Cleanup(func() { dcomp.UnregisterIf(hwnd, f) })
 	return f
 }
 
@@ -180,7 +180,7 @@ func TestNativeViewOutlivesItsSurface(t *testing.T) {
 	s := c.surface(1)
 	c.attach(w, 1)
 	c.log = nil
-	webview.UnregisterDCompHostIf(1, s)
+	dcomp.UnregisterIf(1, s)
 	if c.refs[101] != 1 || c.refs[7] != 1 {
 		t.Errorf("the view's visual is gone before it is told: %v", c.refs)
 	}

@@ -546,13 +546,14 @@ type inputState struct {
 	touchScroll *hitRegion // what took the pan
 	touchMotion touchMotion
 
-	shortcuts    listenerList[func(KeyEvent) bool] // Host.OnKey handlers, tried before the focused widget
-	chords       []*ShortcutHandle                 // Host.Shortcut handlers
-	appChords    *listenerList[*ShortcutHandle]    // App.Shortcut handlers shared across windows
-	painted      []paintedShortcut                 // Canvas.Shortcut handlers, from the last paint
-	escapes      []paintedEscape                   // Canvas.OnEscape handlers, from the last paint
-	drops        listenerList[func(DropEvent)]     // Host.OnDrop handlers, for drops no region took
-	pendingFocus KeyHandler                        // queued by RequestFocus during input dispatch
+	shortcuts         listenerList[func(KeyEvent) bool] // Host.OnKey handlers, tried before the focused widget
+	chords            []*ShortcutHandle                 // Host.Shortcut handlers
+	dispatchingChords bool                              // true while runChords iterates chords
+	appChords         *listenerList[*ShortcutHandle]    // App.Shortcut handlers shared across windows
+	painted           []paintedShortcut                 // Canvas.Shortcut handlers, from the last paint
+	escapes           []paintedEscape                   // Canvas.OnEscape handlers, from the last paint
+	drops             listenerList[func(DropEvent)]     // Host.OnDrop handlers, for drops no region took
+	pendingFocus      KeyHandler                        // queued by RequestFocus during input dispatch
 
 	// ime ties the platform's input method to the focused widget.
 	ime imeRoute

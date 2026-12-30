@@ -351,9 +351,14 @@ func (q *QuestionnaireWidget) store(item Question, a QuestionAnswer) {
 	all := cloneAnswers(reactive.Peek(q.answers))
 	all[item.Name] = a
 	reactive.Set(q.answers, all)
+	hadErr := q.errors[item.Name] != "" || q.externalErrors[item.Name] != ""
 	delete(q.errors, item.Name)
 	delete(q.externalErrors, item.Name)
-	q.changed()
+	// Only rebuild the step tree when clearing a displayed error banner; normal
+	// answer edits flow reactively to choices and the text field without teardown.
+	if hadErr {
+		q.changed()
+	}
 	if after := q.Status(item.Name); before != after && q.onStatus != nil {
 		q.onStatus(item.Name, after)
 	}
@@ -544,7 +549,6 @@ func (e *questionEmpty) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 func (q *QuestionnaireWidget) build() ggui.Widget {
 	reactive.Get(q.revision)
-	reactive.Get(q.answers)
 	reactive.Get(q.active)
 	q.choices = nil
 	q.input = nil
@@ -915,6 +919,7 @@ var (
 
 func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(c.theme)
+	_ = reactive.Get(c.q.answers)
 	selected := c.selected()
 	strength := pick(c.IsInert(), 1-t.DisabledMix, 1.0)
 	// shadcn's choice is clear inside the input border, a fifth of the input

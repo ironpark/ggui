@@ -288,3 +288,47 @@ func TestOptionalAndShipPackagesUsePublicAPI(t *testing.T) {
 		}
 	}
 }
+
+// TestPlatformAndWDFXBoundaries keeps wdfx decoupled from internal/platform/webview
+// (shared DirectComposition lives in internal/platform/dcomp) and keeps
+// internal/platform free of reverse imports of the public platform package.
+func TestPlatformAndWDFXBoundaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("lists the module's packages")
+	}
+	t.Parallel()
+	out, err := exec.Command("go", "list", "-deps", "./wdfx").Output()
+	if err != nil {
+		t.Fatalf("go list ./wdfx: %v", err)
+	}
+	for dep := range strings.FieldsSeq(string(out)) {
+		if dep == "github.com/ironpark/ggui/internal/platform/webview" ||
+			strings.HasPrefix(dep, "github.com/ironpark/ggui/internal/platform/webview/") {
+			t.Errorf("wdfx must not depend on %s; share DirectComposition via internal/platform/dcomp", dep)
+		}
+	}
+
+	fset := token.NewFileSet()
+	err = filepath.WalkDir("internal/platform", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		for _, imp := range f.Imports {
+			impPath, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				continue
+			}
+			if impPath == "github.com/ironpark/ggui/platform" || strings.HasPrefix(impPath, "github.com/ironpark/ggui/platform/") {
+				t.Errorf("%s imports %s; internal/platform must not import public platform", fset.Position(imp.Pos()), impPath)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

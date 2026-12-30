@@ -2,12 +2,12 @@ package wdfx
 
 import (
 	"github.com/ironpark/ggfx/host"
-	"github.com/ironpark/ggui/internal/platform/webview"
+	"github.com/ironpark/ggui/internal/platform/dcomp"
 	"github.com/ironpark/ggwd/renderer"
 )
 
-// Compile-time check that ggfx v0.15.0+ *host.Surface directly satisfies webview.DCompHost.
-var _ webview.DCompHost = (*host.Surface)(nil)
+// Compile-time check that ggfx v0.15.0+ *host.Surface directly satisfies dcomp.Host.
+var _ dcomp.Host = (*host.Surface)(nil)
 
 // registerDCompSurface binds a ggfx DirectComposition surface to its Win32 HWND
 // in the shared DirectComposition host registry so Windows WebView2 underlay
@@ -19,7 +19,7 @@ func registerDCompSurface(t renderer.Target, s *surface) {
 	registerDCompHost(t.HWND, s.hs, s)
 }
 
-func registerDCompHost(hwnd uintptr, h webview.DCompHost, s *surface) bool {
+func registerDCompHost(hwnd uintptr, h dcomp.Host, s *surface) bool {
 	if hwnd == 0 || h == nil || h.DCompDevice() == 0 {
 		return false
 	}
@@ -27,7 +27,7 @@ func registerDCompHost(hwnd uintptr, h webview.DCompHost, s *surface) bool {
 	s.dcompHWND = hwnd
 	s.dcompHost = h
 	s.dcompMu.Unlock()
-	webview.RegisterDCompHost(hwnd, h)
+	dcomp.Register(hwnd, h)
 	return true
 }
 
@@ -44,10 +44,10 @@ func (s *surface) unregisterDComp() {
 		return
 	}
 	if h != nil {
-		// Synchronous: detaches any active WebView2 underlay visuals on the
+		// Synchronous: detaches any active underlay visuals on the
 		// main thread BEFORE s.hs.Dispose() tears down the DComp device.
-		webview.UnregisterDCompHostIf(hwnd, h)
+		dcomp.UnregisterIf(hwnd, h)
 		return
 	}
-	webview.UnregisterDCompHost(hwnd)
+	dcomp.Unregister(hwnd)
 }

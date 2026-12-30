@@ -497,6 +497,7 @@ func (c *CarouselWidget) placeSnaps() {
 func (c *CarouselWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 	th := themeOrDefault(c.theme)
 	c.inter.Sync()
+	_ = reactive.Get(c.selected)
 	v := c.viewport
 	v.Origin = v.Origin.Add(r.Origin)
 	if i := c.Selected(); i >= 0 && !c.dragging {

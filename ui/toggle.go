@@ -167,6 +167,7 @@ func (t *ToggleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (t *ToggleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	_ = reactive.Get(t.pressed)
 	if t.btn != nil {
 		dst.Paint(t.btn, r)
 	}

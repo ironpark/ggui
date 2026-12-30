@@ -87,7 +87,7 @@ func (s *SwitchWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (s *SwitchWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(s.theme)
 	box := s.paint(dst, r, s)
-	on := reactive.Peek(s.on)
+	on := reactive.Get(s.on)
 	k := controlkit.Ease(dst, t, s.inter.Anchor(box), knobSlot, pick(on, 1.0, 0.0), s.motion)
 	invalid := s.invalidAmount(dst, box)
 	// As shadcn's: the page's background on a light page, and on a dark one

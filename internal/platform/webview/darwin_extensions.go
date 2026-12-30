@@ -9,6 +9,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -126,8 +127,8 @@ const webExtensionCompatShimScript = `(function() {
   var sharedSuspendCancelEvent = noopEvent();
   var sharedNotifications = {
     create: function(id, opts, cb) {
-      if (typeof id === 'object') { cb = opts; opts = id; id = 'mako-notif-' + Date.now(); }
-      return maybeCallback(cb, id || 'mako-notif');
+      if (typeof id === 'object') { cb = opts; opts = id; id = 'ggui-notif-' + Date.now(); }
+      return maybeCallback(cb, id || 'ggui-notif');
     },
     clear: function(id, cb) { return maybeCallback(cb, true); },
     update: function(id, opts, cb) { return maybeCallback(cb, true); },
@@ -193,10 +194,10 @@ const webExtensionCompatShimScript = `(function() {
       });
       def(ns.runtime, 'setUninstallURL', function(url, cb) { return maybeCallback(cb, undefined); });
       def(ns.runtime, 'getPlatformInfo', function(cb) {
-        return maybeCallback(cb, { os: 'mac', arch: 'arm', nacl_arch: 'arm' });
+        return maybeCallback(cb, { os: 'mac', arch: '__GGUI_ARCH__', nacl_arch: '__GGUI_ARCH__' });
       });
       def(ns.runtime, 'getBrowserInfo', function(cb) {
-        return maybeCallback(cb, { name: 'Mako', vendor: 'Mako', version: '1.0', buildID: '' });
+        return maybeCallback(cb, { name: 'ggui', vendor: 'ggui', version: '1.0', buildID: '' });
       });
     }
     if (ns.action) {
@@ -218,7 +219,7 @@ const webExtensionCompatShimScript = `(function() {
       // action's associated webpage tab instead, which tricks extensions like
       // Proton Pass into thinking the popup is an expanded full tab and
       // collapsing their CSS dimensions to 100% x 100%.
-      if (typeof ns.tabs.getCurrent === 'function' && !ns.tabs.getCurrent.__makoWrapped) {
+      if (typeof ns.tabs.getCurrent === 'function' && !ns.tabs.getCurrent.__gguiWrapped) {
         var origGetCurrent = ns.tabs.getCurrent.bind(ns.tabs);
         var wrappedGetCurrent = function(cb) {
           var filterTab = function(tab) {
@@ -240,7 +241,7 @@ const webExtensionCompatShimScript = `(function() {
           }
           return Promise.resolve(filterTab(p));
         };
-        wrappedGetCurrent.__makoWrapped = true;
+        wrappedGetCurrent.__gguiWrapped = true;
         try {
           Object.defineProperty(ns.tabs, 'getCurrent', {
             value: wrappedGetCurrent,
@@ -329,6 +330,22 @@ const webExtensionCompatShimScript = `(function() {
     } catch (e) {}
   });
 })();`
+
+var (
+	webExtCompatShimOnce sync.Once
+	webExtCompatShim     string
+)
+
+func resolvedWebExtensionCompatShimScript() string {
+	webExtCompatShimOnce.Do(func() {
+		arch := "x86-64"
+		if runtime.GOARCH == "arm64" {
+			arch = "arm"
+		}
+		webExtCompatShim = strings.ReplaceAll(webExtensionCompatShimScript, "__GGUI_ARCH__", arch)
+	})
+	return webExtCompatShim
+}
 
 var (
 	darwinExtClassesOnce sync.Once
@@ -655,7 +672,7 @@ func getOrCreateExtProfileOnMain(r *darwinRuntime, profileID string) (*darwinExt
 		if ucc := baseWVCfg.Send(selUserContentController); ucc != 0 {
 			script := r.clsWKUserScript.Send(cocoa.SelAlloc).Send(
 				selInitUserScript,
-				cocoa.String(webExtensionCompatShimScript),
+				cocoa.String(resolvedWebExtensionCompatShimScript()),
 				wkUserScriptInjectionTimeAtDocumentStart,
 				false,
 			)

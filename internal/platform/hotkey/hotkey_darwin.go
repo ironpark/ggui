@@ -10,7 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
-	"github.com/ironpark/ggui/platform"
+	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggwd"
 )
 
@@ -164,7 +164,7 @@ func register(spec Spec, fn func()) (Handle, error) {
 	}
 	keyCode, ok := darwinKeycode(spec.Key)
 	if !ok {
-		return nil, platform.ErrUnsupported
+		return nil, platerr.ErrUnsupported
 	}
 	mods := darwinModifiers(spec.Mods)
 
@@ -224,7 +224,7 @@ func register(spec Spec, fn func()) (Handle, error) {
 	})
 
 	if !ran {
-		regErr = platform.ErrNotRunning
+		regErr = platerr.ErrNotRunning
 	}
 	if regErr != nil {
 		darwinMu.Lock()

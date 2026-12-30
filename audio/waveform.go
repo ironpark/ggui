@@ -300,6 +300,15 @@ func (w *WaveformWidget) Name(name string) *WaveformWidget {
 	return w
 }
 
+type clipPeakCacheKey struct {
+	clip   *ggau.Clip
+	ch     int
+	from   int64
+	to     int64
+	count  int
+	frames int
+}
+
 type waveformNode struct {
 	cfg   *waveformConfig
 	inter ggui.Interactive
@@ -317,6 +326,13 @@ type waveformNode struct {
 	bufL   []peaks.Peak
 	bufR   []peaks.Peak
 	rawBuf []float32
+
+	// Per-lane cached clip peak reductions so steady-state playhead repaints
+	// do not re-scan raw PCM on every frame.
+	clipCacheL      clipPeakCacheKey
+	clipCacheLValid bool
+	clipCacheR      clipPeakCacheKey
+	clipCacheRValid bool
 }
 
 func (n *waveformNode) interactive() bool {
@@ -486,13 +502,13 @@ func (n *waveformNode) Paint(pc *ggui.Paint) {
 			laneH := (inner.Size.H - laneGap) / 2
 			lane0 := ggui.Rct(inner.Origin, ggui.Sz(inner.Size.W, laneH))
 			lane1 := ggui.Rct(ggui.Pt(inner.Origin.X, inner.Origin.Y+laneH+laneGap), ggui.Sz(inner.Size.W, laneH))
-			n.fillPeaks(pk, clip, 0, from, to, numBars, &n.bufL)
-			n.fillPeaks(pk, clip, 1, from, to, numBars, &n.bufR)
+			n.fillPeaks(pk, clip, 0, from, to, numBars, &n.bufL, &n.clipCacheL, &n.clipCacheLValid)
+			n.fillPeaks(pk, clip, 1, from, to, numBars, &n.bufR, &n.clipCacheR, &n.clipCacheRValid)
 			n.drawLane(dst, lane0, n.bufL[:numBars], barW, step, hasPlayhead, playheadX, playedCol, unplayedCol, t.Border)
 			n.drawLane(dst, lane1, n.bufR[:numBars], barW, step, hasPlayhead, playheadX, playedCol, unplayedCol, t.Border)
 		} else {
 			ch := n.cfg.channel
-			n.fillPeaks(pk, clip, ch, from, to, numBars, &n.bufL)
+			n.fillPeaks(pk, clip, ch, from, to, numBars, &n.bufL, &n.clipCacheL, &n.clipCacheLValid)
 			n.drawLane(dst, inner, n.bufL[:numBars], barW, step, hasPlayhead, playheadX, playedCol, unplayedCol, t.Border)
 		}
 	} else if t.Border != nil {
@@ -572,9 +588,10 @@ func (n *waveformNode) drawLane(
 	}
 }
 
-func (n *waveformNode) fillPeaks(pk *peaks.Peaks, clip *ggau.Clip, ch int, from, to int64, count int, dst *[]peaks.Peak) {
+func (n *waveformNode) fillPeaks(pk *peaks.Peaks, clip *ggau.Clip, ch int, from, to int64, count int, dst *[]peaks.Peak, cacheKey *clipPeakCacheKey, cacheValid *bool) {
 	if cap(*dst) < count {
 		*dst = make([]peaks.Peak, count)
+		*cacheValid = false
 	}
 	out := (*dst)[:count]
 
@@ -583,9 +600,23 @@ func (n *waveformNode) fillPeaks(pk *peaks.Peaks, clip *ggau.Clip, ch int, from,
 	framesPerBar := float64(to-from) / float64(count)
 	useClip := clip != nil && (pk == nil || framesPerBar < float64(pk.Resolution()))
 	if useClip {
+		key := clipPeakCacheKey{
+			clip:   clip,
+			ch:     ch,
+			from:   from,
+			to:     to,
+			count:  count,
+			frames: clip.Frames(),
+		}
+		if *cacheValid && *cacheKey == key {
+			return
+		}
 		n.fillFromClip(clip, ch, from, to, out)
+		*cacheKey = key
+		*cacheValid = true
 		return
 	}
+	*cacheValid = false
 	if pk == nil {
 		clear(out)
 		return
@@ -602,7 +633,9 @@ func (n *waveformNode) fillFromClip(clip *ggau.Clip, ch int, from, to int64, out
 	}
 	span := to - from
 	clipFrames := int64(clip.Frames())
-	// Read the visible slice in bounded chunks into reusable rawBuf.
+	// Read each bar across its full [a, end) span in bounded chunks using the
+	// reusable rawBuf so long clips without Peaks are neither truncated at
+	// maxChunkFrames nor allocate per bar.
 	const maxChunkFrames = 4096
 	for i := range out {
 		a := from + (int64(i)*span)/int64(len(out))
@@ -610,29 +643,45 @@ func (n *waveformNode) fillFromClip(clip *ggau.Clip, ch int, from, to int64, out
 		if b <= a {
 			b = a + 1
 		}
-		if a < 0 || a >= clipFrames {
+		if a < 0 {
+			a = 0
+		}
+		if a >= clipFrames || b <= a {
 			continue
 		}
-		need := int(b - a)
-		if need > maxChunkFrames {
-			need = maxChunkFrames
-		}
-		samplesNeeded := need * chans
-		if cap(n.rawBuf) < samplesNeeded {
-			n.rawBuf = make([]float32, samplesNeeded)
-		}
-		buf := n.rawBuf[:samplesNeeded]
-		got := clip.ReadFramesAt(buf, int(a))
-		if got <= 0 {
-			continue
-		}
+		end := min(b, clipFrames)
 		var minV, maxV float32 = math.MaxFloat32, -math.MaxFloat32
 		var sumSq float64
 		var valid int
-		for fr := range got {
-			if ch == peaks.Mix {
-				for c := range chans {
-					v := buf[fr*chans+c]
+		for pos := a; pos < end; {
+			need := int(min(end-pos, int64(maxChunkFrames)))
+			samplesNeeded := need * chans
+			if cap(n.rawBuf) < samplesNeeded {
+				n.rawBuf = make([]float32, samplesNeeded)
+			}
+			buf := n.rawBuf[:samplesNeeded]
+			got := clip.ReadFramesAt(buf, int(pos))
+			if got <= 0 {
+				break
+			}
+			for fr := range got {
+				if ch == peaks.Mix {
+					for c := range chans {
+						v := buf[fr*chans+c]
+						if v != v {
+							continue
+						}
+						if v < minV {
+							minV = v
+						}
+						if v > maxV {
+							maxV = v
+						}
+						sumSq += float64(v) * float64(v)
+						valid++
+					}
+				} else if ch >= 0 && ch < chans {
+					v := buf[fr*chans+ch]
 					if v != v {
 						continue
 					}
@@ -645,20 +694,8 @@ func (n *waveformNode) fillFromClip(clip *ggau.Clip, ch int, from, to int64, out
 					sumSq += float64(v) * float64(v)
 					valid++
 				}
-			} else if ch >= 0 && ch < chans {
-				v := buf[fr*chans+ch]
-				if v != v {
-					continue
-				}
-				if v < minV {
-					minV = v
-				}
-				if v > maxV {
-					maxV = v
-				}
-				sumSq += float64(v) * float64(v)
-				valid++
 			}
+			pos += int64(got)
 		}
 		if valid > 0 {
 			out[i] = peaks.Peak{

@@ -38,7 +38,7 @@ func TestAppOpenURLPreStartBufferingAndFIFO(t *testing.T) {
 
 	// App starts: URLs have a handler so they drain, while files have no handler
 	// yet so they stay buffered.
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 	if !a.hasAppPosted() {
 		t.Fatal("expected postApp drain after onStart for buffered URLs")
 	}
@@ -83,7 +83,7 @@ func TestAppOpenURLRingBufferCap(t *testing.T) {
 	a.OnOpenURL(func(u string) { gotURLs = append(gotURLs, u) })
 	a.OnOpenFiles(func(paths []string) { gotFiles = append(gotFiles, paths) })
 
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 	a.runAppPosted()
 
 	if len(gotURLs) != openURLPendingCap {
@@ -105,7 +105,7 @@ func TestAppOpenURLUnsubscribeBeforeFlushSkipsQueuedDelivery(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 
 	s := a.openURLState()
 
@@ -172,7 +172,7 @@ func TestAppOpenURLReactiveOwnerAutoCleanup(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 
 	s := a.openURLState()
 	var gotURLs []string
@@ -214,7 +214,7 @@ func TestAppOpenFilesSliceImmutabilityBetweenSubscribers(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 
 	var got1, got2 []string
 	a.OnOpenFiles(func(paths []string) {
@@ -255,7 +255,7 @@ func TestAppOpenURLCloseCleansUpStateAndGuardsNil(t *testing.T) {
 
 	called := false
 	a.OnOpenURL(func(string) { called = true })
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 	a.emitOpenURL(a.openURLState(), "myapp://before-close")
 
 	a.Close()
@@ -295,7 +295,7 @@ func TestAppOpenURLColdArgsOptInAndDeferredClassification(t *testing.T) {
 	s.mu.Unlock()
 
 	// Start app with NO handlers registered yet: cold args must NOT be classified.
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 	s.mu.Lock()
 	classified := s.coldArgsClassified
 	s.mu.Unlock()
@@ -347,7 +347,7 @@ func TestAppOpenURLSingleInstanceNilCallbackForwards(t *testing.T) {
 	var gotFiles [][]string
 	a.OnOpenURL(func(u string) { gotURLs = append(gotURLs, u) })
 	a.OnOpenFiles(func(paths []string) { gotFiles = append(gotFiles, paths) })
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 
 	origArgs := os.Args
 	t.Cleanup(func() { os.Args = origArgs })
@@ -395,7 +395,7 @@ func TestAppOpenURLConcurrentEmitAndUnsubscribeRace(t *testing.T) {
 	t.Parallel()
 	a := New(Config{}, func() Widget { return sized(0, 0) })
 	defer a.Close()
-	runAppHooks(&appStartedHooks, a)
+	a.onStarted()
 
 	s := a.openURLState()
 	var wg sync.WaitGroup

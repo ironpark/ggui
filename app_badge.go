@@ -154,20 +154,15 @@ func (s *appBadgeState) flushBadge() {
 	taskbarSetBadge(label)
 }
 
-var (
-	appBadgesMu sync.Mutex
-	appBadges   = map[*App]*appBadgeState{}
-)
-
 func getAppBadgeState(a *App, create bool) *appBadgeState {
-	appBadgesMu.Lock()
-	defer appBadgesMu.Unlock()
-	st := appBadges[a]
+	a.featureMu.Lock()
+	defer a.featureMu.Unlock()
+	st := a.badges
 	if st == nil && create {
 		st = &appBadgeState{
 			windows: map[*Window]windowProgressEntry{},
 		}
-		appBadges[a] = st
+		a.badges = st
 	}
 	return st
 }
@@ -194,113 +189,103 @@ func normalizeProgressState(s ProgressState) ProgressState {
 	return s
 }
 
-func init() {
-	registerAppBeforeSetupHook(func(a *App) {
-		taskbarSetAppID(AppID())
-		st := getAppBadgeState(a, true)
+func onAppBadgeBeforeSetup(a *App) {
+	taskbarSetAppID(AppID())
+	st := getAppBadgeState(a, true)
+	st.mu.Lock()
+	if !st.closed {
+		st.started = true
+	}
+	hasBadge := st.badgeSet
+	aggState, _ := st.aggregateLocked()
+	st.mu.Unlock()
+
+	if hasBadge {
+		st.flushBadge()
+	}
+	if aggState != ProgressNone {
+		st.flushSharedProgress(true)
+	}
+}
+
+func onAppBadgeStarted(a *App) {
+	taskbarSetAppID(AppID())
+	st := getAppBadgeState(a, false)
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	hasBadge := st.badgeSet
+	aggState, _ := st.aggregateLocked()
+	st.mu.Unlock()
+	if hasBadge {
+		st.flushBadge()
+	}
+	if aggState != ProgressNone {
+		st.flushSharedProgress(false)
+	}
+}
+
+func onWindowBadgeOpened(w *Window) {
+	if w == nil || w.app == nil {
+		return
+	}
+	nw := w.window.Load()
+	if nw == nil {
+		return
+	}
+	hwnd := native.Handle(nw)
+	if hwnd == 0 {
+		return
+	}
+	var entry windowProgressEntry
+	if st := getAppBadgeState(w.app, false); st != nil {
 		st.mu.Lock()
-		if !st.closed {
-			st.started = true
-		}
-		hasBadge := st.badgeSet
-		aggState, _ := st.aggregateLocked()
+		entry = st.windows[w]
 		st.mu.Unlock()
+	}
+	taskbarWindowOpened(hwnd, toTaskbarProgress(entry.state), entry.value)
+}
 
-		if hasBadge {
-			st.flushBadge()
-		}
-		if aggState != ProgressNone {
-			st.flushSharedProgress(true)
-		}
-	})
-
-	registerAppStartedHook(func(a *App) {
-		taskbarSetAppID(AppID())
-		st := getAppBadgeState(a, false)
-		if st == nil {
-			return
-		}
-		st.mu.Lock()
-		hasBadge := st.badgeSet
-		aggState, _ := st.aggregateLocked()
-		st.mu.Unlock()
-		if hasBadge {
-			st.flushBadge()
-		}
-		if aggState != ProgressNone {
-			st.flushSharedProgress(false)
-		}
-	})
-
-	registerWindowOpenedHook(func(w *Window) {
-		if w == nil || w.app == nil {
-			return
-		}
-		nw := w.window.Load()
-		if nw == nil {
-			return
-		}
-		hwnd := native.Handle(nw)
-		if hwnd == 0 {
-			return
-		}
-		var entry windowProgressEntry
-		if st := getAppBadgeState(w.app, false); st != nil {
-			st.mu.Lock()
-			entry = st.windows[w]
-			st.mu.Unlock()
-		}
-		taskbarWindowOpened(hwnd, toTaskbarProgress(entry.state), entry.value)
-	})
-
-	registerWindowReleasingHook(func(w *Window) {
-		if w == nil || w.app == nil {
-			return
-		}
-		var hwnd uintptr
-		if nw := w.window.Load(); nw != nil {
-			hwnd = native.Handle(nw)
-		}
-		st := getAppBadgeState(w.app, false)
-		if st == nil {
-			if hwnd != 0 {
-				taskbarWindowClosed(hwnd)
-			}
-			return
-		}
-		st.applyMu.Lock()
-		defer st.applyMu.Unlock()
-
-		st.mu.Lock()
-		_, existed := st.windows[w]
-		delete(st.windows, w)
-		started := st.started && !st.closed
-		st.mu.Unlock()
-
+func onWindowBadgeReleasing(w *Window) {
+	if w == nil || w.app == nil {
+		return
+	}
+	var hwnd uintptr
+	if nw := w.window.Load(); nw != nil {
+		hwnd = native.Handle(nw)
+	}
+	st := getAppBadgeState(w.app, false)
+	if st == nil {
 		if hwnd != 0 {
 			taskbarWindowClosed(hwnd)
 		}
-		if existed && started {
-			st.flushSharedProgressLocked(false)
-		}
-	})
+		return
+	}
+	st.applyMu.Lock()
+	defer st.applyMu.Unlock()
 
-	registerAppBeforeCloseHook(func(a *App) {
-		clearAppBadgeState(a, false)
-	})
+	st.mu.Lock()
+	_, existed := st.windows[w]
+	delete(st.windows, w)
+	started := st.started && !st.closed
+	st.mu.Unlock()
 
-	registerAppClosedHook(func(a *App) {
-		clearAppBadgeState(a, true)
-	})
+	if hwnd != 0 {
+		taskbarWindowClosed(hwnd)
+	}
+	if existed && started {
+		st.flushSharedProgressLocked(false)
+	}
 }
 
 func clearAppBadgeState(a *App, deleteEntry bool) {
-	appBadgesMu.Lock()
-	st := appBadges[a]
+	a.featureMu.Lock()
+	st := a.badges
 	if deleteEntry {
-		delete(appBadges, a)
+		a.badges = nil
 	}
-	appBadgesMu.Unlock()
+	a.featureMu.Unlock()
 	if st == nil {
 		return
 	}
