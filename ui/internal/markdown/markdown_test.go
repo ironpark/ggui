@@ -488,3 +488,37 @@ func benchDoc() string {
 		"| Name | Value |\n|:-----|------:|\n| a | 1 |\n| b | 2 |\n\n> A quote with *style*.\n\n"
 	return strings.Repeat(section, 20)
 }
+
+func TestReparseIntoWithDetailsAndSVG(t *testing.T) {
+	t.Parallel()
+	opts := Options{Details: true, SVG: true}
+	chunks := []string{
+		"# Header\n\n<details><summary>Open</summary>\n\nHidden body.\n\n</details>\n\n",
+		"<svg viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>\n\n",
+		"Paragraph one.\n\n",
+		"Paragraph two ",
+		"with more words.\n\n",
+		"<details><summary>Second</summary>\n\nStreaming ",
+		"inside details.\n\n</details>\n\n",
+		"Final paragraph.",
+	}
+	var src string
+	var prev []Block
+	var prevSrc string
+	keptAny := false
+	for _, ch := range chunks {
+		src += ch
+		got, kept := ReparseIntoWith(prev, prevSrc, src, true, opts)
+		if kept > 0 {
+			keptAny = true
+		}
+		want := ParseWith(src, true, opts)
+		if dump(got) != dump(want) {
+			t.Fatalf("ReparseIntoWith mismatch for %q:\ngot:  %s\nwant: %s", src, dump(got), dump(want))
+		}
+		prev, prevSrc = got, src
+	}
+	if !keptAny {
+		t.Fatal("expected ReparseIntoWith with Details+SVG to incrementally keep prefix blocks")
+	}
+}

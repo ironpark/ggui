@@ -78,6 +78,8 @@ type AccordionWidget struct {
 	heights     []float64
 	env         ggui.Env
 	line        float64 // one line of a header's text
+	lastHitID   any
+	keysBound   bool
 }
 
 // Accordion binds open section keys. By default opening a section closes the
@@ -229,6 +231,12 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// lines the header runs to.
 	label := env.ResolveText(t.Label)
 	a.line = label.Size * label.LineHeight
+	hitID := a.HitID()
+	syncKeys := !a.keysBound || !property.Same(a.lastHitID, hitID)
+	if syncKeys {
+		a.lastHitID = hitID
+		a.keysBound = true
+	}
 	for i := range a.items {
 		if a.items[i].disabledSrc != nil {
 			a.items[i].disabled = reactive.Get(a.items[i].disabledSrc)
@@ -236,10 +244,12 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		item := a.items[i]
 		h := a.headers[i]
-		h.SetKey(struct {
-			Group any
-			Item  string
-		}{a.HitID(), item.key})
+		if syncKeys {
+			h.SetKey(struct {
+				Group any
+				Item  string
+			}{hitID, item.key})
+		}
 		fg := pick(item.disabled, t.Disabled(t.Fg), t.Fg)
 		room := ggui.Loose(ggui.Sz(max(c.MaxW-chevron, 0), ggui.Unbounded))
 		if h.text != nil {

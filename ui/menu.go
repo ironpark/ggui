@@ -233,15 +233,37 @@ func (m *MenuWidget) column(entries []ggui.Widget) ggui.Widget {
 	return newMenuColumn(entries)
 }
 
+type menuColumnCacheKey struct {
+	minW, maxW       float64
+	fill             bool
+	inert            bool
+	theme            *theme.Theme
+	envText          ggui.TextStyle
+	scale, textScale float64
+	fontGen          uint64
+	dir              ggui.TextDirection
+	lang             string
+}
+
+func (k menuColumnCacheKey) same(o menuColumnCacheKey) bool {
+	return k.minW == o.minW && k.maxW == o.maxW && k.fill == o.fill && k.inert == o.inert &&
+		k.theme == o.theme && k.envText.Equal(o.envText) && k.scale == o.scale &&
+		k.textScale == o.textScale && k.fontGen == o.fontGen && k.dir == o.dir && k.lang == o.lang
+}
+
 // menuColumn stacks a menu's entries at one width: the widest entry's,
 // within what its constraints allow. A Column would stretch them to all
 // the room there is, and a panel as wide as its entries has none to give.
 type menuColumn struct {
 	widgetseal.Impl
-	entries []ggui.Widget
-	sizes   []ggui.Size
-	tops    []float64
-	fill    bool // take all the width there is, as a Select's list does
+	entries   []ggui.Widget
+	sizes     []ggui.Size
+	tops      []float64
+	fill      bool // take all the width there is, as a Select's list does
+	cacheable bool // true when entries are static (e.g. Select rows) and safe to cache across passes
+	laidValid bool
+	laidKey   menuColumnCacheKey
+	laidSize  ggui.Size
 }
 
 func newMenuColumn(entries []ggui.Widget) *menuColumn {
@@ -262,6 +284,28 @@ func menuEntryWidthIndependent(e ggui.Widget) bool {
 }
 
 func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if col.cacheable {
+		envText := env.Text()
+		envText.Color = nil
+		key := menuColumnCacheKey{
+			minW:      c.MinW,
+			maxW:      c.MaxW,
+			fill:      col.fill,
+			inert:     env.Inert(),
+			theme:     themeOf(env),
+			envText:   envText,
+			scale:     ggui.CurrentScale(),
+			textScale: env.TextScale(),
+			fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+			dir:       env.Direction(),
+			lang:      env.Language(),
+		}
+		if col.laidValid && key.same(col.laidKey) {
+			return c.Constrain(col.laidSize)
+		}
+		col.laidKey = key
+		col.laidValid = false
+	}
 	w := c.MaxW
 	measured := false
 	if c.MinW < c.MaxW && !(col.fill && c.MaxW < ggui.Unbounded) {
@@ -283,6 +327,10 @@ func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			col.sizes[i].W = w
 		}
 		h += col.sizes[i].H
+	}
+	if col.cacheable {
+		col.laidSize = ggui.Sz(w, h)
+		col.laidValid = true
 	}
 	return c.Constrain(ggui.Sz(w, h))
 }

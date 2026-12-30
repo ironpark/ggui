@@ -687,6 +687,12 @@ func (r *Rope) Replace(lo, hi int, s string) {
 		r.tree = buildRopeFromString(s)
 		return
 	}
+	if len(s) <= ropeMaxChunk {
+		if updated, ok := tryReplaceInterior(r.tree, uint32(lo), uint32(hi), s); ok {
+			r.tree = updated
+			return
+		}
+	}
 	left, rest := splitRopeAt(r.tree, uint32(lo))
 	_, right := splitRopeAt(rest, uint32(hi-lo))
 	mid := buildRopeFromString(s)
@@ -694,31 +700,32 @@ func (r *Rope) Replace(lo, hi int, s string) {
 }
 
 // tryInsertInterior attempts an O(log N) single-path CoW update when off falls
-// strictly inside an existing chunk (so neither neighbor boundary can change)
-// and the combined chunk fits within ropeMaxChunk.
+// strictly inside an existing chunk, or at BOF/EOF (where no adjacent seam
+// exists on that side), and the combined chunk fits within ropeMaxChunk.
 func tryInsertInterior(rt ropeTree, off uint32, s string) (ropeTree, bool) {
 	if rt.height == 0 {
-		nl, ok := tryInsertInteriorLeaf(rt.leaf, off, s)
+		nl, ok := tryInsertInteriorLeaf(rt.leaf, off, s, true, true)
 		if !ok {
 			return ropeTree{}, false
 		}
 		return ropeTree{leaf: nl, height: 0}, true
 	}
-	nn, ok := tryInsertInteriorInternal(rt.node, off, s)
+	nn, ok := tryInsertInteriorInternal(rt.node, off, s, true, true)
 	if !ok {
 		return ropeTree{}, false
 	}
 	return ropeTree{node: nn, height: rt.height}, true
 }
 
-func tryInsertInteriorLeaf(l *ropeLeaf, off uint32, s string) (*ropeLeaf, bool) {
+func tryInsertInteriorLeaf(l *ropeLeaf, off uint32, s string, atStart, atEnd bool) (*ropeLeaf, bool) {
 	rem := off
-	for i := range int(l.count) {
+	cnt := int(l.count)
+	for i := range cnt {
 		b := l.chunkSum[i].Bytes
-		if rem < b {
-			// Require strictly interior (0 < rem < b) unless this is the sole chunk
-			// of a singleton leaf, where boundary seams cannot exist.
-			if rem == 0 {
+		isFirst := atStart && i == 0
+		isLast := atEnd && i == cnt-1
+		if rem < b || (isLast && rem == b) {
+			if rem == 0 && !isFirst {
 				return nil, false
 			}
 			c := l.chunks[i]
@@ -743,7 +750,7 @@ func tryInsertInteriorLeaf(l *ropeLeaf, off uint32, s string) (*ropeLeaf, bool) 
 	return nil, false
 }
 
-func tryInsertInteriorInternal(n *ropeInternal, off uint32, s string) (*ropeInternal, bool) {
+func tryInsertInteriorInternal(n *ropeInternal, off uint32, s string, atStart, atEnd bool) (*ropeInternal, bool) {
 	rem := off
 	cnt := int(n.count)
 	j := 0
@@ -751,8 +758,10 @@ func tryInsertInteriorInternal(n *ropeInternal, off uint32, s string) (*ropeInte
 		rem -= n.childSum[j].Bytes
 		j++
 	}
+	childStart := atStart && j == 0
+	childEnd := atEnd && j == cnt-1
 	if n.height == 1 {
-		nl, ok := tryInsertInteriorLeaf(n.leaves[j], rem, s)
+		nl, ok := tryInsertInteriorLeaf(n.leaves[j], rem, s, childStart, childEnd)
 		if !ok {
 			return nil, false
 		}
@@ -762,7 +771,7 @@ func tryInsertInteriorInternal(n *ropeInternal, off uint32, s string) (*ropeInte
 		nn.summary = sumSummaries(nn.childSum[:nn.count])
 		return &nn, true
 	}
-	nc, ok := tryInsertInteriorInternal(n.nodes[j], rem, s)
+	nc, ok := tryInsertInteriorInternal(n.nodes[j], rem, s, childStart, childEnd)
 	if !ok {
 		return nil, false
 	}
@@ -776,22 +785,23 @@ func tryInsertInteriorInternal(n *ropeInternal, off uint32, s string) (*ropeInte
 func tryDeleteInterior(rt ropeTree, lo, hi uint32) (ropeTree, bool) {
 	singleton := rt.singleChunk()
 	if rt.height == 0 {
-		nl, ok := tryDeleteInteriorLeaf(rt.leaf, lo, hi, singleton)
+		nl, ok := tryDeleteInteriorLeaf(rt.leaf, lo, hi, singleton, true, true)
 		if !ok {
 			return ropeTree{}, false
 		}
 		return ropeTree{leaf: nl, height: 0}, true
 	}
-	nn, ok := tryDeleteInteriorInternal(rt.node, lo, hi)
+	nn, ok := tryDeleteInteriorInternal(rt.node, lo, hi, true, true)
 	if !ok {
 		return ropeTree{}, false
 	}
 	return ropeTree{node: nn, height: rt.height}, true
 }
 
-func tryDeleteInteriorLeaf(l *ropeLeaf, lo, hi uint32, singleton bool) (*ropeLeaf, bool) {
+func tryDeleteInteriorLeaf(l *ropeLeaf, lo, hi uint32, singleton, atStart, atEnd bool) (*ropeLeaf, bool) {
 	var pos uint32
-	for i := range int(l.count) {
+	cnt := int(l.count)
+	for i := range cnt {
 		b := l.chunkSum[i].Bytes
 		end := pos + b
 		if lo < end {
@@ -804,7 +814,9 @@ func tryDeleteInteriorLeaf(l *ropeLeaf, lo, hi uint32, singleton bool) (*ropeLea
 			if newLen <= 0 {
 				return nil, false
 			}
-			if !singleton && (lLo == 0 || lHi == b || newLen < ropeMinChunk) {
+			isFirst := atStart && i == 0
+			isLast := atEnd && i == cnt-1
+			if !singleton && (newLen < ropeMinChunk || (lLo == 0 && !isFirst) || (lHi == b && !isLast)) {
 				return nil, false
 			}
 			c := l.chunks[i]
@@ -825,17 +837,20 @@ func tryDeleteInteriorLeaf(l *ropeLeaf, lo, hi uint32, singleton bool) (*ropeLea
 	return nil, false
 }
 
-func tryDeleteInteriorInternal(n *ropeInternal, lo, hi uint32) (*ropeInternal, bool) {
+func tryDeleteInteriorInternal(n *ropeInternal, lo, hi uint32, atStart, atEnd bool) (*ropeInternal, bool) {
 	var pos uint32
-	for j := range int(n.count) {
+	cnt := int(n.count)
+	for j := range cnt {
 		b := n.childSum[j].Bytes
 		end := pos + b
 		if lo < end {
 			if hi > end {
 				return nil, false
 			}
+			childStart := atStart && j == 0
+			childEnd := atEnd && j == cnt-1
 			if n.height == 1 {
-				nl, ok := tryDeleteInteriorLeaf(n.leaves[j], lo-pos, hi-pos, false)
+				nl, ok := tryDeleteInteriorLeaf(n.leaves[j], lo-pos, hi-pos, false, childStart, childEnd)
 				if !ok {
 					return nil, false
 				}
@@ -845,7 +860,101 @@ func tryDeleteInteriorInternal(n *ropeInternal, lo, hi uint32) (*ropeInternal, b
 				nn.summary = sumSummaries(nn.childSum[:nn.count])
 				return &nn, true
 			}
-			nc, ok := tryDeleteInteriorInternal(n.nodes[j], lo-pos, hi-pos)
+			nc, ok := tryDeleteInteriorInternal(n.nodes[j], lo-pos, hi-pos, childStart, childEnd)
+			if !ok {
+				return nil, false
+			}
+			nn := *n
+			nn.nodes[j] = nc
+			nn.childSum[j] = nc.summary
+			nn.summary = sumSummaries(nn.childSum[:nn.count])
+			return &nn, true
+		}
+		pos = end
+	}
+	return nil, false
+}
+
+func tryReplaceInterior(rt ropeTree, lo, hi uint32, s string) (ropeTree, bool) {
+	singleton := rt.singleChunk()
+	if rt.height == 0 {
+		nl, ok := tryReplaceInteriorLeaf(rt.leaf, lo, hi, s, singleton, true, true)
+		if !ok {
+			return ropeTree{}, false
+		}
+		return ropeTree{leaf: nl, height: 0}, true
+	}
+	nn, ok := tryReplaceInteriorInternal(rt.node, lo, hi, s, true, true)
+	if !ok {
+		return ropeTree{}, false
+	}
+	return ropeTree{node: nn, height: rt.height}, true
+}
+
+func tryReplaceInteriorLeaf(l *ropeLeaf, lo, hi uint32, s string, singleton, atStart, atEnd bool) (*ropeLeaf, bool) {
+	var pos uint32
+	cnt := int(l.count)
+	for i := range cnt {
+		b := l.chunkSum[i].Bytes
+		end := pos + b
+		if lo < end {
+			if hi > end {
+				return nil, false
+			}
+			lLo := lo - pos
+			lHi := hi - pos
+			newLen := int(b) - int(lHi-lLo) + len(s)
+			if newLen <= 0 || newLen > ropeMaxChunk {
+				return nil, false
+			}
+			isFirst := atStart && i == 0
+			isLast := atEnd && i == cnt-1
+			if !singleton && (newLen < ropeMinChunk || (lLo == 0 && !isFirst) || (lHi == b && !isLast)) {
+				return nil, false
+			}
+			c := l.chunks[i]
+			var sb strings.Builder
+			sb.Grow(newLen)
+			sb.WriteString(c[:lLo])
+			sb.WriteString(s)
+			sb.WriteString(c[lHi:])
+			nc := sb.String()
+			ns := summarizeChunk(nc)
+			nl := *l
+			nl.chunks[i] = nc
+			nl.chunkSum[i] = ns
+			nl.summary = sumSummaries(nl.chunkSum[:nl.count])
+			return &nl, true
+		}
+		pos = end
+	}
+	return nil, false
+}
+
+func tryReplaceInteriorInternal(n *ropeInternal, lo, hi uint32, s string, atStart, atEnd bool) (*ropeInternal, bool) {
+	var pos uint32
+	cnt := int(n.count)
+	for j := range cnt {
+		b := n.childSum[j].Bytes
+		end := pos + b
+		if lo < end {
+			if hi > end {
+				return nil, false
+			}
+			childStart := atStart && j == 0
+			childEnd := atEnd && j == cnt-1
+			if n.height == 1 {
+				nl, ok := tryReplaceInteriorLeaf(n.leaves[j], lo-pos, hi-pos, s, false, childStart, childEnd)
+				if !ok {
+					return nil, false
+				}
+				nn := *n
+				nn.leaves[j] = nl
+				nn.childSum[j] = nl.summary
+				nn.summary = sumSummaries(nn.childSum[:nn.count])
+				return &nn, true
+			}
+			nc, ok := tryReplaceInteriorInternal(n.nodes[j], lo-pos, hi-pos, s, childStart, childEnd)
 			if !ok {
 				return nil, false
 			}

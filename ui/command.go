@@ -137,6 +137,15 @@ type CommandWidget struct {
 	words              *Strings // the Strings of the last layout
 	dismiss            func()   // closes the dialog it is in, set by CommandDialog
 	inDialog           bool     // rows take the dialog's larger radius
+	hasDisabledSrc     bool     // any entry carries BindDisabled
+	hasCustomLeading   bool     // any entry carries a custom Leading/Icon widget
+	matchGen           uint64   // bumped whenever matched changes
+	disabledGen        uint64   // bumped whenever an entry's disabled flag changes
+	itemStyleGen       uint64   // bumped whenever item styling/labels change
+	appliedItemsReady  bool
+	appliedItemRadius  float64
+	appliedItemMenu    bool
+	appliedItemStay    bool
 	// menuRows draws the list as a combobox's: a menu's rows, padding and
 	// panel, and a muted empty line.
 	menuRows      bool
@@ -191,6 +200,11 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 	c.highlight = -1
 	c.initialized = false
 	c.revealPending = false
+	c.hasDisabledSrc = false
+	c.hasCustomLeading = false
+	c.appliedItemsReady = false
+	c.matchGen++
+	c.itemStyleGen++
 	c.rects = make([]ggui.Rect, len(entries))
 	if len(c.results.headings) > 0 {
 		active := make(map[string]struct{}, len(entries))
@@ -207,6 +221,7 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 	}
 	for i, e := range entries {
 		if e.disabledSrc != nil {
+			c.hasDisabledSrc = true
 			c.entries[i].disabled = reactive.Peek(e.disabledSrc)
 			e.disabled = c.entries[i].disabled
 		}
@@ -217,6 +232,7 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 			item.Shortcut(e.shortcut)
 		}
 		if e.icon != nil {
+			c.hasCustomLeading = true
 			item.Icon(e.icon)
 		}
 		if e.checks {
@@ -385,6 +401,7 @@ func (c *CommandWidget) ensureSearchEntries() {
 func (c *CommandWidget) updateEntrySearch(i int) {
 	if i >= 0 && i < len(c.entries) {
 		c.searchIdx.valid = false
+		c.itemStyleGen++
 	}
 }
 
@@ -396,6 +413,7 @@ func (c *CommandWidget) filter() {
 	}
 	c.initialized = true
 	c.lastQuery = query
+	c.matchGen++
 	c.matched = c.matched[:0]
 	c.highlight = -1
 	if query == "" {
@@ -501,11 +519,16 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
 	c.env = env
 	c.localize(env)
-	for i := range c.entries {
-		if c.entries[i].disabledSrc != nil {
-			d := reactive.Get(c.entries[i].disabledSrc)
-			c.entries[i].disabled = d
-			c.items[i].Disabled(d)
+	if c.hasDisabledSrc {
+		for i := range c.entries {
+			if c.entries[i].disabledSrc != nil {
+				d := reactive.Get(c.entries[i].disabledSrc)
+				if d != c.entries[i].disabled {
+					c.entries[i].disabled = d
+					c.items[i].Disabled(d)
+					c.disabledGen++
+				}
+			}
 		}
 	}
 	c.filter()
@@ -534,10 +557,18 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	if c.inDialog {
 		radius = t.Radius
 	}
-	for _, item := range c.items {
-		item.radius = radius
-		item.style = pick(c.menuRows, menuStyle, commandStyle)
-		item.stay = c.keepOpen
+	if !c.appliedItemsReady || c.appliedItemRadius != radius || c.appliedItemMenu != c.menuRows || c.appliedItemStay != c.keepOpen {
+		style := pick(c.menuRows, menuStyle, commandStyle)
+		for _, item := range c.items {
+			item.radius = radius
+			item.style = style
+			item.stay = c.keepOpen
+		}
+		c.appliedItemsReady = true
+		c.appliedItemRadius = radius
+		c.appliedItemMenu = c.menuRows
+		c.appliedItemStay = c.keepOpen
+		c.itemStyleGen++
 	}
 	height := c.height
 	if !c.stable {
@@ -651,6 +682,26 @@ type commandRow struct {
 	size        ggui.Size
 }
 
+type commandResultsCacheKey struct {
+	matchGen, disabledGen, itemStyleGen uint64
+	maxW                                float64
+	popup                               *widget.PopupWidget
+	inert                               bool
+	theme                               *theme.Theme
+	envText                             ggui.TextStyle
+	scale, textScale                    float64
+	fontGen                             uint64
+	dir                                 ggui.TextDirection
+	lang                                string
+}
+
+func (k commandResultsCacheKey) same(o commandResultsCacheKey) bool {
+	return k.matchGen == o.matchGen && k.disabledGen == o.disabledGen && k.itemStyleGen == o.itemStyleGen &&
+		k.maxW == o.maxW && k.popup == o.popup && k.inert == o.inert && k.theme == o.theme &&
+		k.envText.Equal(o.envText) && k.scale == o.scale && k.textScale == o.textScale &&
+		k.fontGen == o.fontGen && k.dir == o.dir && k.lang == o.lang
+}
+
 type commandResults struct {
 	widgetseal.Impl
 	owner     *CommandWidget
@@ -659,6 +710,9 @@ type commandResults struct {
 	headings  map[string]*widget.BoxWidget // each group's heading, kept across layouts
 	empty     *widget.TextWidget
 	emptySize ggui.Size
+	laidValid bool
+	laidKey   commandResultsCacheKey
+	laidSize  ggui.Size
 }
 
 // heading is the kept heading of group: small, medium and muted, in a
@@ -678,8 +732,6 @@ func (r *commandResults) heading(group string, t *theme.Theme) *widget.BoxWidget
 func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := r.owner
 	t := themeOf(env)
-	r.rows = r.rows[:0]
-	r.tops = r.tops[:0]
 	actions := 0
 	for _, i := range c.matched {
 		if !c.entries[i].line {
@@ -687,8 +739,38 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 	}
 	if actions == 0 {
+		r.rows = r.rows[:0]
+		r.tops = r.tops[:0]
+		r.laidValid = false
 		return r.layoutEmpty(cs, env, t)
 	}
+	var cacheKey commandResultsCacheKey
+	canCache := !c.hasCustomLeading
+	if canCache {
+		envText := env.Text()
+		envText.Color = nil
+		popup, _ := widget.PopupOf(env)
+		cacheKey = commandResultsCacheKey{
+			matchGen:     c.matchGen,
+			disabledGen:  c.disabledGen,
+			itemStyleGen: c.itemStyleGen,
+			maxW:         cs.MaxW,
+			popup:        popup,
+			inert:        env.Inert(),
+			theme:        t,
+			envText:      envText,
+			scale:        ggui.CurrentScale(),
+			textScale:    env.TextScale(),
+			fontGen:      ggui.InternalFontGeneration(widgetseal.Token{}),
+			dir:          env.Direction(),
+			lang:         env.Language(),
+		}
+		if r.laidValid && cacheKey.same(r.laidKey) {
+			return cs.Constrain(r.laidSize)
+		}
+	}
+	r.rows = r.rows[:0]
+	r.tops = r.tops[:0]
 	// Each group has a panel's padding above and below its rows, so two
 	// groups are that twice apart, with a separator, if any, between.
 	var w, h float64
@@ -722,7 +804,15 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		w = max(w, hs.W, sz.W)
 		h += gap + hs.H + sz.H
 	}
-	return cs.Constrain(ggui.Sz(bounded(cs.MaxW, w), h))
+	natural := ggui.Sz(bounded(cs.MaxW, w), h)
+	if canCache {
+		r.laidKey = cacheKey
+		r.laidSize = natural
+		r.laidValid = true
+	} else {
+		r.laidValid = false
+	}
+	return cs.Constrain(natural)
 }
 
 // layoutEmpty lays out what shows when nothing matched: a line of body

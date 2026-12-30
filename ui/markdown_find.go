@@ -21,6 +21,14 @@ type MarkdownFinder struct {
 	md     *MarkdownWidget
 	blocks []mdFindBlock
 
+	syncedMD    *MarkdownWidget
+	syncedGen   uint64
+	detailsSigs []*ggui.StateValue[bool]
+	detailsOpen []bool
+	matchNeedle string
+	matchGen    uint64
+	matchValid  bool
+
 	needle  string
 	matches []mdFindMatch
 	cur     int
@@ -41,14 +49,16 @@ type mdFindBlock struct {
 
 type mdFindChunk struct {
 	text       string
+	lower      string
 	selectable bool
 	visible    func() bool
 }
 
 type mdFindMatch struct {
-	block  int
-	areaN  int
-	offset int
+	block      int
+	areaN      int
+	totalAreaN int
+	offset     int
 }
 
 // NewMarkdownFinder creates a MarkdownFinder ready for MarkdownPage.
@@ -104,7 +114,6 @@ func (f *MarkdownFinder) Query(needle string) (at, count int) {
 		f.EndFind()
 		return 0, 0
 	}
-	f.syncIndex()
 	prevNeedle := f.needle
 	prevValid := f.cur >= 0 && f.cur < len(f.matches)
 	var prevMatch mdFindMatch
@@ -112,7 +121,7 @@ func (f *MarkdownFinder) Query(needle string) (at, count int) {
 		prevMatch = f.matches[f.cur]
 	}
 	f.needle = needle
-	f.matches = computeMDFindMatches(f.blocks, needle)
+	f.ensureMatches()
 	if len(f.matches) == 0 {
 		f.cur = -1
 		f.pending = nil
@@ -140,8 +149,7 @@ func (f *MarkdownFinder) Step(forward bool) (at, count int) {
 	if f.needle == "" {
 		return 0, 0
 	}
-	f.syncIndex()
-	f.matches = computeMDFindMatches(f.blocks, f.needle)
+	f.ensureMatches()
 	if len(f.matches) == 0 {
 		f.cur = -1
 		return 0, 0
@@ -178,8 +186,8 @@ func (f *MarkdownFinder) Refresh() (at, count int) {
 	if f.needle == "" {
 		return 0, 0
 	}
-	f.syncIndex()
-	f.matches = computeMDFindMatches(f.blocks, f.needle)
+	f.matchValid = false
+	f.ensureMatches()
 	if len(f.matches) == 0 {
 		f.cur = -1
 		f.clearSelection()
@@ -195,6 +203,7 @@ func (f *MarkdownFinder) Refresh() (at, count int) {
 func (f *MarkdownFinder) EndFind() {
 	f.needle = ""
 	f.matches = nil
+	f.matchValid = false
 	f.cur = -1
 	f.pending = nil
 	f.tries = 0
@@ -202,49 +211,103 @@ func (f *MarkdownFinder) EndFind() {
 	ggui.RepaintAll()
 }
 
+func (f *MarkdownFinder) detailsChanged() bool {
+	if len(f.detailsOpen) != len(f.detailsSigs) {
+		return true
+	}
+	for i, sig := range f.detailsSigs {
+		open := sig != nil && reactive.Peek(sig)
+		if open != f.detailsOpen[i] {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *MarkdownFinder) snapshotDetails() {
+	if cap(f.detailsOpen) < len(f.detailsSigs) {
+		f.detailsOpen = make([]bool, len(f.detailsSigs))
+	} else {
+		f.detailsOpen = f.detailsOpen[:len(f.detailsSigs)]
+	}
+	for i, sig := range f.detailsSigs {
+		f.detailsOpen[i] = sig != nil && reactive.Peek(sig)
+	}
+}
+
+func (f *MarkdownFinder) ensureMatches() {
+	f.syncIndex()
+	if f.matchValid && f.matchNeedle == f.needle && f.matchGen == f.syncedGen && !f.detailsChanged() {
+		return
+	}
+	f.matches = computeMDFindMatches(f.blocks, f.needle)
+	f.matchNeedle = f.needle
+	f.matchGen = f.syncedGen
+	f.snapshotDetails()
+	f.matchValid = true
+}
+
 func (f *MarkdownFinder) syncIndex() {
 	if f.md == nil || f.md.doc == nil {
 		return
 	}
+	gen := f.md.docGen
+	if f.md == f.syncedMD && gen == f.syncedGen && gen != 0 {
+		return
+	}
 	views := f.md.doc.views
 	blocks := make([]mdFindBlock, len(views))
+	clear(f.detailsSigs)
+	f.detailsSigs = f.detailsSigs[:0]
 	for i, v := range views {
 		var chunks []mdFindChunk
-		collectFindChunks(v.block, v.w, nil, &chunks)
+		collectFindChunks(v.block, v.w, nil, &chunks, &f.detailsSigs)
 		blocks[i] = mdFindBlock{idx: i, chunks: chunks}
 	}
 	f.blocks = blocks
+	f.syncedMD = f.md
+	f.syncedGen = gen
+	f.matchValid = false
 }
 
-func collectFindChunks(b markdown.Block, w mdBlock, vis func() bool, out *[]mdFindChunk) {
+func appendFindChunk(out *[]mdFindChunk, txt string, selectable bool, vis func() bool) {
+	*out = append(*out, mdFindChunk{
+		text:       txt,
+		lower:      strings.ToLower(txt),
+		selectable: selectable,
+		visible:    vis,
+	})
+}
+
+func collectFindChunks(b markdown.Block, w mdBlock, vis func() bool, out *[]mdFindChunk, detailsSigs *[]*ggui.StateValue[bool]) {
 	switch b.Kind {
 	case markdown.Paragraph, markdown.Heading:
 		txt := markdown.PlainText(b.Inlines)
 		if txt != "" {
-			*out = append(*out, mdFindChunk{text: txt, selectable: true, visible: vis})
+			appendFindChunk(out, txt, true, vis)
 		}
 	case markdown.ThematicBreak:
 		if b.Info != "" {
-			*out = append(*out, mdFindChunk{text: b.Info, selectable: true, visible: vis})
+			appendFindChunk(out, b.Info, true, vis)
 		}
 	case markdown.CodeBlock:
 		if b.Code != "" {
-			*out = append(*out, mdFindChunk{text: b.Code, selectable: false, visible: vis})
+			appendFindChunk(out, b.Code, false, vis)
 		}
 	case markdown.MathBlock:
 		if b.Code != "" {
-			*out = append(*out, mdFindChunk{text: b.Code, selectable: true, visible: vis})
+			appendFindChunk(out, b.Code, true, vis)
 		}
 	case markdown.Table:
 		for _, cell := range b.Header {
 			if txt := markdown.PlainText(cell); txt != "" {
-				*out = append(*out, mdFindChunk{text: txt, selectable: true, visible: vis})
+				appendFindChunk(out, txt, true, vis)
 			}
 		}
 		for _, row := range b.Rows {
 			for _, cell := range row {
 				if txt := markdown.PlainText(cell); txt != "" {
-					*out = append(*out, mdFindChunk{text: txt, selectable: true, visible: vis})
+					appendFindChunk(out, txt, true, vis)
 				}
 			}
 		}
@@ -258,7 +321,7 @@ func collectFindChunks(b markdown.Block, w mdBlock, vis func() bool, out *[]mdFi
 			if i < len(childViews) {
 				cw = childViews[i].w
 			}
-			collectFindChunks(ch, cw, vis, out)
+			collectFindChunks(ch, cw, vis, out, detailsSigs)
 		}
 	case markdown.List:
 		var items []*mdItem
@@ -275,17 +338,20 @@ func collectFindChunks(b markdown.Block, w mdBlock, vis func() bool, out *[]mdFi
 				if j < len(childViews) {
 					cw = childViews[j].w
 				}
-				collectFindChunks(ch, cw, vis, out)
+				collectFindChunks(ch, cw, vis, out, detailsSigs)
 			}
 		}
 	case markdown.Details:
 		if b.Info != "" {
-			*out = append(*out, mdFindChunk{text: b.Info, selectable: false, visible: vis})
+			appendFindChunk(out, b.Info, false, vis)
 		}
 		var subVis func() bool = vis
 		var childViews []mdView
 		if d, ok := w.(*mdDetails); ok {
 			openSig := d.open
+			if openSig != nil {
+				*detailsSigs = append(*detailsSigs, openSig)
+			}
 			parentVis := vis
 			subVis = func() bool {
 				if parentVis != nil && !parentVis() {
@@ -302,12 +368,12 @@ func collectFindChunks(b markdown.Block, w mdBlock, vis func() bool, out *[]mdFi
 			if i < len(childViews) {
 				cw = childViews[i].w
 			}
-			collectFindChunks(ch, cw, subVis, out)
+			collectFindChunks(ch, cw, subVis, out, detailsSigs)
 		}
 	case markdown.FootnoteList:
 		for _, it := range b.Children {
 			for _, ch := range it.Children {
-				collectFindChunks(ch, nil, vis, out)
+				collectFindChunks(ch, nil, vis, out, detailsSigs)
 			}
 		}
 	}
@@ -319,6 +385,7 @@ func computeMDFindMatches(blocks []mdFindBlock, needle string) []mdFindMatch {
 		return nil
 	}
 	var out []mdFindMatch
+	totalAreaN := 0
 	for bi, blk := range blocks {
 		areaN := 0
 		offset := 0
@@ -326,7 +393,10 @@ func computeMDFindMatches(blocks []mdFindBlock, needle string) []mdFindMatch {
 			if ch.visible != nil && !ch.visible() {
 				continue
 			}
-			low := strings.ToLower(ch.text)
+			low := ch.lower
+			if low == "" && ch.text != "" {
+				low = strings.ToLower(ch.text)
+			}
 			pos := 0
 			for pos <= len(low)-len(lowNeedle) {
 				idx := strings.Index(low[pos:], lowNeedle)
@@ -335,14 +405,18 @@ func computeMDFindMatches(blocks []mdFindBlock, needle string) []mdFindMatch {
 				}
 				abs := pos + idx
 				matchArea := -1
+				matchTotal := -1
 				if ch.selectable {
 					matchArea = areaN
 					areaN++
+					matchTotal = totalAreaN
+					totalAreaN++
 				}
 				out = append(out, mdFindMatch{
-					block:  bi,
-					areaN:  matchArea,
-					offset: offset + abs,
+					block:      bi,
+					areaN:      matchArea,
+					totalAreaN: matchTotal,
+					offset:     offset + abs,
 				})
 				pos = abs + len(lowNeedle)
 			}
@@ -382,14 +456,7 @@ func (f *MarkdownFinder) painted(dst *ggui.Canvas) {
 	rc := f.md.doc.rects[p.block]
 	blockRect := ggui.Rct(f.docOrigin.Add(rc.Origin), rc.Size)
 	if p.areaN >= 0 {
-		// Compute cumulative selectable occurrence index before p.block.
-		totalN := p.areaN
-		for _, m := range f.matches {
-			if m.block < p.block && m.areaN >= 0 {
-				totalN++
-			}
-		}
-		if box, ok := f.area.Find(f.needle, math.Inf(-1), totalN); ok {
+		if box, ok := f.area.Find(f.needle, math.Inf(-1), p.totalAreaN); ok {
 			f.scrollToRect(box)
 			f.pending = nil
 			return

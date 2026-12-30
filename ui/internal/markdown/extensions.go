@@ -22,19 +22,6 @@ func Superscript(s string) string {
 	return b.String()
 }
 
-func mayHaveCrossBlock(src string, opts Options) bool {
-	if opts.Details && (strings.Contains(src, "<details") || strings.Contains(src, "<DETAILS")) {
-		return true
-	}
-	if opts.Footnotes && strings.Contains(src, "[^") {
-		return true
-	}
-	if opts.SVG && (strings.Contains(src, "<svg") || strings.Contains(src, "<SVG")) {
-		return true
-	}
-	return false
-}
-
 // parseWithOptions handles document-level extensions (<details>, footnotes)
 // around the core CommonMark/GFM block parser.
 func parseWithOptions(src string, stream bool, opts Options) []Block {
@@ -362,7 +349,7 @@ func findMatchingDetailsClose(src string, from int) (closeStart, closeEnd int, c
 }
 
 func extractSummary(inner string) (title, body string) {
-	sIdx := indexTagOpen(inner, "summary")
+	sIdx := indexTagOpen(inner, "<summary")
 	if sIdx < 0 {
 		return "Details", strings.TrimSpace(inner)
 	}
@@ -409,11 +396,10 @@ func stripHTMLTags(s string) string {
 	return b.String()
 }
 
-func indexDetailsOpenTag(s string) int  { return indexTagOpen(s, "details") }
+func indexDetailsOpenTag(s string) int  { return indexTagOpen(s, "<details") }
 func indexDetailsCloseTag(s string) int { return indexFold(s, "</details") }
 
-func indexTagOpen(s, tag string) int {
-	needle := "<" + tag
+func indexTagOpen(s, needle string) int {
 	for off := 0; off < len(s); {
 		idx := indexFold(s[off:], needle)
 		if idx < 0 {

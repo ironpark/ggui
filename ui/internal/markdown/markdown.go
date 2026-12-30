@@ -161,19 +161,30 @@ func ReparseIntoWith(prev []Block, prevSrc, src string, stream bool, opts Option
 	if opts == (Options{}) {
 		return ReparseInto(prev, prevSrc, src, stream)
 	}
-	if opts.Details || opts.Footnotes || opts.SVG {
-		// Cross-block constructs (<details>, footnote defs, multiline <svg>)
-		// can affect earlier or enclosing blocks; reparse cleanly when present.
-		if mayHaveCrossBlock(src, opts) || mayHaveCrossBlock(prevSrc, opts) {
-			return parseWithOptions(src, stream, opts), 0
-		}
+	if opts.Footnotes && (strings.Contains(src, "[^") || strings.Contains(prevSrc, "[^")) {
+		// Footnote definitions can reference/resolve markers anywhere in the
+		// document; reparse cleanly when present.
+		return parseWithOptions(src, stream, opts), 0
 	}
 	if len(prev) == 0 || len(src) < len(prevSrc) || src[:len(prevSrc)] != prevSrc {
-		return parseOpts(src, stream, opts), 0
+		return parseWithOptions(src, stream, opts), 0
 	}
 	m := reparseCut(prev, prevSrc)
+	if opts.Details {
+		// Align cut to a line boundary so <details>/fence scanning in the suffix
+		// sees identical line-start context as a full-document parse.
+		for m > 0 && prev[m].Pos > 0 && prevSrc[prev[m].Pos-1] != '\n' {
+			m--
+		}
+	}
 	from := prev[m].Pos
-	tail := parseOpts(src[from:], stream, opts)
+	suffix := src[from:]
+	var tail []Block
+	if opts.Details && containsFold(suffix, "<details") {
+		tail = parseDetailsDocument(suffix, stream, opts)
+	} else {
+		tail = parseOpts(suffix, stream, opts)
+	}
 	shift(tail, from)
 	if m+len(tail) < len(prev) {
 		clear(prev[m+len(tail):])
@@ -333,6 +344,24 @@ func equalRow(a, b []Cell) bool {
 // text of every span, a space for a soft break and a line feed for a hard
 // one.
 func PlainText(inlines []Inline) string {
+	switch len(inlines) {
+	case 0:
+		return ""
+	case 1:
+		switch inlines[0].Kind {
+		case Text, CodeSpan:
+			return inlines[0].Text
+		case MathInline:
+			if inlines[0].Title != "" {
+				return inlines[0].Title
+			}
+			return inlines[0].Text
+		case SoftBreak:
+			return " "
+		case HardBreak:
+			return "\n"
+		}
+	}
 	var b strings.Builder
 	writePlain(&b, inlines)
 	return b.String()

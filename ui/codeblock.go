@@ -81,6 +81,13 @@ type CodeBlockWidget struct {
 	copied      bool
 	copiedAt    time.Time
 	words       *Strings // the Strings of the last layout
+
+	appliedTextValid       bool
+	appliedTextPropsVer    uint64
+	appliedTextCode        string
+	appliedTextDestructive bool
+	appliedTextStyle       ggui.TextStyle
+	appliedTextInk         color.Color
 }
 
 // CodeBlock creates a code surface. The language is a label, not a syntax
@@ -312,10 +319,25 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.codeStyle = t.Text.Merge(t.Mono)
 	c.codeStyle.Size *= scale
 	c.codeStyle.LineHeight = 1.625
-	if spans := c.spans.Get(); !c.destructive && len(spans) > 0 && code != "" {
-		c.text.Spans(spans...).Style(c.codeStyle).Color(c.ink())
-	} else {
-		c.text.Spans(widget.Span(code)).Style(c.codeStyle).Color(c.ink())
+	ink := c.ink()
+	propsVer := c.props.Version()
+	if c.spans.Bound() || !c.appliedTextValid ||
+		propsVer != c.appliedTextPropsVer ||
+		code != c.appliedTextCode ||
+		c.destructive != c.appliedTextDestructive ||
+		!c.codeStyle.Equal(c.appliedTextStyle) ||
+		!property.Equal(ink, c.appliedTextInk) {
+		if spans := c.spans.Get(); !c.destructive && len(spans) > 0 && code != "" {
+			c.text.Spans(spans...).Style(c.codeStyle).Color(ink)
+		} else {
+			c.text.Spans(widget.Span(code)).Style(c.codeStyle).Color(ink)
+		}
+		c.appliedTextValid = true
+		c.appliedTextPropsVer = propsVer
+		c.appliedTextCode = code
+		c.appliedTextDestructive = c.destructive
+		c.appliedTextStyle = c.codeStyle
+		c.appliedTextInk = ink
 	}
 	c.pad = t.Space * pick(c.small, 1.25, 1.5)
 	c.padTop, c.padBottom = c.pad, c.pad

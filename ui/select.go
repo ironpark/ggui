@@ -195,6 +195,7 @@ func (s *SelectWidget[T]) build() {
 	}
 	s.viewport.column = newMenuColumn(rows)
 	s.viewport.column.fill = true
+	s.viewport.column.cacheable = true
 	s.viewport.scroll = widget.Scroll(s.viewport.column).BindOffset(s.viewport.offset)
 	s.selectedIndex = s.index()
 	s.highlight = s.selectedIndex

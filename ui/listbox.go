@@ -29,6 +29,7 @@ type ListBoxWidget[T any, K comparable] struct {
 	localSelected *ggui.StateValue[K]
 	onSelect      func(T)
 	label         func(T) string
+	labelGen      uint64
 	name          string
 
 	body  *widget.EachWidget[T, K]
@@ -89,6 +90,7 @@ func (l *ListBoxWidget[T, K]) RowName(fn func(T) string) *ListBoxWidget[T, K] {
 		fn = func(item T) string { return sprint(l.key(item)) }
 	}
 	l.label = fn
+	l.labelGen++
 	return l
 }
 
@@ -141,7 +143,7 @@ func (l *ListBoxWidget[T, K]) moveTo(list []T, i int) {
 	if l.selected != nil {
 		reactive.Set(l.selected, k)
 	}
-	l.props.Changed()
+	ggui.RepaintAll()
 }
 
 func (l *ListBoxWidget[T, K]) activate(item T, k K) {
@@ -159,6 +161,12 @@ func (l *ListBoxWidget[T, K]) row(key K, it ggui.Source[T], content func(ggui.Re
 	r.box = widget.Box(content(it))
 	r.Role = ggui.RoleOption
 	r.SetName(l.label(item))
+	if sv, ok := it.(*ggui.StateValue[T]); ok {
+		r.itemVer = sv.LayoutVersion()
+		r.labelGen = l.labelGen
+		r.nameReady = true
+	}
+	r.paintFn = r.paintCurrent
 	r.AutoKey()
 	return r
 }
@@ -167,18 +175,34 @@ func (l *ListBoxWidget[T, K]) row(key K, it ggui.Source[T], content func(ggui.Re
 type listRow[T any, K comparable] struct {
 	widgetseal.Impl
 	ggui.Interactive
-	list   *ListBoxWidget[T, K]
-	item   ggui.Readable[T]
-	key    K
-	box    *widget.BoxWidget
-	theme  *theme.Theme
-	motion time.Duration
+	list      *ListBoxWidget[T, K]
+	item      ggui.Readable[T]
+	key       K
+	box       *widget.BoxWidget
+	theme     *theme.Theme
+	motion    time.Duration
+	itemVer   uint64
+	labelGen  uint64
+	nameReady bool
+	paintRect ggui.Rect
+	paintFn   func(*ggui.Canvas)
 }
 
 func (r *listRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	r.theme = themeOf(env)
 	r.Sync()
-	r.SetName(r.list.label(reactive.Get(r.item)))
+	if sv, ok := r.item.(*ggui.StateValue[T]); ok {
+		ver := sv.LayoutVersion()
+		reactive.RecordLayout(sv, ver)
+		if !r.nameReady || ver != r.itemVer || r.labelGen != r.list.labelGen {
+			r.SetName(r.list.label(reactive.Peek(sv)))
+			r.itemVer = ver
+			r.labelGen = r.list.labelGen
+			r.nameReady = true
+		}
+	} else {
+		r.SetName(r.list.label(reactive.Get(r.item)))
+	}
 	r.motion = env.Motion(r.theme.MotionFast)
 	r.box.Padding(r.theme.ItemPad)
 	return r.box.Layout(c, env)
@@ -199,7 +223,12 @@ func (r *listRow[T, K]) Describe() ggui.SemanticsNode {
 }
 
 func (r *listRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
-	dst.DescribeNode(rc, r, func(dst *ggui.Canvas) { r.paint(dst, rc) })
+	r.paintRect = rc
+	dst.DescribeNode(rc, r, r.paintFn)
+}
+
+func (r *listRow[T, K]) paintCurrent(dst *ggui.Canvas) {
+	r.paint(dst, r.paintRect)
 }
 
 func (r *listRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {

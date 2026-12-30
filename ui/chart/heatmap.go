@@ -30,14 +30,6 @@ type HeatmapSelection struct {
 	Value  float64
 }
 
-type heatmapCellHit struct {
-	row, col int
-	val      float64
-	series   string
-	label    string
-	rect     ggui.Rect
-}
-
 // HeatmapWidget renders a 2D matrix of numeric values as a rounded cell grid
 // colored by intensity, with optional row/column labels, hover/selection, and
 // accessibility semantics. Build one with Heatmap.
@@ -61,7 +53,13 @@ type HeatmapWidget struct {
 	theme       *theme.Theme
 	font        *ggui.Font
 	rect        ggui.Rect
-	cells       []heatmapCellHit
+	gridX       float64
+	gridY       float64
+	cellW       float64
+	cellH       float64
+	cellGap     float64
+	gridCols    int
+	colLabels   []string
 	colBg       color.Color
 	colSurface2 color.Color
 	colBorder   color.Color
@@ -158,7 +156,7 @@ func (h *HeatmapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	h.inter.SetInert(h.disabled.Get())
 	h.inter.Sync()
 	h.env = env
-	h.theme = theme.From(env)
+	h.theme = themeOf(env)
 	h.font = env.ResolveText(ggui.TextStyle{Size: 11}).Font
 	h.colBg = h.theme.Card
 	h.colSurface2 = h.theme.Muted
@@ -212,7 +210,9 @@ func (h *HeatmapWidget) Adopt(prev any) {
 	h.inter.Adopt(prev)
 	if q, ok := prev.(*HeatmapWidget); ok {
 		h.rect = q.rect
-		h.cells = q.cells
+		h.gridX, h.gridY = q.gridX, q.gridY
+		h.cellW, h.cellH, h.cellGap = q.cellW, q.cellH, q.cellGap
+		h.gridCols = q.gridCols
 		if h.sel == nil {
 			h.sel = q.sel
 		}
@@ -226,10 +226,18 @@ func (h *HeatmapWidget) Adopt(prev any) {
 	}
 }
 
+func formatHeatmapValue(buf []byte, val float64) string {
+	prec := 0
+	if math.Abs(val-math.Round(val)) > 0.05 {
+		prec = 1
+	}
+	return string(strconv.AppendFloat(buf[:0], val, 'f', prec, 64))
+}
+
 // Paint implements ggui.Widget.
 func (h *HeatmapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	h.rect = r
-	h.cells = h.cells[:0]
+	h.gridCols = 0
 
 	dst.DescribeNode(r, h, func(dst *ggui.Canvas) {
 		cursor := ggui.CursorShapeDefault
@@ -303,14 +311,32 @@ func (h *HeatmapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		cellGap := 3.0
 		cellW := max((gridW-cellGap*float64(cols-1))/float64(cols), 6)
 		cellH := max((gridH-cellGap*float64(rows-1))/float64(rows), 6)
+		h.gridX, h.gridY = gridX, gridY
+		h.cellW, h.cellH, h.cellGap = cellW, cellH, cellGap
+		h.gridCols = cols
+
+		// Prepare column labels once outside the row×col loop.
+		if cap(h.colLabels) < cols {
+			h.colLabels = make([]string, cols)
+		} else {
+			h.colLabels = h.colLabels[:cols]
+		}
+		for c := range cols {
+			if c < len(h.labels) {
+				h.colLabels[c] = h.labels[c]
+			} else if h.colLabels[c] == "" {
+				h.colLabels[c] = strconv.Itoa(c + 1)
+			}
+		}
+
+		takesInput := dst.TakesInput()
+		showCellText := cellW >= 28 && cellH >= 18 && h.font != nil
+		var numBuf [32]byte
 
 		dst.ClipRoundRect(r, 8, func(dst *ggui.Canvas) {
 			if hasColLabels && h.font != nil {
 				for c := range cols {
-					lbl := strconv.Itoa(c + 1)
-					if c < len(h.labels) {
-						lbl = h.labels[c]
-					}
+					lbl := h.colLabels[c]
 					cx := gridX + float64(c)*(cellW+cellGap)
 					if cx+cellW <= r.Origin.X || cx >= r.Origin.X+r.Size.W {
 						continue
@@ -342,10 +368,6 @@ func (h *HeatmapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					if cellRect.Empty() {
 						continue
 					}
-					cLabel := strconv.Itoa(colIdx + 1)
-					if colIdx < len(h.labels) {
-						cLabel = h.labels[colIdx]
-					}
 					if colIdx >= len(vals) || math.IsNaN(vals[colIdx]) || math.IsInf(vals[colIdx], 0) {
 						dst.FillRoundRect(rawRect, 4, theme.Fade(h.colSurface2, 0.35))
 						continue
@@ -357,28 +379,20 @@ func (h *HeatmapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					if rowIdx == h.selRow && colIdx == h.selCol {
 						dst.StrokeRoundRect(rawRect, 4, 1.5, h.colFg)
 					}
-					if cellW >= 28 && cellH >= 18 && h.font != nil {
-						txt := fmt.Sprintf("%.0f", val)
-						if math.Abs(val-math.Round(val)) > 0.05 {
-							txt = fmt.Sprintf("%.1f", val)
-						}
+					if showCellText {
+						txt := formatHeatmapValue(numBuf[:0], val)
 						tw := dst.TextWidth(txt, h.font, 10)
 						dst.DrawText(txt, h.font, 10, ggui.Pt(cx+(cellW-tw)/2, ry+(cellH-12)/2), h.colFg)
 					}
-					h.cells = append(h.cells, heatmapCellHit{
-						row:    rowIdx,
-						col:    colIdx,
-						val:    val,
-						series: row.Label,
-						label:  cLabel,
-						rect:   cellRect,
-					})
-					dst.Leaf(cellRect, ggui.SemanticsNode{
-						Role:     ggui.RoleCell,
-						Name:     fmt.Sprintf("%s %s: %g", row.Label, cLabel, val),
-						Selected: rowIdx == h.selRow && colIdx == h.selCol,
-						Disabled: h.inter.IsInert() || !h.interactive,
-					})
+					if takesInput {
+						cLabel := h.colLabels[colIdx]
+						dst.Leaf(cellRect, ggui.SemanticsNode{
+							Role:     ggui.RoleCell,
+							Name:     fmt.Sprintf("%s %s: %g", row.Label, cLabel, val),
+							Selected: rowIdx == h.selRow && colIdx == h.selCol,
+							Disabled: h.inter.IsInert() || !h.interactive,
+						})
+					}
 				}
 			}
 		})
@@ -397,26 +411,42 @@ func (h *HeatmapWidget) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		return false
 	}
-	if ev.Kind == ggui.PointerUp && ev.Button == ggui.MouseButtonLeft {
-		for _, cell := range h.cells {
-			if cell.rect.Contains(ev.Pos) {
-				h.selRow = cell.row
-				h.selCol = cell.col
-				if h.sel != nil {
-					h.sel[0] = cell.row
-					h.sel[1] = cell.col
+	if ev.Kind == ggui.PointerUp && ev.Button == ggui.MouseButtonLeft && h.gridCols > 0 && len(h.rows) > 0 {
+		stepX := h.cellW + h.cellGap
+		stepY := h.cellH + h.cellGap
+		dx := ev.Pos.X - h.gridX
+		dy := ev.Pos.Y - h.gridY
+		if dx >= 0 && dy >= 0 && stepX > 0 && stepY > 0 {
+			colIdx := int(dx / stepX)
+			rowIdx := int(dy / stepY)
+			if rowIdx >= 0 && rowIdx < len(h.rows) && colIdx >= 0 && colIdx < h.gridCols {
+				cx := h.gridX + float64(colIdx)*stepX
+				ry := h.gridY + float64(rowIdx)*stepY
+				cellRect := ggui.Rct(ggui.Pt(cx, ry), ggui.Sz(h.cellW, h.cellH)).Intersect(h.rect)
+				vals := h.rows[rowIdx].Values
+				if cellRect.Contains(ev.Pos) && colIdx < len(vals) && !math.IsNaN(vals[colIdx]) && !math.IsInf(vals[colIdx], 0) {
+					h.selRow = rowIdx
+					h.selCol = colIdx
+					if h.sel != nil {
+						h.sel[0] = rowIdx
+						h.sel[1] = colIdx
+					}
+					if h.onSelect != nil {
+						cLabel := strconv.Itoa(colIdx + 1)
+						if colIdx < len(h.labels) {
+							cLabel = h.labels[colIdx]
+						}
+						h.onSelect(HeatmapSelection{
+							Row:    rowIdx,
+							Col:    colIdx,
+							Series: h.rows[rowIdx].Label,
+							Label:  cLabel,
+							Value:  vals[colIdx],
+						})
+					}
+					ggui.Invalidate(h.env)
+					return true
 				}
-				if h.onSelect != nil {
-					h.onSelect(HeatmapSelection{
-						Row:    cell.row,
-						Col:    cell.col,
-						Series: cell.series,
-						Label:  cell.label,
-						Value:  cell.val,
-					})
-				}
-				ggui.Invalidate(h.env)
-				return true
 			}
 		}
 	}

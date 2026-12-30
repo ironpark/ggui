@@ -519,6 +519,8 @@ type TableModel[T any, K comparable] struct {
 	selected              *ggui.StateValue[map[K]bool]
 	searchCols            []func(T) string
 	searchIdx             *reactive.DerivedValue[*tableSearchIndex]
+	sortCache             *reactive.DerivedValue[map[TableSort]tableSortPerm]
+	keyIndex              *reactive.DerivedValue[map[K]int32]
 	filteredIdx           *reactive.DerivedValue[[]int32] // nil means unfiltered (all rows 0..N-1)
 	sortedPerm            *reactive.DerivedValue[tableSortPerm]
 	orderedIdx            *reactive.DerivedValue[[]int32] // nil means identity order 0..N-1
@@ -550,6 +552,18 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 	m.searchIdx = reactive.Derived(func() *tableSearchIndex {
 		return buildTableSearchIndex(reactive.Get(m.rows), m.searchCols)
 	})
+	m.sortCache = reactive.Derived(func() map[TableSort]tableSortPerm {
+		_ = reactive.Get(m.rows)
+		return make(map[TableSort]tableSortPerm, 4)
+	})
+	m.keyIndex = reactive.Derived(func() map[K]int32 {
+		rows := reactive.Get(m.rows)
+		idx := make(map[K]int32, len(rows))
+		for i, r := range rows {
+			idx[m.key(r)] = int32(i)
+		}
+		return idx
+	})
 	m.filteredIdx = reactive.Derived(func() []int32 {
 		q := strings.ToLower(strings.TrimSpace(reactive.Get(m.query)))
 		if q == "" {
@@ -579,20 +593,17 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		return idx.filter(q)
 	})
 	// Cache the sorted []int32 permutation and inverse rank per (column, direction)
-	// on the current source snapshot so filtering never re-runs Compare or swaps T.
+	// on the current source snapshot so filtering never re-runs Compare or swaps T,
+	// and sorting without a search query never builds tableSearchIndex.
 	m.sortedPerm = reactive.Derived(func() tableSortPerm {
 		rows, sort := reactive.Get(m.rows), reactive.Get(m.sort)
 		c := m.sortable(sort.Column)
 		if c == nil || len(rows) == 0 {
 			return tableSortPerm{}
 		}
-		idx := reactive.Get(m.searchIdx)
-		if idx.sortCache != nil {
-			if cached, ok := idx.sortCache[sort]; ok {
-				return cached
-			}
-		} else {
-			idx.sortCache = make(map[TableSort]tableSortPerm, 4)
+		cache := reactive.Get(m.sortCache)
+		if cached, ok := cache[sort]; ok {
+			return cached
 		}
 		n := len(rows)
 		perm := make([]int32, n)
@@ -610,7 +621,7 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 			rank[rowIdx] = int32(pos)
 		}
 		sp := tableSortPerm{perm: perm, rank: rank}
-		idx.sortCache[sort] = sp
+		cache[sort] = sp
 		return sp
 	})
 	m.orderedIdx = reactive.Derived(func() []int32 {
@@ -664,6 +675,18 @@ func NewTableModel[T any, K comparable](rows ggui.Readable[[]T], key func(T) K, 
 		fIdx := reactive.Get(m.filteredIdx)
 		n := 0
 		if fIdx == nil {
+			if len(selected)*4 < len(rows) {
+				byKey := reactive.Get(m.keyIndex)
+				for k, on := range selected {
+					if !on {
+						continue
+					}
+					if _, ok := byKey[k]; ok {
+						n++
+					}
+				}
+				return n
+			}
 			for _, r := range rows {
 				if selected[m.key(r)] {
 					n++

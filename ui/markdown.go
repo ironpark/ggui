@@ -61,8 +61,9 @@ type MarkdownWidget struct {
 	parsed   bool
 	blocks   []markdown.Block
 	style    mdStyle
-	fill     bool // a block spans the width: code, a quote, a table or a rule
-	builds   int  // the block widgets built, which the tests count
+	fill     bool   // a block spans the width: code, a quote, a table or a rule
+	builds   int    // the block widgets built, which the tests count
+	docGen   uint64 // monotonic revision incremented whenever doc blocks change
 }
 
 // mdStyle is what the blocks' widgets were built for. Colors are theme
@@ -295,8 +296,10 @@ func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			kept = 0
 		}
 		m.doc.syncFrom(m.blocks, false, kept)
+		m.docGen++
 	} else if restyled {
 		m.doc.sync(m.blocks, false)
+		m.docGen++
 	}
 	if m.fill && c.MaxW < ggui.Unbounded {
 		c.MinW = c.MaxW
@@ -945,6 +948,7 @@ type mdDetails struct {
 	index int
 	open  *ggui.StateValue[bool]
 	body  *mdStack
+	title string
 	w     ggui.Widget
 }
 
@@ -965,7 +969,10 @@ func (d *mdDetails) update(b markdown.Block) bool {
 	if title == "" {
 		title = "Details"
 	}
-	d.w = Collapsible(d.open, title, widget.Padding(d.body, 4, 0, 0, 12))
+	if d.w == nil || d.title != title {
+		d.title = title
+		d.w = Collapsible(d.open, title, widget.Padding(d.body, 4, 0, 0, 12))
+	}
 	return true
 }
 
@@ -1145,12 +1152,14 @@ type mdList struct {
 
 // mdItem is one item of a list.
 type mdItem struct {
-	body *mdStack
-	task markdown.Task
-	mark *widget.TextWidget // an ordered item's number
-	name string             // a task's text, which names its check box
-	rect ggui.Rect          // the body's, in the list
-	mSz  ggui.Size
+	body      *mdStack
+	task      markdown.Task
+	mark      *widget.TextWidget // an ordered item's number (lazily allocated)
+	markNum   int
+	markValid bool
+	name      string    // a task's text, which names its check box
+	rect      ggui.Rect // the body's, in the list
+	mSz       ggui.Size
 }
 
 func (l *mdList) update(b markdown.Block) bool {
@@ -1160,7 +1169,7 @@ func (l *mdList) update(b markdown.Block) bool {
 	}
 	for i, ib := range b.Children {
 		if i == len(l.items) {
-			l.items = append(l.items, &mdItem{body: &mdStack{m: l.m, depth: l.depth + 1}, mark: widget.Text("").NoWrap()})
+			l.items = append(l.items, &mdItem{body: &mdStack{m: l.m, depth: l.depth + 1}})
 			l.props.Changed()
 		}
 		it := l.items[i]
@@ -1173,7 +1182,18 @@ func (l *mdList) update(b markdown.Block) bool {
 		if ib.Task != markdown.NoTask && len(ib.Children) > 0 {
 			it.name = markdown.PlainText(ib.Children[0].Inlines)
 		}
-		it.mark.Content(strconv.Itoa(int(b.Number)+i) + ".")
+		if b.Ordered {
+			num := int(b.Number) + i
+			if it.mark == nil {
+				it.mark = widget.Text("").NoWrap()
+				it.markValid = false
+			}
+			if !it.markValid || it.markNum != num {
+				it.mark.Content(strconv.Itoa(num) + ".")
+				it.markNum = num
+				it.markValid = true
+			}
+		}
 	}
 	if len(l.items) > len(b.Children) {
 		clear(l.items[len(b.Children):])

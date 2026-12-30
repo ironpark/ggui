@@ -28,6 +28,7 @@ type ComboboxWidget[T comparable] struct {
 	props          property.Owner
 	value          ggui.Binding[T]
 	options        []T
+	indexByVal     map[T]int
 	optionProp     property.Value[[]T]
 	label          func(T) string
 	placeholder    string                   // as Placeholder set it
@@ -134,8 +135,20 @@ func (c *ComboboxWidget[T]) setOptions(options []T) bool {
 		return false
 	}
 	c.options = slices.Clone(options)
+	if len(c.options) > 0 {
+		if c.indexByVal == nil {
+			c.indexByVal = make(map[T]int, len(c.options))
+		} else {
+			clear(c.indexByVal)
+		}
+	} else if c.indexByVal != nil {
+		clear(c.indexByVal)
+	}
 	entries := make([]CommandEntry, len(options))
 	for i, v := range c.options {
+		if _, dup := c.indexByVal[v]; !dup {
+			c.indexByVal[v] = i
+		}
 		entries[i] = CommandItem(c.label(v), func(ggui.UI) { c.choose(v) })
 	}
 	c.search.setEntries(entries)
@@ -233,10 +246,8 @@ func (c *ComboboxWidget[T]) chosen() (string, bool) {
 }
 
 func (c *ComboboxWidget[T]) chosenValue(v T) (string, bool) {
-	for _, o := range c.options {
-		if o == v {
-			return c.label(o), true
-		}
+	if i, ok := c.indexByVal[v]; ok && i < len(c.options) {
+		return c.label(c.options[i]), true
 	}
 	return "", false
 }
@@ -265,11 +276,8 @@ func (c *ComboboxWidget[T]) open() {
 	c.search.filter()
 	if !c.typed {
 		v := reactive.Peek(c.value)
-		for i, o := range c.options {
-			if o == v {
-				c.search.highlight = i
-				break
-			}
+		if i, ok := c.indexByVal[v]; ok {
+			c.search.highlight = i
 		}
 	}
 	c.popup.Show()

@@ -405,19 +405,25 @@ func (e *Estimate[K]) DropPrefix(k int) {
 // in O(log N) without rebuilding the ExtentTree or scanning all keys.
 func (e *Estimate[K]) SplicePositional(oldLen, newLen int, dropKey func(int) K) {
 	if newLen < oldLen && len(e.measured) > 0 {
-		if oldLen-newLen <= len(e.measured) {
+		switch {
+		case newLen <= 0:
+			clear(e.measured)
+			clear(e.measuredIdx)
+		case oldLen-newLen <= len(e.measured):
 			for i := newLen; i < oldLen; i++ {
 				k := dropKey(i)
 				delete(e.measured, k)
 				delete(e.measuredIdx, k)
 			}
-		} else {
-			// Still rare: fallback to dirty prune on next Place if shrinking drastically.
-			for i := newLen; i < oldLen; i++ {
-				k := dropKey(i)
-				delete(e.measured, k)
-				delete(e.measuredIdx, k)
+		case len(e.measuredIdx) == len(e.measured):
+			for k, idx := range e.measuredIdx {
+				if idx >= newLen {
+					delete(e.measured, k)
+					delete(e.measuredIdx, k)
+				}
 			}
+		default:
+			e.dirty = true
 		}
 	}
 	if !e.placed || e.dirty || e.tree.Len() != oldLen {

@@ -663,3 +663,41 @@ func BenchmarkEstimateKeysChangedSteady(b *testing.B) {
 		e.KeysChanged(keys)
 	}
 }
+
+func TestEstimateSplicePositionalDrasticShrink(t *testing.T) {
+	t.Parallel()
+	const n = 5000
+	keys := make([]int, n)
+	for i := range keys {
+		keys[i] = i
+	}
+	var e Estimate[int]
+	e.Place(keys, 30, 4)
+	e.MeasureAt(2, 2, 50)
+	e.MeasureAt(100, 100, 75)
+	e.MeasureAt(4000, 4000, 90)
+	e.Place(keys, 30, 4)
+
+	// Shrink drastically from 5000 to 10: must prune measured rows >= 10 without
+	// invoking dropKey O(oldLen-newLen) times.
+	dropCalls := 0
+	e.SplicePositional(n, 10, func(i int) int {
+		dropCalls++
+		return i
+	})
+	if dropCalls != 0 {
+		t.Fatalf("drastic shrink called dropKey %d times, want 0", dropCalls)
+	}
+	e.Place(keys[:10], 30, 4)
+	// Row 2 is 50, remaining 9 rows are 30, 9 gaps of 4 => 50 + 9*30 + 9*4 = 356.
+	if got := e.Total(); got != 356 {
+		t.Fatalf("Total after drastic shrink = %v, want 356", got)
+	}
+
+	// Shrink to 0 must clear measured state cleanly.
+	e.SplicePositional(10, 0, func(i int) int { return i })
+	e.Place(nil, 30, 4)
+	if got := e.Total(); got != 0 {
+		t.Fatalf("Total after shrink to 0 = %v, want 0", got)
+	}
+}

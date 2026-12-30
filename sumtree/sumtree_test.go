@@ -657,3 +657,53 @@ func TestZeroAllocHotPaths(t *testing.T) {
 		t.Fatalf("VisTree warm queries allocated %v times, want 0", allocs)
 	}
 }
+
+func TestRopeBatchCEdgeCoWAndReplace(t *testing.T) {
+	base := strings.Repeat("alpha beta gamma delta epsilon 0123456789\r\n", 120)
+	r := FromString(base)
+	snap := r.Clone()
+	want := base
+
+	check := func(op string) {
+		t.Helper()
+		if err := r.Validate(); err != nil {
+			t.Fatalf("%s: Validate failed: %v", op, err)
+		}
+		if got := r.String(); got != want {
+			t.Fatalf("%s: String mismatch (got len %d, want len %d)", op, len(got), len(want))
+		}
+		if snap.String() != base {
+			t.Fatalf("%s: Clone snapshot was mutated", op)
+		}
+	}
+
+	// BOF insert & delete
+	r.Insert(0, "PREFIX:")
+	want = "PREFIX:" + want
+	check("bof-insert")
+	r.Delete(0, 7)
+	want = want[7:]
+	check("bof-delete")
+
+	// EOF insert & delete (including CRLF join)
+	r.Insert(r.Len(), "TAIL\r")
+	want += "TAIL\r"
+	check("eof-insert-cr")
+	r.Insert(r.Len(), "\nEND")
+	want += "\nEND"
+	check("eof-insert-lf")
+	r.Delete(r.Len()-4, r.Len())
+	want = want[:len(want)-4]
+	check("eof-delete")
+
+	// Interior, BOF, and EOF single-chunk Replace CoW
+	r.Replace(0, 5, "OMEGA")
+	want = "OMEGA" + want[5:]
+	check("bof-replace")
+	r.Replace(10, 14, "BETA!")
+	want = want[:10] + "BETA!" + want[14:]
+	check("interior-replace")
+	r.Replace(r.Len()-5, r.Len(), "DONE!")
+	want = want[:len(want)-5] + "DONE!"
+	check("eof-replace")
+}
