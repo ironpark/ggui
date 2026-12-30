@@ -17,20 +17,7 @@ func resetSysprefTestState(t *testing.T) {
 	origRead := readSysprefSnapshot
 	origWatch := watchSyspref
 	cleanup := func() {
-		sysprefMu.Lock()
-		stop := sysprefStop
-		sysprefStop = nil
-		sysprefApp = nil
-		sysprefStarted = false
-		sysprefRequested = false
-		sysprefHasSnap = false
-		sysprefLastSnap = syspref.Snapshot{}
-		sysprefGen++
-		syncSysprefStateLocked()
-		sysprefMu.Unlock()
-		if stop != nil {
-			stop()
-		}
+		sysprefWatcher.reset()
 		hasSyncSysprefRead = origHasSync
 		readSysprefSnapshot = origRead
 		watchSyspref = origWatch

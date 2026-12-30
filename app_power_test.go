@@ -18,21 +18,7 @@ func resetPowerTestState(t *testing.T) {
 	origWatchEv := watchPowerEvents
 
 	cleanup := func() {
-		powerSourceMu.Lock()
-		stop := powerSourceStop
-		powerSourceStop = nil
-		powerSourceApp = nil
-		powerSourceStarted = false
-		powerSourceRequested = false
-		powerSourceHasLast = false
-		powerSourceLast = PowerUnknown
-		powerSourceGen++
-		syncPowerSourceStateLocked()
-		powerSourceMu.Unlock()
-		if stop != nil {
-			stop()
-		}
-
+		powerSourceWatcher.reset()
 		hasSyncPowerRead = origHasSync
 		readPowerSource = origRead
 		watchPowerSource = origWatchSrc
