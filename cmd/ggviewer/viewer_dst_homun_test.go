@@ -1452,7 +1452,7 @@ func checkStateRoundTrip(t *homun.T, dir, project string, g geometry, corrupt []
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".state-") {
+		if e.Name() != base {
 			t.Fatal(homun.WithFailureID("viewer_dst:state_tmp_leak", fmt.Errorf("leftover temp file %q", e.Name())))
 		}
 	}

@@ -1127,3 +1127,84 @@ func TestPumpWinOpsElidesOpenAndCloseInSamePump(t *testing.T) {
 		t.Fatal("elided window 7 was not recorded in closedIDs")
 	}
 }
+
+func TestCommandQuitSynchronous(t *testing.T) {
+	dir := t.TempDir()
+	v := newSession(options{project: "/proj"}, &events{w: &bytes.Buffer{}})
+	v.statePath = statePath(dir, "/proj")
+	v.saveDelay = time.Hour
+	v.remember(func(g *geometry) { *g = geometry{X: 1, Y: 2, Width: 300, Height: 200} })
+
+	a := &app{pid: 77}
+	v.mu.Lock()
+	v.cur = a
+	v.armReapLocked(a, time.Hour)
+	v.mu.Unlock()
+
+	// cmdQuit must synchronously close quitting, set req.close, and stop timers
+	// without spawning a background goroutine.
+	v.command(command{Type: cmdQuit})
+
+	select {
+	case <-v.quitting:
+	default:
+		t.Fatal("cmdQuit did not synchronously close v.quitting")
+	}
+	v.mu.Lock()
+	reqClose := v.req.close
+	saveTimer := v.saveTimer
+	reapTimer := v.reapTimer
+	reapApp := v.reapApp
+	v.mu.Unlock()
+	if !reqClose {
+		t.Fatal("cmdQuit did not synchronously set v.req.close")
+	}
+	if saveTimer != nil || reapTimer != nil || reapApp != nil {
+		t.Fatalf("cmdQuit left timers active: saveTimer=%v reapTimer=%v reapApp=%v", saveTimer, reapTimer, reapApp)
+	}
+
+	// Repeated cmdQuit and quit() must be idempotent.
+	v.command(command{Type: cmdQuit})
+	v.quit()
+}
+
+func TestSessionSaveStateConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	v1 := newSession(options{project: "/proj-1"}, &events{w: &bytes.Buffer{}})
+	v1.statePath = statePath(dir, "/proj-1")
+	v1.saveDelay = time.Hour
+	defer v1.quit()
+
+	v2 := newSession(options{project: "/proj-2"}, &events{w: &bytes.Buffer{}})
+	v2.statePath = statePath(dir, "/proj-2")
+	v2.saveDelay = time.Hour
+	defer v2.quit()
+
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			for j := range 5 {
+				g := geometry{X: float64(i * 10), Y: float64(j * 10), Width: 640 + float64(i), Height: 480 + float64(j)}
+				v1.remember(func(dst *geometry) { *dst = g })
+				v1.saveState()
+				v2.remember(func(dst *geometry) { *dst = g })
+				v2.saveState()
+			}
+		})
+	}
+	wg.Wait()
+
+	final1 := geometry{X: 100, Y: 200, Width: 800, Height: 600}
+	final2 := geometry{X: 300, Y: 400, Width: 1024, Height: 768}
+	v1.remember(func(dst *geometry) { *dst = final1 })
+	v2.remember(func(dst *geometry) { *dst = final2 })
+	v1.saveState()
+	v2.saveState()
+
+	if got, ok := loadState(v1.statePath, "/proj-1"); !ok || got != final1 {
+		t.Fatalf("v1 loadState = (%+v, %t), want (%+v, true)", got, ok, final1)
+	}
+	if got, ok := loadState(v2.statePath, "/proj-2"); !ok || got != final2 {
+		t.Fatalf("v2 loadState = (%+v, %t), want (%+v, true)", got, ok, final2)
+	}
+}
