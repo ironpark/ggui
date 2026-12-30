@@ -128,13 +128,54 @@ type shownColor struct{ given, shown color.Color }
 // set gives the property c. A widget lays out again for an EnvColor, given
 // or replaced, since only layout knows its Env.
 func (s *shownColor) set(c color.Color, changed func()) {
-	if c == s.given {
+	cEnv, gEnv := ggui.IsEnvColor(c), ggui.IsEnvColor(s.given)
+	if cEnv || gEnv {
+		if cEnv && gEnv && c == s.given {
+			return
+		}
+		changed()
+		s.given, s.shown = c, c
 		return
 	}
-	if ggui.IsEnvColor(c) || ggui.IsEnvColor(s.given) {
-		changed()
+	if sameColor(c, s.given) {
+		return
 	}
 	s.given, s.shown = c, c
+}
+
+// sameColor compares two non-EnvColor color.Color values with zero allocations
+// for standard color types and without panicking on non-comparable custom types.
+func sameColor(a, b color.Color) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch ca := a.(type) {
+	case color.NRGBA:
+		cb, ok := b.(color.NRGBA)
+		return ok && ca == cb
+	case color.RGBA:
+		cb, ok := b.(color.RGBA)
+		return ok && ca == cb
+	case color.NRGBA64:
+		cb, ok := b.(color.NRGBA64)
+		return ok && ca == cb
+	case color.RGBA64:
+		cb, ok := b.(color.RGBA64)
+		return ok && ca == cb
+	case color.Gray:
+		cb, ok := b.(color.Gray)
+		return ok && ca == cb
+	case color.Gray16:
+		cb, ok := b.(color.Gray16)
+		return ok && ca == cb
+	case color.Alpha:
+		cb, ok := b.(color.Alpha)
+		return ok && ca == cb
+	case color.Alpha16:
+		cb, ok := b.(color.Alpha16)
+		return ok && ca == cb
+	}
+	return property.Same(a, b)
 }
 
 func (s *shownColor) layout(env ggui.Env) {

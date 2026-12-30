@@ -65,7 +65,7 @@ type EngineState struct {
 	outputBind ggui.Binding[string]
 
 	mu       sync.Mutex
-	closed   bool
+	closed   atomic.Bool
 	cancelOp context.CancelFunc
 	gen      atomic.Uint64
 }
@@ -127,6 +127,9 @@ func WatchEngine(port ggui.Port, eng *ggau.Engine) (*EngineState, ggui.Cleanup) 
 	)
 
 	unsub := eng.Subscribe(func(ev ggau.Event) {
+		if s.closed.Load() {
+			return
+		}
 		switch e := ev.(type) {
 		case ggau.DevicesChanged:
 			s.startRefresh()
@@ -137,6 +140,9 @@ func WatchEngine(port ggui.Port, eng *ggau.Engine) (*EngineState, ggui.Cleanup) 
 			err := e.Err
 			blocked := errors.Is(err, ggau.ErrBlocked)
 			s.port.Post(func(u ggui.UI) {
+				if s.closed.Load() {
+					return
+				}
 				u.Set(s.lastErr, err)
 				u.Set(s.blocked, blocked)
 			})
@@ -146,6 +152,9 @@ func WatchEngine(port ggui.Port, eng *ggau.Engine) (*EngineState, ggui.Cleanup) 
 			}
 			err := e.Err
 			s.port.Post(func(u ggui.UI) {
+				if s.closed.Load() {
+					return
+				}
 				u.Set(s.deviceLost, true)
 				if err != nil {
 					u.Set(s.lastErr, err)
@@ -156,6 +165,9 @@ func WatchEngine(port ggui.Port, eng *ggau.Engine) (*EngineState, ggui.Cleanup) 
 				return
 			}
 			s.port.Post(func(u ggui.UI) {
+				if s.closed.Load() {
+					return
+				}
 				u.Set(s.blocked, false)
 				u.Set(s.deviceLost, false)
 				u.Set(s.lastErr, nil)
@@ -168,9 +180,10 @@ func WatchEngine(port ggui.Port, eng *ggau.Engine) (*EngineState, ggui.Cleanup) 
 	var once sync.Once
 	cleanup := func() {
 		once.Do(func() {
+			s.closed.Store(true)
+			s.gen.Add(1)
 			unsub()
 			s.mu.Lock()
-			s.closed = true
 			cancel := s.cancelOp
 			s.cancelOp = nil
 			s.mu.Unlock()
@@ -227,7 +240,7 @@ func (s *EngineState) ClearError(u ggui.UI) {
 
 func (s *EngineState) startRefresh() {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed.Load() {
 		s.mu.Unlock()
 		return
 	}
@@ -243,11 +256,11 @@ func (s *EngineState) startRefresh() {
 		defer cancel()
 		outs, outErr := s.eng.Devices(ctx, ggau.Output)
 		ins, inErr := s.eng.Devices(ctx, ggau.Input)
-		if ctx.Err() != nil || s.gen.Load() != gen {
+		if ctx.Err() != nil || s.closed.Load() || s.gen.Load() != gen {
 			return
 		}
 		s.port.Post(func(u ggui.UI) {
-			if s.gen.Load() != gen {
+			if s.closed.Load() || s.gen.Load() != gen {
 				return
 			}
 			if outErr == nil {

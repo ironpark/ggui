@@ -199,10 +199,10 @@ func (p *inlineParser) resetCall() {
 }
 
 func (p *inlineParser) resetPool() {
-	p.resetCall()
 	if len(p.noTicks) > 64 {
 		p.noTicks = nil
 	}
+	p.resetCall()
 }
 
 // parse parses the inline content s of a block using p's reusable scratch

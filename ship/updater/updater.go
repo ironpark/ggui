@@ -2,7 +2,6 @@ package updater
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net/http"
@@ -267,10 +266,14 @@ func New(cfg Config) (*Updater, error) {
 			cfg.StateDir = filepath.Join(dir, safeID)
 		} else if home, err := userHomeDirFunc(); err == nil && strings.TrimSpace(home) != "" {
 			cfg.StateDir = filepath.Join(home, ".config", safeID)
-			_ = os.MkdirAll(cfg.StateDir, 0o700)
+			if err := ensurePrivateDir(cfg.StateDir); err != nil {
+				return nil, err
+			}
 		} else {
-			cfg.StateDir = filepath.Join(os.TempDir(), safeID)
-			_ = os.MkdirAll(cfg.StateDir, 0o700)
+			cfg.StateDir = filepath.Join(os.TempDir(), fmt.Sprintf("ggui-%d-%s", os.Getuid(), safeID))
+			if err := ensurePrivateDir(cfg.StateDir); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if cfg.CacheDir == "" {
@@ -278,10 +281,14 @@ func New(cfg Config) (*Updater, error) {
 			cfg.CacheDir = filepath.Join(dir, safeID, "updates")
 		} else if home, err := userHomeDirFunc(); err == nil && strings.TrimSpace(home) != "" {
 			cfg.CacheDir = filepath.Join(home, ".cache", safeID, "updates")
-			_ = os.MkdirAll(cfg.CacheDir, 0o700)
+			if err := ensurePrivateDir(cfg.CacheDir); err != nil {
+				return nil, err
+			}
 		} else {
-			cfg.CacheDir = filepath.Join(os.TempDir(), safeID, "updates")
-			_ = os.MkdirAll(cfg.CacheDir, 0o700)
+			cfg.CacheDir = filepath.Join(os.TempDir(), fmt.Sprintf("ggui-%d-%s", os.Getuid(), safeID), "updates")
+			if err := ensurePrivateDir(cfg.CacheDir); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -468,29 +475,27 @@ func (u *Updater) SelectRelease(feed *Appcast, opts CheckOptions) (*Release, boo
 	return best, true
 }
 
-// Apply verifies that upd has been verified and re-verifies the downloaded file
-// on disk against the configured Ed25519 public key (and optional SHA-256
-// digest) unless AllowUnsigned is set, then delegates installation to
-// Config.Applier or the registered platform default applier.
+// Apply verifies that upd is newer than CurrentVersion (when known), has been
+// verified, and re-verifies the downloaded file on disk in a single bounded
+// pass against the configured Ed25519 public key (and optional SHA-256 digest)
+// unless AllowUnsigned is set, then delegates installation to Config.Applier or
+// the registered platform default applier.
 func (u *Updater) Apply(ctx context.Context, upd *DownloadedUpdate, opts ApplyOptions) error {
 	if upd == nil || strings.TrimSpace(upd.FilePath) == "" {
 		return errors.New("updater: invalid downloaded update")
+	}
+	if curVer := strings.TrimSpace(u.cfg.CurrentVersion); curVer != "" {
+		if updVer := strings.TrimSpace(upd.Release.CompareVersion()); updVer != "" && CompareVersion(updVer, curVer) <= 0 {
+			return fmt.Errorf("%w: update %q is not newer than current %q", ErrDowngrade, updVer, curVer)
+		}
 	}
 	if !u.cfg.AllowUnsigned {
 		if !upd.Verified {
 			return fmt.Errorf("%w: refusing to apply unverified update", ErrInvalidSignature)
 		}
-		if err := VerifyFile(u.cfg.PublicKey, upd.FilePath, upd.Release.Enclosure.EdSignature); err != nil {
+		wantSHA := normalizeSHA256(upd.Release.Enclosure.SHA256)
+		if err := verifyFileBounded(u.cfg.PublicKey, upd.FilePath, upd.Release.Enclosure.EdSignature, wantSHA, u.cfg.MaxDownloadBytes); err != nil {
 			return err
-		}
-		if wantSHA := normalizeSHA256(upd.Release.Enclosure.SHA256); wantSHA != "" {
-			gotSHA, err := sha256File(upd.FilePath)
-			if err != nil {
-				return fmt.Errorf("updater: hashing update file for verification: %w", err)
-			}
-			if subtle.ConstantTimeCompare([]byte(gotSHA), []byte(wantSHA)) != 1 {
-				return fmt.Errorf("%w: got %s, want %s", ErrHashMismatch, gotSHA, wantSHA)
-			}
 		}
 	}
 

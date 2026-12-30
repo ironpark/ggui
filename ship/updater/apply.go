@@ -1128,17 +1128,27 @@ func findAppBundle(exePath string) (string, bool) {
 // readBundleID reads CFBundleIdentifier from <appPath>/Contents/Info.plist using
 // pure-Go XML plist parsing.
 func readBundleID(appPath string) (string, error) {
-	plistPath := filepath.Join(appPath, "Contents", "Info.plist")
-	data, err := os.ReadFile(plistPath)
-	if err != nil {
-		return "", err
-	}
-	return parsePlistBundleID(data)
+	id, _, _, err := readBundleInfo(appPath)
+	return id, err
 }
 
 func parsePlistBundleID(data []byte) (string, error) {
+	id, _, _, err := parsePlistInfo(data)
+	return id, err
+}
+
+func readBundleInfo(appPath string) (bundleID, bundleVersion, shortVersion string, err error) {
+	plistPath := filepath.Join(appPath, "Contents", "Info.plist")
+	data, err := os.ReadFile(plistPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	return parsePlistInfo(data)
+}
+
+func parsePlistInfo(data []byte) (bundleID, bundleVersion, shortVersion string, err error) {
 	if bytes.HasPrefix(data, []byte("bplist")) {
-		return "", errors.New("updater: binary Info.plist format requires XML conversion")
+		return "", "", "", errors.New("updater: binary Info.plist format requires XML conversion")
 	}
 
 	dec := xml.NewDecoder(bytes.NewReader(data))
@@ -1149,12 +1159,12 @@ func parsePlistBundleID(data []byte) (string, error) {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			if !inPlist {
-				return "", errors.New("updater: invalid Info.plist: missing <plist> element")
+				return "", "", "", errors.New("updater: invalid Info.plist: missing <plist> element")
 			}
-			return "", nil
+			return "", "", "", nil
 		}
 		if err != nil {
-			return "", fmt.Errorf("updater: parsing Info.plist XML: %w", err)
+			return "", "", "", fmt.Errorf("updater: parsing Info.plist XML: %w", err)
 		}
 		se, ok := tok.(xml.StartElement)
 		if !ok {
@@ -1172,7 +1182,7 @@ func parsePlistBundleID(data []byte) (string, error) {
 				break
 			}
 			if err := dec.Skip(); err != nil {
-				return "", fmt.Errorf("updater: skipping Info.plist element: %w", err)
+				return "", "", "", fmt.Errorf("updater: skipping Info.plist element: %w", err)
 			}
 		}
 	}
@@ -1182,37 +1192,48 @@ func parsePlistBundleID(data []byte) (string, error) {
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return "", fmt.Errorf("updater: reading Info.plist dict: %w", err)
+			return "", "", "", fmt.Errorf("updater: reading Info.plist dict: %w", err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			if t.Name.Local == "key" {
 				var k string
 				if err := dec.DecodeElement(&k, &t); err != nil {
-					return "", fmt.Errorf("updater: decoding Info.plist key: %w", err)
+					return "", "", "", fmt.Errorf("updater: decoding Info.plist key: %w", err)
 				}
 				curKey = strings.TrimSpace(k)
 				hasKey = true
 				continue
 			}
-			if hasKey && curKey == "CFBundleIdentifier" && t.Name.Local == "string" {
+			if hasKey && t.Name.Local == "string" && (curKey == "CFBundleIdentifier" || curKey == "CFBundleVersion" || curKey == "CFBundleShortVersionString") {
 				var val string
 				if err := dec.DecodeElement(&val, &t); err != nil {
-					return "", fmt.Errorf("updater: decoding CFBundleIdentifier: %w", err)
+					return "", "", "", fmt.Errorf("updater: decoding %s: %w", curKey, err)
 				}
-				return strings.TrimSpace(val), nil
+				val = strings.TrimSpace(val)
+				switch curKey {
+				case "CFBundleIdentifier":
+					bundleID = val
+				case "CFBundleVersion":
+					bundleVersion = val
+				case "CFBundleShortVersionString":
+					shortVersion = val
+				}
+				hasKey = false
+				curKey = ""
+				continue
 			}
 			// Skip any other value element (including nested <dict> or <array>)
-			// so nested keys cannot match top-level CFBundleIdentifier.
+			// so nested keys cannot match top-level Info.plist keys.
 			if err := dec.Skip(); err != nil {
-				return "", fmt.Errorf("updater: skipping Info.plist value <%s>: %w", t.Name.Local, err)
+				return "", "", "", fmt.Errorf("updater: skipping Info.plist value <%s>: %w", t.Name.Local, err)
 			}
 			hasKey = false
 			curKey = ""
 
 		case xml.EndElement:
 			if t.Name.Local == "dict" {
-				return "", nil
+				return bundleID, bundleVersion, shortVersion, nil
 			}
 		}
 	}
@@ -1510,9 +1531,11 @@ const (
 	// windowsSilentRelaunchScript is a static PowerShell script (zero string
 	// interpolation) that waits for GGUI_UPDATER_PID to exit (up to 30s), runs
 	// GGUI_UPDATER_SETUP with GGUI_UPDATER_ARGS using ProcessStartInfo
-	// (UseShellExecute = $false), and launches GGUI_UPDATER_TARGET (with
-	// optional GGUI_UPDATER_RELAUNCH_ARGS) if ExitCode == 0.
-	windowsSilentRelaunchScript = `$ErrorActionPreference = 'SilentlyContinue'; $pidVal = 0; if ([int]::TryParse($env:GGUI_UPDATER_PID, [ref]$pidVal) -and $pidVal -gt 0) { try { $p = [System.Diagnostics.Process]::GetProcessById($pidVal); $p.WaitForExit(30000) | Out-Null } catch {} }; $setup = $env:GGUI_UPDATER_SETUP; if (-not [string]::IsNullOrEmpty($setup)) { $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = $setup; $psi.Arguments = [string]$env:GGUI_UPDATER_ARGS; $psi.UseShellExecute = $false; $proc = [System.Diagnostics.Process]::Start($psi); if ($null -ne $proc) { $proc.WaitForExit(); if ($proc.ExitCode -eq 0 -and -not [string]::IsNullOrEmpty($env:GGUI_UPDATER_TARGET)) { $rpsi = New-Object System.Diagnostics.ProcessStartInfo; $rpsi.FileName = $env:GGUI_UPDATER_TARGET; if (-not [string]::IsNullOrEmpty($env:GGUI_UPDATER_RELAUNCH_ARGS)) { $rpsi.Arguments = [string]$env:GGUI_UPDATER_RELAUNCH_ARGS }; $rpsi.UseShellExecute = $false; [System.Diagnostics.Process]::Start($rpsi) | Out-Null } } }`
+	// (UseShellExecute = $false, falling back to UseShellExecute = $true with
+	// Verb = 'runas' when Windows returns ERROR_ELEVATION_REQUIRED / 740), and
+	// launches GGUI_UPDATER_TARGET (with optional GGUI_UPDATER_RELAUNCH_ARGS)
+	// if ExitCode == 0.
+	windowsSilentRelaunchScript = `$ErrorActionPreference = 'SilentlyContinue'; $pidVal = 0; if ([int]::TryParse($env:GGUI_UPDATER_PID, [ref]$pidVal) -and $pidVal -gt 0) { try { $p = [System.Diagnostics.Process]::GetProcessById($pidVal); $p.WaitForExit(30000) | Out-Null } catch {} }; $setup = $env:GGUI_UPDATER_SETUP; if (-not [string]::IsNullOrEmpty($setup)) { $proc = $null; $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = $setup; $psi.Arguments = [string]$env:GGUI_UPDATER_ARGS; $psi.UseShellExecute = $false; try { $proc = [System.Diagnostics.Process]::Start($psi) } catch [System.ComponentModel.Win32Exception] { if ($_.Exception.NativeErrorCode -eq 740) { $epsi = New-Object System.Diagnostics.ProcessStartInfo; $epsi.FileName = $setup; $epsi.Arguments = [string]$env:GGUI_UPDATER_ARGS; $epsi.UseShellExecute = $true; $epsi.Verb = 'runas'; try { $proc = [System.Diagnostics.Process]::Start($epsi) } catch {} } }; if ($null -ne $proc) { $proc.WaitForExit(); if ($proc.ExitCode -eq 0 -and -not [string]::IsNullOrEmpty($env:GGUI_UPDATER_TARGET)) { $rpsi = New-Object System.Diagnostics.ProcessStartInfo; $rpsi.FileName = $env:GGUI_UPDATER_TARGET; if (-not [string]::IsNullOrEmpty($env:GGUI_UPDATER_RELAUNCH_ARGS)) { $rpsi.Arguments = [string]$env:GGUI_UPDATER_RELAUNCH_ARGS }; $rpsi.UseShellExecute = $false; [System.Diagnostics.Process]::Start($rpsi) | Out-Null } } }`
 
 	// windowsPortableHelperScript is a static PowerShell script (zero string
 	// interpolation) that waits for GGUI_UPDATER_PID to exit (up to 30s),

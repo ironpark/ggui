@@ -601,12 +601,13 @@ func (h *wpeHelper) createView(cfg IPCCreateView, relatedWebView uintptr) error 
 	if cfg.DevTools && !cfg.Restricted {
 		h.libs.webkitSettingsSetDevExtras(settings, 1)
 	}
-	if cfg.DisableWebRTC && h.libs.webkitSettingsSetEnableWebRTC != nil {
+	disableWebRTC := cfg.DisableWebRTC || cfg.Restricted
+	if disableWebRTC && h.libs.webkitSettingsSetEnableWebRTC != nil {
 		h.libs.webkitSettingsSetEnableWebRTC(settings, 0)
 	}
 
 	ucm := h.libs.webkitUCMNew()
-	if cfg.DisableWebRTC && ucm != 0 {
+	if disableWebRTC && ucm != 0 {
 		src := cStringBytes(disableWebRTCUserScript)
 		script := h.libs.webkitUserScriptNew(&src[0], webkitUserContentInjectAllFrames, webkitUserScriptInjectAtDocStart, 0, 0)
 		runtime.KeepAlive(src)

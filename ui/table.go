@@ -814,7 +814,14 @@ func (t *TableWidget[T, K]) cell(i int, w ggui.Widget, role ggui.Role) ggui.Widg
 func (t *TableWidget[T, K]) row(key K, item ggui.Source[T]) ggui.Widget {
 	cells := make([]ggui.Widget, len(t.cols))
 	for i, c := range t.cols {
-		cells[i] = t.cell(i, c.Cell(item), ggui.RoleCell)
+		var w ggui.Widget
+		if c.Cell != nil {
+			w = c.Cell(item)
+		}
+		if w == nil {
+			w = widget.EmptyBox()
+		}
+		cells[i] = t.cell(i, w, ggui.RoleCell)
 	}
 	first := reactive.Peek(item)
 	r := &tableRow[T, K]{

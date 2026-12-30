@@ -89,7 +89,14 @@ func TestSystemItalicFontsAreItalic(t *testing.T) {
 	if sans == nil || mono == nil {
 		t.Fatalf("italic interface font %v, mono %v: want both", sans, mono)
 	}
-	for _, f := range append([]*Font{sans, mono}, append(sans.weights, mono.weights...)...) {
+	fonts := []*Font{sans, mono}
+	for _, wf := range sans.weights {
+		fonts = append(fonts, wf.font)
+	}
+	for _, wf := range mono.weights {
+		fonts = append(fonts, wf.font)
+	}
+	for _, f := range fonts {
 		if f.Source().Metadata().Style != text.StyleItalic {
 			t.Fatal("an italic family holds an upright face")
 		}

@@ -21,6 +21,7 @@ import (
 	"image"
 	_ "image/png"
 	"io"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"slices"
@@ -38,6 +39,12 @@ const (
 	filesPrefix    = "files/"
 	manifestName   = "install-manifest.json"
 	uninstallerExe = "Uninstall.exe"
+
+	maxPayloadEntries    = 10000
+	maxPayloadMetaBytes  = 1 << 20
+	maxPayloadIconBytes  = 16 << 20
+	maxPayloadFileBytes  = 512 << 20
+	maxPayloadTotalBytes = 2 << 30
 )
 
 // Metadata describes the application bundled inside an installer payload.
@@ -91,25 +98,42 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 	if err != nil {
 		return nil, fmt.Errorf("installer: reading payload archive: %w", err)
 	}
+	if len(zr.File) > maxPayloadEntries {
+		return nil, fmt.Errorf("installer: payload has too many entries (%d > %d)", len(zr.File), maxPayloadEntries)
+	}
 	p := &Payload{}
 	var hasMeta bool
 	seen := make(map[string]struct{})
 	for _, f := range zr.File {
+		mode := f.Mode()
+		if mode&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("installer: symlink entry %q is not allowed in payload", f.Name)
+		}
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		name := path.Clean(strings.ReplaceAll(f.Name, "\\", "/"))
-		data, err := readZipFile(f)
+		if !mode.IsRegular() && mode.Type() != 0 {
+			return nil, fmt.Errorf("installer: non-regular entry %q is not allowed in payload", f.Name)
+		}
+		name, err := normalizeRawZipPath(f.Name)
 		if err != nil {
 			return nil, err
 		}
 		switch {
 		case name == metaEntryName:
+			data, err := readZipFileLimited(f, maxPayloadMetaBytes)
+			if err != nil {
+				return nil, fmt.Errorf("installer: reading %s: %w", metaEntryName, err)
+			}
 			if err := json.Unmarshal(data, &p.Meta); err != nil {
 				return nil, fmt.Errorf("installer: decoding %s: %w", metaEntryName, err)
 			}
 			hasMeta = true
 		case name == iconEntryName:
+			data, err := readZipFileLimited(f, maxPayloadIconBytes)
+			if err != nil {
+				return nil, fmt.Errorf("installer: reading %s: %w", iconEntryName, err)
+			}
 			img, _, err := image.Decode(bytes.NewReader(data))
 			if err != nil {
 				return nil, fmt.Errorf("installer: decoding %s: %w", iconEntryName, err)
@@ -124,6 +148,15 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 			if _, dup := seen[rel]; dup {
 				return nil, fmt.Errorf("installer: duplicate payload path %q", rel)
 			}
+			remaining := maxPayloadTotalBytes - p.TotalBytes
+			if remaining < 0 {
+				return nil, fmt.Errorf("installer: payload exceeds maximum uncompressed size (%d bytes)", maxPayloadTotalBytes)
+			}
+			limit := min(int64(maxPayloadFileBytes), remaining)
+			data, err := readZipFileLimited(f, limit)
+			if err != nil {
+				return nil, fmt.Errorf("installer: reading %s: %w", rel, err)
+			}
 			seen[rel] = struct{}{}
 			p.Files = append(p.Files, PayloadFile{RelPath: rel, Data: data})
 			p.TotalBytes += int64(len(data))
@@ -132,17 +165,8 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 	if !hasMeta {
 		return nil, fmt.Errorf("installer: payload missing %s", metaEntryName)
 	}
-	if strings.TrimSpace(p.Meta.Name) == "" {
-		return nil, errors.New("installer: metadata missing application name")
-	}
-	if strings.TrimSpace(p.Meta.ID) == "" {
-		return nil, errors.New("installer: metadata missing application ID")
-	}
-	if strings.TrimSpace(p.Meta.Executable) == "" {
-		return nil, errors.New("installer: metadata missing executable name")
-	}
-	if !validExecutablePath(p.Meta.Executable) {
-		return nil, fmt.Errorf("installer: unsafe executable path %q", p.Meta.Executable)
+	if err := validateMetadata(p.Meta); err != nil {
+		return nil, err
 	}
 	if len(p.Files) == 0 {
 		return nil, errors.New("installer: payload contains no application files")
@@ -157,11 +181,8 @@ func ParsePayload(zipBytes []byte) (*Payload, error) {
 // PackPayload creates an installer ZIP archive from meta, optional PNG icon
 // bytes, and a map of relative slash-separated file paths to file contents.
 func PackPayload(meta Metadata, iconPNG []byte, files map[string][]byte) ([]byte, error) {
-	if strings.TrimSpace(meta.Name) == "" || strings.TrimSpace(meta.ID) == "" || strings.TrimSpace(meta.Executable) == "" {
-		return nil, errors.New("installer: meta.Name, meta.ID and meta.Executable are required")
-	}
-	if !validExecutablePath(meta.Executable) {
-		return nil, fmt.Errorf("installer: unsafe executable path %q", meta.Executable)
+	if err := validateMetadata(meta); err != nil {
+		return nil, err
 	}
 	meta.Scope = meta.NormalizedScope()
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
@@ -193,8 +214,8 @@ func PackPayload(meta Metadata, iconPNG []byte, files map[string][]byte) ([]byte
 	slices.Sort(keys)
 	seen := make(map[string]struct{}, len(keys))
 	for _, k := range keys {
-		clean := path.Clean(strings.ReplaceAll(k, "\\", "/"))
-		if !validRelPath(clean) {
+		clean, err := normalizeRawZipPath(k)
+		if err != nil || !validRelPath(clean) {
 			return nil, fmt.Errorf("installer: invalid payload file path %q", k)
 		}
 		if _, dup := seen[clean]; dup {
@@ -211,13 +232,111 @@ func PackPayload(meta Metadata, iconPNG []byte, files map[string][]byte) ([]byte
 	return buf.Bytes(), nil
 }
 
-func readZipFile(f *zip.File) ([]byte, error) {
+func readZipFileLimited(f *zip.File, maxBytes int64) ([]byte, error) {
+	if f.UncompressedSize64 > uint64(maxBytes) {
+		return nil, fmt.Errorf("entry %q exceeds size limit (%d > %d bytes)", f.Name, f.UncompressedSize64, maxBytes)
+	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	data, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("entry %q exceeds size limit (%d bytes)", f.Name, maxBytes)
+	}
+	return data, nil
+}
+
+// normalizeRawZipPath rejects traversal segments (".."), absolute paths,
+// drive prefixes, and NUL bytes BEFORE calling path.Clean so paths such as
+// "files/sub/../../meta.json" cannot masquerade as legitimate entries.
+func normalizeRawZipPath(raw string) (string, error) {
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("installer: unsafe payload path %q", raw)
+	}
+	slash := strings.ReplaceAll(raw, "\\", "/")
+	if strings.HasPrefix(slash, "/") {
+		return "", fmt.Errorf("installer: unsafe payload path %q", raw)
+	}
+	if len(slash) >= 2 && isASCIIAlpha(slash[0]) && slash[1] == ':' {
+		return "", fmt.Errorf("installer: unsafe payload path %q", raw)
+	}
+	for seg := range strings.SplitSeq(slash, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("installer: unsafe payload path %q", raw)
+		}
+	}
+	clean := path.Clean(slash)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("installer: unsafe payload path %q", raw)
+	}
+	return clean, nil
+}
+
+func validateMetadata(m Metadata) error {
+	if strings.TrimSpace(m.Name) == "" {
+		return errors.New("installer: metadata missing application name")
+	}
+	if !validMetaName(m.Name) {
+		return fmt.Errorf("installer: unsafe application name %q", m.Name)
+	}
+	if strings.TrimSpace(m.ID) == "" {
+		return errors.New("installer: metadata missing application ID")
+	}
+	if !validMetaID(m.ID) {
+		return fmt.Errorf("installer: unsafe application ID %q", m.ID)
+	}
+	if strings.TrimSpace(m.Executable) == "" {
+		return errors.New("installer: metadata missing executable name")
+	}
+	if !validExecutablePath(m.Executable) {
+		return fmt.Errorf("installer: unsafe executable path %q", m.Executable)
+	}
+	return nil
+}
+
+func validMetaName(name string) bool {
+	s := strings.TrimSpace(name)
+	if s == "" || s == "." || s == ".." || strings.Contains(s, "..") {
+		return false
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return false
+		}
+	}
+	base := strings.ToUpper(s)
+	if dot := strings.IndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return false
+	}
+	if len(base) == 4 && (base[:3] == "COM" || base[:3] == "LPT") && base[3] >= '1' && base[3] <= '9' {
+		return false
+	}
+	return true
+}
+
+func validMetaID(id string) bool {
+	s := strings.TrimSpace(id)
+	if s == "" || s == "." || s == ".." || strings.Contains(s, "..") {
+		return false
+	}
+	for _, r := range id {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 func validExecutablePath(exe string) bool {

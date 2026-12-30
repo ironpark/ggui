@@ -119,11 +119,11 @@ func TestAppHoldsClicksUntilItRunsAndHasAHandler(t *testing.T) {
 	w := a.MainWindow()
 	w.Hide()
 	a.notificationClicked(notify.Response{ID: "x", Data: "d", Foreground: true})
-	if w.hasPosted() {
+	if a.hasAppPosted() {
 		t.Fatal("a click was handed on before the windows opened")
 	}
 	a.notificationsReady()
-	if !w.hasPosted() {
+	if !a.hasAppPosted() {
 		t.Fatal("the app was not brought forward once its windows opened")
 	}
 	w.runPosted()

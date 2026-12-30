@@ -1121,14 +1121,15 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if len(st.over) > 0 {
 		over = resize(over, len(st.over))
 		for i, layer := range st.over {
+			in := sanitizeEdgeInsets(layer.insets)
 			inner := ggui.Sz(
-				max(stackSize.W-layer.insets.Horizontal(), 0),
-				max(stackSize.H-layer.insets.Vertical(), 0),
+				max(stackSize.W-in.Horizontal(), 0),
+				max(stackSize.H-in.Vertical(), 0),
 			)
 			leave := ggui.EnterLayoutSlotIn(env, st, stackOverSlotBase+i)
 			m := measureWidget(layer.child, ggui.Tight(inner), env)
 			leave.Leave()
-			over[i] = ggui.Rct(ggui.Pt(layer.insets.Left, layer.insets.Top), m.Size)
+			over[i] = ggui.Rct(ggui.Pt(in.Left, in.Top), m.Size)
 		}
 	} else {
 		over = over[:0]
@@ -1145,6 +1146,21 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 type stackGeometry struct{ rects, underRects, overRects []ggui.Rect }
+
+func sanitizeEdgeInsets(in ggui.EdgeInsets) ggui.EdgeInsets {
+	clean := func(v float64) float64 {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return 0
+		}
+		return v
+	}
+	return ggui.EdgeInsets{
+		Top:    clean(in.Top),
+		Right:  clean(in.Right),
+		Bottom: clean(in.Bottom),
+		Left:   clean(in.Left),
+	}
+}
 
 // Paint implements Widget.
 func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {

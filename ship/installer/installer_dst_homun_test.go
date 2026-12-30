@@ -1173,7 +1173,7 @@ func isOSInjected(t testing.TB) bool {
 	defer unmount()
 	// Probe via production writeFileAtomic because homun -inject=os rewrites
 	// production files, not *_test.go.
-	if err := writeFileAtomic(filepath.Join(dir, ".homun-inject-probe"), []byte("ok"), 0o600); err != nil {
+	if err := writeFileAtomic(context.Background(), filepath.Join(dir, ".homun-inject-probe"), []byte("ok"), 0o600); err != nil {
 		return false
 	}
 	_, err := d.ReadFile(".homun-inject-probe")

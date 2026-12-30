@@ -441,8 +441,14 @@ func (c *svgOffloadCache) getOrBuild(
 			runtime.KeepAlive(doc)
 			return e, sp, fr, true, true
 		}
-		// Defensive fallback if raster output shape differed unexpectedly.
+		// Defensive fallback if raster output shape differed unexpectedly:
+		// evict the stale entry from cache and bucket so it cannot shadow
+		// the newly built replacement in insertBuilt.
 		c.unpinLocked(e)
+		if e.inCache {
+			c.cache.Delete(e)
+			c.onEvictLocked(e)
+		}
 		c.mu.Unlock()
 		return c.insertBuilt(doc, key, ov, budget, rem, built)
 	}

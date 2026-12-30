@@ -113,8 +113,7 @@ func IsUnavailable(err error) bool {
 			"org.freedesktop.DBus.Error.UnknownProperty",
 			"org.freedesktop.DBus.Error.NotSupported",
 			"org.freedesktop.DBus.Error.TimedOut",
-			"org.freedesktop.DBus.Error.NoReply",
-			"org.freedesktop.DBus.Error.AccessDenied":
+			"org.freedesktop.DBus.Error.NoReply":
 			return true
 		}
 	}

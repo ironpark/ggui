@@ -171,68 +171,105 @@ func extractDMGApp(ctx context.Context, dmgPath, stageDir string) error {
 }
 
 func verifyDarwinBundleIntegrity(ctx context.Context, currentApp, stagedApp string) error {
-	curID, err := readDarwinBundleID(ctx, currentApp)
+	curID, curVer, curShort, err := readDarwinBundleInfo(ctx, currentApp)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("updater: reading current bundle ID: %w", err)
+		return fmt.Errorf("updater: reading current bundle Info.plist: %w", err)
 	}
-	newID, err := readDarwinBundleID(ctx, stagedApp)
+	newID, newVer, newShort, err := readDarwinBundleInfo(ctx, stagedApp)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("updater: reading update bundle ID: %w", err)
+		return fmt.Errorf("updater: reading update bundle Info.plist: %w", err)
 	}
 	if curID != "" && (newID == "" || curID != newID) {
 		return fmt.Errorf("updater: bundle identifier mismatch (current=%q, update=%q)", curID, newID)
 	}
 
-	if _, err := os.Stat("/usr/bin/codesign"); err != nil {
+	if _, err := os.Stat("/usr/bin/codesign"); err == nil {
+		curSigned, curAdHoc, curTeamID, curAuthorities, err := inspectDarwinCodeSign(ctx, currentApp)
+		if err != nil {
+			return fmt.Errorf("updater: inspecting current code signature: %w", err)
+		}
+		newSigned, newAdHoc, newTeamID, newAuthorities, err := inspectDarwinCodeSign(ctx, stagedApp)
+		if err != nil {
+			return fmt.Errorf("updater: inspecting update code signature: %w", err)
+		}
+
+		if newSigned {
+			cmd := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", stagedApp)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("updater: update code signature verification failed: %w (%s)", err, strings.TrimSpace(string(out)))
+			}
+		}
+
+		if curSigned && !curAdHoc {
+			if !newSigned {
+				return errors.New("updater: refusing to replace a signed application bundle with an unsigned update")
+			}
+			if newAdHoc {
+				return errors.New("updater: refusing to replace a signed application bundle with an ad-hoc signed update")
+			}
+			if err := verifyDarwinSigningIdentity(curTeamID, curAuthorities, newTeamID, newAuthorities); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Enforce version monotonicity using the (codesign-protected) Info.plist
+	// versions so an attacker cannot replay an older signed bundle behind a
+	// spoofed appcast version string.
+	if err := verifyBundleVersionUpgrade(curVer, curShort, newVer, newShort); err != nil {
+		return err
+	}
+	return nil
+}
+
+func verifyBundleVersionUpgrade(curVer, curShort, newVer, newShort string) error {
+	if curVer != "" && newVer != "" {
+		cmp := CompareVersion(newVer, curVer)
+		if cmp < 0 {
+			return fmt.Errorf("%w: bundle CFBundleVersion %q is older than current %q", ErrDowngrade, newVer, curVer)
+		}
+		if cmp == 0 {
+			if curShort != "" && newShort != "" && CompareVersion(newShort, curShort) > 0 {
+				return nil
+			}
+			return fmt.Errorf("%w: bundle CFBundleVersion %q is not newer than current %q", ErrDowngrade, newVer, curVer)
+		}
 		return nil
 	}
-
-	curSigned, curAdHoc, curTeamID, curAuthorities, err := inspectDarwinCodeSign(ctx, currentApp)
-	if err != nil {
-		return fmt.Errorf("updater: inspecting current code signature: %w", err)
+	cur := curVer
+	if cur == "" {
+		cur = curShort
 	}
-	newSigned, newAdHoc, newTeamID, newAuthorities, err := inspectDarwinCodeSign(ctx, stagedApp)
-	if err != nil {
-		return fmt.Errorf("updater: inspecting update code signature: %w", err)
+	if cur == "" {
+		return nil
 	}
-
-	if newSigned {
-		cmd := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--deep", "--strict", stagedApp)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("updater: update code signature verification failed: %w (%s)", err, strings.TrimSpace(string(out)))
-		}
+	next := newVer
+	if next == "" {
+		next = newShort
 	}
-
-	if curSigned && !curAdHoc {
-		if !newSigned {
-			return errors.New("updater: refusing to replace a signed application bundle with an unsigned update")
-		}
-		if newAdHoc {
-			return errors.New("updater: refusing to replace a signed application bundle with an ad-hoc signed update")
-		}
-		if err := verifyDarwinSigningIdentity(curTeamID, curAuthorities, newTeamID, newAuthorities); err != nil {
-			return err
-		}
+	if next == "" || CompareVersion(next, cur) <= 0 {
+		return fmt.Errorf("%w: bundle version %q is not newer than current %q", ErrDowngrade, next, cur)
 	}
 	return nil
 }
 
 func readPlatformBundleID(appPath string) (string, error) {
-	return readDarwinBundleID(context.Background(), appPath)
+	id, _, _, err := readDarwinBundleInfo(context.Background(), appPath)
+	return id, err
 }
 
-func readDarwinBundleID(ctx context.Context, appPath string) (string, error) {
-	id, err := readBundleID(appPath)
+func readDarwinBundleInfo(ctx context.Context, appPath string) (bundleID, bundleVersion, shortVersion string, err error) {
+	id, ver, short, err := readBundleInfo(appPath)
 	if err == nil || errors.Is(err, os.ErrNotExist) {
-		return id, err
+		return id, ver, short, err
 	}
 	// Fallback for binary plists on macOS via plutil.
 	plistPath := filepath.Join(appPath, "Contents", "Info.plist")
 	out, convErr := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", plistPath).Output()
 	if convErr != nil {
-		return "", err
+		return "", "", "", err
 	}
-	return parsePlistBundleID(out)
+	return parsePlistInfo(out)
 }
 
 func inspectDarwinCodeSign(ctx context.Context, appPath string) (signed bool, adHoc bool, teamID string, authorities []string, err error) {

@@ -11,14 +11,9 @@ import "github.com/ironpark/ggui/internal/devstate"
 func init() {
 	devstate.Dispatch = func(fn func()) bool {
 		a := runningApp.Load()
-		if a == nil {
+		if a == nil || a.activeWindow() == nil {
 			return false
 		}
-		w := a.activeWindow()
-		if w == nil {
-			return false
-		}
-		w.post(fn)
-		return true
+		return a.tryPostApp(fn)
 	}
 }

@@ -559,3 +559,15 @@ func DefaultDriver() Driver {
 	defaultMu.RUnlock()
 	return d
 }
+
+// callCheckNavigate invokes a user-provided CheckNavigate callback fail-closed:
+// any panic is recovered and treated as a denial so policy callbacks never
+// unwind across FFI boundaries or leak pending OS policy decisions.
+func callCheckNavigate(fn func(NavigationRequest) bool, req NavigationRequest) (allowed bool) {
+	defer func() {
+		if recover() != nil {
+			allowed = false
+		}
+	}()
+	return fn(req)
+}

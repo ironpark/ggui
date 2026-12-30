@@ -105,6 +105,7 @@ var targetClass = sync.OnceValue(func() objc.Class {
 	c, err := objc.RegisterClass("GguiMenuTarget", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{{
 		Cmd: selSelect,
 		Fn: func(_ objc.ID, _ objc.SEL, sender objc.ID) {
+			defer func() { _ = recover() }()
 			id := objc.Send[int](sender, selTag)
 			mu.Lock()
 			fn := onSelect

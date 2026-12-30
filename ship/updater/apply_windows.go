@@ -11,11 +11,19 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 )
 
 const (
-	winCreateNoWindow   uint32        = 0x08000000
-	winErrNotSameDevice syscall.Errno = 17 // ERROR_NOT_SAME_DEVICE
+	winCreateNoWindow       uint32        = 0x08000000
+	winErrNotSameDevice     syscall.Errno = 17  // ERROR_NOT_SAME_DEVICE
+	winErrElevationRequired syscall.Errno = 740 // ERROR_ELEVATION_REQUIRED
+	winSWShowNormal         uintptr       = 1
+)
+
+var (
+	modShell32       = syscall.NewLazyDLL("shell32.dll")
+	procShellExecute = modShell32.NewProc("ShellExecuteW")
 )
 
 type windowsApplier struct{}
@@ -101,13 +109,64 @@ func applyWindowsInstaller(upd *DownloadedUpdate, targetExe string, opts ApplyOp
 			CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP,
 		}
 		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("updater: launching installer %s: %w", upd.FilePath, err)
+			if errors.Is(err, winErrElevationRequired) {
+				if elevErr := launchWindowsElevated(upd.FilePath, args, installDir); elevErr != nil {
+					return fmt.Errorf("updater: launching elevated installer %s: %w", upd.FilePath, elevErr)
+				}
+			} else {
+				return fmt.Errorf("updater: launching installer %s: %w", upd.FilePath, err)
+			}
+		} else {
+			_ = cmd.Process.Release()
 		}
-		_ = cmd.Process.Release()
 	}
 
 	if opts.QuitFunc != nil {
 		opts.QuitFunc()
+	}
+	return nil
+}
+
+func launchWindowsElevated(exePath string, args []string, workDir string) error {
+	formattedArgs, err := formatWin32Args(args)
+	if err != nil {
+		return err
+	}
+	verbPtr, err := syscall.UTF16PtrFromString("runas")
+	if err != nil {
+		return err
+	}
+	filePtr, err := syscall.UTF16PtrFromString(exePath)
+	if err != nil {
+		return err
+	}
+	var paramsPtr *uint16
+	if formattedArgs != "" {
+		paramsPtr, err = syscall.UTF16PtrFromString(formattedArgs)
+		if err != nil {
+			return err
+		}
+	}
+	var dirPtr *uint16
+	if strings.TrimSpace(workDir) != "" {
+		dirPtr, err = syscall.UTF16PtrFromString(workDir)
+		if err != nil {
+			return err
+		}
+	}
+	r, _, callErr := procShellExecute.Call(
+		0,
+		uintptr(unsafe.Pointer(verbPtr)),
+		uintptr(unsafe.Pointer(filePtr)),
+		uintptr(unsafe.Pointer(paramsPtr)),
+		uintptr(unsafe.Pointer(dirPtr)),
+		winSWShowNormal,
+	)
+	if r <= 32 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return callErr
+		}
+		return fmt.Errorf("ShellExecuteW(runas) failed with code %d", r)
 	}
 	return nil
 }

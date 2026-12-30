@@ -27,6 +27,11 @@ type Weight int
 // decides which way a tie between two faces goes; see ForWeight.
 const weightRegular Weight = 400
 
+type weightFace struct {
+	weight Weight
+	font   *Font
+}
+
 // Font is a loaded TrueType or OpenType face, usable at any size, with the
 // faces of other weights and the fallbacks it draws through.
 type Font struct {
@@ -45,8 +50,8 @@ type Font struct {
 	axisLo           float32
 	axisHi           float32
 	hasAxis          bool
-	weight           Weight       // what src draws, from its metadata
-	weights          []*Font      // the faces WithWeight added; guarded by mu
+	weight           Weight       // what src draws, from its metadata (immutable after creation)
+	weights          []weightFace // the faces WithWeight added; guarded by mu
 	alias            func() *Font // draws in the font this returns, as ggui's default mono font does
 	fallbacks        []*Font      // guarded by mu
 	hasAliasFallback bool         // guarded by mu; true when fallbacks holds an Alias
@@ -58,6 +63,7 @@ type Font struct {
 	mu         sync.RWMutex
 	used       bool // a face has been made, so something may have measured with f
 	generation uint64
+	configGen  uint64
 	// faces and oldFaces are the faces asked for lately, in two
 	// generations: once faces holds faceCacheMin and a frame has passed
 	// since it began, it becomes oldFaces, and a face asked for again
@@ -99,6 +105,11 @@ var configGen atomic.Uint64
 // Generation changes whenever a Font that something measured with
 // changes, so a measurement made with it may no longer hold.
 func Generation() uint64 { return generation.Load() }
+
+// ConfigGen changes on every font configuration mutation (weights, fallbacks,
+// noFallback) so face and shaping caches invalidate even when a nested fallback
+// font had not yet been measured directly.
+func ConfigGen() uint64 { return configGen.Load() }
 
 // newFont is the font src draws.
 func newFont(src *text.GoTextFaceSource) *Font {
@@ -215,9 +226,8 @@ func (f *Font) WithWeight(w Weight, face *Font) {
 	if f == nil || face == nil || face == f {
 		return
 	}
-	face.weight = w
 	f.mu.Lock()
-	f.weights = append(f.weights, face)
+	f.weights = append(f.weights, weightFace{weight: w, font: face})
 	used := f.changedLocked()
 	f.mu.Unlock()
 	if used {
@@ -324,10 +334,12 @@ func (f *Font) forWeightLocked(w Weight) (*Font, bool) {
 // f.mu must be held.
 func (f *Font) nearestWeightLocked(w Weight) *Font {
 	best := f
+	bestWeight := f.weight
 	for _, c := range f.weights {
-		d, bd := abs(int(c.weight-w)), abs(int(best.weight-w))
-		if d < bd || d == bd && (c.weight > best.weight) == (w > weightRegular) {
-			best = c
+		d, bd := abs(int(c.weight-w)), abs(int(bestWeight-w))
+		if d < bd || d == bd && (c.weight > bestWeight) == (w > weightRegular) {
+			best = c.font
+			bestWeight = c.weight
 		}
 	}
 	return best
@@ -470,13 +482,14 @@ func (f *Font) FaceFor(size float64, weight Weight, emoji *EmojiChoice) text.Fac
 func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji *EmojiChoice) text.Face {
 	f = f.Resolve()
 	gen := generation.Load()
+	cgen := configGen.Load()
 	f.mu.RLock()
 	noFb := f.noFallback.Load()
 	key := faceKey{size: size, weight: weight, spacing: spacing}
 	if !noFb {
 		key.emoji = emoji
 	}
-	if f.generation == gen {
+	if f.generation == gen && f.configGen == cgen {
 		if face, ok := f.faces[key]; ok {
 			f.mu.RUnlock()
 			return face
@@ -490,9 +503,12 @@ func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji
 	if !noFb {
 		key.emoji = emoji
 	}
-	if gen = generation.Load(); f.generation != gen {
+	gen = generation.Load()
+	cgen = configGen.Load()
+	if f.generation != gen || f.configGen != cgen {
 		f.faces, f.oldFaces = nil, nil
 		f.generation = gen
+		f.configGen = cgen
 	}
 	f.used = true
 	if face, ok := f.faces[key]; ok {
@@ -513,7 +529,7 @@ func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if curGen := generation.Load(); curGen != gen {
+	if generation.Load() != gen || configGen.Load() != cgen {
 		return face
 	}
 	if existing, ok := f.faces[key]; ok {

@@ -5,7 +5,9 @@ package lookup
 import (
 	"math"
 	"runtime"
+	"strings"
 	"structs"
+	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -56,7 +58,12 @@ func (t *Tracker) Watch() func() {
 		var window objc.ID
 		var start nsPoint
 		var stage int
-		handler := objc.NewBlock(func(_ objc.Block, event objc.ID) objc.ID {
+		handler := objc.NewBlock(func(_ objc.Block, event objc.ID) (ret objc.ID) {
+			defer func() {
+				if recover() != nil {
+					ret = event
+				}
+			}()
 			at := objc.Send[nsPoint](event, objc.RegisterName("locationInWindow"))
 			if objc.Send[uint](event, objc.RegisterName("type")) == leftMouseDown {
 				down, window, start, stage = t.downs.Add(1), event.Send(objc.RegisterName("window")), at, 0
@@ -86,10 +93,16 @@ func (t *Tracker) Watch() func() {
 		defer handler.Release()
 		token = objc.ID(objc.GetClass("NSEvent")).Send(objc.RegisterName("addLocalMonitorForEventsMatchingMask:handler:"), mask, handler)
 	})
+	var once sync.Once
 	return func() {
-		if token != 0 {
-			ggwd.RunOnMainThread(func() { objc.ID(objc.GetClass("NSEvent")).Send(objc.RegisterName("removeMonitor:"), token) })
-		}
+		once.Do(func() {
+			ggwd.RunOnMainThread(func() {
+				if token != 0 {
+					objc.ID(objc.GetClass("NSEvent")).Send(objc.RegisterName("removeMonitor:"), token)
+					token = 0
+				}
+			})
+		})
 	}
 }
 
@@ -97,6 +110,9 @@ func (t *Tracker) Watch() func() {
 // until it is first changed.
 func forceClickLooksUp() bool {
 	defaults, key := objc.ID(objc.GetClass("NSUserDefaults")).Send(objc.RegisterName("standardUserDefaults")), nsString("com.apple.trackpad.forceClick")
+	if defaults == 0 || key == 0 {
+		return true
+	}
 	return defaults.Send(objc.RegisterName("objectForKey:"), key) == 0 || objc.Send[bool](defaults, objc.RegisterName("boolForKey:"), key)
 }
 
@@ -104,12 +120,18 @@ func forceClickLooksUp() bool {
 // painted in a window of size, on AppKit's thread.
 func showDefinition(window objc.ID, word string, box ggui.Rect, size ggui.Size) {
 	app := objc.ID(objc.GetClass("NSApplication")).Send(objc.RegisterName("sharedApplication"))
-	if window == 0 || app.Send(objc.RegisterName("keyWindow")) != window || size.W <= 0 {
+	if window == 0 || word == "" || app.Send(objc.RegisterName("keyWindow")) != window || size.W <= 0 || math.IsNaN(size.W) || math.IsInf(size.W, 0) {
 		return
 	}
 	view := window.Send(objc.RegisterName("contentView"))
+	if view == 0 {
+		return
+	}
 	bounds := objc.Send[nsRect](view, objc.RegisterName("bounds"))
 	scale := bounds.Size.W / size.W
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
+		return
+	}
 
 	pt := fittingSize(word, box.Size.W*scale)
 	if pt <= 0 {
@@ -117,6 +139,9 @@ func showDefinition(window objc.ID, word string, box ggui.Rect, size ggui.Size) 
 	}
 	styled, _ := styledWord(word, pt)
 	font := systemFont(pt)
+	if styled == 0 || font == 0 {
+		return
+	}
 	ascent := objc.Send[float64](font, objc.RegisterName("ascender"))
 	descent := objc.Send[float64](font, objc.RegisterName("descender"))
 	baseline := box.Center().Y*scale + (ascent+descent)/2
@@ -125,13 +150,20 @@ func showDefinition(window objc.ID, word string, box ggui.Rect, size ggui.Size) 
 }
 
 func fittingSize(word string, width float64) float64 {
+	if word == "" || math.IsNaN(width) || math.IsInf(width, 0) || width <= 0 {
+		return 0
+	}
 	pt := 14.0
 	for range 6 {
 		_, got := styledWord(word, pt)
-		if got <= 0 {
+		if math.IsNaN(got) || math.IsInf(got, 0) || got <= 0 {
 			return 0
 		}
 		pt *= width / got
+		if math.IsNaN(pt) || math.IsInf(pt, 0) {
+			return 0
+		}
+		pt = max(1.0, min(pt, 512.0))
 	}
 	return pt
 }
@@ -141,15 +173,39 @@ func systemFont(pt float64) objc.ID {
 }
 
 func styledWord(word string, pt float64) (styled objc.ID, width float64) {
-	attrs := objc.ID(objc.GetClass("NSDictionary")).Send(objc.RegisterName("dictionaryWithObject:forKey:"), systemFont(pt), nsString("NSFont"))
+	if word == "" || math.IsNaN(pt) || math.IsInf(pt, 0) || pt <= 0 {
+		return 0, 0
+	}
+	pt = max(1.0, min(pt, 512.0))
+	font := systemFont(pt)
+	nsWord := nsString(word)
+	fontKey := nsString("NSFont")
+	if font == 0 || nsWord == 0 || fontKey == 0 {
+		return 0, 0
+	}
+	attrs := objc.ID(objc.GetClass("NSDictionary")).Send(objc.RegisterName("dictionaryWithObject:forKey:"), font, fontKey)
+	if attrs == 0 {
+		return 0, 0
+	}
 	styled = objc.ID(objc.GetClass("NSAttributedString")).Send(objc.RegisterName("alloc")).
-		Send(objc.RegisterName("initWithString:attributes:"), nsString(word), attrs).Send(objc.RegisterName("autorelease"))
+		Send(objc.RegisterName("initWithString:attributes:"), nsWord, attrs).Send(objc.RegisterName("autorelease"))
+	if styled == 0 {
+		return 0, 0
+	}
 	return styled, objc.Send[nsSize](styled, objc.RegisterName("size")).W
 }
 
+const nsUTF8StringEncoding = 4
+
 func nsString(s string) objc.ID {
-	b := append([]byte(s), 0)
-	id := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("stringWithUTF8String:"), unsafe.Pointer(&b[0]))
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if s == "" {
+		return objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("string"))
+	}
+	b := []byte(s)
+	id := objc.ID(objc.GetClass("NSString")).Send(objc.RegisterName("alloc")).
+		Send(objc.RegisterName("initWithBytes:length:encoding:"), unsafe.Pointer(&b[0]), uintptr(len(b)), uintptr(nsUTF8StringEncoding)).
+		Send(objc.RegisterName("autorelease"))
 	runtime.KeepAlive(b)
 	return id
 }

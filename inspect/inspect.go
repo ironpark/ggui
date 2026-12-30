@@ -180,6 +180,16 @@ type Frame struct {
 	hitBVH      bvh.OrderedIndex
 	hitBVHBase  *Node
 	hitBVHCount int
+	hitBVHGen   uint64
+	gen         uint64
+}
+
+// Invalidate marks any cached spatial hit-test acceleration structure on f
+// stale after callers mutate f.Nodes in place.
+func (f *Frame) Invalidate() {
+	if f != nil {
+		f.gen++
+	}
 }
 
 // Describe returns node i with its Label and Role filled in.
@@ -290,7 +300,7 @@ func (f *Frame) Deepest(p Point) int {
 	if len(nodes) < frameDeepestBVHThreshold {
 		return Deepest(nodes, p)
 	}
-	if f.hitBVHCount != len(nodes) || f.hitBVHBase != &nodes[0] {
+	if f.hitBVHGen != f.gen+1 || f.hitBVHCount != len(nodes) || f.hitBVHBase != &nodes[0] {
 		boxes := f.hitBVH.Prepare(len(nodes))
 		for i := range nodes {
 			n := &nodes[i]
@@ -312,6 +322,7 @@ func (f *Frame) Deepest(p Point) int {
 		f.hitBVH.Finish()
 		f.hitBVHBase = &nodes[0]
 		f.hitBVHCount = len(nodes)
+		f.hitBVHGen = f.gen + 1
 	}
 	found := -1
 	f.hitBVH.QueryPointReverse(p.X, p.Y, 0, func(i int) bool {

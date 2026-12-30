@@ -606,8 +606,11 @@ func (b *BadgeWidget) OnTap(fn func()) *BadgeWidget {
 }
 
 // Variant draws the badge in v, one of the Badge variables or a variant of
-// your own; see NewVariant.
+// your own; see NewVariant. Passing nil falls back to BadgePrimary.
 func (b *BadgeWidget) Variant(v *BadgeVariant) *BadgeWidget {
+	if v == nil {
+		v = BadgePrimary
+	}
 	defer property.Watch(&b.props, &b.variant)()
 	b.variant = v
 	return b
@@ -660,7 +663,11 @@ func (b *BadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.theme, b.env = themeOf(env), env
 	t := b.theme
 	b.motion = env.Motion(t.MotionFast)
-	b.style = b.variant.controlStyle(t)
+	v := b.variant
+	if v == nil {
+		v = BadgePrimary
+	}
+	b.style = v.controlStyle(t)
 	b.leads, b.trails = b.lead != "", b.trail != ""
 	// An icon is three quarters of the theme's, half a space from the
 	// label, and the side it is on is padded a quarter less.

@@ -332,11 +332,10 @@ func (a *App) notificationsReady() {
 // the app forward if it should, and goes to the handlers, if there are
 // any yet; without them it waits on, having brought the app forward.
 func (a *App) deliverPending() {
-	w := a.activeWindow()
-	if w == nil {
+	n := &a.notes
+	if !n.ready.Load() || a.quit.Load() {
 		return
 	}
-	n := &a.notes
 	n.mu.Lock()
 	clicks := n.pending
 	handlers := slices.Clone(n.handlers)
@@ -352,7 +351,7 @@ func (a *App) deliverPending() {
 	if len(clicks) == 0 {
 		return
 	}
-	w.post(a.handling(func() {
+	a.postHandler(func() {
 		for _, c := range clicks {
 			if c.fg {
 				a.ShowFromTray()
@@ -361,7 +360,7 @@ func (a *App) deliverPending() {
 				fn(c.r)
 			}
 		}
-	}))
+	})
 }
 
 // Notify shows n, as App.Notify does: the window's app's notifications are

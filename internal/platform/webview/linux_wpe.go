@@ -31,14 +31,14 @@ const (
 	webkitPolicyDecisionTypeNewWindowAction  = 1
 
 	// disableWebRTCUserScript is injected at document start across all frames
-	// (including about:blank and srcdoc iframes) when Config.DisableWebRTC is true,
-	// supplementing WebKitSettings enable-webrtc=false.
+	// (including about:blank and srcdoc iframes) when Config.DisableWebRTC or
+	// Config.Restricted is true, supplementing WebKitSettings enable-webrtc=false.
 	disableWebRTCUserScript = `(function(){
   'use strict';
   const block = function() {
     throw new DOMException('WebRTC is disabled in this profile', 'SecurityError');
   };
-  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel']) {
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection', 'RTCDataChannel', 'RTCSessionDescription', 'RTCIceCandidate']) {
     try {
       Object.defineProperty(window, name, {
         value: block,
@@ -47,6 +47,15 @@ const (
       });
     } catch (_) {}
   }
+  try {
+    if (navigator && navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function() { return Promise.reject(new DOMException('Media capture disabled', 'NotAllowedError')); },
+        writable: false,
+        configurable: false
+      });
+    }
+  } catch (_) {}
 })();`
 )
 

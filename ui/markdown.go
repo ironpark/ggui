@@ -280,6 +280,7 @@ func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		m.style = style
 		m.darkTheme = dark
 		m.doc.views = nil
+		m.codeIndex, m.foldIndex = 0, 0
 	}
 	src, stream := m.content.Get(), m.streaming.Get()
 	if !m.parsed || src != m.src || stream != m.stream || m.opts != m.lastOpts {
@@ -824,6 +825,7 @@ func (c mdCode) update(b markdown.Block) bool {
 type mdCustomCode struct {
 	widgetseal.Impl
 	m      *MarkdownWidget
+	props  property.Owner
 	index  int
 	def    *CodeBlockWidget
 	custom ggui.Widget
@@ -834,14 +836,19 @@ func (c *mdCustomCode) update(b markdown.Block) bool {
 	if lang == "math" && !b.Open && c.m.onMath != nil {
 		if w := c.m.onMath(strings.TrimSpace(b.Code), true); w != nil {
 			c.custom = w
+			c.props.Changed()
 			return true
 		}
 	}
 	if c.m.onCode != nil {
 		if w := c.m.onCode(c.index, b.Code, lang); w != nil {
 			c.custom = w
+			c.props.Changed()
 			return true
 		}
+	}
+	if c.custom != nil || c.def == nil {
+		c.props.Changed()
 	}
 	c.custom = nil
 	if c.def == nil {
@@ -852,6 +859,7 @@ func (c *mdCustomCode) update(b markdown.Block) bool {
 }
 
 func (c *mdCustomCode) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	defer c.props.Layout().EndLayout()
 	if c.custom != nil {
 		return ggui.MeasureWidget(c.custom, cs, env)
 	}
@@ -881,6 +889,7 @@ func (d mdRule) Paint(dst *ggui.Canvas, r ggui.Rect) {
 type mdCustomRule struct {
 	widgetseal.Impl
 	m      *MarkdownWidget
+	props  property.Owner
 	title  string
 	custom ggui.Widget
 	def    ggui.Widget
@@ -891,6 +900,7 @@ func (d *mdCustomRule) update(b markdown.Block) bool {
 	if d.m.onRule != nil {
 		if w := d.m.onRule(b.Info); w != nil {
 			d.custom = w
+			d.props.Changed()
 			return true
 		}
 	}
@@ -904,10 +914,12 @@ func (d *mdCustomRule) update(b markdown.Block) bool {
 	} else {
 		d.def = Divider()
 	}
+	d.props.Changed()
 	return true
 }
 
 func (d *mdCustomRule) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	defer d.props.Layout().EndLayout()
 	if d.custom != nil {
 		return ggui.MeasureWidget(d.custom, cs, env)
 	}
@@ -945,6 +957,7 @@ func mdThemeMatchesDest(dest string, dark bool) bool {
 type mdDetails struct {
 	widgetseal.Impl
 	m     *MarkdownWidget
+	props property.Owner
 	index int
 	open  *ggui.StateValue[bool]
 	body  *mdStack
@@ -972,11 +985,13 @@ func (d *mdDetails) update(b markdown.Block) bool {
 	if d.w == nil || d.title != title {
 		d.title = title
 		d.w = Collapsible(d.open, title, widget.Padding(d.body, 4, 0, 0, 12))
+		d.props.Changed()
 	}
 	return true
 }
 
 func (d *mdDetails) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	defer d.props.Layout().EndLayout()
 	return ggui.MeasureWidget(d.w, cs, env)
 }
 
@@ -988,14 +1003,16 @@ func (d *mdDetails) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // to literal source text while unclosed or when OnMath returns nil.
 type mdMathBlock struct {
 	widgetseal.Impl
-	m *MarkdownWidget
-	w ggui.Widget
+	m     *MarkdownWidget
+	props property.Owner
+	w     ggui.Widget
 }
 
 func (mb *mdMathBlock) update(b markdown.Block) bool {
 	if !b.Open && mb.m.onMath != nil {
 		if w := mb.m.onMath(b.Code, true); w != nil {
 			mb.w = w
+			mb.props.Changed()
 			return true
 		}
 	}
@@ -1016,10 +1033,12 @@ func (mb *mdMathBlock) update(b markdown.Block) bool {
 		rt.Selectable()
 	}
 	mb.w = rt
+	mb.props.Changed()
 	return true
 }
 
 func (mb *mdMathBlock) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	defer mb.props.Layout().EndLayout()
 	return ggui.MeasureWidget(mb.w, cs, env)
 }
 
@@ -1030,8 +1049,9 @@ func (mb *mdMathBlock) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // mdSVGBlock renders an inline/block <svg>...</svg> through OnSVG.
 type mdSVGBlock struct {
 	widgetseal.Impl
-	m *MarkdownWidget
-	w ggui.Widget
+	m     *MarkdownWidget
+	props property.Owner
+	w     ggui.Widget
 }
 
 func (s *mdSVGBlock) update(b markdown.Block) bool {
@@ -1043,10 +1063,12 @@ func (s *mdSVGBlock) update(b markdown.Block) bool {
 	if s.w == nil {
 		s.w = ggui.Empty()
 	}
+	s.props.Changed()
 	return true
 }
 
 func (s *mdSVGBlock) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	defer s.props.Layout().EndLayout()
 	return ggui.MeasureWidget(s.w, cs, env)
 }
 
@@ -1057,8 +1079,9 @@ func (s *mdSVGBlock) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // mdFootnotes renders a GFM FootnoteList beneath a hairline divider.
 type mdFootnotes struct {
 	widgetseal.Impl
-	m *MarkdownWidget
-	w ggui.Widget
+	m     *MarkdownWidget
+	props property.Owner
+	w     ggui.Widget
 }
 
 func (fn *mdFootnotes) update(b markdown.Block) bool {
@@ -1071,10 +1094,12 @@ func (fn *mdFootnotes) update(b markdown.Block) bool {
 		rows = append(rows, widget.Row(mark, widget.Expanded(sub)).Align(widget.AlignStart))
 	}
 	fn.w = widget.Column(rows...).Gap(8).Stretch()
+	fn.props.Changed()
 	return true
 }
 
 func (fn *mdFootnotes) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	defer fn.props.Layout().EndLayout()
 	return ggui.MeasureWidget(fn.w, cs, env)
 }
 
@@ -1403,12 +1428,25 @@ func (t *mdTable) update(b markdown.Block) bool {
 			t.cellDirty = append(t.cellDirty, dirty)
 		}
 		for c, cell := range row {
+			if c >= len(b.Align) {
+				break
+			}
 			if !newRow && mdInlinesEqual(t.raw[r][c], cell) {
 				continue
 			}
 			t.raw[r][c] = cell
 			t.cells[r][c].Spans(t.m.spans(cell, t.m.style.base)...)
 			t.names[r][c] = markdown.PlainText(cell)
+			t.natW[r][c] = -1
+			t.cellDirty[r][c] = true
+		}
+		for c := len(row); c < len(b.Align); c++ {
+			if !newRow && len(t.raw[r][c]) == 0 && t.names[r][c] == "" {
+				continue
+			}
+			t.raw[r][c] = nil
+			t.cells[r][c].Spans()
+			t.names[r][c] = ""
 			t.natW[r][c] = -1
 			t.cellDirty[r][c] = true
 		}

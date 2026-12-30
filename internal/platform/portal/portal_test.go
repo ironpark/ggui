@@ -377,8 +377,12 @@ func TestVersionAndErrorClassification(t *testing.T) {
 		"org.freedesktop.DBus.Error.AccessDenied",
 		"org.freedesktop.DBus.Error.InteractiveAuthorizationRequired",
 	} {
-		if !IsDenied(&dbus.RemoteError{Name: name}) {
+		err := &dbus.RemoteError{Name: name}
+		if !IsDenied(err) {
 			t.Errorf("IsDenied(%s) = false, want true", name)
+		}
+		if IsUnavailable(err) {
+			t.Errorf("IsUnavailable(%s) = true, want false (policy denial must not trigger fallback)", name)
 		}
 	}
 }

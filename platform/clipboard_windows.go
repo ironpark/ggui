@@ -86,12 +86,19 @@ func (winClipboard) Read() string {
 	if h == 0 {
 		return ""
 	}
+	n, _, _ := win32.GlobalSize.Call(h)
+	if n < 2 {
+		return ""
+	}
+	if n > maxClipboardBytes {
+		n = maxClipboardBytes
+	}
 	p, _, _ := win32.GlobalLock.Call(h)
 	if p == 0 {
 		return ""
 	}
 	defer win32.GlobalUnlock.Call(h)
-	s := windows.UTF16PtrToString(win32.Deref[uint16](p))
+	s := windows.UTF16ToString(unsafe.Slice(win32.Deref[uint16](p), n/2))
 	// Text on the Windows clipboard ends its lines with CRLF; text fields
 	// work in LF.
 	return strings.ReplaceAll(s, "\r\n", "\n")

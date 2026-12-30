@@ -124,7 +124,12 @@ var (
 
 func initIOPSCallback() {
 	iopsCallbackOnce.Do(func() {
-		iopsCallbackPtr = purego.NewCallback(func(ctx uintptr) uintptr {
+		iopsCallbackPtr = purego.NewCallback(func(ctx uintptr) (ret uintptr) {
+			defer func() {
+				if recover() != nil {
+					ret = 0
+				}
+			}()
 			iopsWatchersMu.Lock()
 			w := iopsWatchers[ctx]
 			iopsWatchersMu.Unlock()

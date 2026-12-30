@@ -47,6 +47,7 @@ func initObserverClass() {
 				{
 					Cmd: selOnNotification,
 					Fn: func(self objc.ID, _ objc.SEL, note objc.ID) {
+						defer func() { _ = recover() }()
 						observerMu.Lock()
 						fn := observerTargets[self]
 						observerMu.Unlock()

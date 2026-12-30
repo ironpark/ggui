@@ -299,20 +299,25 @@ func (e *Estimate[K]) PlaceWithIndex(keys []K, keyIdx map[K]int, estimate, gap f
 	e.estimate = estimate
 	e.gap = gap
 	e.tree.SetEstimateGap(estimate, gap)
-	if len(e.pending) > 0 {
-		n := e.tree.Len()
-		for _, p := range e.pending {
-			i := p.index
-			if i < 0 || i >= n {
-				continue
-			}
-			e.tree.MeasureAt(i, p.size)
-		}
-		e.pending = e.pending[:0]
-	}
+	e.flushPending()
 	if len(e.pendingKeys) > 0 && !e.resolvePendingKeys(keys, keyIdx) {
 		e.rebuild(keys, keyIdx, estimate, gap)
 	}
+}
+
+func (e *Estimate[K]) flushPending() {
+	if len(e.pending) == 0 {
+		return
+	}
+	n := e.tree.Len()
+	for _, p := range e.pending {
+		i := p.index
+		if i < 0 || i >= n {
+			continue
+		}
+		e.tree.MeasureAt(i, p.size)
+	}
+	e.pending = e.pending[:0]
 }
 
 func (e *Estimate[K]) rebuild(keys []K, keyIdx map[K]int, estimate, gap float64) {
@@ -362,6 +367,7 @@ func (e *Estimate[K]) Splice(idx, delCount, insCount int) {
 		e.dirty = true
 		return
 	}
+	e.flushPending()
 	e.tree.Splice(idx, delCount, insCount)
 	if e.measuredIdx != nil {
 		clear(e.measuredIdx)
@@ -374,6 +380,7 @@ func (e *Estimate[K]) Append(k int) {
 		e.dirty = true
 		return
 	}
+	e.flushPending()
 	e.tree.Append(k)
 }
 
@@ -383,6 +390,7 @@ func (e *Estimate[K]) Prepend(k int) {
 		e.dirty = true
 		return
 	}
+	e.flushPending()
 	e.tree.Prepend(k)
 	if e.measuredIdx != nil {
 		clear(e.measuredIdx)
@@ -395,6 +403,7 @@ func (e *Estimate[K]) DropPrefix(k int) {
 		e.dirty = true
 		return
 	}
+	e.flushPending()
 	e.tree.DropPrefix(k)
 	if e.measuredIdx != nil {
 		clear(e.measuredIdx)

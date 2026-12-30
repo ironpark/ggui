@@ -3,9 +3,9 @@ package widget
 import (
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/textedit"
 	"github.com/ironpark/ggui/widget/internal/editlayout"
 )
@@ -120,7 +120,10 @@ func (t *TextInputWidget) updateRuns(key runsKey) []ggui.TextRun {
 		z = textedit.CommonSuffix(old[a:], s[a:])
 	}
 	delta := len(s) - len(old)
-	from := strings.LastIndexByte(s[:a], '\n') + 1
+	from := 0
+	if at, n := grapheme.LineBreakBefore(s, a); n > 0 {
+		from = at + n
+	}
 	nLines := r.LineCount()
 	head := sort.Search(len(d.measured), func(k int) bool { return d.measured[k].Start >= from })
 	newHead := sort.Search(nLines, func(k int) bool { return r.Span(k).Start >= from })
@@ -128,8 +131,8 @@ func (t *TextInputWidget) updateRuns(key runsKey) []ggui.TextRun {
 		return t.measureRuns()
 	}
 	oldTail, newTail := len(d.measured), nLines
-	if i := strings.IndexByte(s[len(s)-z:], '\n'); i >= 0 {
-		to := len(s) - z + i
+	if at, n := grapheme.NextLineBreak(s, len(s)-z); n > 0 {
+		to := at
 		oldTail = sort.Search(len(d.measured), func(k int) bool { return d.measured[k].Start > to-delta })
 		newTail = sort.Search(nLines, func(k int) bool { return r.Span(k).Start > to })
 		if oldTail < head || newTail < head || len(d.measured)-oldTail != nLines-newTail {
@@ -150,10 +153,12 @@ func (t *TextInputWidget) updateRuns(key runsKey) []ggui.TextRun {
 		run.Start += delta
 		run.End += delta
 		run.Rect.Origin.Y = float64(newIdx) * spacing
-		if delta != 0 {
-			for k := range run.Stops {
-				run.Stops[k].Byte += delta
+		if delta != 0 && len(run.Stops) > 0 {
+			stops := slices.Clone(run.Stops)
+			for k := range stops {
+				stops[k].Byte += delta
 			}
+			run.Stops = stops
 		}
 		next[newIdx] = run
 	}

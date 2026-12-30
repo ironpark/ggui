@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -15,6 +16,7 @@ import (
 type ShortcutInputWidget struct {
 	widgetseal.Impl
 	inter          ggui.Interactive
+	props          property.Owner
 	box            *widget.BoxWidget
 	recording      func() bool
 	name           string
@@ -52,16 +54,22 @@ func (r *ShortcutInputWidget) Semantics() (ggui.Role, string) { return r.inter.S
 
 // Name sets the accessible button name.
 func (r *ShortcutInputWidget) Name(s string) *ShortcutInputWidget {
+	defer property.Watch(&r.props, &r.name)()
 	r.name = s
 	r.inter.SetName(s)
 	return r
 }
 
 // Value sets the accessible value reported when not recording.
-func (r *ShortcutInputWidget) Value(s string) *ShortcutInputWidget { r.value = s; return r }
+func (r *ShortcutInputWidget) Value(s string) *ShortcutInputWidget {
+	defer property.Watch(&r.props, &r.value)()
+	r.value = s
+	return r
+}
 
 // Placeholder sets the accessible value reported while recording.
 func (r *ShortcutInputWidget) Placeholder(s string) *ShortcutInputWidget {
+	defer property.Watch(&r.props, &r.placeholder)()
 	r.placeholder = s
 	return r
 }
@@ -70,12 +78,14 @@ func (r *ShortcutInputWidget) Placeholder(s string) *ShortcutInputWidget {
 // capturing a shortcut.
 func (r *ShortcutInputWidget) RecordingFunc(fn func() bool) *ShortcutInputWidget {
 	r.recording = fn
+	r.props.Changed()
 	return r
 }
 
 // Recording sets a static recording flag (convenient inside reactive builders).
 func (r *ShortcutInputWidget) Recording(on bool) *ShortcutInputWidget {
 	r.recording = func() bool { return on }
+	r.props.Changed()
 	return r
 }
 
@@ -97,12 +107,14 @@ func (r *ShortcutInputWidget) OnKey(fn func(ggui.KeyEvent)) *ShortcutInputWidget
 
 // HoverFill overrides the non-recording hover fill (defaults to Theme.Muted).
 func (r *ShortcutInputWidget) HoverFill(c color.Color) *ShortcutInputWidget {
+	defer property.Watch(&r.props, &r.hoverFillColor)()
 	r.hoverFillColor = c
 	return r
 }
 
 // RingColor overrides the focus ring color (defaults to Theme.Ring).
 func (r *ShortcutInputWidget) RingColor(c color.Color) *ShortcutInputWidget {
+	defer property.Watch(&r.props, &r.ringColor)()
 	r.ringColor = c
 	return r
 }
@@ -113,8 +125,8 @@ func (r *ShortcutInputWidget) isRecording() bool {
 
 // Adopt implements ggui.Adopter.
 func (r *ShortcutInputWidget) Adopt(prev any) {
-	r.inter.Adopt(prev)
 	if q, ok := prev.(*ShortcutInputWidget); ok {
+		r.inter.Adopt(&q.inter)
 		r.consumed = q.consumed
 	}
 }
@@ -147,6 +159,7 @@ func (r *ShortcutInputWidget) Act(a ggui.SemanticsAction) bool {
 
 // Layout implements ggui.Widget.
 func (r *ShortcutInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	defer r.props.Layout().EndLayout()
 	t := themeOf(env)
 	if col := ggui.ResolveColor(r.hoverFillColor, env); col != nil {
 		r.hoverFill = col
@@ -206,11 +219,10 @@ func (r *ShortcutInputWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 func (r *ShortcutInputWidget) HandleKey(ev ggui.KeyEvent) {
 	switch ev.Kind {
 	case ggui.KeyFocus:
-		r.inter.Focused = true
+		r.inter.Keyboard(ev, nil)
 		return
 	case ggui.KeyBlur:
-		r.inter.Focused = false
-		r.inter.FocusVisible = false
+		r.inter.Keyboard(ev, nil)
 		r.consumed = false
 		if r.onCancel != nil {
 			r.onCancel()

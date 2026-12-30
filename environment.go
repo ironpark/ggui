@@ -550,7 +550,7 @@ func (t *envTable) len() int {
 	return n
 }
 
-var envKeyIDBySeq [64]*byte
+var envKeyIDBySeq [64]atomic.Pointer[byte]
 
 // trackedViewport wraps a viewportValue stored in envNode.val alongside its
 // read flag so non-viewport envNodes stay 32 B and persistent copies share the
@@ -792,7 +792,7 @@ func allocEnvKeyID() (*byte, uint64) {
 	id := new(byte)
 	seq := envKeyMaskSeq.Add(1) - 1
 	if seq < 64 {
-		envKeyIDBySeq[seq] = id
+		envKeyIDBySeq[seq].Store(id)
 		return id, uint64(1) << seq
 	}
 	return id, 0
@@ -936,26 +936,17 @@ func (e Env) deriveLocked(m *envMemo, key *byte, mask uint64, val any, exists, s
 func (e Env) withSame[T any](k EnvKey[T], v T, exists bool) Env {
 	m := &e.world().envMemo.same
 	key := derivedKey{from: e.rev, key: k.id}
-	derived := m.get(key)
-	for i, d := range derived {
-		if k.same.fn(d.val.(T), v) {
-			if i > 0 { // most recent first, so the one in use is found at once
-				copy(derived[1:i+1], derived[:i])
-				derived[0] = d
-			}
-			out := d.out
-			out.w, out.src = e.w, e.src
-			return out
-		}
+	match := func(prev any) bool { return k.same.fn(prev.(T), v) }
+	if out, ok := m.find(key, match); ok {
+		out.w, out.src = e.w, e.src
+		return out
 	}
 	out := e
 	out.vals = withEnvTable(e.vals, k.id, k.mask, v, false)
 	out.present = e.present | k.mask
 	out.rev = nextRev()
-	if len(derived) == envSameMax {
-		derived = derived[:envSameMax-1]
-	}
-	m.put(key, append([]derivedSame{{v, out}}, derived...))
+	out = m.insert(key, v, out, match)
+	out.w, out.src = e.w, e.src
 	return out
 }
 
@@ -1079,23 +1070,56 @@ type envMemoSame struct {
 	cur, prev map[derivedKey][]derivedSame
 }
 
-func (m *envMemoSame) get(k derivedKey) []derivedSame {
+func (m *envMemoSame) find(k derivedKey, match func(any) bool) (Env, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if d, ok := m.cur[k]; ok {
-		return d
+	derived, ok := m.cur[k]
+	if !ok {
+		derived, ok = m.prev[k]
+		if !ok {
+			return Env{}, false
+		}
+		m.putLocked(k, derived)
 	}
-	d, ok := m.prev[k]
-	if ok {
-		m.putLocked(k, d)
+	for i, d := range derived {
+		if match(d.val) {
+			if i > 0 { // most recent first, so the one in use is found at once
+				copy(derived[1:i+1], derived[:i])
+				derived[0] = d
+			}
+			return d.out, true
+		}
 	}
-	return d
+	return Env{}, false
 }
 
-func (m *envMemoSame) put(k derivedKey, d []derivedSame) {
+func (m *envMemoSame) insert(k derivedKey, val any, out Env, match func(any) bool) Env {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.putLocked(k, d)
+	derived, ok := m.cur[k]
+	if !ok {
+		derived = m.prev[k]
+	}
+	for i, d := range derived {
+		if match(d.val) {
+			if i > 0 {
+				copy(derived[1:i+1], derived[:i])
+				derived[0] = d
+			}
+			if !ok {
+				m.putLocked(k, derived)
+			}
+			return d.out
+		}
+	}
+	if len(derived) == envSameMax {
+		derived = derived[:envSameMax-1]
+	}
+	next := make([]derivedSame, 1+len(derived))
+	next[0] = derivedSame{val: val, out: out}
+	copy(next[1:], derived)
+	m.putLocked(k, next)
+	return out
 }
 
 func (m *envMemoSame) putLocked(k derivedKey, d []derivedSame) {
@@ -1451,7 +1475,7 @@ func (f *InternalViewportFork) Env(env Env, _ widgetseal.Token) Env {
 			bit := m & -m
 			idx := bits.OnesCount64(t.mask & (bit - 1))
 			tv := vals[idx].(*trackedViewport)
-			key := envKeyIDBySeq[bits.TrailingZeros64(bit)]
+			key := envKeyIDBySeq[bits.TrailingZeros64(bit)].Load()
 			bindings = append(bindings, trackedViewport{val: tv.val, now: f.follow(key, tv), from: tv})
 			vals[idx] = &bindings[len(bindings)-1]
 		}

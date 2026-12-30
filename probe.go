@@ -562,35 +562,47 @@ func (p *Probe) runPartialPaint(damage []Rect) bool {
 	} else {
 		f.strict.capture = false
 	}
+	committed := false
 	f.partial, f.regions = true, damage
 	defer func() {
 		f.partial, f.regions = false, nil
 		f.strict.capture = false
+		if !committed {
+			p.cancelForgetPaintDeps()
+			f.retained.abortPartial()
+		}
 	}()
-	defer reactive.EnterLayout()()
-	p.forgetPaintDeps(damage, Rect{Size: p.size})
-	prev := p.world().beginPaintPass(&p.rootCache)
-	defer p.world().endPaintPass(prev)
+	p.markForgottenPaintDeps(damage, Rect{Size: p.size})
 	var mergedDraws []strictDrawOp
 	if p.strict && p.hasStrictBaseline {
 		mergedDraws = p.lastWholeDraws
 	}
-	for _, d := range damage {
-		f.setDamage(d)
-		if p.strict && p.hasStrictBaseline {
-			f.strict.draws = f.strict.draws[:0]
+	func() {
+		mg := p.beginRecordPaint(f)
+		defer p.endRecordPaint(mg)
+		defer reactive.EnterLayout()()
+		prev := p.world().beginPaintPass(&p.rootCache)
+		defer p.world().endPaintPass(prev)
+		for _, d := range damage {
+			f.setDamage(d)
+			if p.strict && p.hasStrictBaseline {
+				f.strict.draws = f.strict.draws[:0]
+			}
+			at := c.clipDamage(d)
+			at.Paint(p.root, Rect{Size: p.rootSize})
+			if p.strict && p.hasStrictBaseline {
+				mergedDraws = mergeSinglePartialDraws(mergedDraws, f.strict.draws, at.clip) // all d reaches of its pixels
+			}
 		}
-		at := c.clipDamage(d)
-		at.Paint(p.root, Rect{Size: p.rootSize})
-		if p.strict && p.hasStrictBaseline {
-			mergedDraws = mergeSinglePartialDraws(mergedDraws, f.strict.draws, at.clip) // all d reaches of its pixels
-		}
-	}
+	}()
 	if len(f.overlays) > 0 || f.spilled {
 		clear(f.overlays)
 		f.overlays = f.overlays[:0]
 		return false
 	}
+	p.sweepForgottenPaintDeps()
+	f.retained.endPartial()
+	committed = true
 	if p.strict && p.hasStrictBaseline {
 		p.lastWholeDraws = mergedDraws
 	}

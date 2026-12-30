@@ -54,9 +54,11 @@ type RecorderController struct {
 
 	mu         sync.Mutex
 	cur        *ggau.Recorder
+	curGen     uint64
 	cancelOpen ggui.Cleanup
 	stopWatch  func()
 	unsub      func()
+	opGen      atomic.Uint64
 	closed     atomic.Bool
 }
 
@@ -81,6 +83,7 @@ func NewRecorderController(b ggui.Build, eng *ggau.Engine) *RecorderController {
 	rc.unsub = eng.Subscribe(func(ev ggau.Event) {
 		rc.mu.Lock()
 		active := rc.cur
+		gen := rc.curGen
 		rc.mu.Unlock()
 		if active == nil {
 			return
@@ -107,6 +110,9 @@ func NewRecorderController(b ggui.Build, eng *ggau.Engine) *RecorderController {
 			}
 			blocked := errors.Is(err, ggau.ErrBlocked)
 			rc.port.Post(func(u ggui.UI) {
+				if rc.closed.Load() || rc.opGen.Load() != gen {
+					return
+				}
 				u.Set(rc.errVal, err)
 				u.Set(rc.blocked, blocked)
 			})
@@ -157,6 +163,7 @@ func (rc *RecorderController) Start(u ggui.UI, sink ggau.Sink, cfg ggau.RecordCo
 	if rc.closed.Load() {
 		return
 	}
+	gen := rc.opGen.Add(1)
 	rc.cancelPendingOpen()
 	rc.closeActiveAsync()
 
@@ -166,10 +173,16 @@ func (rc *RecorderController) Start(u ggui.UI, sink ggau.Sink, cfg ggau.RecordCo
 	u.Set(rc.recorder, nil)
 
 	cancel := StartRecording(u, rc.eng, sink, cfg, func(u ggui.UI, rec *ggau.Recorder, err error) {
-		rc.onOpened(u, rec, err)
+		rc.onOpened(u, gen, rec, err)
 	})
 	rc.mu.Lock()
-	rc.cancelOpen = cancel
+	if rc.opGen.Load() == gen && !rc.closed.Load() {
+		rc.cancelOpen = cancel
+	} else {
+		rc.mu.Unlock()
+		cancel()
+		return
+	}
 	rc.mu.Unlock()
 }
 
@@ -178,6 +191,7 @@ func (rc *RecorderController) StartOnSession(u ggui.UI, sess *ggau.Session, sink
 	if rc.closed.Load() {
 		return
 	}
+	gen := rc.opGen.Add(1)
 	rc.cancelPendingOpen()
 	rc.closeActiveAsync()
 
@@ -187,10 +201,16 @@ func (rc *RecorderController) StartOnSession(u ggui.UI, sess *ggau.Session, sink
 	u.Set(rc.recorder, nil)
 
 	cancel := StartSessionRecording(u, sess, sink, func(u ggui.UI, rec *ggau.Recorder, err error) {
-		rc.onOpened(u, rec, err)
+		rc.onOpened(u, gen, rec, err)
 	})
 	rc.mu.Lock()
-	rc.cancelOpen = cancel
+	if rc.opGen.Load() == gen && !rc.closed.Load() {
+		rc.cancelOpen = cancel
+	} else {
+		rc.mu.Unlock()
+		cancel()
+		return
+	}
 	rc.mu.Unlock()
 }
 
@@ -200,6 +220,7 @@ func (rc *RecorderController) StartOnSession(u ggui.UI, sess *ggau.Session, sink
 // still runs to completion so sinks such as WAV writers finish cleanly; only
 // the UI update and optional onDone callbacks are skipped if unmounted.
 func (rc *RecorderController) Stop(u ggui.UI, onDone ...func(ggui.UI, ggau.RecordStats, error)) {
+	stopGen := rc.opGen.Add(1)
 	rc.cancelPendingOpen()
 
 	rc.mu.Lock()
@@ -228,13 +249,18 @@ func (rc *RecorderController) Stop(u ggui.UI, onDone ...func(ggui.UI, ggau.Recor
 	go func() {
 		stats, err := rec.Stop()
 		rc.port.Post(func(u ggui.UI) {
-			u.Set(rc.stats, stats)
-			if err != nil {
-				u.Set(rc.errVal, err)
-				u.Set(rc.blocked, errors.Is(err, ggau.ErrBlocked))
-				u.Set(rc.state, RecorderError)
-			} else {
-				u.Set(rc.state, RecorderIdle)
+			if rc.closed.Load() {
+				return
+			}
+			if rc.opGen.Load() == stopGen {
+				u.Set(rc.stats, stats)
+				if err != nil {
+					u.Set(rc.errVal, err)
+					u.Set(rc.blocked, errors.Is(err, ggau.ErrBlocked))
+					u.Set(rc.state, RecorderError)
+				} else {
+					u.Set(rc.state, RecorderIdle)
+				}
 			}
 			for _, fn := range onDone {
 				if fn != nil {
@@ -248,6 +274,7 @@ func (rc *RecorderController) Stop(u ggui.UI, onDone ...func(ggui.UI, ggau.Recor
 // Cancel cancels an in-flight Start or closes the active recording immediately
 // without waiting to drain buffered audio.
 func (rc *RecorderController) Cancel(u ggui.UI) {
+	rc.opGen.Add(1)
 	rc.cancelPendingOpen()
 	rc.closeActiveAsync()
 	u.Set(rc.recorder, nil)
@@ -264,16 +291,16 @@ func (rc *RecorderController) Sync(u ggui.UI) {
 	}
 }
 
-func (rc *RecorderController) onOpened(u ggui.UI, rec *ggau.Recorder, err error) {
+func (rc *RecorderController) onOpened(u ggui.UI, gen uint64, rec *ggau.Recorder, err error) {
 	rc.mu.Lock()
-	rc.cancelOpen = nil
-	if rc.closed.Load() {
+	if rc.closed.Load() || rc.opGen.Load() != gen {
 		rc.mu.Unlock()
 		if rec != nil {
 			go func() { _ = rec.Close() }()
 		}
 		return
 	}
+	rc.cancelOpen = nil
 	if err != nil {
 		rc.mu.Unlock()
 		u.Set(rc.errVal, err)
@@ -283,6 +310,7 @@ func (rc *RecorderController) onOpened(u ggui.UI, rec *ggau.Recorder, err error)
 		return
 	}
 	rc.cur = rec
+	rc.curGen = gen
 	stopCh := make(chan struct{})
 	var stopOnce sync.Once
 	rc.stopWatch = func() { stopOnce.Do(func() { close(stopCh) }) }
@@ -308,6 +336,7 @@ func (rc *RecorderController) handleEnded(rec *ggau.Recorder, err error) {
 		rc.mu.Unlock()
 		return
 	}
+	gen := rc.curGen
 	rc.cur = nil
 	stopW := rc.stopWatch
 	rc.stopWatch = nil
@@ -320,6 +349,9 @@ func (rc *RecorderController) handleEnded(rec *ggau.Recorder, err error) {
 		err = rec.Err()
 	}
 	rc.port.Post(func(u ggui.UI) {
+		if rc.closed.Load() || rc.opGen.Load() != gen {
+			return
+		}
 		u.Set(rc.stats, stats)
 		u.Set(rc.recorder, nil)
 		if err != nil && !errors.Is(err, ggau.ErrClosed) {
@@ -361,6 +393,7 @@ func (rc *RecorderController) dispose() {
 	if !rc.closed.CompareAndSwap(false, true) {
 		return
 	}
+	rc.opGen.Add(1)
 	if rc.unsub != nil {
 		rc.unsub()
 	}

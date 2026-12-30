@@ -71,7 +71,11 @@ type Conn struct {
 	wmu    sync.Mutex
 	serial atomic.Uint32
 
-	dispatchCh chan *Message
+	dispatchMu     sync.Mutex
+	dispatchCond   *sync.Cond
+	dispatchQueue  []*Message
+	dispatchHead   int
+	dispatchClosed bool
 
 	mu      sync.Mutex
 	calls   map[uint32]chan *Message
@@ -153,12 +157,12 @@ func newConnContext(ctx context.Context, c net.Conn, onMessage func(*Message)) (
 		return nil, err
 	}
 	b := &Conn{
-		c:          c,
-		dispatchCh: make(chan *Message, 128),
-		calls:      map[uint32]chan *Message{},
-		subs:       map[uint64]func(*Message){},
-		done:       make(chan struct{}),
+		c:     c,
+		calls: map[uint32]chan *Message{},
+		subs:  map[uint64]func(*Message){},
+		done:  make(chan struct{}),
 	}
+	b.dispatchCond = sync.NewCond(&b.dispatchMu)
 	if onMessage != nil {
 		b.nextSub++
 		b.subs[b.nextSub] = onMessage
@@ -442,9 +446,28 @@ func (b *Conn) Subscribe(fn func(*Message)) func() {
 	}
 }
 
+func (b *Conn) enqueueDispatch(m *Message) {
+	b.dispatchMu.Lock()
+	if b.dispatchClosed {
+		b.dispatchMu.Unlock()
+		m.CloseFDs()
+		return
+	}
+	b.dispatchQueue = append(b.dispatchQueue, m)
+	b.dispatchCond.Signal()
+	b.dispatchMu.Unlock()
+}
+
+func (b *Conn) closeDispatch() {
+	b.dispatchMu.Lock()
+	b.dispatchClosed = true
+	b.dispatchCond.Broadcast()
+	b.dispatchMu.Unlock()
+}
+
 func (b *Conn) read() {
 	defer b.mr.close()
-	defer close(b.dispatchCh)
+	defer b.closeDispatch()
 	for {
 		m, err := b.mr.ReadMessage()
 		if err != nil {
@@ -466,10 +489,11 @@ func (b *Conn) read() {
 			}
 		case MsgSignal, MsgCall:
 			select {
-			case b.dispatchCh <- m:
 			case <-b.done:
 				m.CloseFDs()
 				return
+			default:
+				b.enqueueDispatch(m)
 			}
 		default:
 			m.CloseFDs()
@@ -478,7 +502,31 @@ func (b *Conn) read() {
 }
 
 func (b *Conn) dispatch() {
-	for m := range b.dispatchCh {
+	for {
+		b.dispatchMu.Lock()
+		for b.dispatchHead == len(b.dispatchQueue) && !b.dispatchClosed {
+			b.dispatchCond.Wait()
+		}
+		if b.dispatchHead == len(b.dispatchQueue) {
+			b.dispatchQueue = nil
+			b.dispatchHead = 0
+			b.dispatchMu.Unlock()
+			return
+		}
+		m := b.dispatchQueue[b.dispatchHead]
+		b.dispatchQueue[b.dispatchHead] = nil
+		b.dispatchHead++
+		if b.dispatchHead == len(b.dispatchQueue) {
+			b.dispatchQueue = b.dispatchQueue[:0]
+			b.dispatchHead = 0
+		} else if b.dispatchHead >= 64 && b.dispatchHead*2 >= len(b.dispatchQueue) {
+			remaining := copy(b.dispatchQueue, b.dispatchQueue[b.dispatchHead:])
+			clear(b.dispatchQueue[remaining:])
+			b.dispatchQueue = b.dispatchQueue[:remaining]
+			b.dispatchHead = 0
+		}
+		b.dispatchMu.Unlock()
+
 		select {
 		case <-b.done:
 			m.CloseFDs()

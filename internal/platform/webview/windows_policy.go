@@ -234,7 +234,7 @@ func evaluateWebViewNavigation(cfg Config, rawURL string, isMainFrame, isPopup b
 		return false
 	}
 	if cfg.CheckNavigate != nil {
-		return cfg.CheckNavigate(NavigationRequest{
+		return callCheckNavigate(cfg.CheckNavigate, NavigationRequest{
 			URL:              rawURL,
 			IsMainFrame:      isMainFrame,
 			IsExternalScheme: isExternal,

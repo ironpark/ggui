@@ -65,7 +65,7 @@ func (u *Updater) Download(ctx context.Context, rel *Release, onProgress func(Do
 			ErrDownloadTooLarge, resp.ContentLength, u.cfg.MaxDownloadBytes)
 	}
 
-	if err := os.MkdirAll(u.cfg.CacheDir, 0o750); err != nil {
+	if err := ensurePrivateDir(u.cfg.CacheDir); err != nil {
 		return nil, fmt.Errorf("updater: creating cache directory: %w", err)
 	}
 
@@ -156,7 +156,7 @@ func (u *Updater) Download(ctx context.Context, rel *Release, onProgress func(Do
 
 	verified := false
 	if u.cfg.PublicKey != "" && (sig != "" || !u.cfg.AllowUnsigned) {
-		if err := VerifyFile(u.cfg.PublicKey, partPath, sig); err != nil {
+		if err := verifyFileBounded(u.cfg.PublicKey, partPath, sig, gotSHA, u.cfg.MaxDownloadBytes); err != nil {
 			return nil, err
 		}
 		verified = true
@@ -199,19 +199,6 @@ func normalizeSHA256(raw string) string {
 		s = strings.TrimSpace(s[7:])
 	}
 	return strings.ToLower(s)
-}
-
-func sha256File(filePath string) (string, error) {
-	f, err := os.Open(filePath)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func redactURL(u *url.URL) string {
@@ -325,20 +312,68 @@ func (u *Updater) httpClient(defaultTimeout time.Duration) *http.Client {
 	return &client
 }
 
+func ensurePrivateDir(dir string) error {
+	if fi, err := os.Lstat(dir); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("updater: refusing to use symlink directory %q", dir)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("updater: path %q is not a directory", dir)
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("updater: unsafe directory %q", dir)
+	}
+	return nil
+}
+
 func safeDownloadFilename(parsed *url.URL, rel *Release) string {
 	base := ""
+	urlKey := ""
 	if parsed != nil {
 		base = path.Base(parsed.Path)
+		urlKey = parsed.String()
 	}
+	ver := ""
+	if rel != nil {
+		ver = rel.CompareVersion()
+	}
+	sum := sha256.Sum256([]byte(urlKey + "\x00" + ver))
+	suffix := hex.EncodeToString(sum[:4])
+
 	base = sanitizePathComponent(base)
 	if base == "" || base == "." || base == ".." {
-		ver := sanitizePathComponent(rel.CompareVersion())
-		if ver == "" {
-			ver = "latest"
+		cleanVer := sanitizePathComponent(ver)
+		if cleanVer == "" {
+			cleanVer = "latest"
 		}
-		return "update-" + ver + ".bin"
+		return "update-" + cleanVer + "-" + suffix + ".bin"
 	}
-	return base
+	// Preserve known multi-part archive extensions (.tar.gz) when appending
+	// the collision-resistant hash suffix so appliers recognize the archive type.
+	low := strings.ToLower(base)
+	ext := ""
+	switch {
+	case strings.HasSuffix(low, ".tar.gz"):
+		ext = base[len(base)-len(".tar.gz"):]
+	default:
+		ext = filepath.Ext(base)
+	}
+	stem := strings.TrimSuffix(base, ext)
+	if stem == "" {
+		stem = "update"
+	}
+	return stem + "-" + suffix + ext
 }
 
 func sanitizePathComponent(name string) string {

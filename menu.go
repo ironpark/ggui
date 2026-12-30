@@ -208,9 +208,7 @@ func (a *App) registerAction(s *menuSet, m MenuItem) int {
 // menuSelected runs on the main thread when a native item is chosen, and
 // hands the action to the UI thread.
 func (a *App) menuSelected(id int) {
-	if w := a.activeWindow(); w != nil {
-		w.post(a.handling(func() { a.runAction(id) }))
-	}
+	a.postHandler(func() { a.runAction(id) })
 }
 
 // activeWindow is the window a platform callback's work goes to: the one

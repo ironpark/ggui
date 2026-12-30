@@ -34,7 +34,7 @@ type ForceClick struct {
 // UI thread before calling Watch.
 type Tracker struct {
 	downs atomic.Uint64 // left presses the platform has seen, in any window
-	post  func(func())
+	post  atomic.Pointer[func(func())]
 
 	press  pressState // the latest press to reach text that can be looked up
 	forced ForceClick // the latest force click
@@ -50,18 +50,24 @@ type pressState struct {
 
 // New creates a Tracker that delivers callbacks via post (or synchronously if nil).
 func New(post func(func())) *Tracker {
-	return &Tracker{post: post}
+	t := &Tracker{}
+	t.SetPost(post)
+	return t
 }
 
 // SetPost configures the UI-thread dispatch callback used by Watch and lookup
 // actions. Passing nil runs callbacks synchronously.
 func (t *Tracker) SetPost(post func(func())) {
-	t.post = post
+	if post == nil {
+		t.post.Store(nil)
+		return
+	}
+	t.post.Store(&post)
 }
 
 func (t *Tracker) dispatch(fn func()) {
-	if t.post != nil {
-		t.post(fn)
+	if p := t.post.Load(); p != nil && *p != nil {
+		(*p)(fn)
 		return
 	}
 	fn()

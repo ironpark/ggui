@@ -131,8 +131,8 @@ func loadFamily(files []fontFile) *Font {
 			base, faces = faces[0], faces[1:]
 		}
 		for _, f := range faces {
-			if !slices.ContainsFunc(append([]*Font{base}, base.weights...), func(have *Font) bool { return have.weight == f.weight }) {
-				base.weights = append(base.weights, f)
+			if base.weight != f.weight && !slices.ContainsFunc(base.weights, func(have weightFace) bool { return have.weight == f.weight }) {
+				base.weights = append(base.weights, weightFace{weight: f.weight, font: f})
 			}
 		}
 	}

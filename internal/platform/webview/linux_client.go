@@ -226,7 +226,7 @@ func (c *linuxHelperClient) createView(cfg Config, target HostTarget, cb Callbac
 		ProxyPass:           cfg.ProxyPass,
 		Restricted:          cfg.Restricted,
 		BlockDirectLoopback: cfg.BlockDirectLoopback,
-		DisableWebRTC:       cfg.DisableWebRTC,
+		DisableWebRTC:       cfg.DisableWebRTC || cfg.Restricted,
 		AllowFileURLs:       cfg.AllowFileURLs,
 		UserAgent:           cfg.UserAgent,
 		DevTools:            cfg.DevTools,
@@ -618,7 +618,7 @@ func (c *linuxHelperClient) serveSchemeRequest(p IPCSchemeRequest) {
 func (c *linuxHelperClient) serveNavCheck(p IPCNavCheck) {
 	allow := true
 	if v := c.getView(p.ViewID); v != nil && v.cfg.CheckNavigate != nil {
-		allow = v.cfg.CheckNavigate(NavigationRequest{
+		allow = callCheckNavigate(v.cfg.CheckNavigate, NavigationRequest{
 			URL:              p.URL,
 			IsMainFrame:      p.IsMainFrame,
 			IsExternalScheme: p.IsExternalScheme,

@@ -35,42 +35,29 @@ import (
 
 // HRESULTs.
 const (
-	sOK          = 0
-	eNoInterface = 0x80004002
-	ePointer     = 0x80004003
+	ePointer = 0x80004003
 )
 
 // NotificationSetting values: Enabled; anything else is turned off, by the
 // user, a policy or the manifest.
 const settingEnabled = 0
 
-func mustGUID(s string) windows.GUID {
-	g, err := windows.GUIDFromString(s)
-	if err != nil {
-		panic(err)
-	}
-	return g
-}
-
 var (
-	iidUnknown              = mustGUID("{00000000-0000-0000-C000-000000000046}")
-	iidAgileObject          = mustGUID("{94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90}")
-	iidManagerStatics       = mustGUID("{50AC103F-D235-4598-BBEF-98FE4D1A3AD4}")
-	iidManagerStatics2      = mustGUID("{7AB93C52-0E48-4750-BA9D-1A4113981847}")
-	iidToastFactory         = mustGUID("{04124B20-82C6-4229-B109-FD9ED4662B53}")
-	iidToast2               = mustGUID("{9DFB9FD1-143A-490E-90BF-B9FBA1A85E9E}")
-	iidXMLDocument          = mustGUID("{F7F3A506-1E87-42D6-BCFB-B8C809FA5494}")
-	iidXMLDocumentIO        = mustGUID("{6CD0E74E-EE65-4489-9EBF-CA43E87BA637}")
-	iidActivatedEventArgs   = mustGUID("{E3BF92F3-C197-436F-8265-0625824F8DAC}")
-	iidActivatedHandlerType = mustGUID("{AB54DE2D-97D9-5528-B6AD-105AFE156530}") // TypedEventHandler<ToastNotification, Object>
+	iidUnknown              = win32.IIDUnknown
+	iidAgileObject          = win32.MustGUID("{94EA2B94-E9CC-49E0-C0FF-EE64CA8F5B90}")
+	iidManagerStatics       = win32.MustGUID("{50AC103F-D235-4598-BBEF-98FE4D1A3AD4}")
+	iidManagerStatics2      = win32.MustGUID("{7AB93C52-0E48-4750-BA9D-1A4113981847}")
+	iidToastFactory         = win32.MustGUID("{04124B20-82C6-4229-B109-FD9ED4662B53}")
+	iidToast2               = win32.MustGUID("{9DFB9FD1-143A-490E-90BF-B9FBA1A85E9E}")
+	iidXMLDocument          = win32.MustGUID("{F7F3A506-1E87-42D6-BCFB-B8C809FA5494}")
+	iidXMLDocumentIO        = win32.MustGUID("{6CD0E74E-EE65-4489-9EBF-CA43E87BA637}")
+	iidActivatedEventArgs   = win32.MustGUID("{E3BF92F3-C197-436F-8265-0625824F8DAC}")
+	iidActivatedHandlerType = win32.MustGUID("{AB54DE2D-97D9-5528-B6AD-105AFE156530}") // TypedEventHandler<ToastNotification, Object>
 )
 
 // Method indices, counted from the start of each table: IUnknown's three
 // and IInspectable's three come first.
 const (
-	mQueryInterface = 0
-	mRelease        = 2
-
 	mCreateNotifierWithID   = 7  // IToastNotificationManagerStatics
 	mGetHistory             = 6  // IToastNotificationManagerStatics2
 	mCreateToast            = 6  // IToastNotificationFactory
@@ -85,13 +72,8 @@ const (
 )
 
 var (
-	combase                    = windows.NewLazySystemDLL("combase.dll")
-	procRoInitialize           = combase.NewProc("RoInitialize")
-	procRoGetActivationFactory = combase.NewProc("RoGetActivationFactory")
-	procRoActivateInstance     = combase.NewProc("RoActivateInstance")
-	procWindowsCreateString    = combase.NewProc("WindowsCreateString")
-	procWindowsDeleteString    = combase.NewProc("WindowsDeleteString")
-	procWindowsGetStringRaw    = combase.NewProc("WindowsGetStringRawBuffer")
+	procRoActivateInstance  = win32.Combase.NewProc("RoActivateInstance")
+	procWindowsGetStringRaw = win32.Combase.NewProc("WindowsGetStringRawBuffer")
 )
 
 // toasts is the state of the app's toasts. The COM objects are touched only
@@ -155,60 +137,23 @@ var errDenied = fmt.Errorf("%w in Settings, System, Notifications", ErrDenied)
 // toasts.notifier has been created.
 func enabled() bool {
 	var setting int32
-	ok := failed(call(toasts.notifier, mGetSetting, uintptr(unsafe.Pointer(&setting)))) || setting == settingEnabled
+	ok := win32.HResultFailed(win32.ComCall(toasts.notifier, mGetSetting, uintptr(unsafe.Pointer(&setting)))) || setting == settingEnabled
 	toasts.denied.Store(!ok)
 	return ok
 }
-
-// failed reports whether hr is a failure.
-func failed(hr uintptr) bool { return int32(hr) < 0 }
 
 // hresult is hr as an error.
 func hresult(what string, hr uintptr) error {
 	return fmt.Errorf("%s: HRESULT %#08x", what, uint32(hr))
 }
 
-// call calls the method at index of the COM object obj.
-func call(obj uintptr, index int, args ...uintptr) uintptr {
-	vtbl := *win32.Deref[uintptr](obj)
-	fn := *win32.Deref[uintptr](vtbl + uintptr(index)*unsafe.Sizeof(uintptr(0)))
-	hr, _, _ := syscall.SyscallN(fn, append([]uintptr{obj}, args...)...)
-	return hr
-}
-
-func release(obj uintptr) {
-	if obj != 0 {
-		call(obj, mRelease)
-	}
-}
-
 // query is obj's interface iid, or 0.
 func query(obj uintptr, iid *windows.GUID) uintptr {
-	var out uintptr
-	if failed(call(obj, mQueryInterface, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&out)))) {
+	out, hr := win32.ComQueryInterface(obj, iid)
+	if win32.HResultFailed(hr) {
 		return 0
 	}
 	return out
-}
-
-// hstring is s as an HSTRING, which the caller deletes.
-func hstring(s string) (uintptr, error) {
-	u, err := windows.UTF16FromString(s)
-	if err != nil {
-		return 0, err
-	}
-	var h uintptr
-	hr, _, _ := procWindowsCreateString.Call(uintptr(unsafe.Pointer(&u[0])), uintptr(len(u)-1), uintptr(unsafe.Pointer(&h)))
-	if failed(hr) {
-		return 0, hresult("WindowsCreateString", hr)
-	}
-	return h, nil
-}
-
-func deleteHString(h uintptr) {
-	if h != 0 {
-		procWindowsDeleteString.Call(h)
-	}
 }
 
 // goHString is the text of an HSTRING.
@@ -222,22 +167,6 @@ func goHString(h uintptr) string {
 		return ""
 	}
 	return windows.UTF16ToString(unsafe.Slice(win32.Deref[uint16](p), n))
-}
-
-// factoryOf is the activation factory of the runtime class name, as the
-// interface iid.
-func factoryOf(name string, iid *windows.GUID) (uintptr, error) {
-	h, err := hstring(name)
-	if err != nil {
-		return 0, err
-	}
-	defer deleteHString(h)
-	var f uintptr
-	hr, _, _ := procRoGetActivationFactory.Call(h, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&f)))
-	if failed(hr) {
-		return 0, hresult("RoGetActivationFactory "+name, hr)
-	}
-	return f, nil
 }
 
 // start makes the notifier, on the posting goroutine, once.
@@ -259,7 +188,7 @@ func initToasts() error {
 	// RO_INIT_MULTITHREADED. The posting goroutine keeps its thread, so
 	// the apartment stays the one the objects were made in; a thread that
 	// has one already is fine as it is.
-	procRoInitialize.Call(1)
+	win32.ProcRoInitialize.Call(win32.RoInitMultiThreaded)
 	o := options()
 	id := aumid(o.AppID)
 	name := o.AppName
@@ -269,31 +198,31 @@ func initToasts() error {
 	if err := registerAUMID(id, name); err != nil {
 		return fmt.Errorf("registering the AppUserModelID %s: %w", id, err)
 	}
-	statics, err := factoryOf("Windows.UI.Notifications.ToastNotificationManager", &iidManagerStatics)
+	statics, err := win32.RoGetActivationFactory("Windows.UI.Notifications.ToastNotificationManager", &iidManagerStatics)
 	if err != nil {
 		return err
 	}
-	defer release(statics)
-	h, err := hstring(id)
+	defer win32.ComRelease(statics)
+	h, err := win32.NewHString(id)
 	if err != nil {
 		return err
 	}
-	defer deleteHString(h)
+	defer win32.DeleteHString(h)
 	var notifier uintptr
-	if hr := call(statics, mCreateNotifierWithID, h, uintptr(unsafe.Pointer(&notifier))); failed(hr) {
+	if hr := win32.ComCall(statics, mCreateNotifierWithID, h, uintptr(unsafe.Pointer(&notifier))); win32.HResultFailed(hr) {
 		return hresult("CreateToastNotifierWithId", hr)
 	}
-	factory, err := factoryOf("Windows.UI.Notifications.ToastNotification", &iidToastFactory)
+	factory, err := win32.RoGetActivationFactory("Windows.UI.Notifications.ToastNotification", &iidToastFactory)
 	if err != nil {
-		release(notifier)
+		win32.ComRelease(notifier)
 		return err
 	}
 	var history uintptr
 	if s2 := query(statics, &iidManagerStatics2); s2 != 0 {
-		if failed(call(s2, mGetHistory, uintptr(unsafe.Pointer(&history)))) {
+		if win32.HResultFailed(win32.ComCall(s2, mGetHistory, uintptr(unsafe.Pointer(&history)))) {
 			history = 0
 		}
-		release(s2)
+		win32.ComRelease(s2)
 	}
 	toasts.aumid, toasts.notifier, toasts.factory, toasts.history = id, notifier, factory, history
 	toasts.handler = newActivatedHandler()
@@ -327,32 +256,32 @@ func post(n Notification) error {
 	if err != nil {
 		return err
 	}
-	defer release(doc)
+	defer win32.ComRelease(doc)
 	var toast uintptr
-	if hr := call(toasts.factory, mCreateToast, doc, uintptr(unsafe.Pointer(&toast))); failed(hr) {
+	if hr := win32.ComCall(toasts.factory, mCreateToast, doc, uintptr(unsafe.Pointer(&toast))); win32.HResultFailed(hr) {
 		return hresult("CreateToastNotification", hr)
 	}
 	tag := ""
 	if n.ID != "" {
 		tag = toastTag(n.ID)
 		if err := setTag(toast, tag); err != nil {
-			release(toast)
+			win32.ComRelease(toast)
 			return err
 		}
 	}
 	var token int64
-	call(toast, mAddActivated, toasts.handler, uintptr(unsafe.Pointer(&token)))
-	if hr := call(toasts.notifier, mShow, toast); failed(hr) {
-		release(toast)
+	win32.ComCall(toast, mAddActivated, toasts.handler, uintptr(unsafe.Pointer(&token)))
+	if hr := win32.ComCall(toasts.notifier, mShow, toast); win32.HResultFailed(hr) {
+		win32.ComRelease(toast)
 		return hresult("IToastNotifier.Show", hr)
 	}
 	if tag != "" {
-		release(toasts.byTag[tag])
+		win32.ComRelease(toasts.byTag[tag])
 		toasts.byTag[tag] = toast
 	} else {
 		toasts.untagged = append(toasts.untagged, toast)
 		if len(toasts.untagged) > keepUntagged {
-			release(toasts.untagged[0])
+			win32.ComRelease(toasts.untagged[0])
 			toasts.untagged = toasts.untagged[1:]
 		}
 	}
@@ -361,28 +290,28 @@ func post(n Notification) error {
 
 // loadXML is an XmlDocument, as its IXmlDocument, holding s.
 func loadXML(s string) (uintptr, error) {
-	name, err := hstring("Windows.Data.Xml.Dom.XmlDocument")
+	name, err := win32.NewHString("Windows.Data.Xml.Dom.XmlDocument")
 	if err != nil {
 		return 0, err
 	}
-	defer deleteHString(name)
+	defer win32.DeleteHString(name)
 	var inst uintptr
 	hr, _, _ := procRoActivateInstance.Call(name, uintptr(unsafe.Pointer(&inst)))
-	if failed(hr) {
+	if win32.HResultFailed(hr) {
 		return 0, hresult("RoActivateInstance XmlDocument", hr)
 	}
-	defer release(inst)
+	defer win32.ComRelease(inst)
 	io := query(inst, &iidXMLDocumentIO)
 	if io == 0 {
 		return 0, errors.New("XmlDocument has no IXmlDocumentIO")
 	}
-	defer release(io)
-	h, err := hstring(s)
+	defer win32.ComRelease(io)
+	h, err := win32.NewHString(s)
 	if err != nil {
 		return 0, err
 	}
-	defer deleteHString(h)
-	if hr := call(io, mLoadXML, h); failed(hr) {
+	defer win32.DeleteHString(h)
+	if hr := win32.ComCall(io, mLoadXML, h); win32.HResultFailed(hr) {
 		return 0, hresult("XmlDocument.LoadXml", hr)
 	}
 	doc := query(inst, &iidXMLDocument)
@@ -399,18 +328,18 @@ func setTag(toast uintptr, tag string) error {
 	if t2 == 0 {
 		return errors.New("ToastNotification has no IToastNotification2")
 	}
-	defer release(t2)
+	defer win32.ComRelease(t2)
 	for _, f := range []struct {
 		method int
 		value  string
 	}{{mPutTag, tag}, {mPutGroup, toastGroup}} {
-		h, err := hstring(f.value)
+		h, err := win32.NewHString(f.value)
 		if err != nil {
 			return err
 		}
-		hr := call(t2, f.method, h)
-		deleteHString(h)
-		if failed(hr) {
+		hr := win32.ComCall(t2, f.method, h)
+		win32.DeleteHString(h)
+		if win32.HResultFailed(hr) {
 			return hresult("IToastNotification2", hr)
 		}
 	}
@@ -424,15 +353,15 @@ func remove(id string) {
 	tag := toastTag(id)
 	hs := make([]uintptr, 3)
 	for i, s := range []string{tag, toastGroup, toasts.aumid} {
-		h, err := hstring(s)
+		h, err := win32.NewHString(s)
 		if err != nil {
 			return
 		}
-		defer deleteHString(h)
+		defer win32.DeleteHString(h)
 		hs[i] = h
 	}
-	call(toasts.history, mRemoveGroupedTagWithID, hs[0], hs[1], hs[2])
-	release(toasts.byTag[tag])
+	win32.ComCall(toasts.history, mRemoveGroupedTagWithID, hs[0], hs[1], hs[2])
+	win32.ComRelease(toasts.byTag[tag])
 	delete(toasts.byTag, tag)
 }
 
@@ -476,17 +405,26 @@ func winAlloc(size uintptr) uintptr {
 	return p
 }
 
-func handlerQueryInterface(this, riid, ppv uintptr) uintptr {
+func handlerQueryInterface(this, riid, ppv uintptr) (hr uintptr) {
+	defer func() {
+		if recover() != nil {
+			hr = win32.ENoInterface
+		}
+	}()
 	if ppv == 0 {
+		return ePointer
+	}
+	if riid == 0 {
+		*win32.Deref[uintptr](ppv) = 0
 		return ePointer
 	}
 	id := *win32.Deref[windows.GUID](riid)
 	if id != iidUnknown && id != iidAgileObject && id != iidActivatedHandlerType {
 		*win32.Deref[uintptr](ppv) = 0
-		return eNoInterface
+		return win32.ENoInterface
 	}
 	*win32.Deref[uintptr](ppv) = this
-	return sOK
+	return win32.SOK
 }
 
 func handlerAddRef(uintptr) uintptr  { return 2 }
@@ -494,23 +432,28 @@ func handlerRelease(uintptr) uintptr { return 1 }
 
 // handlerInvoke is a click: args is the ToastActivatedEventArgs, whose
 // arguments are the payload of the toast or of the button clicked.
-func handlerInvoke(_, _, args uintptr) uintptr {
+func handlerInvoke(_, _, args uintptr) (hr uintptr) {
+	defer func() {
+		if recover() != nil {
+			hr = win32.SOK
+		}
+	}()
 	if args == 0 {
-		return sOK
+		return win32.SOK
 	}
 	ea := query(args, &iidActivatedEventArgs)
 	if ea == 0 {
-		return sOK
+		return win32.SOK
 	}
-	defer release(ea)
+	defer win32.ComRelease(ea)
 	var h uintptr
-	if failed(call(ea, mGetArguments, uintptr(unsafe.Pointer(&h)))) {
-		return sOK
+	if win32.HResultFailed(win32.ComCall(ea, mGetArguments, uintptr(unsafe.Pointer(&h)))) {
+		return win32.SOK
 	}
 	s := goHString(h)
-	deleteHString(h)
+	win32.DeleteHString(h)
 	if p, ok := decodePayload(s); ok {
 		respond(Response{ID: p.ID, Data: p.Data, Action: p.Action, Foreground: len(p.Foreground) > 0})
 	}
-	return sOK
+	return win32.SOK
 }

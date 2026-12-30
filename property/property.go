@@ -232,14 +232,18 @@ func sameBoxedFloats(a, b any) (eq, ok bool) {
 }
 
 // sameColors compares a and b by the channels they draw, when both are
-// colors; it reports whether they are.
+// colors (including a typed-nil color.Color compared against an untyped nil);
+// it reports whether they are.
 func sameColors[T any](a, b T) (eq, ok bool) {
-	ca, ok := any(a).(color.Color)
-	if !ok {
+	ca, aOK := any(a).(color.Color)
+	cb, bOK := any(b).(color.Color)
+	if !aOK && !bOK {
 		return false, false
 	}
-	cb, ok := any(b).(color.Color)
-	if !ok {
+	if !aOK && any(a) != nil {
+		return false, false
+	}
+	if !bOK && any(b) != nil {
 		return false, false
 	}
 	aNil, bNil := isNilColor(ca), isNilColor(cb)

@@ -2,6 +2,7 @@ package installer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -549,8 +550,8 @@ func (c *Context) ReportProgress(fraction float64, message string) {
 // slash-separated relPath) and records it in install-manifest.json and the
 // active rollback set so Uninstall removes it cleanly.
 func (c *Context) WriteFile(relPath string, data []byte, mode os.FileMode) error {
-	clean := path.Clean(strings.ReplaceAll(relPath, "\\", "/"))
-	if !validRelPath(clean) {
+	clean, err := normalizeRawZipPath(relPath)
+	if err != nil || !validRelPath(clean) {
 		return fmt.Errorf("installer: invalid relative file path %q", relPath)
 	}
 	root := c.Dir()
@@ -561,38 +562,78 @@ func (c *Context) WriteFile(relPath string, data []byte, mode os.FileMode) error
 	if err != nil {
 		return err
 	}
+	if err := mkdirAllSync(absRoot, 0o755); err != nil {
+		return err
+	}
 	dst := filepath.Join(absRoot, filepath.FromSlash(clean))
 	if !isSubpath(absRoot, dst) {
 		return fmt.Errorf("installer: file %q escapes install directory", relPath)
 	}
-	existed := fileExists(dst)
-	var prevData []byte
-	var prevMode os.FileMode
-	hasBackup := false
-	if existed {
-		if fi, statErr := os.Stat(dst); statErr == nil && fi.Mode().IsRegular() && fi.Size() <= 32<<20 {
-			if old, readErr := os.ReadFile(dst); readErr == nil {
-				prevData = old
-				prevMode = fi.Mode().Perm()
-				hasBackup = true
-			}
-		}
-	}
-	if err := writeFileAtomic(dst, data, mode); err != nil {
+	if err := checkNoSymlinkPath(absRoot, dst); err != nil {
 		return err
 	}
+	c.txMu.Lock()
+	hasTx := c.activeTx != nil
+	c.txMu.Unlock()
+
+	existed := false
+	var bakPath string
+	if fi, statErr := os.Lstat(dst); statErr == nil {
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("installer: refusing to overwrite non-regular path %q", relPath)
+		}
+		existed = true
+		if hasTx {
+			tmpName, err := writeFileToTemp(dst, data, mode)
+			if err != nil {
+				return err
+			}
+			bakPath = siblingBackupPath(dst)
+			if err := renameAtomicReplace(context.Background(), dst, bakPath); err != nil {
+				_ = os.Remove(tmpName)
+				return err
+			}
+			if err := renameAtomicReplace(context.Background(), tmpName, dst); err != nil {
+				_ = os.Rename(bakPath, dst)
+				_ = os.Remove(tmpName)
+				return err
+			}
+			if err := syncDir(filepath.Dir(dst)); err != nil {
+				_ = renameAtomicReplace(context.Background(), bakPath, dst)
+				return err
+			}
+		} else if err := writeFileAtomic(context.Background(), dst, data, mode); err != nil {
+			return err
+		}
+	} else if errors.Is(statErr, os.ErrNotExist) {
+		if err := writeFileAtomic(context.Background(), dst, data, mode); err != nil {
+			return err
+		}
+	} else {
+		return statErr
+	}
+
 	c.txMu.Lock()
 	if c.activeTx != nil {
 		if !existed && c.activeTx.createdFiles != nil {
 			*c.activeTx.createdFiles = append(*c.activeTx.createdFiles, dst)
-		} else if hasBackup && c.activeTx.rollbackFns != nil {
-			*c.activeTx.rollbackFns = append(*c.activeTx.rollbackFns, func() {
-				_ = writeFileAtomic(dst, prevData, prevMode)
-			})
+		} else if bakPath != "" {
+			if c.activeTx.backupFiles != nil {
+				*c.activeTx.backupFiles = append(*c.activeTx.backupFiles, bakPath)
+			}
+			if c.activeTx.rollbackFns != nil {
+				dstCopy, bakCopy := dst, bakPath
+				*c.activeTx.rollbackFns = append(*c.activeTx.rollbackFns, func() {
+					_ = renameAtomicReplace(context.Background(), bakCopy, dstCopy)
+					_ = syncDir(filepath.Dir(dstCopy))
+				})
+			}
 		}
 		if c.activeTx.installedRel != nil {
 			*c.activeTx.installedRel = appendUnique(*c.activeTx.installedRel, clean)
 		}
+	} else if bakPath != "" {
+		_ = os.Remove(bakPath)
 	}
 	c.txMu.Unlock()
 	return nil

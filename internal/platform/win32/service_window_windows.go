@@ -5,6 +5,7 @@ package win32
 import (
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -82,14 +83,15 @@ type serviceTask struct {
 }
 
 type serviceWindowState struct {
-	mu      sync.Mutex
-	started bool
-	hwnd    uintptr
-	nextID  uint64
-	subs    []serviceSub
-	queue   []*serviceTask
-	ready   chan struct{}
-	done    chan struct{}
+	mu       sync.Mutex
+	started  bool
+	hwnd     uintptr
+	threadID atomic.Uint32
+	nextID   uint64
+	subs     []serviceSub
+	queue    []*serviceTask
+	ready    chan struct{}
+	done     chan struct{}
 }
 
 var (
@@ -190,6 +192,7 @@ func runServicePump(ready, done chan struct{}) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	tid := windows.GetCurrentThreadId()
 	h := serviceCreateWindowFn()
 
 	svc.mu.Lock()
@@ -199,6 +202,8 @@ func runServicePump(ready, done chan struct{}) {
 		if h == 0 {
 			svc.started = false
 			svc.ready = nil
+		} else {
+			svc.threadID.Store(tid)
 		}
 	}
 	close(ready)
@@ -212,6 +217,7 @@ func runServicePump(ready, done chan struct{}) {
 	svc.mu.Lock()
 	var pending []*serviceTask
 	if svc.ready == ready {
+		svc.threadID.Store(0)
 		svc.hwnd = 0
 		svc.started = false
 		svc.ready = nil
@@ -224,7 +230,12 @@ func runServicePump(ready, done chan struct{}) {
 	}
 }
 
-func serviceWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
+func serviceWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) (ret uintptr) {
+	defer func() {
+		if recover() != nil {
+			ret = 0
+		}
+	}()
 	switch msg {
 	case wmRunOnPump:
 		svc.mu.Lock()
@@ -234,6 +245,7 @@ func serviceWndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 		for _, t := range tasks {
 			func() {
 				defer close(t.done)
+				defer func() { _ = recover() }()
 				t.fn(hwnd)
 				t.ok = true
 			}()
@@ -308,10 +320,21 @@ func SubscribeBroadcast(name string, fn MessageHandler) func() {
 
 // RunOnServicePump runs fn synchronously on the service window's pump thread,
 // passing its HWND. Returns false if the service window could not be created
-// or if posting the work message to the service window failed.
+// or if posting the work message to the service window failed. Re-entrant calls
+// from the service pump thread itself execute fn inline to avoid deadlocking.
 func RunOnServicePump(fn func(hwnd uintptr)) bool {
 	if fn == nil {
 		return false
+	}
+	if tid := svc.threadID.Load(); tid != 0 && tid == windows.GetCurrentThreadId() {
+		svc.mu.Lock()
+		h := svc.hwnd
+		svc.mu.Unlock()
+		if h == 0 {
+			return false
+		}
+		fn(h)
+		return true
 	}
 	h := EnsureServiceWindow()
 	if h == 0 {

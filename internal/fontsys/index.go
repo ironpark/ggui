@@ -62,14 +62,14 @@ func indexedFamilyFromFaces(faces []fontscan.Footprint) *Font {
 	var base *Font
 	for _, fp := range faces {
 		w := Weight(fp.Aspect.Weight)
-		if base != nil && (base.weight == w || slices.ContainsFunc(base.weights, func(f *Font) bool { return f.weight == w })) {
+		if base != nil && (base.weight == w || slices.ContainsFunc(base.weights, func(wf weightFace) bool { return wf.weight == w })) {
 			continue
 		}
 		f := indexedFont(fontFile{path: fp.Location.File, index: int(fp.Location.Index)}, w)
 		if base == nil {
 			base = f
 		} else {
-			base.weights = append(base.weights, f)
+			base.weights = append(base.weights, weightFace{weight: w, font: f})
 		}
 	}
 	return base

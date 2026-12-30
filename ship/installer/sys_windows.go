@@ -3,6 +3,7 @@
 package installer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -529,8 +530,7 @@ func (windowsBackend) RelaunchForUninstall(installDir string, silent bool) (bool
 	if err != nil {
 		return false, nil
 	}
-	rel, err := filepath.Rel(absDir, absExe)
-	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+	if !isSubpath(absDir, absExe) {
 		return false, nil
 	}
 	tmp, err := os.CreateTemp("", "ggui-uninstall-*.exe")
@@ -730,16 +730,29 @@ func syncDir(string) error { return nil }
 // renameAtomicReplace replaces dst with src using os.Rename (MoveFileExW),
 // retrying briefly if dst is transiently locked by an exiting process without
 // unlinking dst beforehand so an aborted replace never destroys the old file.
-func renameAtomicReplace(src, dst string) error {
+func renameAtomicReplace(ctx context.Context, src, dst string) error {
 	var err error
 	for attempt := range 20 {
+		if ctx != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
+		}
 		if err = os.Rename(src, dst); err == nil {
 			return nil
 		}
 		if attempt == 19 || errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		time.Sleep(150 * time.Millisecond)
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+		} else {
+			time.Sleep(150 * time.Millisecond)
+		}
 	}
 	return err
 }

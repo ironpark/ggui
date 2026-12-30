@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
@@ -54,6 +55,7 @@ const (
 // EditorTab.
 type EditorTabWidget struct {
 	widgetseal.Impl
+	props                  property.Owner
 	label, name, closeName string
 	onSelect, onClose      func()
 	icon, status           ggui.Widget
@@ -61,9 +63,17 @@ type EditorTabWidget struct {
 	maxLabel, minWidth     float64
 	selected, current      bool
 	dirty, preview         bool
-	tree                   ggui.Widget // built at the first layout, from the above
-	scope                  ggui.Scope  // where the tab was made, which owns what it builds
-	id                     any         // the identity it was made with, for what it builds
+	tree                   ggui.Widget  // built at the first layout (or rebuilt after post-mount mutation)
+	dispose                ggui.Cleanup // disposes the previous mounted tree on rebuild
+	scope                  ggui.Scope   // where the tab was made, which owns what it builds
+	id                     any          // the identity it was made with, for what it builds
+}
+
+func (t *EditorTabWidget) invalidateTree() {
+	if t.tree != nil {
+		t.tree = nil
+		t.props.Changed()
+	}
 }
 
 // EditorTab is a tab named label, which shows what it stands for with
@@ -84,7 +94,11 @@ func EditorTab(label string, onSelect func()) *EditorTabWidget {
 }
 
 // Icon puts w before the label, as a file's type or a session's program.
-func (t *EditorTabWidget) Icon(w ggui.Widget) *EditorTabWidget { t.icon = w; return t }
+func (t *EditorTabWidget) Icon(w ggui.Widget) *EditorTabWidget {
+	t.icon = w
+	t.invalidateTree()
+	return t
+}
 
 // Status puts w before the icon, in a room of its own the size of a dot:
 // what the tab's content is doing, as an agent at work or waiting on the
@@ -92,6 +106,7 @@ func (t *EditorTabWidget) Icon(w ggui.Widget) *EditorTabWidget { t.icon = w; ret
 // icon.
 func (t *EditorTabWidget) Status(w ggui.Widget) *EditorTabWidget {
 	t.status = w
+	t.invalidateTree()
 	return t
 }
 
@@ -101,42 +116,95 @@ func (t *EditorTabWidget) Status(w ggui.Widget) *EditorTabWidget {
 // asked as the tab is laid out and painted, and is cheap.
 func (t *EditorTabWidget) StatusWhile(shown func() bool) *EditorTabWidget {
 	t.statusShown = shown
+	t.invalidateTree()
 	return t
 }
 
 // Selected raises the tab as the one its pane shows, and sets its label in
 // the foreground color rather than the muted one.
-func (t *EditorTabWidget) Selected(v bool) *EditorTabWidget { t.selected = v; return t }
+func (t *EditorTabWidget) Selected(v bool) *EditorTabWidget {
+	if t.selected != v {
+		t.selected = v
+		t.invalidateTree()
+	}
+	return t
+}
 
 // Current raises the selected tab more brightly, and lifts it, as the tab
 // of the pane that has the focus.
-func (t *EditorTabWidget) Current(v bool) *EditorTabWidget { t.current = v; return t }
+func (t *EditorTabWidget) Current(v bool) *EditorTabWidget {
+	if t.current != v {
+		t.current = v
+		t.invalidateTree()
+	}
+	return t
+}
 
 // OnClose gives the tab a close button that calls fn.
-func (t *EditorTabWidget) OnClose(fn func()) *EditorTabWidget { t.onClose = fn; return t }
+func (t *EditorTabWidget) OnClose(fn func()) *EditorTabWidget {
+	t.onClose = fn
+	t.invalidateTree()
+	return t
+}
 
 // Dirty marks unsaved changes with a dot where the close button goes,
 // which the button takes while it shows, as editors mark them.
-func (t *EditorTabWidget) Dirty(v bool) *EditorTabWidget { t.dirty = v; return t }
+func (t *EditorTabWidget) Dirty(v bool) *EditorTabWidget {
+	if t.dirty != v {
+		t.dirty = v
+		t.invalidateTree()
+	}
+	return t
+}
 
 // Preview sets the label in italics: a tab the next file opened takes the
 // place of unless it is kept, as editors preview a file.
-func (t *EditorTabWidget) Preview(v bool) *EditorTabWidget { t.preview = v; return t }
+func (t *EditorTabWidget) Preview(v bool) *EditorTabWidget {
+	if t.preview != v {
+		t.preview = v
+		t.invalidateTree()
+	}
+	return t
+}
 
 // MaxLabelWidth caps how wide the label is drawn before it fades out; 170
 // unless set.
-func (t *EditorTabWidget) MaxLabelWidth(w float64) *EditorTabWidget { t.maxLabel = w; return t }
+func (t *EditorTabWidget) MaxLabelWidth(w float64) *EditorTabWidget {
+	if t.maxLabel != w {
+		t.maxLabel = w
+		t.invalidateTree()
+	}
+	return t
+}
 
 // MinWidth is the narrowest the tab is drawn, its label taking the room
 // left over; EditorTabMinWidth unless set.
-func (t *EditorTabWidget) MinWidth(w float64) *EditorTabWidget { t.minWidth = w; return t }
+func (t *EditorTabWidget) MinWidth(w float64) *EditorTabWidget {
+	if t.minWidth != w {
+		t.minWidth = w
+		t.invalidateTree()
+	}
+	return t
+}
 
 // Name names the tab to screen readers and Probe; the label unless set.
-func (t *EditorTabWidget) Name(s string) *EditorTabWidget { t.name = s; return t }
+func (t *EditorTabWidget) Name(s string) *EditorTabWidget {
+	if t.name != s {
+		t.name = s
+		t.invalidateTree()
+	}
+	return t
+}
 
 // CloseName names the close button; "Close " and the label unless set, as
 // an app in another language sets it.
-func (t *EditorTabWidget) CloseName(s string) *EditorTabWidget { t.closeName = s; return t }
+func (t *EditorTabWidget) CloseName(s string) *EditorTabWidget {
+	if t.closeName != s {
+		t.closeName = s
+		t.invalidateTree()
+	}
+	return t
+}
 
 func (t *EditorTabWidget) build() ggui.Widget {
 	hover, focus := ggui.State(false), ggui.State(false)
@@ -260,6 +328,7 @@ func (s *editorTabStatus) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // Layout implements Widget.
 func (t *EditorTabWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	defer t.props.Layout().EndLayout()
 	if t.tree == nil {
 		t.tree = t.mount()
 	}
@@ -277,10 +346,15 @@ func (t *EditorTabWidget) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(t.tre
 // controls take their identities from the tab's, as they would had the
 // builder built them. A tab made outside every builder builds in place.
 func (t *EditorTabWidget) mount() ggui.Widget {
+	if t.dispose != nil {
+		t.dispose()
+		t.dispose = nil
+	}
 	if t.scope == (ggui.Scope{}) {
 		return t.build()
 	}
-	tree, _ := t.scope.MountAs(t.id, "editor tab", t.build)
+	tree, dispose := t.scope.MountAs(t.id, "editor tab", t.build)
+	t.dispose = dispose
 	return tree
 }
 

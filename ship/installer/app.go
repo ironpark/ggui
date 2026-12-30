@@ -335,6 +335,9 @@ func resolvePayload(app *App) (*Payload, bool, error) {
 		return nil, false, err
 	}
 	applyAppOverrides(&p.Meta, app)
+	if err := validateMetadata(p.Meta); err != nil {
+		return nil, false, err
+	}
 	return p, false, nil
 }
 

@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -30,6 +34,10 @@ var (
 
 	// ErrDownloadTooLarge indicates a download exceeded Config.MaxDownloadBytes.
 	ErrDownloadTooLarge = errors.New("updater: download exceeds maximum allowed size")
+
+	// ErrDowngrade indicates an update's version is older than or equal to the
+	// currently installed version.
+	ErrDowngrade = errors.New("updater: update version is not newer than current version")
 
 	// ErrUnsupportedPlatform indicates applying updates is not supported on this
 	// platform or no platform Applier has been registered.
@@ -140,7 +148,15 @@ func VerifyBytes(publicKeyBase64 string, data []byte, sigBase64 string) error {
 
 // VerifyFile verifies that sigBase64 is a valid Sparkle 2 Ed25519 signature
 // over the raw contents of the file at path using publicKeyBase64.
+// Reads are bounded to DefaultMaxDownloadBytes to prevent OOM on oversized files.
 func VerifyFile(publicKeyBase64, path, sigBase64 string) error {
+	return verifyFileBounded(publicKeyBase64, path, sigBase64, "", DefaultMaxDownloadBytes)
+}
+
+// verifyFileBounded reads path once from a single open file descriptor (bounded
+// by maxBytes) and verifies the Ed25519 signature and optional expected SHA-256
+// digest over the exact same bytes, eliminating TOCTOU windows and double I/O.
+func verifyFileBounded(publicKeyBase64, path, sigBase64, wantSHA string, maxBytes int64) error {
 	pub, err := ParsePublicKey(publicKeyBase64)
 	if err != nil {
 		return err
@@ -149,12 +165,40 @@ func VerifyFile(publicKeyBase64, path, sigBase64 string) error {
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(path)
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxDownloadBytes
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("updater: reading file to verify: %w", err)
 	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("updater: reading file to verify: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("updater: refusing to verify non-regular file %q", path)
+	}
+	if fi.Size() > maxBytes {
+		return fmt.Errorf("%w: file size %d exceeds limit %d", ErrDownloadTooLarge, fi.Size(), maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return fmt.Errorf("updater: reading file to verify: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return fmt.Errorf("%w: file exceeds limit %d", ErrDownloadTooLarge, maxBytes)
+	}
 	if !ed25519.Verify(pub, data, sig) {
 		return fmt.Errorf("%w: verification failed", ErrInvalidSignature)
+	}
+	if wantSHA != "" {
+		sum := sha256.Sum256(data)
+		gotSHA := hex.EncodeToString(sum[:])
+		if subtle.ConstantTimeCompare([]byte(gotSHA), []byte(wantSHA)) != 1 {
+			return fmt.Errorf("%w: got %s, want %s", ErrHashMismatch, gotSHA, wantSHA)
+		}
 	}
 	return nil
 }

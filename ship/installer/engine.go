@@ -2,6 +2,8 @@ package installer
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,6 +52,7 @@ type installTx struct {
 	report           func(float64, string)
 	installedRel     *[]string
 	createdFiles     *[]string
+	backupFiles      *[]string
 	createdShortcuts *[]string
 	envEntries       *[]ManifestEnvEntry
 	pathEntries      *[]ManifestPathEntry
@@ -68,6 +71,9 @@ func Install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backend, ic *Context, onProgress func(Progress)) error {
 	if payload == nil {
 		return errors.New("installer: nil payload")
+	}
+	if err := validateMetadata(payload.Meta); err != nil {
+		return err
 	}
 	if b == nil {
 		b = defaultBackend()
@@ -90,8 +96,6 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 		return fmt.Errorf("creating install directory %s: %w", absDir, err)
 	}
 
-	const maxInMemoryBackupBytes = 32 << 20
-
 	type stagedFile struct {
 		tmpName string
 		dst     string
@@ -101,6 +105,7 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 	}
 	var staged []stagedFile
 	var createdFiles []string
+	var backupFiles []string
 	var createdShortcuts []string
 	var installedRel []string
 	var envEntries []ManifestEnvEntry
@@ -135,6 +140,7 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 			report:           report,
 			installedRel:     &installedRel,
 			createdFiles:     &createdFiles,
+			backupFiles:      &backupFiles,
 			createdShortcuts: &createdShortcuts,
 			envEntries:       &envEntries,
 			pathEntries:      &pathEntries,
@@ -184,6 +190,10 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 			rollback()
 			return fmt.Errorf("file %q escapes install directory", f.RelPath)
 		}
+		if err := checkNoSymlinkPath(absDir, dst); err != nil {
+			rollback()
+			return err
+		}
 		report(0.05+0.60*float64(writtenBytes)/float64(totalBytes), "Installing "+f.RelPath+"…")
 		tmpName, err := writeFileToTemp(dst, f.Data, 0o755)
 		if err != nil {
@@ -194,7 +204,7 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 			tmpName: tmpName,
 			dst:     dst,
 			relPath: f.RelPath,
-			existed: fileExists(dst),
+			existed: fileExistsNoFollow(dst),
 			size:    int64(len(f.Data)),
 		})
 		writtenBytes += int64(len(f.Data))
@@ -208,6 +218,10 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 	uninstallDst := filepath.Join(absDir, uninstallerExe)
 	var uninstallBytes int64
 	if selfExe, err := b.SelfExe(); err == nil && selfExe != "" && !samePath(selfExe, uninstallDst) {
+		if err := checkNoSymlinkPath(absDir, uninstallDst); err != nil {
+			rollback()
+			return err
+		}
 		report(0.70, "Writing uninstaller…")
 		tmpName, n, err := copyFileToTemp(selfExe, uninstallDst, 0o755)
 		if err != nil {
@@ -218,43 +232,57 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 			tmpName: tmpName,
 			dst:     uninstallDst,
 			relPath: uninstallerExe,
-			existed: fileExists(uninstallDst),
+			existed: fileExistsNoFollow(uninstallDst),
 			size:    n,
 		})
 		uninstallBytes = n
 	}
 
-	// Phase 2: commit staged files into place, backing up overwritten files
-	// (up to maxInMemoryBackupBytes) so post-commit failures roll back atomically.
+	// Phase 2: commit staged files into place, renaming overwritten files aside
+	// into sibling backup files on disk so arbitrarily large binaries (>32 MiB)
+	// and locked Windows executables roll back atomically without RAM limits.
 	for i := range staged {
 		if err := ctx.Err(); err != nil {
 			rollback()
 			return err
 		}
 		sf := &staged[i]
-		var prevData []byte
-		var prevMode os.FileMode
-		hasBackup := false
-		if sf.existed {
-			if fi, statErr := os.Stat(sf.dst); statErr == nil && fi.Mode().IsRegular() && fi.Size() <= maxInMemoryBackupBytes {
-				if data, readErr := os.ReadFile(sf.dst); readErr == nil {
-					prevData = data
-					prevMode = fi.Mode().Perm()
-					hasBackup = true
-				}
-			}
+		if err := checkNoSymlinkPath(absDir, sf.dst); err != nil {
+			rollback()
+			return err
 		}
-		if err := renameAtomicReplace(sf.tmpName, sf.dst); err != nil {
+		var bakPath string
+		if fi, statErr := os.Lstat(sf.dst); statErr == nil {
+			if !fi.Mode().IsRegular() {
+				rollback()
+				return fmt.Errorf("installer: refusing to overwrite non-regular path %q", sf.relPath)
+			}
+			sf.existed = true
+			bakPath = siblingBackupPath(sf.dst)
+			if err := renameAtomicReplace(ctx, sf.dst, bakPath); err != nil {
+				rollback()
+				return fmt.Errorf("backing up %s: %w (close %s if it is currently running and try again)", sf.relPath, err, payload.Meta.Name)
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			rollback()
+			return fmt.Errorf("checking %s: %w", sf.relPath, statErr)
+		}
+		if err := renameAtomicReplace(ctx, sf.tmpName, sf.dst); err != nil {
+			if bakPath != "" {
+				_ = os.Rename(bakPath, sf.dst)
+			}
 			rollback()
 			return fmt.Errorf("writing %s: %w (close %s if it is currently running and try again)", sf.relPath, err, payload.Meta.Name)
 		}
 		sf.tmpName = ""
 		if !sf.existed {
 			createdFiles = append(createdFiles, sf.dst)
-		} else if hasBackup {
-			dstCopy := sf.dst
+		} else if bakPath != "" {
+			backupFiles = append(backupFiles, bakPath)
+			dstCopy, bakCopy := sf.dst, bakPath
 			rollbackFns = append(rollbackFns, func() {
-				_ = writeFileAtomic(dstCopy, prevData, prevMode)
+				_ = renameAtomicReplace(context.Background(), bakCopy, dstCopy)
+				_ = syncDir(filepath.Dir(dstCopy))
 			})
 		}
 		if err := syncDir(filepath.Dir(sf.dst)); err != nil {
@@ -312,15 +340,17 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 		}
 	}
 
-	// Preserve tracked PATH, environment, and registry entries from an earlier
-	// manifest for this same application so silent upgrades keep clean uninstall
-	// tracking for options the user chose during initial setup.
-	// Preserve tracked files, shortcuts, PATH, environment, and registry entries
-	// from an earlier manifest for this same application so upgrades keep clean
-	// uninstall tracking for files and options chosen during initial setup.
+	// Preserve validated tracked files, shortcuts, PATH, environment, and
+	// registry entries from an earlier manifest for this same application so
+	// upgrades keep clean uninstall tracking without trusting tampered paths.
 	mfPath := filepath.Join(absDir, manifestName)
+	if err := checkNoSymlinkPath(absDir, mfPath); err != nil {
+		rollback()
+		return err
+	}
 	prevMfRaw, prevMfErr := os.ReadFile(mfPath)
 	manifestShortcuts := slices.Clone(createdShortcuts)
+	scope := payload.Meta.NormalizedScope()
 	if prevMfErr == nil {
 		var prev InstallManifest
 		if json.Unmarshal(prevMfRaw, &prev) == nil && prev.ID == payload.Meta.ID {
@@ -330,18 +360,24 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 				}
 			}
 			for _, ps := range prev.Shortcuts {
-				if strings.TrimSpace(ps) != "" {
+				if isAllowedShortcutPath(ps, payload.Meta, b) {
 					manifestShortcuts = appendUnique(manifestShortcuts, ps)
 				}
 			}
 			for _, pe := range prev.Path {
-				pathEntries = appendPathUnique(pathEntries, pe)
+				if isAllowedManifestPath(pe, scope) {
+					pathEntries = appendPathUnique(pathEntries, pe)
+				}
 			}
 			for _, ee := range prev.Env {
-				envEntries = appendEnvUnique(envEntries, ee)
+				if isAllowedManifestEnv(ee, scope) {
+					envEntries = appendEnvUnique(envEntries, ee)
+				}
 			}
 			for _, re := range prev.Registry {
-				regEntries = appendRegUnique(regEntries, re)
+				if isAllowedManifestRegistry(re, scope) {
+					regEntries = appendRegUnique(regEntries, re)
+				}
 			}
 		}
 	}
@@ -364,14 +400,14 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 		rollback()
 		return err
 	}
-	if err := writeFileAtomic(mfPath, mfBytes, 0o644); err != nil {
+	if err := writeFileAtomic(ctx, mfPath, mfBytes, 0o644); err != nil {
 		rollback()
 		return fmt.Errorf("writing %s: %w", manifestName, err)
 	}
 	if prevMfErr == nil {
 		saved := prevMfRaw
 		rollbackFns = append(rollbackFns, func() {
-			_ = writeFileAtomic(mfPath, saved, 0o644)
+			_ = writeFileAtomic(context.Background(), mfPath, saved, 0o644)
 		})
 	} else if errors.Is(prevMfErr, os.ErrNotExist) {
 		createdFiles = append(createdFiles, mfPath)
@@ -398,6 +434,13 @@ func install(ctx context.Context, payload *Payload, opts InstallOptions, b Backe
 	if err := b.WriteUninstallEntry(entry); err != nil {
 		rollback()
 		return err
+	}
+	for _, bak := range backupFiles {
+		if err := os.Remove(bak); err != nil && !errors.Is(err, os.ErrNotExist) {
+			b.ScheduleTempDelete(bak)
+		} else {
+			_ = syncDir(filepath.Dir(bak))
+		}
 	}
 	b.NotifyShell()
 
@@ -440,20 +483,25 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 	report(0.1, "Reading install manifest…")
 	mfPath := filepath.Join(absDir, manifestName)
 	var mf InstallManifest
-	if data, err := os.ReadFile(mfPath); err == nil {
-		if err := json.Unmarshal(data, &mf); err != nil {
-			// Discard any partially decoded manifest fields on corrupt JSON.
-			mf = InstallManifest{}
-		} else if mf.ID != "" && meta.ID != "" && mf.ID != meta.ID {
-			// Never act on a manifest belonging to a different application.
-			mf = InstallManifest{}
+	hasManifest := false
+	if err := checkNoSymlinkPath(absDir, mfPath); err == nil {
+		if data, err := os.ReadFile(mfPath); err == nil {
+			if err := json.Unmarshal(data, &mf); err != nil {
+				// Discard any partially decoded manifest fields on corrupt JSON.
+				mf = InstallManifest{}
+			} else if mf.ID != "" && meta.ID != "" && mf.ID != meta.ID {
+				// Never act on a manifest belonging to a different application.
+				mf = InstallManifest{}
+			} else {
+				hasManifest = true
+			}
 		}
 	}
+	scope := meta.NormalizedScope()
 	if len(mf.Files) == 0 {
 		mf.Files = []string{meta.Executable, uninstallerExe}
 	}
-	if len(mf.Shortcuts) == 0 {
-		scope := meta.NormalizedScope()
+	if !hasManifest && validMetaName(meta.Name) {
 		if d := b.StartMenuDir(scope); d != "" {
 			mf.Shortcuts = append(mf.Shortcuts, filepath.Join(d, meta.Name+".lnk"))
 		}
@@ -471,7 +519,9 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 
 	report(0.25, "Removing shortcuts…")
 	for _, s := range mf.Shortcuts {
-		_ = b.RemoveShortcut(s)
+		if isAllowedShortcutPath(s, meta, b) {
+			_ = b.RemoveShortcut(s)
+		}
 	}
 
 	selfExe, _ := b.SelfExe()
@@ -488,6 +538,10 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 		if !isSubpath(absDir, p) {
 			continue
 		}
+		// Never follow directory symlinks inside installDir during uninstall.
+		if err := checkNoSymlinkAncestors(absDir, p); err != nil {
+			continue
+		}
 		report(0.25+0.55*float64(i)/float64(total), "Removing "+rel+"…")
 		if selfExe != "" && samePath(selfExe, p) {
 			continue
@@ -499,7 +553,9 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 			dirs[parent] = struct{}{}
 		}
 	}
-	_ = os.Remove(mfPath)
+	if checkNoSymlinkAncestors(absDir, mfPath) == nil {
+		_ = os.Remove(mfPath)
+	}
 
 	// Remove empty subdirectories deepest-first, then installDir itself if empty.
 	dirList := make([]string, 0, len(dirs))
@@ -508,6 +564,9 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 	}
 	slices.SortFunc(dirList, func(a, b string) int { return len(b) - len(a) })
 	for _, d := range dirList {
+		if checkNoSymlinkPath(absDir, d) != nil {
+			continue
+		}
 		if err := os.Remove(d); err != nil && !errors.Is(err, os.ErrNotExist) {
 			_ = syncDir(d)
 		}
@@ -520,13 +579,20 @@ func uninstall(ctx context.Context, meta Metadata, installDir string, b Backend,
 
 	report(0.86, "Removing environment and registry entries…")
 	for i := len(mf.Path) - 1; i >= 0; i-- {
-		_ = b.RemoveFromPath(mf.Path[i].Scope, mf.Path[i].Dir)
+		if isAllowedManifestPath(mf.Path[i], scope) {
+			_ = b.RemoveFromPath(mf.Path[i].Scope, mf.Path[i].Dir)
+		}
 	}
 	for i := len(mf.Env) - 1; i >= 0; i-- {
-		_ = b.DeleteEnv(mf.Env[i].Scope, mf.Env[i].Name)
+		if isAllowedManifestEnv(mf.Env[i], scope) {
+			_ = b.DeleteEnv(mf.Env[i].Scope, mf.Env[i].Name)
+		}
 	}
 	for i := len(mf.Registry) - 1; i >= 0; i-- {
 		re := mf.Registry[i]
+		if !isAllowedManifestRegistry(re, scope) {
+			continue
+		}
 		_ = b.DeleteRegistryValue(re.Root, re.Key, re.Name)
 		if re.DeleteKey {
 			_ = b.DeleteRegistryKey(re.Root, re.Key, true)
@@ -593,6 +659,182 @@ func appendUnique(list []string, v string) []string {
 func isSubpath(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// checkNoSymlinkPath verifies that target is strictly inside root and that no
+// existing component beneath root along target (including target itself) is a
+// symlink or junction, preventing symlink-based writes outside installDir.
+func checkNoSymlinkPath(root, target string) error {
+	return checkSymlinkContainment(root, target, true)
+}
+
+// checkNoSymlinkAncestors verifies that target is strictly inside root and that
+// no existing parent directory beneath root is a symlink or junction.
+func checkNoSymlinkAncestors(root, target string) error {
+	return checkSymlinkContainment(root, target, false)
+}
+
+func checkSymlinkContainment(root, target string, rejectLeafSymlink bool) error {
+	if !isSubpath(root, target) {
+		return fmt.Errorf("installer: path %q escapes root %q", target, root)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("installer: resolving root %q: %w", root, err)
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return err
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	cur := root
+	deepestExisting := root
+	for i, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		isLeaf := i == len(parts)-1
+		fi, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if !isLeaf || rejectLeafSymlink {
+				return fmt.Errorf("installer: refusing to follow symlink %q", cur)
+			}
+			break
+		}
+		if !isLeaf && !fi.IsDir() {
+			return fmt.Errorf("installer: parent path %q is not a directory", cur)
+		}
+		deepestExisting = cur
+	}
+	resolved, err := filepath.EvalSymlinks(deepestExisting)
+	if err != nil {
+		return err
+	}
+	if resolved != realRoot && !isSubpath(realRoot, resolved) {
+		return fmt.Errorf("installer: resolved path %q escapes root %q", resolved, realRoot)
+	}
+	return nil
+}
+
+func siblingBackupPath(dst string) string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return dst + ".ggui-bak-" + hex.EncodeToString(buf[:])
+	}
+	return fmt.Sprintf("%s.ggui-bak-%d", dst, time.Now().UnixNano())
+}
+
+func fileExistsNoFollow(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func isAllowedShortcutPath(lnkPath string, meta Metadata, b Backend) bool {
+	s := strings.TrimSpace(lnkPath)
+	if s == "" || strings.ContainsAny(s, "\x00\r\n") {
+		return false
+	}
+	if !strings.EqualFold(filepath.Ext(s), ".lnk") {
+		return false
+	}
+	absLnk, err := filepath.Abs(s)
+	if err != nil {
+		return false
+	}
+	scope := meta.NormalizedScope()
+	for _, base := range []string{b.StartMenuDir(scope), b.DesktopDir(scope)} {
+		if strings.TrimSpace(base) == "" {
+			continue
+		}
+		absBase, err := filepath.Abs(base)
+		if err != nil {
+			continue
+		}
+		if isSubpath(absBase, absLnk) {
+			if _, statErr := os.Stat(absBase); statErr == nil {
+				if checkNoSymlinkAncestors(absBase, absLnk) != nil {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func isAllowedManifestScope(entryScope, installerScope string) bool {
+	norm := normalizeEnvScope(entryScope)
+	if normalizeEnvScope(installerScope) == ScopeUser && norm == ScopeMachine {
+		return false
+	}
+	return true
+}
+
+func isAllowedManifestPath(pe ManifestPathEntry, installerScope string) bool {
+	return strings.TrimSpace(pe.Dir) != "" && isAllowedManifestScope(pe.Scope, installerScope)
+}
+
+func isAllowedManifestEnv(ee ManifestEnvEntry, installerScope string) bool {
+	if !isAllowedManifestScope(ee.Scope, installerScope) {
+		return false
+	}
+	name, err := validateEnvName(ee.Name)
+	if err != nil {
+		return false
+	}
+	switch strings.ToUpper(name) {
+	case "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "WINDIR", "TEMP", "TMP",
+		"USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA":
+		return false
+	}
+	return true
+}
+
+func isAllowedManifestRegistry(re ManifestRegistryEntry, installerScope string) bool {
+	root, err := normalizeRegistryRoot(re.Root)
+	if err != nil {
+		return false
+	}
+	if normalizeEnvScope(installerScope) == ScopeUser && root == RegistryHKLM {
+		return false
+	}
+	kp, err := normalizeRegistryKey(re.Key)
+	if err != nil {
+		return false
+	}
+	for seg := range strings.SplitSeq(kp, `\`) {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	if root != RegistryHKCR && !strings.Contains(kp, `\`) {
+		return false
+	}
+	low := strings.ToLower(kp)
+	protected := low == "software" ||
+		low == `software\microsoft` ||
+		low == `software\microsoft\windows` ||
+		low == `software\microsoft\windows\currentversion` ||
+		low == `software\microsoft\windows\currentversion\run` ||
+		low == `software\microsoft\windows\currentversion\uninstall` ||
+		low == `software\classes` ||
+		low == "system" ||
+		low == `system\currentcontrolset` ||
+		low == `system\currentcontrolset\control`
+	if protected {
+		// Never delete a shared Windows system key or its default value.
+		if re.DeleteKey || strings.TrimSpace(re.Name) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func fileExists(path string) bool {
@@ -666,12 +908,12 @@ func writeFileToTemp(dst string, data []byte, mode os.FileMode) (string, error) 
 	return tmpName, nil
 }
 
-func writeFileAtomic(dst string, data []byte, mode os.FileMode) error {
+func writeFileAtomic(ctx context.Context, dst string, data []byte, mode os.FileMode) error {
 	tmpName, err := writeFileToTemp(dst, data, mode)
 	if err != nil {
 		return err
 	}
-	if err := renameAtomicReplace(tmpName, dst); err != nil {
+	if err := renameAtomicReplace(ctx, tmpName, dst); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}

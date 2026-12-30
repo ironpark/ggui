@@ -17,6 +17,7 @@ func resetServiceWindowForTest(t *testing.T) {
 	svc.mu.Lock()
 	svc.started = false
 	svc.hwnd = 0
+	svc.threadID.Store(0)
 	svc.ready = nil
 	svc.done = nil
 	svc.queue = nil

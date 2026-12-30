@@ -152,7 +152,8 @@ jobs:
           # The formula fetches the module from the Go module proxy, which
           # learns of the tag on the first request; formula.sh makes it.
           cmd/ggui/release/formula.sh "$VERSION" > ggui.rb
-          git clone "https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/ironpark/homebrew-tap.git" tap
+          AUTH_HEADER="Authorization: basic $(printf 'x-access-token:%s' "$TAP_GITHUB_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" clone "https://github.com/ironpark/homebrew-tap.git" tap
           mkdir -p tap/Formula
           cp ggui.rb tap/Formula/ggui.rb
           cd tap
@@ -161,4 +162,4 @@ jobs:
           git add Formula/ggui.rb
           git diff --cached --quiet && { echo "the formula is unchanged"; exit 0; }
           git commit -m "Update ggui to $VERSION"
-          git push
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push

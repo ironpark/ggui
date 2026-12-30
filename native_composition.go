@@ -51,7 +51,13 @@ func newNativeVisual(t nativeTarget, lost func()) (*nativeVisual, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &nativeVisual{host: host, visual: visual, device: host.DCompDevice()}
+	device := host.DCompDevice()
+	if device == 0 {
+		host.RemoveUnderlayVisual(visual)
+		_ = host.CommitDComp()
+		return nil, errNoUnderlay
+	}
+	v := &nativeVisual{host: host, visual: visual, device: device}
 	// The view may use both until it is told that they are gone, which is
 	// after the surface has released them.
 	retainCOM(v.visual)
@@ -71,12 +77,24 @@ func newNativeVisual(t nativeTarget, lost func()) (*nativeVisual, error) {
 // place puts the visual at p, on the main thread. The change shows with
 // commit. An error is that of a surface that is gone, which lost tells of.
 func (v *nativeVisual) place(p nativePlacement) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.dropped {
+		return
+	}
 	_ = v.host.SetUnderlayVisualBounds(v.visual, devicePixels(p.bounds, p.scale), devicePixels(p.clip, p.scale), p.visible)
 }
 
 // commit shows what changed in the visual, with the frame being presented if
 // there is one.
-func (v *nativeVisual) commit() { _ = v.host.CommitDComp() }
+func (v *nativeVisual) commit() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.dropped {
+		return
+	}
+	_ = v.host.CommitDComp()
+}
 
 // leave has the next Place that hides the view drop the visual.
 func (v *nativeVisual) leave() {
@@ -94,17 +112,21 @@ func (v *nativeVisual) hasLeft() bool {
 // drop takes the visual out of its window, once. Any goroutine.
 func (v *nativeVisual) drop() {
 	v.mu.Lock()
-	dropped := v.dropped
-	v.dropped = true
-	v.mu.Unlock()
-	if dropped {
+	if v.dropped {
+		v.mu.Unlock()
 		return
 	}
-	v.unsubscribe()
+	v.dropped = true
+	unsub := v.unsubscribe
+	v.unsubscribe = nil
 	v.host.RemoveUnderlayVisual(v.visual)
-	v.commit()
+	_ = v.host.CommitDComp()
 	releaseCOM(v.visual)
 	releaseCOM(v.device)
+	v.mu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
 }
 
 // devicePixels is r, in logical pixels, as the device pixels it touches: the

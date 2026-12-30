@@ -139,7 +139,7 @@ func BoxWithLimits(c Constraints, inset EdgeInsets, limits Limits, measure Measu
 	}
 	var m Measurement
 	if measure != nil {
-		m = measure(0, inner)
+		m = sanitizeMeasurement(measure(0, inner))
 	}
 	want := inset.Inflate(m.Size)
 	if limits.Width.set {
@@ -154,12 +154,17 @@ func BoxWithLimits(c Constraints, inset EdgeInsets, limits Limits, measure Measu
 		return BoxResult{Size: slotSize, RenderSize: renderSize}
 	}
 	child := Rect{Origin: Point{X: inset.Left, Y: inset.Top}, Size: m.Size}
+	hasBase := m.HasBaseline && !m.Absent
+	base := 0.0
+	if hasBase {
+		base = sanitizeFinite(m.Baseline + child.Origin.Y)
+	}
 	return BoxResult{
 		Size:        slotSize,
 		RenderSize:  renderSize,
 		Child:       child,
 		HasChild:    true,
-		Baseline:    m.Baseline + child.Origin.Y,
-		HasBaseline: m.HasBaseline && !m.Absent,
+		Baseline:    base,
+		HasBaseline: hasBase,
 	}
 }

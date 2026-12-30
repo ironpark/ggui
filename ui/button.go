@@ -454,8 +454,11 @@ func (b *ButtonWidget) Describe() ggui.SemanticsNode {
 
 // Variant draws the button in v, one of the Button variables such as
 // ButtonOutline or a variant of your own; see NewVariant. Detaches any
-// BindVariant source.
+// BindVariant source. Passing nil falls back to ButtonPrimary.
 func (b *ButtonWidget) Variant(v *ButtonVariant) *ButtonWidget {
+	if v == nil {
+		v = ButtonPrimary
+	}
 	defer property.Watch(&b.props, &b.variant)()
 	if b.variantSrc != nil {
 		b.variantSrc = nil
@@ -502,8 +505,11 @@ func (b *ButtonWidget) Link() *ButtonWidget { return b.Variant(ButtonLink) }
 // Size sets a text or icon size variant, or a size of your own.
 // ButtonExtraSmall, ButtonSmall and ButtonLarge size text actions;
 // ButtonIcon and its ExtraSmall, Small and Large variants are square.
-// Pad overrides the size variant's padding.
+// Pad overrides the size variant's padding. Passing nil falls back to ButtonDefault.
 func (b *ButtonWidget) Size(v *ButtonSizeVariant) *ButtonWidget {
+	if v == nil {
+		v = ButtonDefault
+	}
 	defer property.Watch(&b.props, &b.size)()
 	b.size = v
 	b.sizeSet = true
@@ -566,6 +572,9 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		env = env.With(buttonDefaultsKey, buttonDefaults{})
 	}
 	sizeVar := b.size
+	if sizeVar == nil {
+		sizeVar = ButtonDefault
+	}
 	if hasDefs {
 		if !b.sizeSet && sizeVar == ButtonDefault && defs.size != nil {
 			sizeVar = defs.size
@@ -596,6 +605,9 @@ func (b *ButtonWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		b.variant = variant
 	} else if hasDefs && defs.variant != nil && (defs.forceVariant || !b.variantSet) {
 		variant = defs.variant
+	}
+	if variant == nil {
+		variant = ButtonPrimary
 	}
 	b.effVariant = variant
 	b.style = variant.controlStyle(t)

@@ -11,6 +11,7 @@ package imgcache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"runtime"
 	"sync"
@@ -294,18 +295,28 @@ func (c *Cache[T]) run(ctx context.Context, e *Entry[T], load Loader) {
 			err = ctx.Err()
 		}
 		if err == nil {
-			img, err = load(ctx, e.key.Src)
-			if err == nil && (img == nil || img.Bounds().Empty()) {
-				err = errors.New("ggui: load image: the image has no pixels")
-			}
-			if err == nil {
-				source = img.Bounds().Size()
-				if k, ok := img.(Keeper); ok {
-					img, kept, keptBytes = k.Keep()
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						img = nil
+						kept = nil
+						keptBytes = 0
+						err = fmt.Errorf("ggui: load image: panic: %v", r)
+					}
+				}()
+				img, err = load(ctx, e.key.Src)
+				if err == nil && (img == nil || img.Bounds().Empty()) {
+					err = errors.New("ggui: load image: the image has no pixels")
 				}
-				img = RGBA(Fit(img, e.key.W, e.key.H, e.key.Cover))
-				err = ctx.Err()
-			}
+				if err == nil {
+					source = img.Bounds().Size()
+					if k, ok := img.(Keeper); ok {
+						img, kept, keptBytes = k.Keep()
+					}
+					img = RGBA(Fit(img, e.key.W, e.key.H, e.key.Cover))
+					err = ctx.Err()
+				}
+			}()
 		}
 	}
 	c.mu.Lock()
@@ -443,18 +454,16 @@ type Handle[T any] struct {
 // since, which the holder must Acquire again.
 func (h *Handle[T]) Get(c *Cache[T], k Key) (st Status, tex T, err error, ok bool) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	e := h.entry
 	if e == nil || h.cache != c || e.key != k {
-		h.mu.Unlock()
 		return Pending, tex, nil, false
 	}
 	// While h.mu is held, h pins e (refs >= 1), so a Ready entry cannot be
 	// evicted or become dead; read the immutable readySnap without c.mu.
 	if rs := e.ready.Load(); rs != nil {
-		h.mu.Unlock()
 		return Ready, rs.tex, nil, true
 	}
-	h.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e.dead {
@@ -492,16 +501,14 @@ func (h *Handle[T]) Shared(c *Cache[T], k Key, make func(kept any) (v any, close
 // scaled to its Key; zero until it has loaded.
 func (h *Handle[T]) Source() image.Point {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	c, e := h.cache, h.entry
 	if e == nil {
-		h.mu.Unlock()
 		return image.Point{}
 	}
 	if rs := e.ready.Load(); rs != nil {
-		h.mu.Unlock()
 		return rs.source
 	}
-	h.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return e.source
@@ -515,6 +522,12 @@ func (h *Handle[T]) Source() image.Point {
 func (h *Handle[T]) Acquire(c *Cache[T], k Key, load Loader, w Waiter) (Status, T, error) {
 	e := c.acquire(k, load, w)
 	h.hold(c, e)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.entry != e || h.cache != c {
+		var zero T
+		return Pending, zero, nil
+	}
 	if rs := e.ready.Load(); rs != nil {
 		return Ready, rs.tex, nil
 	}

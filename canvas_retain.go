@@ -2,7 +2,6 @@ package ggui
 
 import (
 	"hash/maphash"
-	"math"
 	"sync/atomic"
 	"time"
 
@@ -88,9 +87,9 @@ type partialRetainOp struct {
 var retainHashSeed = maphash.MakeSeed()
 
 func hashRectSlot(r Rect, slot uint32) uint64 {
-	h := math.Float64bits(r.Origin.X) ^ (math.Float64bits(r.Origin.Y) * 0x9e3779b97f4a7c15)
-	h ^= math.Float64bits(r.Size.W) * 0xbf58476d1ce4e5b9
-	h ^= math.Float64bits(r.Size.H) * 0x94d049bb133111eb
+	h := floatBitsKey(r.Origin.X) ^ (floatBitsKey(r.Origin.Y) * 0x9e3779b97f4a7c15)
+	h ^= floatBitsKey(r.Size.W) * 0xbf58476d1ce4e5b9
+	h ^= floatBitsKey(r.Size.H) * 0x94d049bb133111eb
 	h ^= uint64(slot) * 0x517cc1b727220a95
 	h ^= h >> 30
 	h *= 0xbf58476d1ce4e5b9

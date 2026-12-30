@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggfx"
@@ -1320,7 +1321,10 @@ func reportWebViewUnavailable(c *WebViewController, drv webview.Driver) {
 // ggfx surface and aligns the OS WebView underneath; in RenderTexture mode
 // (Linux DMA-BUF/SHM) it draws the WebView texture directly onto the Canvas.
 func WebView(ctrl *WebViewController) Widget {
-	webViewMarked = webViewMarker
+	if webViewMarked.Load() == nil {
+		s := webViewMarker
+		webViewMarked.Store(&s)
+	}
 	if ctrl == nil {
 		return &nativeWidget{}
 	}
@@ -1335,6 +1339,4 @@ func WebView(ctrl *WebViewController) Widget {
 const webViewMarker = "ggui:webview2-loader:v1"
 
 // webViewMarked holds webViewMarker so that the store, and the string, stay.
-//
-//lint:ignore U1000 written only, to keep webViewMarker in the program's data
-var webViewMarked string
+var webViewMarked atomic.Pointer[string]

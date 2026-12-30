@@ -136,6 +136,25 @@ func (s *Scratch) Stack(c Constraints, expand bool, count int, measure MeasureFu
 // pass unless every present child is positioned. Once the non-positioned
 // children determine the stack's size, positioned children are measured
 // tightly at that size.
+func sanitizeMeasurement(m Measurement) Measurement {
+	m.Size = Size{
+		W: sanitizeNonNegFinite(m.Size.W),
+		H: sanitizeNonNegFinite(m.Size.H),
+	}
+	if m.HasBaseline && (math.IsNaN(m.Baseline) || math.IsInf(m.Baseline, 0)) {
+		m.Baseline = 0
+		m.HasBaseline = false
+	}
+	return m
+}
+
+func sanitizeFinite(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
 func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count int, measure MeasureFunc) Result {
 	s.reset(count)
 	isPos := func(i int) bool { return i < len(positioned) && positioned[i] }
@@ -148,7 +167,7 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 			hasPos = true
 			continue
 		}
-		m := measure(i, loose)
+		m := sanitizeMeasurement(measure(i, loose))
 		s.measured[i] = m
 		s.rects[i].Size = m.Size
 		if !m.Absent {
@@ -163,7 +182,7 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 				if !isPos(i) {
 					continue
 				}
-				m := measure(i, loose)
+				m := sanitizeMeasurement(measure(i, loose))
 				s.measured[i] = m
 				s.rects[i].Size = m.Size
 				size.W = max(size.W, m.Size.W)
@@ -185,7 +204,7 @@ func (s *Scratch) StackWith(c Constraints, expand bool, positioned []bool, count
 			if !isPos(i) {
 				continue
 			}
-			m := measure(i, tight)
+			m := sanitizeMeasurement(measure(i, tight))
 			s.measured[i] = m
 			s.rects[i].Size = m.Size
 		}
@@ -204,8 +223,13 @@ type SingleResult struct {
 }
 
 func singleResult(size Size, child Rect, m Measurement) SingleResult {
+	hasBase := m.HasBaseline && !m.Absent && !math.IsNaN(m.Baseline) && !math.IsInf(m.Baseline, 0)
+	base := 0.0
+	if hasBase {
+		base = sanitizeFinite(m.Baseline + child.Origin.Y)
+	}
 	return SingleResult{Size: size, Child: child, HasChild: true,
-		Baseline: m.Baseline + child.Origin.Y, HasBaseline: m.HasBaseline && !m.Absent}
+		Baseline: base, HasBaseline: hasBase}
 }
 
 // AlignStyle configures AlignWith's axis sizing and child placement.
@@ -231,9 +255,16 @@ func AlignWith(c Constraints, style AlignStyle, measure MeasureFunc) SingleResul
 	if style.ShrinkHeight {
 		eff = eff.Hugging(AxisY)
 	}
-	m := measure(0, eff.Loosen())
+	m := sanitizeMeasurement(measure(0, eff.Loosen()))
 	size := eff.Expand(m.Size)
-	child := Rect{Origin: Point{X: (size.W - m.Size.W) * style.X, Y: (size.H - m.Size.H) * style.Y}, Size: m.Size}
+	ax, ay := sanitizeFinite(style.X), sanitizeFinite(style.Y)
+	child := Rect{
+		Origin: Point{
+			X: sanitizeFinite((size.W - m.Size.W) * ax),
+			Y: sanitizeFinite((size.H - m.Size.H) * ay),
+		},
+		Size: m.Size,
+	}
 	return singleResult(size, child, m)
 }
 

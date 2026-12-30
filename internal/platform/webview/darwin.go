@@ -514,7 +514,7 @@ func createOnMain(r *darwinRuntime, cfg Config, plan storePlan, schemes map[stri
 	// Preferences: file URL access, DevTools, WebRTC hardening.
 	devTools := cfg.DevTools && !cfg.Restricted
 	if prefs := wkConfig.Send(selPreferences); prefs != 0 {
-		setBoolKVC(r, prefs, "allowFileAccessFromFileURLs", cfg.AllowFileURLs)
+		setBoolKVC(r, prefs, "allowFileAccessFromFileURLs", cfg.AllowFileURLs && !cfg.Restricted)
 		if devTools {
 			setBoolKVC(r, prefs, "developerExtrasEnabled", true)
 		}
@@ -1534,7 +1534,7 @@ func (v *darwinView) staticNavBlock(rawURL string) string {
 	if (v.cfg.BlockDirectLoopback || v.cfg.Restricted) && IsDirectLoopbackURL(rawURL, v.cfg.ProxyURL != "") {
 		return "blocked direct loopback navigation: " + hostFromURL(rawURL)
 	}
-	if !v.cfg.AllowFileURLs && isFileScheme(rawURL) {
+	if (!v.cfg.AllowFileURLs || v.cfg.Restricted) && isFileScheme(rawURL) {
 		return "file URLs are disabled in this browser profile"
 	}
 	return ""
@@ -1605,7 +1605,7 @@ func (v *darwinView) handleDecidePolicy(navAction objc.ID, decisionHandler objc.
 		v.mu.Unlock()
 	}
 	if v.cfg.CheckNavigate != nil && !preApproved {
-		allowed := v.cfg.CheckNavigate(NavigationRequest{
+		allowed := callCheckNavigate(v.cfg.CheckNavigate, NavigationRequest{
 			URL:              rawURL,
 			IsMainFrame:      isMainFrame,
 			IsExternalScheme: IsExternalScheme(rawURL, v.normSchemes),
@@ -1760,7 +1760,7 @@ func (v *darwinView) handleCreatePopup(wkConfig, navAction objc.ID) objc.ID {
 	if v.staticNavBlock(rawURL) != "" {
 		return 0
 	}
-	if v.cfg.CheckNavigate != nil && !v.cfg.CheckNavigate(NavigationRequest{
+	if v.cfg.CheckNavigate != nil && !callCheckNavigate(v.cfg.CheckNavigate, NavigationRequest{
 		URL:              rawURL,
 		IsMainFrame:      true,
 		IsExternalScheme: IsExternalScheme(rawURL, v.normSchemes),

@@ -534,13 +534,14 @@ func (c *rtlChain) faceOf(t string) (text.Face, bool) {
 }
 
 type rtlKey struct {
-	font    *fontsys.Font
-	size    float64
-	weight  fontsys.Weight
-	spacing float64
-	emoji   *fontsys.EmojiChoice
-	lang    string
-	gen     uint64
+	font      *fontsys.Font
+	size      float64
+	weight    fontsys.Weight
+	spacing   float64
+	emoji     *fontsys.EmojiChoice
+	lang      string
+	gen       uint64
+	configGen uint64
 }
 
 // rtlCache holds the chains asked for lately in two generations, as
@@ -549,6 +550,7 @@ type rtlKey struct {
 var rtlCache struct {
 	sync.Mutex
 	gen       uint64
+	configGen uint64
 	cur, prev map[rtlKey]*rtlChain
 }
 
@@ -567,11 +569,12 @@ func rtlFaces(st Style, scale float64, lang *shapeLang) *rtlChain {
 	f, size := st.Font.Resolve(), st.Size*scale
 	spacing := st.Tracking * size
 	gen := fontsys.Generation()
-	key := rtlKey{f, size, st.Weight, spacing, st.Emoji, langKey, gen}
+	cgen := fontsys.ConfigGen()
+	key := rtlKey{f, size, st.Weight, spacing, st.Emoji, langKey, gen, cgen}
 
 	rtlCache.Lock()
-	if rtlCache.gen != gen {
-		rtlCache.cur, rtlCache.prev, rtlCache.gen = nil, nil, gen
+	if rtlCache.gen != gen || rtlCache.configGen != cgen {
+		rtlCache.cur, rtlCache.prev, rtlCache.gen, rtlCache.configGen = nil, nil, gen, cgen
 	}
 	if c, ok := rtlCache.cur[key]; ok {
 		rtlCache.Unlock()
@@ -588,11 +591,11 @@ func rtlFaces(st Style, scale float64, lang *shapeLang) *rtlChain {
 
 	rtlCache.Lock()
 	defer rtlCache.Unlock()
-	if curGen := fontsys.Generation(); curGen != gen {
+	if fontsys.Generation() != gen || fontsys.ConfigGen() != cgen {
 		return c
 	}
-	if rtlCache.gen != gen {
-		rtlCache.cur, rtlCache.prev, rtlCache.gen = nil, nil, gen
+	if rtlCache.gen != gen || rtlCache.configGen != cgen {
+		rtlCache.cur, rtlCache.prev, rtlCache.gen, rtlCache.configGen = nil, nil, gen, cgen
 	}
 	if existing, ok := rtlCache.cur[key]; ok {
 		return existing

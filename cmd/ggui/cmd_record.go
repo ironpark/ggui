@@ -275,7 +275,10 @@ func (f *recordFlags) record(ctx context.Context, proj *project.Project, exe str
 	if err != nil {
 		return recordReport{}, err
 	}
-	env := append(os.Environ(), proc.Environ(proj.Config.Dev.Env)...)
+	env := proc.Environ(proj.Config.Dev.Env)
+	if env == nil {
+		env = os.Environ()
+	}
 	env = append(env, recordEnv+"="+string(data))
 
 	title, done := "Recording "+tourName(req.Tour), "Recorded "+tourName(req.Tour)

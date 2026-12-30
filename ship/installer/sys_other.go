@@ -3,6 +3,7 @@
 package installer
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -94,6 +95,11 @@ func syncDir(dir string) error {
 
 // renameAtomicReplace atomically replaces dst with src without unlinking dst
 // first, ensuring the previous dst survives if rename fails.
-func renameAtomicReplace(src, dst string) error {
+func renameAtomicReplace(ctx context.Context, src, dst string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	return os.Rename(src, dst)
 }

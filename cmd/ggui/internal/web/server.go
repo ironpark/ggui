@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -316,7 +317,8 @@ func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, rest string)
 	}
 	defer root.Close()
 	name := cmp.Or(clean, ".")
-	if _, err := root.Stat(name); err != nil {
+	info, err := root.Stat(name)
+	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			http.NotFound(w, r)
 			return
@@ -326,6 +328,14 @@ func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, rest string)
 			http.NotFound(w, r)
 			return
 		}
+		if wantsPage(r) {
+			s.serveIndex(w)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	if info.IsDir() {
 		if wantsPage(r) {
 			s.serveIndex(w)
 			return
@@ -361,12 +371,18 @@ func sameOrigin(r *http.Request) bool {
 }
 
 // blockedStaticPath reports whether clean (slash-separated, relative) refers
-// to a Go source file or a dotfile/dotdir such as .env or .git.
+// to a Go source file, project/module metadata, signing credential, or a
+// dotfile/dotdir such as .env or .git.
 func blockedStaticPath(clean string) bool {
 	if clean == "" {
 		return false
 	}
-	if strings.EqualFold(filepath.Ext(clean), ".go") {
+	switch strings.ToLower(filepath.Ext(clean)) {
+	case ".go", ".p12", ".pem", ".key", ".crt", ".p8", ".pfx", ".mobileprovision":
+		return true
+	}
+	switch strings.ToLower(path.Base(clean)) {
+	case "ggui.toml", "go.mod", "go.sum", "go.work", "go.work.sum":
 		return true
 	}
 	for part := range strings.SplitSeq(clean, "/") {

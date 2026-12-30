@@ -5,6 +5,7 @@ package panel
 import (
 	"cmp"
 	"image/color"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -25,11 +26,19 @@ type inspectKey struct {
 }
 
 func keyOf(e *inspect.Node) inspectKey {
-	id := e.ID
+	id := comparableID(e.ID)
+	stable := id != nil
 	if id == nil {
-		id = e.Instance
+		id = comparableID(e.Instance)
 	}
-	return inspectKey{name: e.Name, depth: e.Depth, rect: e.Rect, id: id, path: e.Path, stable: e.ID != nil}
+	return inspectKey{name: e.Name, depth: e.Depth, rect: e.Rect, id: id, path: e.Path, stable: stable}
+}
+
+func comparableID(v any) any {
+	if v != nil && reflect.ValueOf(v).Comparable() {
+		return v
+	}
+	return nil
 }
 
 // Folding follows identity even when the widget moves or siblings reorder.

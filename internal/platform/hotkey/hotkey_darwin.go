@@ -86,7 +86,12 @@ func osStatusReturn(st int32) uintptr {
 	return uintptr(uint32(st))
 }
 
-func carbonHotKeyCallback(_, event, _ uintptr) uintptr {
+func carbonHotKeyCallback(_, event, _ uintptr) (ret uintptr) {
+	defer func() {
+		if recover() != nil {
+			ret = osStatusReturn(eventNotHandledErr)
+		}
+	}()
 	var hkID carbonHotKeyID
 	status := carbonGetEventParameter(
 		event,

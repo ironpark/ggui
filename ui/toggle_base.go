@@ -60,9 +60,9 @@ func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid floa
 // layout takes the glyph size because each embedder sizes its own: a
 // checkbox and a radio are square control glyphs, a switch is a track.
 func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.Size {
-	th := themeOrDefault(g.theme)
 	g.inter.Sync()
 	g.theme = themeOf(env)
+	th := themeOrDefault(g.theme)
 	g.env = env
 	g.motion = env.Motion(th.MotionFast)
 	g.glyph = glyph

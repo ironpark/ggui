@@ -54,9 +54,11 @@ type SessionController struct {
 
 	mu         sync.Mutex
 	cur        *ggau.Session
+	curGen     uint64
 	cancelOpen ggui.Cleanup
 	stopWatch  func()
 	unsub      func()
+	opGen      atomic.Uint64
 	closed     atomic.Bool
 }
 
@@ -96,6 +98,7 @@ func NewSessionController(b ggui.Build, eng *ggau.Engine) *SessionController {
 	sc.unsub = eng.Subscribe(func(ev ggau.Event) {
 		sc.mu.Lock()
 		active := sc.cur
+		gen := sc.curGen
 		sc.mu.Unlock()
 		if active == nil {
 			return
@@ -107,6 +110,9 @@ func NewSessionController(b ggui.Build, eng *ggau.Engine) *SessionController {
 			}
 			st := e.State
 			sc.port.Post(func(u ggui.UI) {
+				if sc.closed.Load() || sc.opGen.Load() != gen {
+					return
+				}
 				u.Set(sc.echo, st)
 			})
 		case ggau.DeviceLost:
@@ -125,6 +131,9 @@ func NewSessionController(b ggui.Build, eng *ggau.Engine) *SessionController {
 			}
 			blocked := errors.Is(err, ggau.ErrBlocked)
 			sc.port.Post(func(u ggui.UI) {
+				if sc.closed.Load() || sc.opGen.Load() != gen {
+					return
+				}
 				u.Set(sc.errVal, err)
 				u.Set(sc.blocked, blocked)
 			})
@@ -133,6 +142,9 @@ func NewSessionController(b ggui.Build, eng *ggau.Engine) *SessionController {
 				return
 			}
 			sc.port.Post(func(u ggui.UI) {
+				if sc.closed.Load() || sc.opGen.Load() != gen {
+					return
+				}
 				u.Set(sc.blocked, false)
 				u.Set(sc.errVal, nil)
 				sc.Sync(u)
@@ -200,6 +212,7 @@ func (sc *SessionController) Connect(u ggui.UI, cfg ggau.SessionConfig) {
 	if sc.closed.Load() {
 		return
 	}
+	gen := sc.opGen.Add(1)
 	sc.cancelPendingOpen()
 	sc.closeActiveAsync()
 
@@ -211,16 +224,23 @@ func (sc *SessionController) Connect(u ggui.UI, cfg ggau.SessionConfig) {
 
 	wantMuted := u.Peek(sc.muted)
 	cancel := OpenSession(u, sc.eng, cfg, func(u ggui.UI, sess *ggau.Session, err error) {
-		sc.onOpened(u, sess, wantMuted, err)
+		sc.onOpened(u, gen, sess, wantMuted, err)
 	})
 	sc.mu.Lock()
-	sc.cancelOpen = cancel
+	if sc.opGen.Load() == gen && !sc.closed.Load() {
+		sc.cancelOpen = cancel
+	} else {
+		sc.mu.Unlock()
+		cancel()
+		return
+	}
 	sc.mu.Unlock()
 }
 
 // Close closes the active session (or cancels a pending Connect) off the UI
 // thread.
 func (sc *SessionController) Close(u ggui.UI) {
+	sc.opGen.Add(1)
 	sc.cancelPendingOpen()
 	sc.closeActiveAsync()
 	u.Set(sc.session, nil)
@@ -251,16 +271,16 @@ func (sc *SessionController) Sync(u ggui.UI) {
 	}
 }
 
-func (sc *SessionController) onOpened(u ggui.UI, sess *ggau.Session, wantMuted bool, err error) {
+func (sc *SessionController) onOpened(u ggui.UI, gen uint64, sess *ggau.Session, wantMuted bool, err error) {
 	sc.mu.Lock()
-	sc.cancelOpen = nil
-	if sc.closed.Load() {
+	if sc.closed.Load() || sc.opGen.Load() != gen {
 		sc.mu.Unlock()
 		if sess != nil {
 			go func() { _ = sess.Close() }()
 		}
 		return
 	}
+	sc.cancelOpen = nil
 	if err != nil {
 		sc.mu.Unlock()
 		u.Set(sc.errVal, err)
@@ -273,6 +293,7 @@ func (sc *SessionController) onOpened(u ggui.UI, sess *ggau.Session, wantMuted b
 		sess.SetMuted(true)
 	}
 	sc.cur = sess
+	sc.curGen = gen
 	stopCh := make(chan struct{})
 	var stopOnce sync.Once
 	sc.stopWatch = func() { stopOnce.Do(func() { close(stopCh) }) }
@@ -300,6 +321,7 @@ func (sc *SessionController) handleEnded(sess *ggau.Session, err error) {
 		sc.mu.Unlock()
 		return
 	}
+	gen := sc.curGen
 	sc.cur = nil
 	stopW := sc.stopWatch
 	sc.stopWatch = nil
@@ -312,6 +334,9 @@ func (sc *SessionController) handleEnded(sess *ggau.Session, err error) {
 		err = sess.Err()
 	}
 	sc.port.Post(func(u ggui.UI) {
+		if sc.closed.Load() || sc.opGen.Load() != gen {
+			return
+		}
 		u.Set(sc.stats, stats)
 		u.Set(sc.session, nil)
 		u.Set(sc.echo, ggau.EchoUnknown)
@@ -354,6 +379,7 @@ func (sc *SessionController) dispose() {
 	if !sc.closed.CompareAndSwap(false, true) {
 		return
 	}
+	sc.opGen.Add(1)
 	if sc.unsub != nil {
 		sc.unsub()
 	}

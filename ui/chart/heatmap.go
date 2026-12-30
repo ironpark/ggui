@@ -207,8 +207,8 @@ func (h *HeatmapWidget) HandleKey(ev ggui.KeyEvent) {
 
 // Adopt implements ggui.Adopter.
 func (h *HeatmapWidget) Adopt(prev any) {
-	h.inter.Adopt(prev)
 	if q, ok := prev.(*HeatmapWidget); ok {
+		h.inter.Adopt(&q.inter)
 		h.rect = q.rect
 		h.gridX, h.gridY = q.gridX, q.gridY
 		h.cellW, h.cellH, h.cellGap = q.cellW, q.cellH, q.cellGap

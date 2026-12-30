@@ -89,6 +89,11 @@ func listen(path string) (*net.UnixListener, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := os.Chmod(abs, 0o600); err != nil {
+		_ = ln.Close()
+		_ = os.Remove(abs)
+		return nil, err
+	}
 	// The viewer removes the file itself, once, when it ends.
 	ln.SetUnlinkOnClose(false)
 	return ln, nil
@@ -122,21 +127,30 @@ func run(o options) error {
 
 	conns := make(chan *net.UnixConn)
 	go func() {
+		defer close(conns)
 		for {
 			c, err := ln.AcceptUnix()
 			if err != nil {
-				close(conns)
 				return
 			}
-			conns <- c
+			select {
+			case conns <- c:
+			case <-v.quitting:
+				_ = c.Close()
+				return
+			}
 		}
 	}()
 	go v.readControl(os.Stdin)
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
 	go func() {
-		<-sigs
-		v.quit()
+		select {
+		case <-sigs:
+			v.quit()
+		case <-v.quitting:
+		}
 	}()
 
 	v.events.send(event{Type: evReady, Socket: socket})
