@@ -206,16 +206,6 @@ func (fi fileImports) matchCapabilityType(expr ast.Expr, allowed map[string]bool
 	return ""
 }
 
-func unwrapParens(expr ast.Expr) ast.Expr {
-	for {
-		p, ok := expr.(*ast.ParenExpr)
-		if !ok {
-			return expr
-		}
-		expr = p.X
-	}
-}
-
 var ctxEscapeCaps = map[string]bool{
 	"Build":  true,
 	"Read":   true,
@@ -244,7 +234,7 @@ type ctxEscapeWalker struct {
 	info         *types.Info
 	imports      fileImports
 	diags        *[]diagnostic
-	scopes       []map[string]*capVar
+	walker       scopedWalker[*capVar]
 	fnDepth      int
 	fnReturnCaps []bool
 	goStack      []*goCaptureCtx
@@ -263,55 +253,66 @@ func checkCtxEscape(fc *fileContext, diags *[]diagnostic) {
 		imports: fc.imports,
 		diags:   diags,
 	}
-	// Root package scope (fnDepth == 0).
-	w.pushScope()
-	for _, decl := range fc.file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.VAR {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
+	w.walker = scopedWalker[*capVar]{
+		skipMakeNewTypeArg: true,
+		skipStructLitKeys:  true,
+		bindField: func(name *ast.Ident, fieldType ast.Expr, isReturn bool) *capVar {
+			ct := w.typeExprCap(fieldType)
+			if ct == "" {
+				ct = w.identDefCap(name)
 			}
+			if isReturn && ct != "" && len(w.fnReturnCaps) > 0 {
+				w.fnReturnCaps[len(w.fnReturnCaps)-1] = true
+			}
+			return &capVar{
+				name:          name.Name,
+				capType:       ct,
+				fnDepth:       w.fnDepth,
+				isReturnParam: isReturn,
+			}
+		},
+		bindValue: func(vs *ast.ValueSpec, idx int, name *ast.Ident, _ *capVar) *capVar {
 			capType := w.typeExprCap(vs.Type)
-			for _, name := range vs.Names {
-				if name.Name == "_" {
-					continue
-				}
-				ct := capType
-				if ct == "" {
-					ct = w.identDefCap(name)
-				}
-				w.define(name.Name, ct, nil, false)
+			if capType == "" {
+				capType = w.identDefCap(name)
 			}
-		}
+			var captured []*capVar
+			if w.fnDepth > 0 && idx < len(vs.Values) {
+				if capType == "" {
+					if _, cv := w.capExpr(vs.Values[idx]); cv != nil {
+						capType = cv.capType
+					} else if lit, ok := unwrapParens(vs.Values[idx]).(*ast.CompositeLit); ok {
+						capType = w.typeExprCap(lit.Type)
+					}
+				}
+				if capType == "" {
+					captured = w.closureCapturedCaps(vs.Values[idx])
+				}
+			}
+			return &capVar{
+				name:         name.Name,
+				capType:      capType,
+				capturedCaps: captured,
+				fnDepth:      w.fnDepth,
+			}
+		},
+		onEnterFunc: func(_ *ast.FieldList, _ *ast.FuncType) {
+			w.fnDepth++
+			w.fnReturnCaps = append(w.fnReturnCaps, false)
+		},
+		onExitFunc: func() {
+			w.fnReturnCaps = w.fnReturnCaps[:len(w.fnReturnCaps)-1]
+			w.fnDepth--
+		},
+		onAssign:       w.walkAssign,
+		onGoStmt:       w.walkGoStmt,
+		onSendStmt:     w.checkSendStmt,
+		onReturnStmt:   w.checkReturnStmt,
+		onIdent:        w.checkIdent,
+		onCallExpr:     w.checkCallExpr,
+		onCompositeLit: w.checkCompositeLit,
 	}
-
-	for _, decl := range fc.file.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if d.Body == nil {
-				continue
-			}
-			w.walkFunc(d.Recv, d.Type, d.Body)
-		case *ast.GenDecl:
-			if d.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range d.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				for _, val := range vs.Values {
-					w.walkExpr(val)
-				}
-			}
-		}
-	}
-	w.popScope()
+	w.walker.walkFile(fc.file)
 }
 
 func (w *ctxEscapeWalker) typeExprCap(expr ast.Expr) string {
@@ -336,14 +337,6 @@ func (w *ctxEscapeWalker) identDefCap(id *ast.Ident) string {
 	return ""
 }
 
-func (w *ctxEscapeWalker) pushScope() {
-	w.scopes = append(w.scopes, make(map[string]*capVar))
-}
-
-func (w *ctxEscapeWalker) popScope() {
-	w.scopes = w.scopes[:len(w.scopes)-1]
-}
-
 func (w *ctxEscapeWalker) define(name, capType string, captured []*capVar, isReturn bool) *capVar {
 	if name == "" || name == "_" {
 		return nil
@@ -355,17 +348,13 @@ func (w *ctxEscapeWalker) define(name, capType string, captured []*capVar, isRet
 		fnDepth:       w.fnDepth,
 		isReturnParam: isReturn,
 	}
-	w.scopes[len(w.scopes)-1][name] = v
+	w.walker.scopes.define(name, v)
 	return v
 }
 
 func (w *ctxEscapeWalker) lookup(name string) *capVar {
-	for i := len(w.scopes) - 1; i >= 0; i-- {
-		if v, ok := w.scopes[i][name]; ok {
-			return v
-		}
-	}
-	return nil
+	v, _ := w.walker.scopes.lookup(name)
+	return v
 }
 
 func (w *ctxEscapeWalker) report(pos token.Pos, msg string) {
@@ -374,49 +363,6 @@ func (w *ctxEscapeWalker) report(pos token.Pos, msg string) {
 		check: "ctxescape",
 		msg:   msg,
 	})
-}
-
-func (w *ctxEscapeWalker) walkFunc(recv *ast.FieldList, ft *ast.FuncType, body *ast.BlockStmt) {
-	w.fnDepth++
-	w.pushScope()
-	hasReturnCap := false
-
-	bindFields := func(fl *ast.FieldList, isReturn bool) {
-		if fl == nil {
-			return
-		}
-		for _, field := range fl.List {
-			capType := w.typeExprCap(field.Type)
-			for _, name := range field.Names {
-				if name.Name == "_" {
-					continue
-				}
-				ct := capType
-				if ct == "" {
-					ct = w.identDefCap(name)
-				}
-				w.define(name.Name, ct, nil, isReturn)
-				if isReturn && ct != "" {
-					hasReturnCap = true
-				}
-			}
-		}
-	}
-
-	bindFields(recv, false)
-	if ft != nil {
-		bindFields(ft.Params, false)
-		bindFields(ft.Results, true)
-	}
-	w.fnReturnCaps = append(w.fnReturnCaps, hasReturnCap)
-
-	for _, stmt := range body.List {
-		w.walkStmt(stmt)
-	}
-
-	w.fnReturnCaps = w.fnReturnCaps[:len(w.fnReturnCaps)-1]
-	w.popScope()
-	w.fnDepth--
 }
 
 // capExpr resolves expr to a capability variable if expr is directly a
@@ -493,34 +439,18 @@ func (w *ctxEscapeWalker) findFuncLitCaptures(fl *ast.FuncLit) []*capVar {
 		found = append(found, cv)
 	}
 
-	var shadowed []map[string]bool
-	pushShadow := func() { shadowed = append(shadowed, make(map[string]bool)) }
-	popShadow := func() { shadowed = shadowed[:len(shadowed)-1] }
-	markShadow := func(name string) {
-		if name != "" && name != "_" {
-			shadowed[len(shadowed)-1][name] = true
-		}
-	}
-	isShadowed := func(name string) bool {
-		for i := len(shadowed) - 1; i >= 0; i-- {
-			if shadowed[i][name] {
-				return true
-			}
-		}
-		return false
-	}
-
-	var walkNode func(n ast.Node)
-	walkNode = func(n ast.Node) {
-		if n == nil {
-			return
-		}
-		switch node := n.(type) {
-		case *ast.Ident:
-			if isShadowed(node.Name) {
+	var sw scopedWalker[bool]
+	sw = scopedWalker[bool]{
+		skipMakeNewTypeArg: true,
+		skipStructLitKeys:  true,
+		defaultVal:         true,
+		bindType:           func(ast.Expr) bool { return true },
+		inferExpr:          func(ast.Expr) bool { return true },
+		onIdent: func(id *ast.Ident) {
+			if shadowed, _ := sw.scopes.lookup(id.Name); shadowed {
 				return
 			}
-			v := w.lookup(node.Name)
+			v := w.lookup(id.Name)
 			if v == nil {
 				return
 			}
@@ -530,455 +460,41 @@ func (w *ctxEscapeWalker) findFuncLitCaptures(fl *ast.FuncLit) []*capVar {
 			for _, cc := range v.capturedCaps {
 				addCap(cc)
 			}
-		case *ast.BlockStmt:
-			pushShadow()
-			for _, s := range node.List {
-				walkNode(s)
-			}
-			popShadow()
-		case *ast.FuncLit:
-			pushShadow()
-			if node.Type != nil {
-				bindFieldShadows(node.Type.Params, markShadow)
-				bindFieldShadows(node.Type.Results, markShadow)
-			}
-			if node.Body != nil {
-				for _, s := range node.Body.List {
-					walkNode(s)
-				}
-			}
-			popShadow()
-		case *ast.DeclStmt:
-			gd, ok := node.Decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.VAR {
-				return
-			}
-			for _, spec := range gd.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				for _, val := range vs.Values {
-					walkNode(val)
-				}
-				for _, name := range vs.Names {
-					markShadow(name.Name)
-				}
-			}
-		case *ast.AssignStmt:
-			for _, rhs := range node.Rhs {
-				walkNode(rhs)
-			}
-			if node.Tok == token.DEFINE {
-				for _, lhs := range node.Lhs {
-					if id, ok := lhs.(*ast.Ident); ok {
-						markShadow(id.Name)
-					}
-				}
-			} else {
-				for _, lhs := range node.Lhs {
-					walkNode(lhs)
-				}
-			}
-		case *ast.IfStmt:
-			pushShadow()
-			walkNode(node.Init)
-			walkNode(node.Cond)
-			walkNode(node.Body)
-			walkNode(node.Else)
-			popShadow()
-		case *ast.ForStmt:
-			pushShadow()
-			walkNode(node.Init)
-			walkNode(node.Cond)
-			walkNode(node.Post)
-			walkNode(node.Body)
-			popShadow()
-		case *ast.RangeStmt:
-			pushShadow()
-			walkNode(node.X)
-			if node.Tok == token.DEFINE {
-				if id, ok := node.Key.(*ast.Ident); ok {
-					markShadow(id.Name)
-				}
-				if id, ok := node.Value.(*ast.Ident); ok {
-					markShadow(id.Name)
-				}
-			} else {
-				walkNode(node.Key)
-				walkNode(node.Value)
-			}
-			walkNode(node.Body)
-			popShadow()
-		case *ast.SwitchStmt:
-			pushShadow()
-			walkNode(node.Init)
-			walkNode(node.Tag)
-			if node.Body != nil {
-				for _, cl := range node.Body.List {
-					cc, ok := cl.(*ast.CaseClause)
-					if !ok {
-						continue
-					}
-					for _, e := range cc.List {
-						walkNode(e)
-					}
-					pushShadow()
-					for _, s := range cc.Body {
-						walkNode(s)
-					}
-					popShadow()
-				}
-			}
-			popShadow()
-		case *ast.TypeSwitchStmt:
-			pushShadow()
-			walkNode(node.Init)
-			switch a := node.Assign.(type) {
-			case *ast.AssignStmt:
-				for _, rhs := range a.Rhs {
-					walkNode(rhs)
-				}
-				for _, lhs := range a.Lhs {
-					if id, ok := lhs.(*ast.Ident); ok {
-						markShadow(id.Name)
-					}
-				}
-			case *ast.ExprStmt:
-				walkNode(a.X)
-			}
-			if node.Body != nil {
-				for _, cl := range node.Body.List {
-					cc, ok := cl.(*ast.CaseClause)
-					if !ok {
-						continue
-					}
-					pushShadow()
-					for _, s := range cc.Body {
-						walkNode(s)
-					}
-					popShadow()
-				}
-			}
-			popShadow()
-		case *ast.SelectStmt:
-			if node.Body != nil {
-				for _, cl := range node.Body.List {
-					cc, ok := cl.(*ast.CommClause)
-					if !ok {
-						continue
-					}
-					pushShadow()
-					walkNode(cc.Comm)
-					for _, s := range cc.Body {
-						walkNode(s)
-					}
-					popShadow()
-				}
-			}
-		case *ast.SelectorExpr:
-			walkNode(node.X)
-		case *ast.CompositeLit:
-			isKeyExpr := false
-			if node.Type != nil {
-				switch unwrapParens(node.Type).(type) {
-				case *ast.MapType, *ast.ArrayType:
-					isKeyExpr = true
-				}
-			}
-			for _, elt := range node.Elts {
-				if kv, ok := elt.(*ast.KeyValueExpr); ok {
-					if isKeyExpr {
-						walkNode(kv.Key)
-					}
-					walkNode(kv.Value)
-				} else {
-					walkNode(elt)
-				}
-			}
-		case *ast.CallExpr:
-			if id, ok := unwrapParens(node.Fun).(*ast.Ident); ok && (id.Name == "make" || id.Name == "new") && len(node.Args) >= 1 {
-				for _, arg := range node.Args[1:] {
-					walkNode(arg)
-				}
-				return
-			}
-			walkNode(node.Fun)
-			for _, arg := range node.Args {
-				walkNode(arg)
-			}
-		case *ast.GoStmt:
-			walkNode(node.Call)
-		case *ast.DeferStmt:
-			walkNode(node.Call)
-		case *ast.SendStmt:
-			walkNode(node.Chan)
-			walkNode(node.Value)
-		case *ast.ReturnStmt:
-			for _, r := range node.Results {
-				walkNode(r)
-			}
-		case *ast.ExprStmt:
-			walkNode(node.X)
-		case *ast.IncDecStmt:
-			walkNode(node.X)
-		case *ast.LabeledStmt:
-			walkNode(node.Stmt)
-		case *ast.ParenExpr:
-			walkNode(node.X)
-		case *ast.UnaryExpr:
-			walkNode(node.X)
-		case *ast.BinaryExpr:
-			walkNode(node.X)
-			walkNode(node.Y)
-		case *ast.StarExpr:
-			walkNode(node.X)
-		case *ast.IndexExpr:
-			walkNode(node.X)
-			walkNode(node.Index)
-		case *ast.IndexListExpr:
-			walkNode(node.X)
-			for _, idx := range node.Indices {
-				walkNode(idx)
-			}
-		case *ast.SliceExpr:
-			walkNode(node.X)
-			walkNode(node.Low)
-			walkNode(node.High)
-			walkNode(node.Max)
-		case *ast.TypeAssertExpr:
-			walkNode(node.X)
-		}
+		},
 	}
-
-	pushShadow()
-	if fl.Type != nil {
-		bindFieldShadows(fl.Type.Params, markShadow)
-		bindFieldShadows(fl.Type.Results, markShadow)
-	}
-	for _, stmt := range fl.Body.List {
-		walkNode(stmt)
-	}
-	popShadow()
+	sw.walkFunc(nil, fl.Type, fl.Body)
 	return found
 }
 
-func bindFieldShadows(fl *ast.FieldList, mark func(string)) {
-	if fl == nil {
+func (w *ctxEscapeWalker) checkSendStmt(s *ast.SendStmt) {
+	if id, cv := w.capExpr(s.Value); cv != nil {
+		w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be sent on a channel", id.Name, cv.capType))
+	} else {
+		w.reportEscapingClosure(s.Value, "be sent on a channel")
+	}
+}
+
+func (w *ctxEscapeWalker) checkReturnStmt(s *ast.ReturnStmt) {
+	if len(s.Results) == 0 {
+		if len(w.fnReturnCaps) > 0 && w.fnReturnCaps[len(w.fnReturnCaps)-1] {
+			w.report(s.Pos(), "capability must not be returned from a function")
+		}
 		return
 	}
-	for _, field := range fl.List {
-		for _, name := range field.Names {
-			mark(name.Name)
+	for _, res := range s.Results {
+		if id, cv := w.capExpr(res); cv != nil {
+			w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be returned from a function", id.Name, cv.capType))
+		} else {
+			w.reportEscapingClosure(res, "be returned from a function")
 		}
 	}
 }
 
-func (w *ctxEscapeWalker) walkStmt(stmt ast.Stmt) {
-	if stmt == nil {
-		return
-	}
-	switch s := stmt.(type) {
-	case *ast.BlockStmt:
-		w.pushScope()
-		for _, inner := range s.List {
-			w.walkStmt(inner)
-		}
-		w.popScope()
-
-	case *ast.DeclStmt:
-		gd, ok := s.Decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.VAR {
-			return
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for _, val := range vs.Values {
-				w.walkExpr(val)
-			}
-			explicitCap := w.typeExprCap(vs.Type)
-			for i, name := range vs.Names {
-				if name.Name == "_" {
-					continue
-				}
-				capType := explicitCap
-				if capType == "" {
-					capType = w.identDefCap(name)
-				}
-				var captured []*capVar
-				if i < len(vs.Values) {
-					if capType == "" {
-						if _, cv := w.capExpr(vs.Values[i]); cv != nil {
-							capType = cv.capType
-						} else if lit, ok := unwrapParens(vs.Values[i]).(*ast.CompositeLit); ok {
-							capType = w.typeExprCap(lit.Type)
-						}
-					}
-					if capType == "" {
-						captured = w.closureCapturedCaps(vs.Values[i])
-					}
-				}
-				w.define(name.Name, capType, captured, false)
-			}
-		}
-
-	case *ast.AssignStmt:
-		w.walkAssign(s)
-
-	case *ast.GoStmt:
-		w.walkGoStmt(s)
-
-	case *ast.DeferStmt:
-		if s.Call != nil {
-			w.walkExpr(s.Call)
-		}
-
-	case *ast.SendStmt:
-		if id, cv := w.capExpr(s.Value); cv != nil {
-			w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be sent on a channel", id.Name, cv.capType))
-		} else {
-			w.reportEscapingClosure(s.Value, "be sent on a channel")
-		}
-		w.walkExpr(s.Chan)
-		w.walkExpr(s.Value)
-
-	case *ast.ReturnStmt:
-		if len(s.Results) == 0 {
-			if len(w.fnReturnCaps) > 0 && w.fnReturnCaps[len(w.fnReturnCaps)-1] {
-				w.report(s.Pos(), "capability must not be returned from a function")
-			}
-			return
-		}
-		for _, res := range s.Results {
-			if id, cv := w.capExpr(res); cv != nil {
-				w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be returned from a function", id.Name, cv.capType))
-			} else {
-				w.reportEscapingClosure(res, "be returned from a function")
-			}
-			w.walkExpr(res)
-		}
-
-	case *ast.ExprStmt:
-		w.walkExpr(s.X)
-
-	case *ast.IncDecStmt:
-		w.walkExpr(s.X)
-
-	case *ast.IfStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Cond)
-		w.walkStmt(s.Body)
-		w.walkStmt(s.Else)
-		w.popScope()
-
-	case *ast.ForStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Cond)
-		w.walkStmt(s.Post)
-		w.walkStmt(s.Body)
-		w.popScope()
-
-	case *ast.RangeStmt:
-		w.pushScope()
-		w.walkExpr(s.X)
-		if s.Tok == token.DEFINE {
-			if id, ok := s.Key.(*ast.Ident); ok {
-				w.define(id.Name, "", nil, false)
-			}
-			if id, ok := s.Value.(*ast.Ident); ok {
-				w.define(id.Name, "", nil, false)
-			}
-		} else {
-			w.walkExpr(s.Key)
-			w.walkExpr(s.Value)
-		}
-		w.walkStmt(s.Body)
-		w.popScope()
-
-	case *ast.SwitchStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Tag)
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CaseClause)
-				if !ok {
-					continue
-				}
-				for _, expr := range cc.List {
-					w.walkExpr(expr)
-				}
-				w.pushScope()
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-		w.popScope()
-
-	case *ast.TypeSwitchStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		switch a := s.Assign.(type) {
-		case *ast.AssignStmt:
-			for _, rhs := range a.Rhs {
-				w.walkExpr(rhs)
-			}
-			for _, lhs := range a.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok {
-					w.define(id.Name, "", nil, false)
-				}
-			}
-		case *ast.ExprStmt:
-			w.walkExpr(a.X)
-		}
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CaseClause)
-				if !ok {
-					continue
-				}
-				w.pushScope()
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-		w.popScope()
-
-	case *ast.SelectStmt:
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CommClause)
-				if !ok {
-					continue
-				}
-				w.pushScope()
-				w.walkStmt(cc.Comm)
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-
-	case *ast.LabeledStmt:
-		w.walkStmt(s.Stmt)
-	}
-}
-
-func (w *ctxEscapeWalker) walkAssign(s *ast.AssignStmt) {
+func (w *ctxEscapeWalker) walkAssign(s *ast.AssignStmt) bool {
 	// Walk RHS expressions first (in Go, RHS is evaluated in the scope before
 	// any newly defined LHS names take effect).
 	for _, rhs := range s.Rhs {
-		w.walkExpr(rhs)
+		w.walker.walkExpr(rhs)
 	}
 
 	if s.Tok == token.DEFINE {
@@ -1003,7 +519,7 @@ func (w *ctxEscapeWalker) walkAssign(s *ast.AssignStmt) {
 			}
 			w.define(id.Name, capType, captured, false)
 		}
-		return
+		return true
 	}
 
 	// Regular assignment (`=`, etc.): check whether any RHS capability or
@@ -1067,19 +583,20 @@ func (w *ctxEscapeWalker) walkAssign(s *ast.AssignStmt) {
 		// like goroutine captures.
 		switch t := target.(type) {
 		case *ast.SelectorExpr:
-			w.walkExpr(t.X)
+			w.walker.walkExpr(t.X)
 		case *ast.IndexExpr:
-			w.walkExpr(t.X)
-			w.walkExpr(t.Index)
+			w.walker.walkExpr(t.X)
+			w.walker.walkExpr(t.Index)
 		case *ast.StarExpr:
-			w.walkExpr(t.X)
+			w.walker.walkExpr(t.X)
 		}
 	}
+	return true
 }
 
-func (w *ctxEscapeWalker) walkGoStmt(s *ast.GoStmt) {
+func (w *ctxEscapeWalker) walkGoStmt(s *ast.GoStmt) bool {
 	if s.Call == nil {
-		return
+		return true
 	}
 	// Check arguments passed directly into `go fn(u)` or `go func(x UI){...}(u)`.
 	for _, arg := range s.Call.Args {
@@ -1088,7 +605,7 @@ func (w *ctxEscapeWalker) walkGoStmt(s *ast.GoStmt) {
 		} else {
 			w.reportEscapingClosure(arg, "be passed to a goroutine")
 		}
-		w.walkExpr(arg)
+		w.walker.walkExpr(arg)
 	}
 
 	if fl, ok := unwrapParens(s.Call.Fun).(*ast.FuncLit); ok && fl.Body != nil {
@@ -1097,9 +614,9 @@ func (w *ctxEscapeWalker) walkGoStmt(s *ast.GoStmt) {
 			reported:        make(map[*capVar]bool),
 		}
 		w.goStack = append(w.goStack, ctx)
-		w.walkFunc(nil, fl.Type, fl.Body)
+		w.walker.walkFunc(nil, fl.Type, fl.Body)
 		w.goStack = w.goStack[:len(w.goStack)-1]
-		return
+		return true
 	}
 
 	// Non-literal goroutine call, e.g. `go u.Set(s, 1)` or `go cb()` where cb captures u.
@@ -1112,7 +629,8 @@ func (w *ctxEscapeWalker) walkGoStmt(s *ast.GoStmt) {
 	} else {
 		w.reportEscapingClosure(s.Call.Fun, "be run in a goroutine")
 	}
-	w.walkExpr(s.Call.Fun)
+	w.walker.walkExpr(s.Call.Fun)
+	return true
 }
 
 // asyncClosureSink checks if call is a known asynchronous/escaping sink that
@@ -1162,141 +680,82 @@ func (w *ctxEscapeWalker) asyncClosureSink(call *ast.CallExpr) (argIdx int, desc
 	return 0, "", false
 }
 
-func (w *ctxEscapeWalker) walkExpr(expr ast.Expr) {
-	if expr == nil {
+func (w *ctxEscapeWalker) checkIdent(e *ast.Ident) {
+	if len(w.goStack) == 0 {
 		return
 	}
-	switch e := expr.(type) {
-	case *ast.Ident:
-		if len(w.goStack) == 0 {
+	v := w.lookup(e.Name)
+	if v == nil {
+		return
+	}
+	reportGoCap := func(cv *capVar) {
+		if cv == nil || cv.capType == "" {
 			return
 		}
-		v := w.lookup(e.Name)
-		if v == nil {
-			return
-		}
-		reportGoCap := func(cv *capVar) {
-			if cv == nil || cv.capType == "" {
-				return
+		for i := len(w.goStack) - 1; i >= 0; i-- {
+			ctx := w.goStack[i]
+			if cv.fnDepth <= ctx.outerMaxFnDepth {
+				if !ctx.reported[cv] {
+					ctx.reported[cv] = true
+					w.report(e.Pos(), fmt.Sprintf("capability %s (%s) must not be captured by a goroutine", cv.name, cv.capType))
+				}
+				break
 			}
-			for i := len(w.goStack) - 1; i >= 0; i-- {
-				ctx := w.goStack[i]
-				if cv.fnDepth <= ctx.outerMaxFnDepth {
-					if !ctx.reported[cv] {
-						ctx.reported[cv] = true
-						w.report(e.Pos(), fmt.Sprintf("capability %s (%s) must not be captured by a goroutine", cv.name, cv.capType))
-					}
-					break
+		}
+	}
+	if v.capType != "" {
+		reportGoCap(v)
+	}
+	for _, cc := range v.capturedCaps {
+		reportGoCap(cc)
+	}
+}
+
+func (w *ctxEscapeWalker) checkCallExpr(e *ast.CallExpr) {
+	if id, ok := unwrapParens(e.Fun).(*ast.Ident); ok {
+		if id.Name == "append" && len(e.Args) >= 2 {
+			for _, arg := range e.Args[1:] {
+				if cid, cv := w.capExpr(arg); cv != nil {
+					w.report(cid.Pos(), fmt.Sprintf("capability %s (%s) must not be appended to a slice", cid.Name, cv.capType))
+				} else {
+					w.reportEscapingClosure(arg, "be appended to a slice")
 				}
 			}
 		}
-		if v.capType != "" {
-			reportGoCap(v)
+	}
+	if argIdx, desc, isAsync := w.asyncClosureSink(e); isAsync && argIdx < len(e.Args) {
+		w.reportEscapingClosure(e.Args[argIdx], "be passed to "+desc)
+	}
+}
+
+func (w *ctxEscapeWalker) checkCompositeLit(e *ast.CompositeLit) {
+	isKeyExpr := false
+	if e.Type != nil {
+		switch unwrapParens(e.Type).(type) {
+		case *ast.MapType, *ast.ArrayType:
+			isKeyExpr = true
 		}
-		for _, cc := range v.capturedCaps {
-			reportGoCap(cc)
-		}
-
-	case *ast.ParenExpr:
-		w.walkExpr(e.X)
-
-	case *ast.UnaryExpr:
-		w.walkExpr(e.X)
-
-	case *ast.BinaryExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Y)
-
-	case *ast.StarExpr:
-		w.walkExpr(e.X)
-
-	case *ast.SelectorExpr:
-		// Only walk receiver X; Sel is a field/method name, not a local variable.
-		w.walkExpr(e.X)
-
-	case *ast.IndexExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Index)
-
-	case *ast.IndexListExpr:
-		w.walkExpr(e.X)
-		for _, idx := range e.Indices {
-			w.walkExpr(idx)
-		}
-
-	case *ast.SliceExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Low)
-		w.walkExpr(e.High)
-		w.walkExpr(e.Max)
-
-	case *ast.TypeAssertExpr:
-		w.walkExpr(e.X)
-
-	case *ast.CallExpr:
-		if id, ok := unwrapParens(e.Fun).(*ast.Ident); ok {
-			if id.Name == "append" && len(e.Args) >= 2 {
-				for _, arg := range e.Args[1:] {
-					if cid, cv := w.capExpr(arg); cv != nil {
-						w.report(cid.Pos(), fmt.Sprintf("capability %s (%s) must not be appended to a slice", cid.Name, cv.capType))
-					} else {
-						w.reportEscapingClosure(arg, "be appended to a slice")
-					}
-				}
-			}
-			// Skip type argument for make/new builtins.
-			if (id.Name == "make" || id.Name == "new") && len(e.Args) >= 1 {
-				for _, arg := range e.Args[1:] {
-					w.walkExpr(arg)
-				}
-				return
-			}
-		}
-		if argIdx, desc, isAsync := w.asyncClosureSink(e); isAsync && argIdx < len(e.Args) {
-			w.reportEscapingClosure(e.Args[argIdx], "be passed to "+desc)
-		}
-		w.walkExpr(e.Fun)
-		for _, arg := range e.Args {
-			w.walkExpr(arg)
-		}
-
-	case *ast.CompositeLit:
-		isKeyExpr := false
-		if e.Type != nil {
-			switch unwrapParens(e.Type).(type) {
-			case *ast.MapType, *ast.ArrayType:
-				isKeyExpr = true
-			}
-		}
-		for _, elt := range e.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				if isKeyExpr {
-					if id, cv := w.capExpr(kv.Key); cv != nil {
-						w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
-					} else {
-						w.reportEscapingClosure(kv.Key, "be stored in a composite literal")
-					}
-					w.walkExpr(kv.Key)
-				}
-				if id, cv := w.capExpr(kv.Value); cv != nil {
+	}
+	for _, elt := range e.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			if isKeyExpr {
+				if id, cv := w.capExpr(kv.Key); cv != nil {
 					w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
 				} else {
-					w.reportEscapingClosure(kv.Value, "be stored in a composite literal")
+					w.reportEscapingClosure(kv.Key, "be stored in a composite literal")
 				}
-				w.walkExpr(kv.Value)
+			}
+			if id, cv := w.capExpr(kv.Value); cv != nil {
+				w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
 			} else {
-				if id, cv := w.capExpr(elt); cv != nil {
-					w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
-				} else {
-					w.reportEscapingClosure(elt, "be stored in a composite literal")
-				}
-				w.walkExpr(elt)
+				w.reportEscapingClosure(kv.Value, "be stored in a composite literal")
 			}
-		}
-
-	case *ast.FuncLit:
-		if e.Body != nil {
-			w.walkFunc(nil, e.Type, e.Body)
+		} else {
+			if id, cv := w.capExpr(elt); cv != nil {
+				w.report(id.Pos(), fmt.Sprintf("capability %s (%s) must not be stored in a composite literal", id.Name, cv.capType))
+			} else {
+				w.reportEscapingClosure(elt, "be stored in a composite literal")
+			}
 		}
 	}
 }

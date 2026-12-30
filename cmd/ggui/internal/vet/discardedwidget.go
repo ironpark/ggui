@@ -22,7 +22,7 @@ type builderInfo struct {
 	typeName string
 }
 
-// Known widget/entry fluent setter method names.
+// Known widget/entry fluent setter method names for untyped AST fallback.
 var fluentWidgetMethods = map[string]bool{
 	// Box / layout / sizing / spacing / styling
 	"Pad": true, "Padding": true, "Fill": true,
@@ -75,51 +75,104 @@ var terminalImperativeMethods = map[string]bool{
 	"ScrollTo": true, "Advance": true, "Present": true, "Deallocate": true,
 }
 
+// widgetConstructors lists exported widget constructors in github.com/ironpark/ggui/widget
+// used for untyped AST fallback when go/types cannot resolve imports.
 var widgetConstructors = map[string]bool{
-	"Box": true, "EmptyBox": true,
-	"Text": true, "TextOf": true, "Textf": true, "RichText": true,
-	"Row": true, "Column": true, "Stack": true, "Wrap": true, "Grid": true,
-	"Scroll": true, "Align": true, "Center": true, "Padding": true,
-	"Clip": true, "ClipPath": true, "ClipOval": true, "ClipRoundRect": true,
-	"Contain": true, "AspectRatio": true, "Blur": true, "BackdropBlur": true,
-	"Transform": true, "Mask": true, "Opacity": true,
-	"Pointer": true, "Tap": true, "AutoFocus": true, "Shortcut": true,
-	"Reveal": true, "Within": true, "SelectionArea": true, "Responsive": true,
-	"Expanded": true, "Flexible": true, "Flex": true, "Shrinkable": true, "Spacer": true,
-	"Image": true, "SVG": true, "Lines": true, "TextInput": true,
-	"Each": true, "EachKeyed": true, "VirtualList": true,
-	"Hug": true, "HugX": true, "HugY": true, "Fill": true, "FillX": true, "FillY": true, "If": true, "Measured": true,
+	"Align": true, "AnimatedBox": true, "AnimatedImage": true, "AspectRatio": true,
+	"AsyncImage": true, "AutoFocus": true, "AutoHideScrollControls": true,
+	"BackdropBlur": true, "Blur": true, "Box": true, "Center": true,
+	"ClipOval": true, "ClipPath": true, "ClipRoundRect": true,
+	"Column": true, "Contain": true, "DragSource": true, "DropZone": true,
+	"Each": true, "EachKeyed": true, "EmptyBox": true, "Expanded": true,
+	"FadeEdges": true, "Fill": true, "FillX": true, "FillY": true,
+	"Flex": true, "Flexible": true, "Focus": true, "Grid": true,
+	"Hug": true, "HugX": true, "HugY": true, "Image": true,
+	"Lines": true, "LinesKeyed": true, "List": true, "Mask": true,
+	"Measured": true, "Opacity": true, "Padding": true, "Pointer": true,
+	"PopIn": true, "Popup": true, "Presence": true, "ReorderHandle": true,
+	"Reorderable": true, "Responsive": true, "Reveal": true, "RichText": true,
+	"Row": true, "SVG": true, "Scroll": true, "SelectionArea": true,
+	"Semantics": true, "Shortcut": true, "Shrinkable": true, "Spacer": true,
+	"Stack": true, "Sticky": true, "Styled": true, "Switcher": true,
+	"Tap": true, "Text": true, "TextInput": true, "TextOf": true,
+	"Textf": true, "Transform": true, "Transition": true, "VirtualList": true,
+	"Within": true, "Wrap": true,
 }
 
+// uiConstructors lists exported widget, overlay, and entry constructors in
+// github.com/ironpark/ggui/ui used for untyped AST fallback.
 var uiConstructors = map[string]bool{
-	"Button": true, "ButtonWith": true, "Toggle": true,
-	"Checkbox": true, "Switch": true, "Slider": true, "RadioGroup": true,
-	"TextField": true, "TextArea": true, "NumberInput": true,
-	"Select": true, "Combobox": true, "DatePicker": true, "DateRangePicker": true,
-	"InputOTP": true, "Card": true, "Badge": true,
-	"Caption": true, "CaptionOf": true, "Captionf": true, "Title": true, "Titlef": true,
-	"Heading": true, "Headingf": true, "Mono": true, "Monof": true,
-	"FormLabel": true, "Label": true, "Divider": true, "Progress": true,
-	"Skeleton": true, "EmptyState": true, "Field": true, "FieldCard": true,
-	"Popover": true, "PopoverWith": true, "Tooltip": true, "HoverCard": true,
-	"Tabs": true, "Tab": true,
-	"Menu": true, "MenuWith": true, "MenuItem": true, "MenuSeparator": true, "Submenu": true, "Menubar": true,
-	"CommandPalette": true, "CommandItem": true,
-	"Sidebar": true, "SidebarItem": true, "SidebarInset": true,
-	"Accordion": true, "AccordionItem": true,
-	"Table": true, "Col": true, "TextCol": true, "Column": true,
-	"Dialog": true, "AlertDialog": true, "Sheet": true, "Drawer": true,
-	"Toast": true, "Carousel": true, "CarouselContent": true, "CarouselItem": true,
-	"ThemeSwitch": true, "Icon": true, "Avatar": true, "Alert": true,
-	"Breadcrumb": true, "Pagination": true, "ScrollArea": true,
+	"Accordion": true, "AccordionItem": true, "Alert": true, "AlertDialog": true,
+	"AppMenubar": true, "Avatar": true, "AvatarGroup": true, "Badge": true,
+	"BareTextInput": true, "BindStrings": true, "Breadcrumb": true,
+	"Button": true, "ButtonGroup": true, "ButtonGroupSeparator": true,
+	"ButtonGroupText": true, "ButtonGroupTextWith": true, "ButtonWith": true,
+	"Calendar": true, "CalendarMultiple": true, "CalendarRange": true,
+	"Caption": true, "CaptionOf": true, "Captionf": true,
+	"Card": true, "CardContent": true, "CardFooter": true, "CardHeader": true, "CardMedia": true,
+	"Carousel": true, "CarouselContent": true, "CarouselItem": true,
+	"CarouselNext": true, "CarouselPrevious": true,
+	"Checkbox": true, "Chip": true, "CodeBlock": true, "CodeBlockOf": true,
+	"Col": true, "Collapsible": true, "CollapsibleWith": true, "Column": true,
+	"Combobox": true, "ComboboxMultiple": true,
+	"Command": true, "CommandDialog": true, "CommandItem": true, "CommandSeparator": true,
+	"ContextMenu": true, "ContextMenuAt": true, "ContextMenuFunc": true,
+	"Crumb": true, "DataTable": true, "DatePicker": true, "DateRangePicker": true,
+	"Dialog": true, "Divider": true, "Drawer": true, "EditorTab": true, "EmptyState": true,
+	"Field": true, "FieldCard": true, "FieldContent": true, "FieldDescription": true,
+	"FieldGroup": true, "FieldSeparator": true, "FieldSet": true, "FieldTitle": true,
+	"FormLabel": true, "GroupTextInput": true,
+	"Heading": true, "HeadingOf": true, "Headingf": true, "HoverCard": true,
+	"Icon": true, "IconFromSpec": true, "InputGroup": true, "InputOTP": true,
+	"Item": true, "ItemGroup": true, "ItemSeparator": true,
+	"Kbd": true, "KbdGroup": true, "ListBox": true, "Markdown": true, "MarkdownPage": true,
+	"Menu": true, "MenuCheck": true, "MenuItem": true, "MenuLabel": true,
+	"MenuRadio": true, "MenuRadioGroup": true, "MenuSeparator": true, "MenuWith": true,
+	"Menubar": true, "Mono": true, "MonoOf": true, "Monof": true,
+	"NativeContextMenu": true, "NativeContextMenuAt": true, "NativeContextMenuFunc": true,
+	"NativeSelect": true, "NavigationMenu": true, "NavigationMenuItem": true,
+	"NavigationMenuLink": true, "NavigationMenuLinkWith": true,
+	"NumberInput": true, "OverflowTooltip": true, "Pagination": true, "Pill": true,
+	"Popover": true, "PopoverWith": true, "Progress": true, "ProgressRing": true,
+	"ProvideStrings": true, "Radio": true, "RadioGroup": true, "Radios": true,
+	"RangeSlider": true, "Resizable": true, "Select": true, "Sheet": true,
+	"ShortcutInput": true, "Sidebar": true, "SidebarCustom": true, "SidebarInset": true,
+	"SidebarItem": true, "SidebarSection": true, "SidebarSeparator": true,
+	"SidebarSkeleton": true, "SidebarTrigger": true, "Skeleton": true,
+	"Slider": true, "Spinner": true, "Submenu": true, "Switch": true,
+	"Tab": true, "TabGroup": true, "Table": true, "Tabs": true,
+	"TextArea": true, "TextCol": true, "TextField": true,
+	"ThemeMode": true, "ThemeSwitch": true,
+	"Title": true, "TitleOf": true, "Titlef": true, "Toast": true,
+	"Toggle": true, "ToggleGroup": true, "ToggleGroupMultiple": true, "ToggleWith": true,
+	"Tooltip": true, "TooltipText": true, "Tree": true,
+	"Washed": true, "WithLinkMenu": true,
 }
 
+// gguiWidgetConstructors lists exported widget constructors in github.com/ironpark/ggui
+// used for untyped AST fallback.
 var gguiWidgetConstructors = map[string]bool{
-	"Component": true,
-	"Remount":   true,
-	"Stable":    true, "Cached": true,
-	"Provide": true, "WithEnv": true,
-	"If": true, "View": true, "Custom": true, "Leaf": true,
+	"Await":          true,
+	"Cached":         true,
+	"Component":      true,
+	"Custom":         true,
+	"Directionality": true,
+	"Empty":          true,
+	"FromFuncs":      true,
+	"If":             true,
+	"Inert":          true,
+	"Leaf":           true,
+	"Native":         true,
+	"Provide":        true,
+	"Reactive":       true,
+	"Remount":        true,
+	"Stable":         true,
+	"TextureView":    true,
+	"View":           true,
+	"ViewOf":         true,
+	"WebView":        true,
+	"WithEnv":        true,
+	"WithRole":       true,
 }
 
 func isFluentMethodName(name string) bool {
@@ -133,12 +186,19 @@ func isFluentMethodName(name string) bool {
 	return false
 }
 
+func isWidgetPackagePath(pkgPath string) bool {
+	if pkgPath == pkgPathGGUI || pkgPath == pkgPathWidget || pkgPath == pkgPathUI {
+		return true
+	}
+	return strings.HasPrefix(pkgPath, pkgPathUI+"/") && pkgPath != pkgPathTheme
+}
+
 type discardedWidgetWalker struct {
 	fset             *token.FileSet
 	info             *types.Info
 	imports          fileImports
 	diags            *[]diagnostic
-	scopes           []map[string]builderInfo
+	walker           scopedWalker[builderInfo]
 	localFuncs       map[string]builderInfo
 	localValueFluent map[string]map[string]bool // typeName -> methodName -> true
 }
@@ -202,95 +262,20 @@ func checkDiscardedWidget(fc *fileContext, diags *[]diagnostic) {
 		}
 	}
 
-	// Pass 3: collect package-scope vars and walk all function bodies.
-	w.pushScope()
-	for _, decl := range fc.file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.VAR {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
+	// Pass 3: walk package-level declarations and function bodies with lexical scoping.
+	w.walker = scopedWalker[builderInfo]{
+		bindType:   w.typeExprToBuilderInfo,
+		inferExpr:  w.inferExpr,
+		isZero:     func(v builderInfo) bool { return v.kind == builderNone },
+		onExprStmt: w.checkExprStmt,
+		updateAssign: func(name string, rhs ast.Expr) {
+			inferred := w.inferExpr(rhs)
+			if inferred.kind != builderNone {
+				w.walker.scopes.update(name, inferred)
 			}
-			explicit := w.typeExprToBuilderInfo(vs.Type)
-			for i, name := range vs.Names {
-				if name.Name == "_" {
-					continue
-				}
-				info := explicit
-				if info.kind == builderNone && i < len(vs.Values) {
-					info = w.inferExpr(vs.Values[i])
-				}
-				w.define(name.Name, info)
-			}
-		}
+		},
 	}
-
-	for _, decl := range fc.file.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if d.Body == nil {
-				continue
-			}
-			w.walkFunc(d.Recv, d.Type, d.Body)
-		case *ast.GenDecl:
-			if d.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range d.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				for _, val := range vs.Values {
-					w.walkExpr(val)
-				}
-			}
-		}
-	}
-	w.popScope()
-}
-
-func genericBaseName(expr ast.Expr) string {
-	expr = unwrapParens(expr)
-	switch e := expr.(type) {
-	case *ast.IndexExpr:
-		return genericBaseName(e.X)
-	case *ast.IndexListExpr:
-		return genericBaseName(e.X)
-	case *ast.Ident:
-		return e.Name
-	case *ast.SelectorExpr:
-		return e.Sel.Name
-	default:
-		return ""
-	}
-}
-
-func (w *discardedWidgetWalker) pushScope() {
-	w.scopes = append(w.scopes, make(map[string]builderInfo))
-}
-
-func (w *discardedWidgetWalker) popScope() {
-	w.scopes = w.scopes[:len(w.scopes)-1]
-}
-
-func (w *discardedWidgetWalker) define(name string, info builderInfo) {
-	if name == "" || name == "_" {
-		return
-	}
-	w.scopes[len(w.scopes)-1][name] = info
-}
-
-func (w *discardedWidgetWalker) lookup(name string) (builderInfo, bool) {
-	for i := len(w.scopes) - 1; i >= 0; i-- {
-		if info, ok := w.scopes[i][name]; ok {
-			return info, true
-		}
-	}
-	return builderInfo{}, false
+	w.walker.walkFile(fc.file)
 }
 
 func (w *discardedWidgetWalker) report(pos token.Pos, msg string) {
@@ -299,6 +284,13 @@ func (w *discardedWidgetWalker) report(pos token.Pos, msg string) {
 		check: "discardedwidget",
 		msg:   msg,
 	})
+}
+
+func (w *discardedWidgetWalker) isPkgIdent(name string) bool {
+	return isKnownPackageIdent(w.imports, func(n string) bool {
+		_, ok := w.walker.scopes.lookup(n)
+		return ok
+	}, name)
 }
 
 func (w *discardedWidgetWalker) typeExprToBuilderInfo(expr ast.Expr) builderInfo {
@@ -315,14 +307,7 @@ func (w *discardedWidgetWalker) typeExprToBuilderInfo(expr ast.Expr) builderInfo
 		base := genericBaseName(star.X)
 		return builderInfo{kind: builderPointer, typeName: base}
 	}
-	// Strip generic indices on value types like ui.ColumnEntry[Row].
-	baseExpr := expr
-	switch e := expr.(type) {
-	case *ast.IndexExpr:
-		baseExpr = unwrapParens(e.X)
-	case *ast.IndexListExpr:
-		baseExpr = unwrapParens(e.X)
-	}
+	baseExpr := stripIndexExpr(expr)
 	switch t := baseExpr.(type) {
 	case *ast.SelectorExpr:
 		pkg, ok := unwrapParens(t.X).(*ast.Ident)
@@ -347,7 +332,7 @@ func (w *discardedWidgetWalker) typeExprToBuilderInfo(expr ast.Expr) builderInfo
 		if (w.imports.inUI || w.imports.uiDotImport) && isUIBuilderTypeName(name) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
-		if (w.imports.inWidget || w.imports.inUI || w.imports.inGGUI) && (strings.HasSuffix(name, "Widget") || strings.HasSuffix(name, "Entry")) {
+		if (w.imports.inWidget || w.imports.inUI || w.imports.inGGUI) && (strings.HasSuffix(name, "Widget") || strings.HasSuffix(name, "Entry") || strings.HasSuffix(name, "Overlay")) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
 	}
@@ -365,17 +350,17 @@ func builderInfoFromTypesType(t types.Type, localFluent map[string]map[string]bo
 	if isPtr {
 		return builderInfo{kind: builderPointer, typeName: name}
 	}
-	switch pkgPath {
-	case pkgPathWidget:
-		if isWidgetBuilderTypeName(name) {
+	switch {
+	case pkgPath == pkgPathWidget:
+		if isGGUIWidgetType(t) || hasValueFluentMethod(t) || isWidgetBuilderTypeName(name) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
-	case pkgPathUI:
-		if isUIBuilderTypeName(name) {
+	case pkgPath == pkgPathUI || (strings.HasPrefix(pkgPath, pkgPathUI+"/") && pkgPath != pkgPathTheme):
+		if isGGUIWidgetType(t) || isGGUIOverlayType(t) || hasValueFluentMethod(t) || isUIBuilderTypeName(name) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
-	case pkgPathGGUI:
-		if isWidgetBuilderTypeName(name) {
+	case pkgPath == pkgPathGGUI:
+		if isGGUIWidgetType(t) || isGGUIOverlayType(t) || isWidgetBuilderTypeName(name) {
 			return builderInfo{kind: builderValue, typeName: name}
 		}
 	}
@@ -393,20 +378,10 @@ func isWidgetBuilderTypeName(name string) bool {
 }
 
 func isUIBuilderTypeName(name string) bool {
-	if strings.HasSuffix(name, "Widget") || strings.HasSuffix(name, "Entry") || strings.HasSuffix(name, "Builder") {
+	if strings.HasSuffix(name, "Widget") || strings.HasSuffix(name, "Entry") || strings.HasSuffix(name, "Overlay") || strings.HasSuffix(name, "Builder") {
 		return true
 	}
 	return uiConstructors[name]
-}
-
-func (w *discardedWidgetWalker) isKnownPackageIdent(name string) bool {
-	if _, isVar := w.lookup(name); isVar {
-		return false
-	}
-	if _, ok := w.imports.importPaths[name]; ok {
-		return true
-	}
-	return w.imports.widgetAliases[name] || w.imports.uiAliases[name] || w.imports.gguiAliases[name]
 }
 
 func isKnownGGUIConstructor(pkgPath, name string) bool {
@@ -422,24 +397,46 @@ func isKnownGGUIConstructor(pkgPath, name string) bool {
 	}
 }
 
-// matchConstructor reports whether call is a known ggui/widget/ui builder
-// constructor call, returning its display name and whether it returns a value
-// or pointer builder.
+// matchConstructor reports whether call is a ggui/widget/ui builder constructor
+// call, returning its display name and whether it returns a value or pointer
+// builder. When go/types resolves the call, classification is derived directly
+// from the resolved return type/interfaces rather than gating on allowlists.
 func (w *discardedWidgetWalker) matchConstructor(call *ast.CallExpr) (displayName string, info builderInfo, ok bool) {
 	if w.info != nil {
-		if pkgPath, fnName, _, resolved := resolveCallFunc(w.info, call); resolved {
-			if !isKnownGGUIConstructor(pkgPath, fnName) {
-				// Resolved by go/types to a function outside ggui/widget/ui (or
-				// not a known widget constructor): do not fall back to AST.
+		if pkgPath, fnName, fnObj, resolved := resolveCallFunc(w.info, call); resolved {
+			if !isWidgetPackagePath(pkgPath) || !fnObj.Exported() {
+				return "", builderInfo{}, false
+			}
+			sig, _ := fnObj.Type().(*types.Signature)
+			if sig != nil && (sig.Recv() != nil || sig.Results().Len() != 1) {
+				return "", builderInfo{}, false
+			}
+			retT := w.info.TypeOf(call)
+			// Skip in-place pointer mutator helpers like func style(b *BoxWidget) *BoxWidget.
+			if sig != nil && isValidType(retT) && isPointerType(retT) && sig.Params().Len() > 0 && types.Identical(sig.Params().At(0).Type(), retT) {
+				return "", builderInfo{}, false
+			}
+			matched := false
+			if isValidType(retT) {
+				if isGGUIWidgetType(retT) || isGGUIOverlayType(retT) {
+					matched = true
+				} else if (pkgPath == pkgPathUI || strings.HasPrefix(pkgPath, pkgPathUI+"/")) && hasValueFluentMethod(retT) {
+					matched = true
+				}
+			}
+			if !matched && isKnownGGUIConstructor(pkgPath, fnName) {
+				matched = true
+			}
+			if !matched {
 				return "", builderInfo{}, false
 			}
 			disp := formatCallDisplayName(call, fnName)
 			retInfo := builderInfo{kind: builderValue, typeName: fnName}
-			if retT := w.info.TypeOf(call); isValidType(retT) {
+			if isValidType(retT) {
 				if isPointerType(retT) {
 					retInfo.kind = builderPointer
 				}
-				if _, tn, _, _, ok := namedTypeInfo(retT); ok && tn != "" {
+				if _, tn, _, _, namedOK := namedTypeInfo(retT); namedOK && tn != "" {
 					retInfo.typeName = tn
 				}
 			}
@@ -447,14 +444,7 @@ func (w *discardedWidgetWalker) matchConstructor(call *ast.CallExpr) (displayNam
 		}
 	}
 
-	fun := unwrapParens(call.Fun)
-	switch f := fun.(type) {
-	case *ast.IndexExpr:
-		fun = unwrapParens(f.X)
-	case *ast.IndexListExpr:
-		fun = unwrapParens(f.X)
-	}
-
+	fun := stripIndexExpr(call.Fun)
 	switch f := fun.(type) {
 	case *ast.Ident:
 		name := f.Name
@@ -472,7 +462,7 @@ func (w *discardedWidgetWalker) matchConstructor(call *ast.CallExpr) (displayNam
 
 	case *ast.SelectorExpr:
 		pkgID, isID := unwrapParens(f.X).(*ast.Ident)
-		if !isID || !w.isKnownPackageIdent(pkgID.Name) {
+		if !isID || !w.isPkgIdent(pkgID.Name) {
 			return "", builderInfo{}, false
 		}
 		pkg := pkgID.Name
@@ -488,56 +478,12 @@ func (w *discardedWidgetWalker) matchConstructor(call *ast.CallExpr) (displayNam
 }
 
 func formatCallDisplayName(call *ast.CallExpr, fnName string) string {
-	fun := unwrapParens(call.Fun)
-	switch f := fun.(type) {
-	case *ast.IndexExpr:
-		fun = unwrapParens(f.X)
-	case *ast.IndexListExpr:
-		fun = unwrapParens(f.X)
-	}
-	if sel, ok := fun.(*ast.SelectorExpr); ok {
+	if sel, ok := stripIndexExpr(call.Fun).(*ast.SelectorExpr); ok {
 		if id, ok := unwrapParens(sel.X).(*ast.Ident); ok {
 			return id.Name + "." + sel.Sel.Name
 		}
 	}
 	return fnName
-}
-
-// unwindCallChain splits `root.M1(...).M2(...)` into `root` and `["M1", "M2"]`.
-// Package-qualified calls like `widget.Box(x)` stay intact as `root` with no methods.
-func (w *discardedWidgetWalker) unwindCallChain(call *ast.CallExpr) (root ast.Expr, methods []string) {
-	var rev []string
-	cur := ast.Expr(call)
-	for {
-		c, ok := unwrapParens(cur).(*ast.CallExpr)
-		if !ok {
-			root = cur
-			break
-		}
-		fun := unwrapParens(c.Fun)
-		switch f := fun.(type) {
-		case *ast.IndexExpr:
-			fun = unwrapParens(f.X)
-		case *ast.IndexListExpr:
-			fun = unwrapParens(f.X)
-		}
-		sel, ok := fun.(*ast.SelectorExpr)
-		if !ok {
-			root = c
-			break
-		}
-		if id, isID := unwrapParens(sel.X).(*ast.Ident); isID && w.isKnownPackageIdent(id.Name) {
-			root = c
-			break
-		}
-		rev = append(rev, sel.Sel.Name)
-		cur = sel.X
-	}
-	methods = make([]string, len(rev))
-	for i := range rev {
-		methods[i] = rev[len(rev)-1-i]
-	}
-	return root, methods
 }
 
 func (w *discardedWidgetWalker) inferExpr(expr ast.Expr) builderInfo {
@@ -552,7 +498,7 @@ func (w *discardedWidgetWalker) inferExpr(expr ast.Expr) builderInfo {
 	expr = unwrapParens(expr)
 	switch e := expr.(type) {
 	case *ast.Ident:
-		if info, ok := w.lookup(e.Name); ok {
+		if info, ok := w.walker.scopes.lookup(e.Name); ok {
 			return info
 		}
 	case *ast.UnaryExpr:
@@ -564,17 +510,15 @@ func (w *discardedWidgetWalker) inferExpr(expr ast.Expr) builderInfo {
 			return w.typeExprToBuilderInfo(e.Type)
 		}
 	case *ast.CallExpr:
-		root, methods := w.unwindCallChain(e)
+		root, methods := unwindCallChain(e, w.isPkgIdent)
 		var base builderInfo
 		if rootCall, ok := unwrapParens(root).(*ast.CallExpr); ok {
 			if _, info, matched := w.matchConstructor(rootCall); matched {
 				base = info
-			} else if id, ok := unwrapParens(rootCall.Fun).(*ast.Ident); ok {
+			} else if id, ok := stripIndexExpr(rootCall.Fun).(*ast.Ident); ok {
 				if local, found := w.localFuncs[id.Name]; found {
 					base = local
 				}
-			} else if _, info, _ := w.matchConstructor(rootCall); info.kind != builderNone {
-				base = info
 			}
 		} else {
 			base = w.inferExpr(root)
@@ -597,18 +541,6 @@ func (w *discardedWidgetWalker) isLocalFluentMethod(typeName, method string) boo
 	return w.localValueFluent[typeName][method]
 }
 
-func outerCallSelector(call *ast.CallExpr) *ast.SelectorExpr {
-	fun := unwrapParens(call.Fun)
-	switch f := fun.(type) {
-	case *ast.IndexExpr:
-		fun = unwrapParens(f.X)
-	case *ast.IndexListExpr:
-		fun = unwrapParens(f.X)
-	}
-	sel, _ := fun.(*ast.SelectorExpr)
-	return sel
-}
-
 func (w *discardedWidgetWalker) checkExprStmt(s *ast.ExprStmt) {
 	call, ok := unwrapParens(s.X).(*ast.CallExpr)
 	if !ok {
@@ -620,7 +552,7 @@ func (w *discardedWidgetWalker) checkExprStmt(s *ast.ExprStmt) {
 		}
 	}
 
-	root, methods := w.unwindCallChain(call)
+	root, methods := unwindCallChain(call, w.isPkgIdent)
 
 	// Allow imperative terminal methods such as ui.Toast(...).Show(u).
 	if len(methods) > 0 && terminalImperativeMethods[methods[len(methods)-1]] {
@@ -654,8 +586,10 @@ func (w *discardedWidgetWalker) checkExprStmt(s *ast.ExprStmt) {
 				if isPointerType(recvT) {
 					return
 				}
-				// If the method itself has a pointer receiver (Go auto-took &x)
-				// or does not return a single non-pointer value, do not flag.
+				// Inspect the resolved method signature: value-receiver methods
+				// returning the same value type on widget/ui/ggui-widget types
+				// are always immutable fluent setters.
+				sameValueFluent := false
 				if sel := w.info.Selections[lastSel]; sel != nil {
 					if fnObj, isFn := sel.Obj().(*types.Func); isFn {
 						if sig, isSig := fnObj.Type().(*types.Signature); isSig {
@@ -665,11 +599,12 @@ func (w *discardedWidgetWalker) checkExprStmt(s *ast.ExprStmt) {
 							if sig.Results().Len() != 1 || isPointerType(sig.Results().At(0).Type()) {
 								return
 							}
+							sameValueFluent = sameNamedValueType(recvT, sig.Results().At(0).Type())
 						}
 					}
 				}
 				info := builderInfoFromTypesType(recvT, w.localValueFluent)
-				if info.kind == builderValue && (isFluentMethodName(lastMethod) || w.isLocalFluentMethod(info.typeName, lastMethod)) {
+				if info.kind == builderValue && (sameValueFluent || isFluentMethodName(lastMethod) || w.isLocalFluentMethod(info.typeName, lastMethod)) {
 					w.report(call.Pos(), fmt.Sprintf("result of fluent widget call .%s(...) is discarded; assign the returned value (e.g. w = w.%s(...))", lastMethod, lastMethod))
 				}
 				return
@@ -684,291 +619,5 @@ func (w *discardedWidgetWalker) checkExprStmt(s *ast.ExprStmt) {
 	}
 	if isFluentMethodName(lastMethod) || w.isLocalFluentMethod(info.typeName, lastMethod) {
 		w.report(call.Pos(), fmt.Sprintf("result of fluent widget call .%s(...) is discarded; assign the returned value (e.g. w = w.%s(...))", lastMethod, lastMethod))
-	}
-}
-
-func (w *discardedWidgetWalker) walkFunc(recv *ast.FieldList, ft *ast.FuncType, body *ast.BlockStmt) {
-	w.pushScope()
-	bindFields := func(fl *ast.FieldList) {
-		if fl == nil {
-			return
-		}
-		for _, field := range fl.List {
-			info := w.typeExprToBuilderInfo(field.Type)
-			for _, name := range field.Names {
-				w.define(name.Name, info)
-			}
-		}
-	}
-	bindFields(recv)
-	if ft != nil {
-		bindFields(ft.Params)
-		bindFields(ft.Results)
-	}
-	for _, stmt := range body.List {
-		w.walkStmt(stmt)
-	}
-	w.popScope()
-}
-
-func (w *discardedWidgetWalker) walkStmt(stmt ast.Stmt) {
-	if stmt == nil {
-		return
-	}
-	switch s := stmt.(type) {
-	case *ast.BlockStmt:
-		w.pushScope()
-		for _, inner := range s.List {
-			w.walkStmt(inner)
-		}
-		w.popScope()
-
-	case *ast.DeclStmt:
-		gd, ok := s.Decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.VAR {
-			return
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for _, val := range vs.Values {
-				w.walkExpr(val)
-			}
-			explicit := w.typeExprToBuilderInfo(vs.Type)
-			for i, name := range vs.Names {
-				if name.Name == "_" {
-					continue
-				}
-				info := explicit
-				if info.kind == builderNone && i < len(vs.Values) {
-					info = w.inferExpr(vs.Values[i])
-				}
-				w.define(name.Name, info)
-			}
-		}
-
-	case *ast.AssignStmt:
-		for _, rhs := range s.Rhs {
-			w.walkExpr(rhs)
-		}
-		if s.Tok == token.DEFINE {
-			for i, lhs := range s.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || id.Name == "_" {
-					continue
-				}
-				var info builderInfo
-				if len(s.Lhs) == len(s.Rhs) {
-					info = w.inferExpr(s.Rhs[i])
-				}
-				w.define(id.Name, info)
-			}
-		} else {
-			for i, lhs := range s.Lhs {
-				w.walkExpr(lhs)
-				if len(s.Lhs) == len(s.Rhs) {
-					if id, ok := unwrapParens(lhs).(*ast.Ident); ok && id.Name != "_" {
-						inferred := w.inferExpr(s.Rhs[i])
-						if inferred.kind != builderNone {
-							w.updateVar(id.Name, inferred)
-						}
-					}
-				}
-			}
-		}
-
-	case *ast.ExprStmt:
-		w.checkExprStmt(s)
-		w.walkExpr(s.X)
-
-	case *ast.GoStmt:
-		if s.Call != nil {
-			w.walkExpr(s.Call)
-		}
-
-	case *ast.DeferStmt:
-		if s.Call != nil {
-			w.walkExpr(s.Call)
-		}
-
-	case *ast.SendStmt:
-		w.walkExpr(s.Chan)
-		w.walkExpr(s.Value)
-
-	case *ast.ReturnStmt:
-		for _, res := range s.Results {
-			w.walkExpr(res)
-		}
-
-	case *ast.IncDecStmt:
-		w.walkExpr(s.X)
-
-	case *ast.IfStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Cond)
-		w.walkStmt(s.Body)
-		w.walkStmt(s.Else)
-		w.popScope()
-
-	case *ast.ForStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Cond)
-		w.walkStmt(s.Post)
-		w.walkStmt(s.Body)
-		w.popScope()
-
-	case *ast.RangeStmt:
-		w.pushScope()
-		w.walkExpr(s.X)
-		if s.Tok == token.DEFINE {
-			if id, ok := s.Key.(*ast.Ident); ok {
-				w.define(id.Name, builderInfo{})
-			}
-			if id, ok := s.Value.(*ast.Ident); ok {
-				w.define(id.Name, builderInfo{})
-			}
-		} else {
-			w.walkExpr(s.Key)
-			w.walkExpr(s.Value)
-		}
-		w.walkStmt(s.Body)
-		w.popScope()
-
-	case *ast.SwitchStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Tag)
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CaseClause)
-				if !ok {
-					continue
-				}
-				for _, expr := range cc.List {
-					w.walkExpr(expr)
-				}
-				w.pushScope()
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-		w.popScope()
-
-	case *ast.TypeSwitchStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		switch a := s.Assign.(type) {
-		case *ast.AssignStmt:
-			for _, rhs := range a.Rhs {
-				w.walkExpr(rhs)
-			}
-			for _, lhs := range a.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok {
-					w.define(id.Name, builderInfo{})
-				}
-			}
-		case *ast.ExprStmt:
-			w.walkExpr(a.X)
-		}
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CaseClause)
-				if !ok {
-					continue
-				}
-				w.pushScope()
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-		w.popScope()
-
-	case *ast.SelectStmt:
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CommClause)
-				if !ok {
-					continue
-				}
-				w.pushScope()
-				w.walkStmt(cc.Comm)
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-
-	case *ast.LabeledStmt:
-		w.walkStmt(s.Stmt)
-	}
-}
-
-func (w *discardedWidgetWalker) updateVar(name string, info builderInfo) {
-	for i := len(w.scopes) - 1; i >= 0; i-- {
-		if _, ok := w.scopes[i][name]; ok {
-			w.scopes[i][name] = info
-			return
-		}
-	}
-}
-
-func (w *discardedWidgetWalker) walkExpr(expr ast.Expr) {
-	if expr == nil {
-		return
-	}
-	switch e := expr.(type) {
-	case *ast.ParenExpr:
-		w.walkExpr(e.X)
-	case *ast.UnaryExpr:
-		w.walkExpr(e.X)
-	case *ast.BinaryExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Y)
-	case *ast.StarExpr:
-		w.walkExpr(e.X)
-	case *ast.SelectorExpr:
-		w.walkExpr(e.X)
-	case *ast.IndexExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Index)
-	case *ast.IndexListExpr:
-		w.walkExpr(e.X)
-		for _, idx := range e.Indices {
-			w.walkExpr(idx)
-		}
-	case *ast.SliceExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Low)
-		w.walkExpr(e.High)
-		w.walkExpr(e.Max)
-	case *ast.TypeAssertExpr:
-		w.walkExpr(e.X)
-	case *ast.CompositeLit:
-		for _, elt := range e.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				w.walkExpr(kv.Key)
-				w.walkExpr(kv.Value)
-			} else {
-				w.walkExpr(elt)
-			}
-		}
-	case *ast.FuncLit:
-		if e.Body != nil {
-			w.walkFunc(nil, e.Type, e.Body)
-		}
-	case *ast.CallExpr:
-		w.walkExpr(e.Fun)
-		for _, arg := range e.Args {
-			w.walkExpr(arg)
-		}
 	}
 }

@@ -4,8 +4,9 @@
 //   - paintdirect: direct child.Paint(dst, ...) calls inside a Widget.Paint method
 //     instead of dst.Paint(child, ...).
 //   - snapshotread: signal.Get() called directly inside untracked builder closures
-//     (Component, Remount, If, ElseIf, Else, Each, EachKeyed, VirtualList, NewApp,
-//     OpenWindow, View) instead of a reactive scope.
+//     (Component, Remount, If, ElseIf, Else, Each, EachKeyed, VirtualList,
+//     Reorderable, Switcher, List, NewApp, OpenWindow, View, ViewOf, ListBox,
+//     Tree, Col, Column) instead of a reactive scope.
 //   - offthread: signal.Set()/Update() or Store.Edit() called inside a goroutine
 //     (go func(){...}(), go worker(...), or go s.Set(...)) without marshaling back
 //     to the UI thread via a ggui Post(...) method or post callback.
@@ -16,14 +17,15 @@
 //   - discardedwidget: expression statements calling fluent widget/entry builder
 //     constructors or value-type fluent setters whose returned value is discarded.
 //   - discardedfluent: expression statements discarding immutable value-fluent
-//     results on UI Entry types/constructors, theme.Tokens/*theme.Theme,
+//     results on UI Entry/Overlay types/constructors, theme.Tokens/*theme.Theme,
 //     i18n.Message, ggui.Env, and ggui.Constraints/layout.Constraints.
 //   - misplacedrole: Expanded/Flexible/Flex/Shrinkable/Spacer (directly, via
 //     transparent ProxyWidget wrappers, or local FlexItem bindings) placed inside
 //     non-Flow containers instead of Row/Column.
 //   - missingname: ui.ButtonWith, ui.ToggleWith, ui.MenuWith, and
 //     ui.NavigationMenuLinkWith constructed without .Name/.BindName/.SetName
-//     or a naming wrapper (ui.Field, ui.FieldCard, ui.Label.For, widget.Semantics).
+//     or a naming wrapper (ui.Field, ui.FieldCard, ui.FormLabel(...).For(...),
+//     widget.Semantics).
 package vet
 
 import (
@@ -531,21 +533,6 @@ func checkPaintDirect(fc *fileContext, diags *[]diagnostic) {
 	}
 }
 
-func isGGUICanvasType(t types.Type) bool {
-	pkgPath, name, _, _, ok := namedTypeInfo(t)
-	return ok && pkgPath == pkgPathGGUI && name == "Canvas"
-}
-
-func isGGUIWidgetType(t types.Type) bool {
-	if !isValidType(t) {
-		return false
-	}
-	if pkgPath, name, _, _, ok := namedTypeInfo(t); ok && pkgPath == pkgPathGGUI && name == "Widget" {
-		return true
-	}
-	return hasMethod(t, "Layout") && hasMethod(t, "Paint")
-}
-
 func isCanvasTypeExpr(fc *fileContext, expr ast.Expr) bool {
 	if expr == nil {
 		return false
@@ -604,27 +591,62 @@ func typeBaseName(expr ast.Expr) string {
 	}
 }
 
-// untrackedBuilders are constructors/methods whose Widget-returning builder
-// func literal runs once untracked unless values are read inside a reactive or
-// binding closure.
-var untrackedBuilders = map[string]bool{
-	"Component":   true,
-	"Remount":     true,
-	"If":          true,
-	"ElseIf":      true,
-	"Else":        true,
+// Per-package untracked builder fallback maps for untyped AST analysis.
+var untrackedGGUIBuilders = map[string]bool{
+	"Children":  true,
+	"Component": true,
+	"If":        true,
+	"New":       true,
+	"NewApp":    true,
+	"Remount":   true,
+	"Run":       true,
+	"View":      true,
+	"ViewOf":    true,
+	"WithHost":  true,
+}
+
+var untrackedWidgetBuilders = map[string]bool{
 	"Each":        true,
 	"EachKeyed":   true,
+	"List":        true,
+	"Reorderable": true,
+	"Switcher":    true,
 	"VirtualList": true,
-	"NewApp":      true,
-	"OpenWindow":  true,
-	"View":        true,
-	"ViewOf":      true,
+}
+
+var untrackedUIBuilders = map[string]bool{
+	"Col":     true,
+	"Column":  true,
+	"ListBox": true,
+	"Tree":    true,
+}
+
+// untrackedBuilderMethods are methods accepting untracked widget-builder
+// closures (e.g. IfWidget.ElseIf/Else, App.OpenWindow, AwaitWidget.Pending/Then/Catch).
+var untrackedBuilderMethods = map[string]bool{
+	"Catch":      true,
+	"Else":       true,
+	"ElseIf":     true,
+	"OpenWindow": true,
+	"Pending":    true,
+	"Then":       true,
+}
+
+func isUntrackedBuilderFallback(pkgPath, name string) bool {
+	switch pkgPath {
+	case pkgPathGGUI:
+		return untrackedGGUIBuilders[name] || untrackedBuilderMethods[name]
+	case pkgPathWidget:
+		return untrackedWidgetBuilders[name] || untrackedBuilderMethods[name]
+	case pkgPathUI:
+		return untrackedUIBuilders[name]
+	default:
+		return false
+	}
 }
 
 // checkSnapshotRead flags direct .Get() calls inside untracked builder func
-// literals passed to Component/Remount/If/ElseIf/Else/Each/EachKeyed/
-// VirtualList/NewApp/OpenWindow/View.
+// literals passed to untracked ggui/widget/ui builders.
 func checkSnapshotRead(fc *fileContext, diags *[]diagnostic) {
 	ast.Inspect(fc.file, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -648,38 +670,64 @@ func checkSnapshotRead(fc *fileContext, diags *[]diagnostic) {
 
 func matchUntrackedBuilderCall(fc *fileContext, call *ast.CallExpr) string {
 	if fc.info != nil {
-		if pkgPath, fnName, _, resolved := resolveCallFunc(fc.info, call); resolved {
-			if (pkgPath == pkgPathGGUI || pkgPath == pkgPathWidget || pkgPath == pkgPathUI) && untrackedBuilders[fnName] {
+		if pkgPath, fnName, fnObj, resolved := resolveCallFunc(fc.info, call); resolved {
+			if pkgPath != pkgPathGGUI && pkgPath != pkgPathWidget && pkgPath != pkgPathUI {
+				return ""
+			}
+			// Explicitly tracked or untracking scopes must never be flagged.
+			if fnName == "Reactive" || fnName == "Untrack" {
+				return ""
+			}
+			if signatureHasWidgetBuilderParam(fnObj) || isUntrackedBuilderFallback(pkgPath, fnName) {
 				return fnName
 			}
 			return ""
 		}
 	}
-	name := callTargetName(call.Fun)
-	if !untrackedBuilders[name] {
-		return ""
-	}
-	if sel, ok := unwrapParens(stripIndexExpr(call.Fun)).(*ast.SelectorExpr); ok {
-		if pkg, isID := unwrapParens(sel.X).(*ast.Ident); isID {
+
+	fun := stripIndexExpr(call.Fun)
+	switch f := fun.(type) {
+	case *ast.Ident:
+		if (fc.imports.inGGUI || fc.imports.gguiDotImport) && untrackedGGUIBuilders[f.Name] {
+			return f.Name
+		}
+		if (fc.imports.inWidget || fc.imports.widgetDotImport) && untrackedWidgetBuilders[f.Name] {
+			return f.Name
+		}
+		if (fc.imports.inUI || fc.imports.uiDotImport) && untrackedUIBuilders[f.Name] {
+			return f.Name
+		}
+		// Unqualified fallback in synthetic tests without imports.
+		if !fc.imports.inGGUI && !fc.imports.inWidget && !fc.imports.inUI &&
+			(untrackedGGUIBuilders[f.Name] || untrackedWidgetBuilders[f.Name] || untrackedUIBuilders[f.Name]) {
+			return f.Name
+		}
+	case *ast.SelectorExpr:
+		name := f.Sel.Name
+		if pkg, isID := unwrapParens(f.X).(*ast.Ident); isID {
 			if impPath, hasImp := fc.imports.importPaths[pkg.Name]; hasImp {
-				if impPath != pkgPathGGUI && impPath != pkgPathWidget && impPath != pkgPathUI {
-					return ""
+				switch impPath {
+				case pkgPathGGUI:
+					if untrackedGGUIBuilders[name] {
+						return name
+					}
+				case pkgPathWidget:
+					if untrackedWidgetBuilders[name] {
+						return name
+					}
+				case pkgPathUI:
+					if untrackedUIBuilders[name] {
+						return name
+					}
 				}
+				return ""
 			}
 		}
+		if untrackedBuilderMethods[name] {
+			return name
+		}
 	}
-	return name
-}
-
-func stripIndexExpr(expr ast.Expr) ast.Expr {
-	expr = unwrapParens(expr)
-	switch e := expr.(type) {
-	case *ast.IndexExpr:
-		return unwrapParens(e.X)
-	case *ast.IndexListExpr:
-		return unwrapParens(e.X)
-	}
-	return expr
+	return ""
 }
 
 func walkUntrackedBody(fc *fileContext, body *ast.BlockStmt, builderName string, diags *[]diagnostic) {
@@ -718,12 +766,15 @@ func walkUntrackedBody(fc *fileContext, body *ast.BlockStmt, builderName string,
 }
 
 func isGGUIReadableType(t types.Type) bool {
+	if _, ok := unwrapReactiveSourceType(t); ok {
+		return true
+	}
 	pkgPath, name, _, _, ok := namedTypeInfo(t)
 	if !ok {
 		return false
 	}
 	if pkgPath == pkgPathGGUI || pkgPath == pkgPathReactive {
-		return reactiveWrappers[name] || name == "Store" || name == "StoreValue"
+		return reactiveWrappers[name] || name == "Store"
 	}
 	return false
 }
@@ -742,29 +793,29 @@ func returnsWidget(fc *fileContext, ft *ast.FuncType) bool {
 }
 
 var gguiPostReceiverTypes = map[string]bool{
-	"UI":        true,
-	"Port":      true,
-	"App":       true,
-	"Window":    true,
-	"Probe":     true,
-	"frameLoop": true,
+	"UI":          true,
+	"Port":        true,
+	"App":         true,
+	"Window":      true,
+	"Probe":       true,
+	"NativeLease": true,
 }
 
 var gguiWritableTypes = map[string]bool{
-	"StateValue":   true,
-	"Store":        true,
-	"StoreValue":   true,
-	"Lens":         true,
-	"Binding":      true,
-	"TweenValue":   true,
-	"SpringValue":  true,
-	"DraftValue":   true,
-	"funcBinding":  true,
-	"controlled":   true,
-	"storeBinding": true,
+	"StateValue":  true,
+	"Store":       true,
+	"Lens":        true,
+	"Binding":     true,
+	"Writable":    true,
+	"TweenValue":  true,
+	"SpringValue": true,
+	"DraftValue":  true,
 }
 
 func isGGUIWritableType(t types.Type) bool {
+	if findReactiveMethod(t, "setIn") != nil || findReactiveMethod(t, "update") != nil {
+		return true
+	}
 	pkgPath, name, _, _, ok := namedTypeInfo(t)
 	if !ok {
 		return false
@@ -773,8 +824,9 @@ func isGGUIWritableType(t types.Type) bool {
 }
 
 // isGGUIPostMethodCall reports whether call invokes a ggui Post method
-// (UI.Post, Port.Post, App.Post, Window.Post, Probe.Post, frameLoop.Post/post)
-// or a Post(func()) / Post(func(ggui.UI)) marshaling method on a wrapper type.
+// (UI.Post, Port.Post, App.Post, Window.Post, Probe.Post, NativeLease.Post,
+// frameLoop.Post/post) or a Post(func()) / Post(func(ggui.UI)) marshaling
+// method on a wrapper type.
 func isGGUIPostMethodCall(fc *fileContext, call *ast.CallExpr) bool {
 	if call == nil || len(call.Args) != 1 {
 		return false
@@ -793,14 +845,12 @@ func isGGUIPostMethodCall(fc *fileContext, call *ast.CallExpr) bool {
 			if namedOK && pkgPath == pkgPathGGUI && gguiPostReceiverTypes[name] {
 				return true
 			}
-			// Allow wrapper types exposing an exact Post(func()) or Post(func(ggui.UI))
-			// method (e.g. ship/installer.(*Context).Post).
-			if method == "Post" {
-				if selObj := fc.info.Selections[sel]; selObj != nil {
-					if fnObj, isFn := selObj.Obj().(*types.Func); isFn {
-						if sig, isSig := fnObj.Type().(*types.Signature); isSig && isPostCallbackSig(sig) {
-							return true
-						}
+			// Allow wrapper/internal types exposing an exact Post(func()) or
+			// Post(func(ggui.UI)) method (e.g. frameLoop.Post, ship/installer.(*Context).Post).
+			if selObj := fc.info.Selections[sel]; selObj != nil {
+				if fnObj, isFn := selObj.Obj().(*types.Func); isFn {
+					if sig, isSig := fnObj.Type().(*types.Signature); isSig && isPostCallbackSig(sig) {
+						return true
 					}
 				}
 			}
@@ -912,7 +962,7 @@ func checkOffThread(fc *fileContext, diags *[]diagnostic) {
 				return true
 			}
 			// 3. `go worker(...)` where worker is a local closure or same-file function.
-			if id, ok := unwrapParens(stripIndexExpr(goStmt.Call.Fun)).(*ast.Ident); ok {
+			if id, ok := stripIndexExpr(goStmt.Call.Fun).(*ast.Ident); ok {
 				if fl, ok := localClosures[id.Name]; ok && fl.Body != nil {
 					walkGoroutineBody(fc, fl.Body, localPostVars, postHelperObjs, postHelperNames, sameFileFuncs, visitedFuncs, reported, diags)
 					return true
@@ -1014,28 +1064,26 @@ func collectLocalPostVars(fc *fileContext, ft *ast.FuncType, body *ast.BlockStmt
 	}
 	if body != nil {
 		ast.Inspect(body, func(n ast.Node) bool {
-			switch s := n.(type) {
-			case *ast.AssignStmt:
-				if s.Tok != token.DEFINE {
-					return true
+			s, ok := n.(*ast.AssignStmt)
+			if !ok || s.Tok != token.DEFINE {
+				return true
+			}
+			for i, lhs := range s.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				if !ok || id.Name != "post" {
+					continue
 				}
-				for i, lhs := range s.Lhs {
-					id, ok := lhs.(*ast.Ident)
-					if !ok || id.Name != "post" {
-						continue
-					}
-					if fc.info != nil {
-						if obj := fc.info.Defs[id]; obj != nil && isValidType(obj.Type()) {
-							if sig, isSig := types.Unalias(obj.Type()).Underlying().(*types.Signature); isSig && isPostCallbackSig(sig) {
-								posts[id.Name] = true
-								continue
-							}
-						}
-					}
-					if i < len(s.Rhs) {
-						if fl, ok := unwrapParens(s.Rhs[i]).(*ast.FuncLit); ok && isPostCallbackFuncTypeAST(fc, fl.Type) {
+				if fc.info != nil {
+					if obj := fc.info.Defs[id]; obj != nil && isValidType(obj.Type()) {
+						if sig, isSig := types.Unalias(obj.Type()).Underlying().(*types.Signature); isSig && isPostCallbackSig(sig) {
 							posts[id.Name] = true
+							continue
 						}
+					}
+				}
+				if i < len(s.Rhs) {
+					if fl, ok := unwrapParens(s.Rhs[i]).(*ast.FuncLit); ok && isPostCallbackFuncTypeAST(fc, fl.Type) {
+						posts[id.Name] = true
 					}
 				}
 			}

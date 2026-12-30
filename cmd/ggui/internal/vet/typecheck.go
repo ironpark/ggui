@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -55,8 +56,15 @@ type moduleInfo struct {
 	replaces []modReplace
 }
 
+type workspaceInfo struct {
+	root     string
+	filePath string
+	modules  []*moduleInfo
+	replaces []modReplace
+}
+
 type pkgCacheKey struct {
-	modRoot    string // "" for stdlib packages
+	scopeRoot  string // "" for stdlib packages, go.work path when in workspace, or go.mod root
 	importPath string
 }
 
@@ -72,13 +80,17 @@ type typeChecker struct {
 	sizes            types.Sizes
 	goroot           string
 	modCache         string
+	gowork           string
 	defaultImp       types.Importer
 	defaultImpFailed bool
 
-	modByDir map[string]*moduleInfo
-	pkgCache map[pkgCacheKey]*pkgCacheEntry
-	dirCache map[string]*pkgCacheEntry
-	loading  map[string]bool
+	modByDir     map[string]*moduleInfo
+	workByDir    map[string]*workspaceInfo
+	workByPath   map[string]*workspaceInfo
+	pkgCache     map[pkgCacheKey]*pkgCacheEntry
+	dirCache     map[string]*pkgCacheEntry
+	pkgNameCache map[string]string
+	loading      map[string]bool
 }
 
 var (
@@ -128,15 +140,19 @@ func newTypeChecker() *typeChecker {
 		bctx.GOROOT = goroot
 	}
 	return &typeChecker{
-		bctx:       bctx,
-		sizes:      types.SizesFor("gc", bctx.GOARCH),
-		goroot:     goroot,
-		modCache:   modCache,
-		defaultImp: importer.Default(),
-		modByDir:   make(map[string]*moduleInfo),
-		pkgCache:   make(map[pkgCacheKey]*pkgCacheEntry),
-		dirCache:   make(map[string]*pkgCacheEntry),
-		loading:    make(map[string]bool),
+		bctx:         bctx,
+		sizes:        types.SizesFor("gc", bctx.GOARCH),
+		goroot:       goroot,
+		modCache:     modCache,
+		gowork:       os.Getenv("GOWORK"),
+		defaultImp:   importer.Default(),
+		modByDir:     make(map[string]*moduleInfo),
+		workByDir:    make(map[string]*workspaceInfo),
+		workByPath:   make(map[string]*workspaceInfo),
+		pkgCache:     make(map[pkgCacheKey]*pkgCacheEntry),
+		dirCache:     make(map[string]*pkgCacheEntry),
+		pkgNameCache: make(map[string]string),
+		loading:      make(map[string]bool),
 	}
 }
 
@@ -179,6 +195,82 @@ func (tc *typeChecker) moduleForDir(dir string) *moduleInfo {
 	return found
 }
 
+// workspaceForDir locates and caches the active go.work for dir, respecting
+// GOWORK=off, GOWORK=/path/to/go.work, or walking up to find go.work.
+func (tc *typeChecker) workspaceForDir(dir string) *workspaceInfo {
+	if tc == nil {
+		return nil
+	}
+	if tc.gowork == "off" {
+		return nil
+	}
+	if tc.gowork != "" && tc.gowork != "auto" {
+		return tc.loadGoWork(tc.gowork)
+	}
+	if dir == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil
+	}
+	if work, ok := tc.workByDir[abs]; ok {
+		return work
+	}
+
+	var visited []string
+	cur := abs
+	var found *workspaceInfo
+	for {
+		if work, ok := tc.workByDir[cur]; ok {
+			found = work
+			break
+		}
+		visited = append(visited, cur)
+		goWorkPath := filepath.Join(cur, "go.work")
+		if info, err := os.Stat(goWorkPath); err == nil && !info.IsDir() {
+			found = tc.loadGoWork(goWorkPath)
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	for _, d := range visited {
+		tc.workByDir[d] = found
+	}
+	return found
+}
+
+func (tc *typeChecker) loadGoWork(workPath string) *workspaceInfo {
+	abs, err := filepath.Abs(workPath)
+	if err != nil {
+		abs = filepath.Clean(workPath)
+	}
+	if work, ok := tc.workByPath[abs]; ok {
+		return work
+	}
+	info, err := os.Stat(abs)
+	if err != nil || info.IsDir() {
+		tc.workByPath[abs] = nil
+		return nil
+	}
+	work := parseGoWork(abs)
+	if work != nil {
+		for _, mod := range work.modules {
+			if mod != nil && mod.root != "" {
+				if _, exists := tc.modByDir[mod.root]; !exists {
+					tc.modByDir[mod.root] = mod
+				}
+			}
+		}
+	}
+	tc.workByPath[abs] = work
+	return work
+}
+
 // packageImportPath returns the module-relative Go import path for dir, or ""
 // if dir is not inside a module with a go.mod file.
 func (tc *typeChecker) packageImportPath(dir string) string {
@@ -218,8 +310,7 @@ func parseGoMod(modRoot, goModPath string) *moduleInfo {
 	var block string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := stripGoModComment(sc.Text())
-		line = strings.TrimSpace(line)
+		line := strings.TrimSpace(stripGoModComment(sc.Text()))
 		if line == "" {
 			continue
 		}
@@ -231,14 +322,14 @@ func parseGoMod(modRoot, goModPath string) *moduleInfo {
 			parseGoModDirectiveLine(mod, block, line)
 			continue
 		}
-		fields := strings.Fields(line)
+		fields := splitGoModTokens(line)
 		if len(fields) == 0 {
 			continue
 		}
 		switch fields[0] {
 		case "module":
 			if len(fields) >= 2 {
-				mod.path = unquoteGoModToken(fields[1])
+				mod.path = fields[1]
 			}
 		case "require":
 			if len(fields) >= 2 && fields[1] == "(" {
@@ -260,54 +351,206 @@ func parseGoMod(modRoot, goModPath string) *moduleInfo {
 	return mod
 }
 
+func parseGoWork(workPath string) *workspaceInfo {
+	f, err := os.Open(workPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	workRoot := filepath.Dir(workPath)
+	work := &workspaceInfo{
+		root:     workRoot,
+		filePath: workPath,
+	}
+
+	addUse := func(rawDir string) {
+		if rawDir == "" {
+			return
+		}
+		useDir := filepath.FromSlash(rawDir)
+		if !filepath.IsAbs(useDir) {
+			useDir = filepath.Join(workRoot, useDir)
+		}
+		useDir = filepath.Clean(useDir)
+		goModPath := filepath.Join(useDir, "go.mod")
+		if info, err := os.Stat(goModPath); err == nil && !info.IsDir() {
+			if mod := parseGoMod(useDir, goModPath); mod != nil {
+				work.modules = append(work.modules, mod)
+			}
+		}
+	}
+
+	var block string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := strings.TrimSpace(stripGoModComment(sc.Text()))
+		if line == "" {
+			continue
+		}
+		if block != "" {
+			if line == ")" {
+				block = ""
+				continue
+			}
+			switch block {
+			case "use":
+				if toks := splitGoModTokens(line); len(toks) >= 1 {
+					addUse(toks[0])
+				}
+			case "replace":
+				if rep, ok := parseGoModReplaceLine(workRoot, line); ok {
+					work.replaces = append(work.replaces, rep)
+				}
+			}
+			continue
+		}
+		fields := splitGoModTokens(line)
+		if len(fields) == 0 {
+			continue
+		}
+		switch fields[0] {
+		case "use":
+			if len(fields) >= 2 && fields[1] == "(" {
+				block = "use"
+			} else if len(fields) >= 2 {
+				addUse(fields[1])
+			}
+		case "replace":
+			if len(fields) >= 2 && fields[1] == "(" {
+				block = "replace"
+			} else if rep, ok := parseGoModReplaceLine(workRoot, strings.TrimSpace(strings.TrimPrefix(line, "replace"))); ok {
+				work.replaces = append(work.replaces, rep)
+			}
+		}
+	}
+	return work
+}
+
 func stripGoModComment(line string) string {
 	inQuote := false
+	escaped := false
 	for i := 0; i < len(line); i++ {
-		if line[i] == '"' {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inQuote && c == '\\' {
+			escaped = true
+			continue
+		}
+		if c == '"' {
 			inQuote = !inQuote
-		} else if !inQuote && line[i] == '/' && i+1 < len(line) && line[i+1] == '/' {
+		} else if !inQuote && c == '/' && i+1 < len(line) && line[i+1] == '/' {
 			return line[:i]
 		}
 	}
 	return line
 }
 
-func unquoteGoModToken(tok string) string {
-	return strings.Trim(tok, `"`)
+// splitGoModTokens splits a go.mod / go.work directive line into unquoted
+// tokens, preserving spaces inside double-quoted or backtick-quoted strings.
+func splitGoModTokens(line string) []string {
+	var out []string
+	i := 0
+	for i < len(line) {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r') {
+			i++
+		}
+		if i >= len(line) {
+			break
+		}
+		switch line[i] {
+		case '"':
+			start := i
+			i++
+			for i < len(line) {
+				if line[i] == '\\' && i+1 < len(line) {
+					i += 2
+					continue
+				}
+				if line[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+			tok := line[start:i]
+			if uq, err := strconv.Unquote(tok); err == nil {
+				out = append(out, uq)
+			} else {
+				out = append(out, strings.Trim(tok, `"`))
+			}
+		case '`':
+			start := i
+			i++
+			for i < len(line) && line[i] != '`' {
+				i++
+			}
+			if i < len(line) {
+				i++
+			}
+			out = append(out, strings.Trim(line[start:i], "`"))
+		default:
+			start := i
+			for i < len(line) && line[i] != ' ' && line[i] != '\t' && line[i] != '\r' {
+				i++
+			}
+			out = append(out, line[start:i])
+		}
+	}
+	return out
 }
 
 func parseGoModDirectiveLine(mod *moduleInfo, kind, line string) {
 	switch kind {
 	case "require":
-		fields := strings.Fields(line)
+		fields := splitGoModTokens(line)
 		if len(fields) >= 2 {
-			mod.requires[unquoteGoModToken(fields[0])] = unquoteGoModToken(fields[1])
+			mod.requires[fields[0]] = fields[1]
 		}
 	case "replace":
-		left, right, ok := strings.Cut(line, "=>")
-		if !ok {
-			return
+		if rep, ok := parseGoModReplaceLine(mod.root, line); ok {
+			mod.replaces = append(mod.replaces, rep)
 		}
-		lfields := strings.Fields(strings.TrimSpace(left))
-		rfields := strings.Fields(strings.TrimSpace(right))
-		if len(lfields) == 0 || len(rfields) == 0 {
-			return
-		}
-		oldPath := unquoteGoModToken(lfields[0])
-		newTarget := unquoteGoModToken(rfields[0])
-		rep := modReplace{oldPath: oldPath}
-		if len(rfields) == 1 {
-			localDir := newTarget
-			if !filepath.IsAbs(localDir) {
-				localDir = filepath.Join(mod.root, filepath.FromSlash(localDir))
-			}
-			rep.localDir = filepath.Clean(localDir)
-		} else {
-			rep.newPath = newTarget
-			rep.newVer = unquoteGoModToken(rfields[1])
-		}
-		mod.replaces = append(mod.replaces, rep)
 	}
+}
+
+func parseGoModReplaceLine(baseDir, line string) (modReplace, bool) {
+	left, right, ok := strings.Cut(line, "=>")
+	if !ok {
+		return modReplace{}, false
+	}
+	lfields := splitGoModTokens(strings.TrimSpace(left))
+	rfields := splitGoModTokens(strings.TrimSpace(right))
+	if len(lfields) == 0 || len(rfields) == 0 {
+		return modReplace{}, false
+	}
+	oldPath := lfields[0]
+	newTarget := rfields[0]
+	rep := modReplace{oldPath: oldPath}
+	if len(rfields) == 1 {
+		localDir := filepath.FromSlash(newTarget)
+		if !filepath.IsAbs(localDir) {
+			localDir = filepath.Join(baseDir, localDir)
+		}
+		rep.localDir = filepath.Clean(localDir)
+	} else {
+		rep.newPath = newTarget
+		rep.newVer = rfields[1]
+	}
+	return rep, true
+}
+
+func cacheScopeRoot(rootMod *moduleInfo, work *workspaceInfo) string {
+	if work != nil && work.filePath != "" {
+		return "work:" + work.filePath
+	}
+	if rootMod != nil {
+		return rootMod.root
+	}
+	return ""
 }
 
 // checkPackage type-checks files belonging to a target package and returns
@@ -317,6 +560,7 @@ func (tc *typeChecker) checkPackage(fset *token.FileSet, dir, pkgPath string, fi
 		return nil, nil
 	}
 	rootMod := tc.moduleForDir(dir)
+	work := tc.workspaceForDir(dir)
 	checkPath := pkgPath
 	if checkPath == "" {
 		checkPath = files[0].Name.Name
@@ -334,7 +578,7 @@ func (tc *typeChecker) checkPackage(fset *token.FileSet, dir, pkgPath string, fi
 		checkFiles[i] = stripBlankImports(f)
 	}
 
-	imp := &modImporter{tc: tc, rootMod: rootMod}
+	imp := &modImporter{tc: tc, rootMod: rootMod, work: work}
 	cfg := types.Config{
 		Importer:         imp,
 		Sizes:            tc.sizes,
@@ -345,9 +589,9 @@ func (tc *typeChecker) checkPackage(fset *token.FileSet, dir, pkgPath string, fi
 	if pkg != nil && !pkg.Complete() {
 		pkg.MarkComplete()
 	}
-	if cacheResult && pkg != nil && rootMod != nil && pkgPath != "" {
+	if cacheResult && pkg != nil && (rootMod != nil || work != nil) && pkgPath != "" {
 		entry := &pkgCacheEntry{pkg: pkg}
-		key := pkgCacheKey{modRoot: rootMod.root, importPath: pkgPath}
+		key := pkgCacheKey{scopeRoot: cacheScopeRoot(rootMod, work), importPath: pkgPath}
 		if _, exists := tc.pkgCache[key]; !exists {
 			tc.pkgCache[key] = entry
 		}
@@ -363,6 +607,7 @@ func (tc *typeChecker) checkPackage(fset *token.FileSet, dir, pkgPath string, fi
 type modImporter struct {
 	tc      *typeChecker
 	rootMod *moduleInfo
+	work    *workspaceInfo
 }
 
 func (m *modImporter) Import(importPath string) (*types.Package, error) {
@@ -376,7 +621,7 @@ func (m *modImporter) ImportFrom(importPath, srcDir string, _ types.ImportMode) 
 	if importPath == "C" {
 		return nil, fmt.Errorf("cgo import %q not supported", importPath)
 	}
-	return m.tc.importPackage(m.rootMod, importPath, srcDir)
+	return m.tc.importPackage(m.rootMod, m.work, importPath, srcDir)
 }
 
 func isStdlibImport(importPath string) bool {
@@ -387,27 +632,27 @@ func isStdlibImport(importPath string) bool {
 	return !strings.Contains(first, ".")
 }
 
-func (tc *typeChecker) importPackage(rootMod *moduleInfo, importPath, srcDir string) (*types.Package, error) {
+func (tc *typeChecker) importPackage(rootMod *moduleInfo, work *workspaceInfo, importPath, srcDir string) (*types.Package, error) {
 	isStd := isStdlibImport(importPath)
 
 	// Handle stdlib vendor imports (e.g. golang.org/x/net/... imported by stdlib net).
 	if !isStd && tc.goroot != "" && srcDir != "" && isWithinDir(srcDir, filepath.Join(tc.goroot, "src")) {
 		vendorDir := filepath.Join(tc.goroot, "src", "vendor", filepath.FromSlash(importPath))
 		if isDir(vendorDir) {
-			key := pkgCacheKey{modRoot: "", importPath: "vendor/" + importPath}
-			return tc.loadAndCacheDir(key, nil, importPath, vendorDir)
+			key := pkgCacheKey{scopeRoot: "", importPath: "vendor/" + importPath}
+			return tc.loadAndCacheDir(key, nil, nil, importPath, vendorDir)
 		}
 	}
 
 	if isStd {
-		key := pkgCacheKey{modRoot: "", importPath: importPath}
+		key := pkgCacheKey{scopeRoot: "", importPath: importPath}
 		if entry, ok := tc.pkgCache[key]; ok {
 			return entry.pkg, entry.err
 		}
 		if tc.goroot != "" {
 			stdDir := filepath.Join(tc.goroot, "src", filepath.FromSlash(importPath))
 			if isDir(stdDir) {
-				return tc.loadAndCacheDir(key, nil, importPath, stdDir)
+				return tc.loadAndCacheDir(key, nil, nil, importPath, stdDir)
 			}
 		}
 		if !tc.defaultImpFailed && tc.defaultImp != nil {
@@ -421,24 +666,20 @@ func (tc *typeChecker) importPackage(rootMod *moduleInfo, importPath, srcDir str
 		return nil, errImportMiss
 	}
 
-	modRoot := ""
-	if rootMod != nil {
-		modRoot = rootMod.root
-	}
-	key := pkgCacheKey{modRoot: modRoot, importPath: importPath}
+	key := pkgCacheKey{scopeRoot: cacheScopeRoot(rootMod, work), importPath: importPath}
 	if entry, ok := tc.pkgCache[key]; ok {
 		return entry.pkg, entry.err
 	}
 
-	dir, depRootMod := tc.resolveImportDir(rootMod, importPath, srcDir)
+	dir, depRootMod := tc.resolveImportDir(rootMod, work, importPath, srcDir)
 	if dir == "" {
 		tc.pkgCache[key] = &pkgCacheEntry{err: errImportMiss}
 		return nil, errImportMiss
 	}
-	return tc.loadAndCacheDir(key, depRootMod, importPath, dir)
+	return tc.loadAndCacheDir(key, depRootMod, work, importPath, dir)
 }
 
-func (tc *typeChecker) loadAndCacheDir(key pkgCacheKey, rootMod *moduleInfo, importPath, dir string) (*types.Package, error) {
+func (tc *typeChecker) loadAndCacheDir(key pkgCacheKey, rootMod *moduleInfo, work *workspaceInfo, importPath, dir string) (*types.Package, error) {
 	if entry, ok := tc.pkgCache[key]; ok {
 		return entry.pkg, entry.err
 	}
@@ -457,7 +698,7 @@ func (tc *typeChecker) loadAndCacheDir(key pkgCacheKey, rootMod *moduleInfo, imp
 	defer delete(tc.loading, absDir)
 
 	fset := token.NewFileSet()
-	astFiles := tc.parseDependencyDir(fset, absDir)
+	astFiles := tc.parseDependencyDir(fset, rootMod, work, absDir)
 	if len(astFiles) == 0 {
 		entry := &pkgCacheEntry{err: errImportMiss}
 		tc.pkgCache[key] = entry
@@ -465,7 +706,7 @@ func (tc *typeChecker) loadAndCacheDir(key pkgCacheKey, rootMod *moduleInfo, imp
 		return nil, errImportMiss
 	}
 
-	imp := &modImporter{tc: tc, rootMod: rootMod}
+	imp := &modImporter{tc: tc, rootMod: rootMod, work: work}
 	cfg := types.Config{
 		Importer:         imp,
 		Sizes:            tc.sizes,
@@ -491,7 +732,7 @@ func (tc *typeChecker) loadAndCacheDir(key pkgCacheKey, rootMod *moduleInfo, imp
 	return pkg, nil
 }
 
-func (tc *typeChecker) parseDependencyDir(fset *token.FileSet, dir string) []*ast.File {
+func (tc *typeChecker) parseDependencyDir(fset *token.FileSet, rootMod *moduleInfo, work *workspaceInfo, dir string) []*ast.File {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -533,10 +774,93 @@ func (tc *typeChecker) parseDependencyDir(fset *token.FileSet, dir string) []*as
 		} else if f.Name.Name != pkgName {
 			continue
 		}
-		pruneDependencyFile(f)
+		tc.pruneDependencyFile(rootMod, work, dir, f)
 		files = append(files, f)
 	}
+	if pkgName != "" {
+		tc.pkgNameCache[dir] = pkgName
+	}
 	return files
+}
+
+// declaredPackageName reads and caches the declared `package <name>` of dir
+// using parser.PackageClauseOnly so pruneDependencyFile can match imports whose
+// declared package name differs from their import path.
+func (tc *typeChecker) declaredPackageName(dir string) string {
+	if tc == nil || dir == "" {
+		return ""
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		absDir = filepath.Clean(dir)
+	}
+	if name, ok := tc.pkgNameCache[absDir]; ok {
+		return name
+	}
+	entries, err := os.ReadDir(absDir)
+	if err != nil {
+		tc.pkgNameCache[absDir] = ""
+		return ""
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, ".") {
+			continue
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	fset := token.NewFileSet()
+	for _, name := range names {
+		match, err := tc.bctx.MatchFile(absDir, name)
+		if err != nil || !match {
+			continue
+		}
+		fullPath := filepath.Join(absDir, name)
+		src, err := os.ReadFile(fullPath)
+		if err != nil || hasBuildIgnore(src) {
+			continue
+		}
+		f, err := parser.ParseFile(fset, fullPath, src, parser.PackageClauseOnly)
+		if err != nil || f.Name == nil || f.Name.Name == "main" {
+			continue
+		}
+		tc.pkgNameCache[absDir] = f.Name.Name
+		return f.Name.Name
+	}
+	tc.pkgNameCache[absDir] = ""
+	return ""
+}
+
+func (tc *typeChecker) resolveImportPackageName(rootMod *moduleInfo, work *workspaceInfo, importPath, srcDir string) string {
+	if tc == nil || importPath == "" || importPath == "unsafe" || importPath == "C" {
+		return ""
+	}
+	if isStdlibImport(importPath) {
+		if tc.goroot != "" {
+			stdDir := filepath.Join(tc.goroot, "src", filepath.FromSlash(importPath))
+			if isDir(stdDir) {
+				return tc.declaredPackageName(stdDir)
+			}
+		}
+		return ""
+	}
+	if tc.goroot != "" && srcDir != "" && isWithinDir(srcDir, filepath.Join(tc.goroot, "src")) {
+		vendorDir := filepath.Join(tc.goroot, "src", "vendor", filepath.FromSlash(importPath))
+		if isDir(vendorDir) {
+			return tc.declaredPackageName(vendorDir)
+		}
+	}
+	depDir, _ := tc.resolveImportDir(rootMod, work, importPath, srcDir)
+	if depDir == "" {
+		return ""
+	}
+	return tc.declaredPackageName(depDir)
 }
 
 // stripBlankImports returns a shallow copy of f without blank `_` import specs
@@ -587,11 +911,25 @@ func stripBlankImports(f *ast.File) *ast.File {
 	return &cp
 }
 
+func (tc *typeChecker) pruneDependencyFile(rootMod *moduleInfo, work *workspaceInfo, srcDir string, f *ast.File) {
+	pruneDependencyFileWithResolver(f, func(importPath string) string {
+		return tc.resolveImportPackageName(rootMod, work, importPath, srcDir)
+	})
+}
+
 // pruneDependencyFile strips function bodies and imports only used inside
 // function bodies from a dependency AST file that will be type-checked with
-// IgnoreFuncBodies: true. This preserves 100% of exported and package-level
-// type signatures while avoiding loading heavy transitive body-only packages.
+// IgnoreFuncBodies: true.
 func pruneDependencyFile(f *ast.File) {
+	pruneDependencyFileWithResolver(f, nil)
+}
+
+// pruneDependencyFileWithResolver strips function bodies and body-only imports.
+// When resolvePkgName is non-nil and returns a package's declared Go package
+// name (e.g. `package yaml` for `gopkg.in/yaml.v3`, or an arbitrary name that
+// differs from the import path), it matches against that exact identifier;
+// otherwise it falls back to importPathMaybeUsed heuristics.
+func pruneDependencyFileWithResolver(f *ast.File, resolvePkgName func(importPath string) string) {
 	if f == nil {
 		return
 	}
@@ -640,6 +978,11 @@ func pruneDependencyFile(f *ast.File) {
 			}
 		}
 		rawPath := strings.Trim(imp.Path.Value, `"`)
+		if resolvePkgName != nil {
+			if declName := resolvePkgName(rawPath); declName != "" {
+				return usedIdents[declName]
+			}
+		}
 		return importPathMaybeUsed(rawPath, usedIdents)
 	}
 
@@ -668,49 +1011,132 @@ func pruneDependencyFile(f *ast.File) {
 	f.Decls = keptDecls
 }
 
+func isMajorVersionSegment(seg string) bool {
+	if len(seg) < 2 || seg[0] != 'v' {
+		return false
+	}
+	for i := 1; i < len(seg); i++ {
+		if seg[i] < '0' || seg[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func segmentMatchesUsed(seg string, used map[string]bool) bool {
+	if seg == "" {
+		return false
+	}
+	if used[seg] {
+		return true
+	}
+	// Handle dotted segments such as "yaml.v3", "go.uuid", "foo.bar.v2".
+	if strings.Contains(seg, ".") {
+		for part := range strings.SplitSeq(seg, ".") {
+			if part != "" && !isMajorVersionSegment(part) && segmentMatchesUsed(part, used) {
+				return true
+			}
+		}
+	}
+	// Handle hyphenated segments such as "go-foo", "go-foo-bar", "foo-v2".
+	if strings.Contains(seg, "-") {
+		parts := strings.Split(seg, "-")
+		if used[strings.Join(parts, "")] || used[strings.Join(parts, "_")] {
+			return true
+		}
+		for i := range parts {
+			if parts[i] != "" && !isMajorVersionSegment(parts[i]) && used[parts[i]] {
+				return true
+			}
+			// Suffixes such as "go-foo-bar" -> "foobar", "foo_bar", "bar".
+			if i > 0 {
+				suffix := parts[i:]
+				if used[strings.Join(suffix, "")] || used[strings.Join(suffix, "_")] {
+					return true
+				}
+			}
+			// Prefixes such as "foo-bar-v2" -> "foobar", "foo_bar".
+			if i > 0 && i < len(parts) {
+				prefix := parts[:i]
+				if used[strings.Join(prefix, "")] || used[strings.Join(prefix, "_")] {
+					return true
+				}
+			}
+		}
+	}
+	// Handle underscore-suffixed version segments such as "foo_v2" or "go_foo".
+	if strings.Contains(seg, "_") {
+		if before, after, ok := strings.Cut(seg, "_"); ok {
+			if before == "go" && after != "" && used[after] {
+				return true
+			}
+			if isMajorVersionSegment(after) && used[before] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func importPathMaybeUsed(importPath string, used map[string]bool) bool {
 	parts := strings.Split(importPath, "/")
-	for i := len(parts) - 1; i >= 0 && i >= len(parts)-2; i-- {
-		seg := parts[i]
-		if used[seg] {
+	end := len(parts) - 1
+	// Skip trailing Go major-version path segments (e.g. foo/bar/v2 -> bar).
+	for end > 0 && isMajorVersionSegment(parts[end]) {
+		if used[parts[end]] {
 			return true
 		}
-		if base, _, ok := strings.Cut(seg, "."); ok && used[base] {
-			return true
-		}
-		if _, after, ok := strings.Cut(seg, "-"); ok && used[after] {
-			return true
-		}
-		if before, _, ok := strings.Cut(seg, "-"); ok && used[before] {
-			return true
-		}
-		cleaned := strings.ReplaceAll(seg, "-", "")
-		if used[cleaned] {
+		end--
+	}
+	for i := end; i >= 0 && i >= end-1; i-- {
+		if segmentMatchesUsed(parts[i], used) {
 			return true
 		}
 	}
 	return false
 }
 
-func (tc *typeChecker) resolveImportDir(rootMod *moduleInfo, importPath, srcDir string) (dir string, nextRootMod *moduleInfo) {
+func (tc *typeChecker) resolveImportDir(rootMod *moduleInfo, work *workspaceInfo, importPath, srcDir string) (dir string, nextRootMod *moduleInfo) {
 	var srcMod *moduleInfo
 	if srcDir != "" {
 		srcMod = tc.moduleForDir(srcDir)
 	}
 
-	// 1. Check rootMod replaces first (in Go, main module replace directives win).
-	if rootMod != nil {
-		if d := tc.resolveReplace(rootMod, importPath); d != "" {
-			// If replaced by a local module (e.g. examples/sqlite -> ../..), keep
-			// rootMod for MVS resolution while allowing the replaced dir's own go.mod
-			// to be discovered via srcDir on transitive imports.
+	// 1. Workspace go.work replace directives take highest precedence.
+	if work != nil {
+		if d := tc.resolveReplaces(work.replaces, importPath); d != "" {
 			return d, rootMod
 		}
 	}
 
-	// 2. Check srcMod local package and replaces (when inside a different module).
+	// 2. Check rootMod replaces (in single-module mode, main module replace wins).
+	if rootMod != nil {
+		if d := tc.resolveReplaces(rootMod.replaces, importPath); d != "" {
+			return d, rootMod
+		}
+	}
+
+	// 3. Check workspace `use` modules (longest matching module path wins).
+	if work != nil {
+		var bestDir string
+		bestLen := -1
+		for _, useMod := range work.modules {
+			if useMod == nil || len(useMod.path) <= bestLen {
+				continue
+			}
+			if d := resolveLocalModule(useMod, importPath); d != "" {
+				bestDir = d
+				bestLen = len(useMod.path)
+			}
+		}
+		if bestDir != "" {
+			return bestDir, rootMod
+		}
+	}
+
+	// 4. Check srcMod local package and replaces (when inside a different module).
 	if srcMod != nil && srcMod != rootMod {
-		if d := tc.resolveReplace(srcMod, importPath); d != "" {
+		if d := tc.resolveReplaces(srcMod.replaces, importPath); d != "" {
 			return d, rootMod
 		}
 		if d := resolveLocalModule(srcMod, importPath); d != "" {
@@ -718,7 +1144,7 @@ func (tc *typeChecker) resolveImportDir(rootMod *moduleInfo, importPath, srcDir 
 		}
 	}
 
-	// 3. Check rootMod local package and vendor.
+	// 5. Check rootMod local package and vendor.
 	if rootMod != nil {
 		if d := resolveLocalModule(rootMod, importPath); d != "" {
 			return d, rootMod
@@ -729,14 +1155,38 @@ func (tc *typeChecker) resolveImportDir(rootMod *moduleInfo, importPath, srcDir 
 		}
 	}
 
-	// 4. Check rootMod requires in GOMODCACHE.
+	// 6. Check replace directives in other workspace modules.
+	if work != nil {
+		for _, useMod := range work.modules {
+			if useMod == nil || useMod == rootMod || useMod == srcMod {
+				continue
+			}
+			if d := tc.resolveReplaces(useMod.replaces, importPath); d != "" {
+				return d, rootMod
+			}
+		}
+	}
+
+	// 7. Check rootMod requires in GOMODCACHE.
 	if rootMod != nil {
 		if d := tc.resolveRequire(rootMod, importPath); d != "" {
 			return d, rootMod
 		}
 	}
 
-	// 5. Fallback to srcMod requires in GOMODCACHE (e.g. deps of a local replace).
+	// 8. Check workspace module requires in GOMODCACHE.
+	if work != nil {
+		for _, useMod := range work.modules {
+			if useMod == nil || useMod == rootMod {
+				continue
+			}
+			if d := tc.resolveRequire(useMod, importPath); d != "" {
+				return d, rootMod
+			}
+		}
+	}
+
+	// 9. Fallback to srcMod requires in GOMODCACHE (e.g. deps of a local replace).
 	if srcMod != nil && srcMod != rootMod {
 		if d := tc.resolveRequire(srcMod, importPath); d != "" {
 			return d, rootMod
@@ -766,10 +1216,10 @@ func resolveLocalModule(mod *moduleInfo, importPath string) string {
 	return ""
 }
 
-func (tc *typeChecker) resolveReplace(mod *moduleInfo, importPath string) string {
+func (tc *typeChecker) resolveReplaces(replaces []modReplace, importPath string) string {
 	var best *modReplace
-	for i := range mod.replaces {
-		rep := &mod.replaces[i]
+	for i := range replaces {
+		rep := &replaces[i]
 		if importPath == rep.oldPath || strings.HasPrefix(importPath, rep.oldPath+"/") {
 			if best == nil || len(rep.oldPath) > len(best.oldPath) {
 				best = rep
@@ -955,13 +1405,7 @@ func resolveCallFunc(info *types.Info, call *ast.CallExpr) (pkgPath, name string
 	if info == nil || call == nil {
 		return "", "", nil, false
 	}
-	fun := unwrapParens(call.Fun)
-	switch f := fun.(type) {
-	case *ast.IndexExpr:
-		fun = unwrapParens(f.X)
-	case *ast.IndexListExpr:
-		fun = unwrapParens(f.X)
-	}
+	fun := stripIndexExpr(call.Fun)
 	switch f := fun.(type) {
 	case *ast.Ident:
 		if obj, exists := info.Uses[f]; exists {
@@ -1011,4 +1455,201 @@ func hasMethod(t types.Type, name string) bool {
 	obj, _, _ := types.LookupFieldOrMethod(t, true, nil, name)
 	_, ok := obj.(*types.Func)
 	return ok
+}
+
+func isGGUICanvasType(t types.Type) bool {
+	pkgPath, name, _, _, ok := namedTypeInfo(t)
+	return ok && pkgPath == pkgPathGGUI && name == "Canvas"
+}
+
+func isGGUIWidgetType(t types.Type) bool {
+	if !isValidType(t) {
+		return false
+	}
+	t = types.Unalias(t)
+	if tp, ok := t.(*types.TypeParam); ok {
+		return isGGUIWidgetType(tp.Constraint())
+	}
+	if pkgPath, name, _, _, ok := namedTypeInfo(t); ok && pkgPath == pkgPathGGUI && name == "Widget" {
+		return true
+	}
+	return hasMethod(t, "Layout") && hasMethod(t, "Paint")
+}
+
+func isGGUIOverlayType(t types.Type) bool {
+	if !isValidType(t) {
+		return false
+	}
+	if pkgPath, name, _, _, ok := namedTypeInfo(t); ok && pkgPath == pkgPathGGUI && name == "Overlay" {
+		return true
+	}
+	return hasMethod(t, "OverlaySpec")
+}
+
+func isGGUIProxyWidgetType(t types.Type) bool {
+	if !isValidType(t) {
+		return false
+	}
+	return hasMethod(t, "ProxyChild") || hasMethod(t, "ProxyChildIn")
+}
+
+// sameNamedValueType reports whether a and b are both non-pointer named types
+// referring to the same type declaration (including generic instantiations).
+func sameNamedValueType(a, b types.Type) bool {
+	if !isValidType(a) || !isValidType(b) {
+		return false
+	}
+	if isPointerType(a) || isPointerType(b) {
+		return false
+	}
+	na, okA := types.Unalias(a).(*types.Named)
+	nb, okB := types.Unalias(b).(*types.Named)
+	if !okA || !okB || na.Obj() == nil || nb.Obj() == nil {
+		return false
+	}
+	return na.Origin().Obj() == nb.Origin().Obj()
+}
+
+// hasValueFluentMethod reports whether non-pointer named type t declares at
+// least one exported value-receiver method returning the same value type t.
+func hasValueFluentMethod(t types.Type) bool {
+	if !isValidType(t) || isPointerType(t) {
+		return false
+	}
+	named, ok := types.Unalias(t).(*types.Named)
+	if !ok || named == nil || named.Obj() == nil {
+		return false
+	}
+	ms := types.NewMethodSet(named)
+	for sel := range ms.Methods() {
+		fn, isFn := sel.Obj().(*types.Func)
+		if !isFn || !fn.Exported() {
+			continue
+		}
+		sig, isSig := fn.Type().(*types.Signature)
+		if !isSig || sig.Recv() == nil || isPointerType(sig.Recv().Type()) {
+			continue
+		}
+		if sig.Results().Len() == 1 && sameNamedValueType(named, sig.Results().At(0).Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+// findReactiveMethod searches the method set of t (and *t when t is not a
+// pointer/interface) for an unexported reactive method in pkgPathReactive.
+func findReactiveMethod(t types.Type, methodName string) *types.Func {
+	if !isValidType(t) {
+		return nil
+	}
+	checkSet := func(ms *types.MethodSet) *types.Func {
+		for sel := range ms.Methods() {
+			fn, ok := sel.Obj().(*types.Func)
+			if !ok || fn.Name() != methodName || fn.Pkg() == nil {
+				continue
+			}
+			if fn.Pkg().Path() == pkgPathReactive {
+				return fn
+			}
+		}
+		return nil
+	}
+	if fn := checkSet(types.NewMethodSet(t)); fn != nil {
+		return fn
+	}
+	if !isPointerType(t) {
+		if _, isIface := types.Unalias(t).Underlying().(*types.Interface); !isIface {
+			return checkSet(types.NewMethodSet(types.NewPointer(t)))
+		}
+	}
+	return nil
+}
+
+// unwrapReactiveSourceType checks whether t implements internal/reactive's
+// sealed Source[T] interface (via its getIn(*Scope) T method), returning T.
+func unwrapReactiveSourceType(t types.Type) (types.Type, bool) {
+	fn := findReactiveMethod(t, "getIn")
+	if fn == nil {
+		return nil, false
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Params().Len() != 1 || sig.Results().Len() != 1 {
+		return nil, false
+	}
+	return sig.Results().At(0).Type(), true
+}
+
+// isWidgetCallbackType reports whether t is a function type whose single return
+// value is ggui.Widget (or a type implementing/constrained by ggui.Widget).
+func isWidgetCallbackType(t types.Type) bool {
+	if !isValidType(t) {
+		return false
+	}
+	sig, ok := types.Unalias(t).Underlying().(*types.Signature)
+	if !ok || sig.Results().Len() != 1 {
+		return false
+	}
+	return isGGUIWidgetType(sig.Results().At(0).Type())
+}
+
+// signatureHasWidgetBuilderParam reports whether fn's uninstantiated (origin)
+// signature accepts a callback parameter returning ggui.Widget. Checking the
+// origin avoids matching generic helpers like Derived[T](func(Read) T) when
+// instantiated with T = ggui.Widget.
+func signatureHasWidgetBuilderParam(fn *types.Func) bool {
+	if fn == nil {
+		return false
+	}
+	sig, ok := fn.Origin().Type().(*types.Signature)
+	if !ok || sig.Params() == nil {
+		return false
+	}
+	n := sig.Params().Len()
+	for i := range n {
+		pt := sig.Params().At(i).Type()
+		if sig.Variadic() && i == n-1 {
+			if sl, isSlice := types.Unalias(pt).(*types.Slice); isSlice {
+				pt = sl.Elem()
+			}
+		}
+		if isWidgetCallbackType(pt) {
+			return true
+		}
+	}
+	return false
+}
+
+// widgetArgExprsFromSignature returns the argument expressions in call whose
+// corresponding parameter in sig accepts a ggui.Widget (or, when includeCallbacks
+// is true, a callback returning ggui.Widget).
+func widgetArgExprsFromSignature(sig *types.Signature, call *ast.CallExpr, includeCallbacks bool) []ast.Expr {
+	if sig == nil || call == nil || sig.Params() == nil || len(call.Args) == 0 {
+		return nil
+	}
+	nParams := sig.Params().Len()
+	if nParams == 0 {
+		return nil
+	}
+	var out []ast.Expr
+	for i, arg := range call.Args {
+		if call.Ellipsis.IsValid() && i == len(call.Args)-1 {
+			break
+		}
+		var pt types.Type
+		if sig.Variadic() && i >= nParams-1 {
+			if sl, ok := types.Unalias(sig.Params().At(nParams - 1).Type()).(*types.Slice); ok {
+				pt = sl.Elem()
+			}
+		} else if i < nParams {
+			pt = sig.Params().At(i).Type()
+		}
+		if pt == nil {
+			continue
+		}
+		if isGGUIWidgetType(pt) || (includeCallbacks && isWidgetCallbackType(pt)) {
+			out = append(out, arg)
+		}
+	}
+	return out
 }

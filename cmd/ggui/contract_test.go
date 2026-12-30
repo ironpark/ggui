@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/scaffold"
+	"github.com/ironpark/ggui/cmd/ggui/internal/vet"
 )
 
 // TestContract statically verifies via go/parser that constants and wire-format
@@ -93,6 +94,90 @@ func TestContract(t *testing.T) {
 				cliFile:   filepath.Join("internal", "installer", "installer.go"),
 				cliConst:  "ScopeMachine",
 			},
+			{
+				name:      "webview2_marker",
+				rootFile:  filepath.Join(root, "webview.go"),
+				rootConst: "webViewMarker",
+				cliFile:   filepath.Join("internal", "webview2", "webview2.go"),
+				cliConst:  "Marker",
+			},
+			{
+				name:      "remote_socket_env",
+				rootFile:  filepath.Join(root, "internal", "platform", "remotedisplay", "on.go"),
+				rootConst: "envSocket",
+				cliFile:   filepath.Join("internal", "dev", "native.go"),
+				cliConst:  "remoteSocketEnv",
+			},
+			{
+				name:      "viewer_cmd_building",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "cmdBuilding",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "Building",
+			},
+			{
+				name:      "viewer_cmd_build_failed",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "cmdBuildFailed",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "BuildFailed",
+			},
+			{
+				name:      "viewer_cmd_app_exited",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "cmdAppExited",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "AppExited",
+			},
+			{
+				name:      "viewer_cmd_clear",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "cmdClear",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "Clear",
+			},
+			{
+				name:      "viewer_cmd_quit",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "cmdQuit",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "Quit",
+			},
+			{
+				name:      "viewer_ev_ready",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "evReady",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "Ready",
+			},
+			{
+				name:      "viewer_ev_app_attached",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "evAppAttached",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "AppAttached",
+			},
+			{
+				name:      "viewer_ev_first_frame",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "evFirstFrame",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "FirstFrame",
+			},
+			{
+				name:      "viewer_ev_app_detached",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "evAppDetached",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "AppDetached",
+			},
+			{
+				name:      "viewer_ev_window_closed",
+				rootFile:  filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootConst: "evWindowClosed",
+				cliFile:   filepath.Join("internal", "viewer", "process.go"),
+				cliConst:  "WindowClosed",
+			},
 		}
 
 		for _, tc := range cases {
@@ -112,6 +197,15 @@ func TestContract(t *testing.T) {
 			if got != "bridge.RecordEnv" {
 				t.Errorf("dev/record/request.go const EnvVar = %q, want %q", got, "bridge.RecordEnv")
 			}
+		})
+
+		t.Run("buildIDVar_matches_appid_buildID", func(t *testing.T) {
+			cliVar := parseConstLiteral(t, filepath.Join("internal", "build", "build.go"), "buildIDVar")
+			wantVar := scaffold.GGUI + ".buildID"
+			if cliVar != wantVar {
+				t.Errorf("internal/build/build.go const buildIDVar = %q, want %q", cliVar, wantVar)
+			}
+			assertStringVar(t, filepath.Join(root, "appid.go"), "buildID")
 		})
 	})
 
@@ -191,6 +285,86 @@ func TestContract(t *testing.T) {
 						formatTagMap(rootTags), formatTagMap(cliTags))
 				}
 			})
+		}
+
+		// Viewer protocol structs in cmd/ggviewer/control.go carry extra -debug
+		// fields beyond the subset sent/received by cmd/ggui/internal/viewer.
+		subsetCases := []struct {
+			name     string
+			rootFile string
+			rootType string
+			cliFile  string
+			cliType  string
+		}{
+			{
+				name:     "viewer.Command",
+				rootFile: filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootType: "command",
+				cliFile:  filepath.Join("internal", "viewer", "process.go"),
+				cliType:  "Command",
+			},
+			{
+				name:     "viewer.Event",
+				rootFile: filepath.Join(root, "cmd", "ggviewer", "control.go"),
+				rootType: "event",
+				cliFile:  filepath.Join("internal", "viewer", "process.go"),
+				cliType:  "Event",
+			},
+		}
+		for _, tc := range subsetCases {
+			t.Run(tc.name, func(t *testing.T) {
+				rootTags := parseStructJSONTags(t, tc.rootFile, tc.rootType)
+				cliTags := parseStructJSONTags(t, tc.cliFile, tc.cliType)
+				for field, cliTag := range cliTags {
+					rootTag, ok := rootTags[field]
+					if !ok || rootTag != cliTag {
+						t.Errorf("JSON struct tag mismatch for %s.%s: root=%q (present=%v), cli=%q",
+							tc.cliType, field, rootTag, ok, cliTag)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("vet_fallback_symbols", func(t *testing.T) {
+		pkgCache := make(map[string]*parsedPackageDecls)
+		loadPkg := func(importPath string) *parsedPackageDecls {
+			if p, ok := pkgCache[importPath]; ok {
+				return p
+			}
+			rel := strings.TrimPrefix(importPath, scaffold.GGUI)
+			rel = strings.TrimPrefix(rel, "/")
+			dir := root
+			if rel != "" {
+				dir = filepath.Join(root, filepath.FromSlash(rel))
+			}
+			p := parsePackageDecls(t, dir)
+			pkgCache[importPath] = p
+			return p
+		}
+
+		for pkgPath, syms := range vet.FallbackSymbols() {
+			p := loadPkg(pkgPath)
+			for _, sym := range syms {
+				if !p.decls[sym] {
+					t.Errorf("vet.FallbackSymbols[%q] contains non-existent symbol %q", pkgPath, sym)
+				}
+			}
+		}
+
+		for pkgPath, byRecv := range vet.FallbackMethods() {
+			p := loadPkg(pkgPath)
+			for recv, methods := range byRecv {
+				if !p.decls[recv] {
+					t.Errorf("vet.FallbackMethods[%q] references non-existent type %q", pkgPath, recv)
+					continue
+				}
+				for _, m := range methods {
+					if !p.hasMethod(recv, m) {
+						t.Errorf("vet.FallbackMethods[%q][%q] contains non-existent method %q", pkgPath, recv, m)
+					}
+				}
+			}
 		}
 	})
 }
@@ -324,4 +498,154 @@ func formatTagMap(m map[string]string) string {
 		parts[i] = fmt.Sprintf("%s:%q", k, m[k])
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// assertStringVar verifies that path declares a package-level `var name string`
+// (required for Go linker `-ldflags -X` string injection).
+func assertStringVar(t *testing.T, path, name string) {
+	t.Helper()
+	f := parseGoFile(t, path)
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, ident := range vs.Names {
+				if ident.Name != name {
+					continue
+				}
+				if id, ok := vs.Type.(*ast.Ident); ok && id.Name == "string" {
+					return
+				}
+				t.Fatalf("var %s in %s has type %T, want string", name, path, vs.Type)
+			}
+		}
+	}
+	t.Fatalf("var %s string not found in %s", name, path)
+}
+
+type parsedPackageDecls struct {
+	decls   map[string]bool
+	methods map[string]map[string]bool
+	embeds  map[string][]string
+}
+
+func (p *parsedPackageDecls) hasMethod(typeName, method string) bool {
+	visited := make(map[string]bool)
+	queue := []string{typeName}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		if p.methods[cur][method] {
+			return true
+		}
+		queue = append(queue, p.embeds[cur]...)
+	}
+	return false
+}
+
+func parsePackageDecls(t *testing.T, dir string) *parsedPackageDecls {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("reading package dir %s: %v", dir, err)
+	}
+	res := &parsedPackageDecls{
+		decls:   make(map[string]bool),
+		methods: make(map[string]map[string]bool),
+		embeds:  make(map[string][]string),
+	}
+	fset := token.NewFileSet()
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", filepath.Join(dir, name), err)
+		}
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				if d.Recv == nil {
+					res.decls[d.Name.Name] = true
+					continue
+				}
+				if len(d.Recv.List) == 1 {
+					if recvName := baseTypeIdent(d.Recv.List[0].Type); recvName != "" {
+						if res.methods[recvName] == nil {
+							res.methods[recvName] = make(map[string]bool)
+						}
+						res.methods[recvName][d.Name.Name] = true
+					}
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						res.decls[s.Name.Name] = true
+						switch ty := s.Type.(type) {
+						case *ast.StructType:
+							for _, field := range ty.Fields.List {
+								if len(field.Names) == 0 {
+									if emb := baseTypeIdent(field.Type); emb != "" {
+										res.embeds[s.Name.Name] = append(res.embeds[s.Name.Name], emb)
+									}
+								}
+							}
+						case *ast.InterfaceType:
+							for _, field := range ty.Methods.List {
+								if len(field.Names) == 0 {
+									if emb := baseTypeIdent(field.Type); emb != "" {
+										res.embeds[s.Name.Name] = append(res.embeds[s.Name.Name], emb)
+									}
+									continue
+								}
+								for _, ident := range field.Names {
+									if res.methods[s.Name.Name] == nil {
+										res.methods[s.Name.Name] = make(map[string]bool)
+									}
+									res.methods[s.Name.Name][ident.Name] = true
+								}
+							}
+						}
+					case *ast.ValueSpec:
+						for _, ident := range s.Names {
+							res.decls[ident.Name] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	return res
+}
+
+func baseTypeIdent(expr ast.Expr) string {
+	for {
+		switch e := expr.(type) {
+		case *ast.StarExpr:
+			expr = e.X
+		case *ast.IndexExpr:
+			expr = e.X
+		case *ast.IndexListExpr:
+			expr = e.X
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.Ident:
+			return e.Name
+		default:
+			return ""
+		}
+	}
 }

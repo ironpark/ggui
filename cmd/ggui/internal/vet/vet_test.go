@@ -1,7 +1,9 @@
 package vet
 
 import (
+	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +67,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 func build(n *ggui.StateValue[int]) ggui.Widget {
-	return widget.If(cond, func() ggui.Widget {
+	return ggui.If(cond, func() ggui.Widget {
 		return widget.Textf("%d", n.Get())
 	})
 }
@@ -81,7 +83,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 func build(n *ggui.StateValue[int]) ggui.Widget {
-	return widget.If(cond, func() ggui.Widget {
+	return ggui.If(cond, func() ggui.Widget {
 		// Reactive Derived closure and event handler closure are allowed,
 		// as is passing the signal directly to Textf or Untrack.
 		label := ggui.Derived(func(ggui.Read) string { return fmt.Sprint(n.Get()) })
@@ -1062,7 +1064,7 @@ func build(x ggui.Widget) {
 	_ = widget.Align(widget.Expanded(x))
 	_ = widget.Center(widget.Expanded(x))
 	_ = widget.Padding(widget.Expanded(x), 8)
-	_ = widget.Clip(widget.Spacer())
+	_ = widget.Contain(widget.Spacer())
 }
 `,
 			want: 9,
@@ -1108,8 +1110,8 @@ import (
 func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int], x ggui.Widget, fn func()) {
 	_ = widget.Box(widget.Opacity(widget.Expanded(x), 0.5))
 	_ = widget.Box(widget.Tap(widget.Spacer(), fn))
-	_ = widget.Box(widget.If(cond, func() ggui.Widget { return widget.Expanded(x) }))
-	_ = widget.Box(widget.If(cond, widget.Text("ok")).ElseIf(cond, widget.Flexible(x)).Else(widget.Spacer()))
+	_ = widget.Box(ggui.If(cond, func() ggui.Widget { return widget.Expanded(x) }))
+	_ = widget.Box(ggui.If(cond, widget.Text("ok")).ElseIf(cond, widget.Flexible(x)).Else(widget.Spacer()))
 	_ = widget.Box(ggui.Component(func(b ggui.Build) ggui.Widget { return widget.Flex(x, 1) }))
 	_ = widget.Box(ggui.Remount(key, func(b ggui.Build, k int) ggui.Widget { return widget.Expanded(x) }))
 	_ = widget.Box(ggui.Stable(widget.Expanded(x)))
@@ -1199,7 +1201,7 @@ func build(cond ggui.Source[bool], key ggui.Source[int], envKey ggui.EnvKey[int]
 
 	// Proxy-wrapped children inside Row and Column.
 	c := widget.Column(
-		widget.If(cond, func() ggui.Widget { return widget.Expanded(x) }).
+		ggui.If(cond, func() ggui.Widget { return widget.Expanded(x) }).
 			ElseIf(cond, func() ggui.Widget { return widget.Flexible(y) }).
 			Else(func() ggui.Widget { return widget.Spacer() }),
 		widget.Opacity(widget.Expanded(x), 0.5),
@@ -2082,5 +2084,593 @@ func (s *scroller) localize() {
 	diags = checkSrc(t, structFields)
 	if len(diags) != 1 || diags[0].check != "missingname" {
 		t.Fatalf("expected 1 missingname diagnostic for badBtn only, got %+v", diags)
+	}
+}
+
+func TestMissingNameFormLabelAndFieldCard(t *testing.T) {
+	t.Parallel()
+
+	good := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(lblParam *ui.FormLabelWidget, on *ggui.StateValue[bool]) ggui.Widget {
+	a := ui.FormLabel("Save").For(ui.ButtonWith(widget.Text("x"), nil))
+	b := ui.FormLabel("Mute").Disabled(true).For(ui.ToggleWith(on, widget.Text("m")))
+	lbl := ui.FormLabel("Menu")
+	c := lbl.For(ui.MenuWith(widget.Text("k")))
+	d := lblParam.For(ui.NavigationMenuLinkWith(widget.Text("n"), nil))
+	e := ui.FieldCard(ui.ButtonWith(widget.Text("fc"), nil), ui.FieldContent(ui.FieldTitle("Title")))
+	return widget.Column(a, b, c, d, e)
+}
+`
+	if diags := filterCheck(checkSrc(t, good), "missingname"); len(diags) != 0 {
+		t.Fatalf("expected 0 missingname diagnostics for FormLabel.For and FieldCard, got %+v", diags)
+	}
+
+	// Arbitrary non-FormLabel .For(child) and wrong FieldCard argument slot must
+	// still be flagged.
+	bad := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+type animator struct{}
+func (a *animator) For(w ggui.Widget) ggui.Widget { return w }
+func build(anim *animator) ggui.Widget {
+	a := anim.For(ui.ButtonWith(widget.Text("x"), nil))
+	b := ui.FieldCard(ui.FieldContent(ui.FieldTitle("Title")), ui.ButtonWith(widget.Text("y"), nil))
+	return widget.Row(a, b)
+}
+`
+	if diags := filterCheck(checkSrc(t, bad), "missingname"); len(diags) != 2 {
+		t.Fatalf("expected 2 missingname diagnostics (arbitrary .For and wrong FieldCard arg), got %d (%+v)", len(diags), diags)
+	}
+}
+
+func TestUntypedFallbackUpdatedSymbols(t *testing.T) {
+	t.Parallel()
+
+	// Removed stale symbols must not be treated as real ggui/widget/ui/theme constructors.
+	stale := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
+)
+func build(x ggui.Widget) {
+	ui.Label("removed")
+	ui.CommandPalette()
+	ui.ScrollArea(x)
+	widget.Clip(x)
+	widget.If(true, x)
+	_ = widget.Positioned(widget.Expanded(x))
+	theme.Use().Derive(nil)
+}
+`
+	if diags := checkSrc(t, stale); len(diags) != 0 {
+		t.Fatalf("removed stale symbols should produce 0 diagnostics in untyped fallback, got %+v", diags)
+	}
+
+	// Newly added real symbols must be recognized in untyped fallback.
+	realDiscarded := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(m any, r any, q any, k any, f any) {
+	ui.DataTable(m)
+	ui.Tree(r, k, f, f)
+	ui.Markdown("# hi")
+	ui.Command(q)
+	ui.ListBox(r, k, f)
+	widget.Reorderable(r, k, f)
+	widget.Switcher(k, f)
+	widget.List(r, f)
+	widget.Lines(r, f)
+	widget.LinesKeyed(r, k, f)
+}
+`
+	if diags := filterCheck(checkSrc(t, realDiscarded), "discardedwidget"); len(diags) != 10 {
+		t.Fatalf("expected 10 discardedwidget diagnostics for updated constructors, got %d (%+v)", len(diags), diags)
+	}
+
+	realI18nFmt := `package p
+import (
+	"github.com/ironpark/ggui/i18n"
+	"github.com/ironpark/ggui/widget"
+)
+func build(n any, tm any) {
+	_ = widget.Textf("%d", i18n.NOf(n, "%d a", "%d b"))
+	_ = widget.Textf("%d", i18n.SinceOf(tm))
+	_ = widget.Textf("%d", i18n.BytesOf(n))
+	_ = widget.Textf("%d", i18n.NumberOf(n))
+	_ = widget.Textf("%d", i18n.DateOf(tm, 0))
+}
+`
+	if diags := filterCheck(checkSrc(t, realI18nFmt), "sourcefmt"); len(diags) != 5 {
+		t.Fatalf("expected 5 sourcefmt diagnostics for i18n *Of helpers, got %d (%+v)", len(diags), diags)
+	}
+}
+
+func TestTypeDrivenDetectionWithoutAllowlist(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	files := map[string]string{
+		"ggui/go.mod": "module github.com/ironpark/ggui\n\ngo 1.24\n",
+		"ggui/internal/reactive/reactive.go": `package reactive
+type Scope struct{}
+type Source[T any] interface{ getIn(*Scope) T }
+type CustomSignal[T any] struct{}
+func (*CustomSignal[T]) getIn(*Scope) T { var z T; return z }
+func (*CustomSignal[T]) Get() T { var z T; return z }
+`,
+		"ggui/ggui.go": `package ggui
+import "github.com/ironpark/ggui/internal/reactive"
+type Widget interface {
+	Layout()
+	Paint()
+}
+type OverlaySpec struct{}
+type Overlay interface{ OverlaySpec() OverlaySpec }
+type ProxyWidget interface{ ProxyChild() Widget }
+type Read struct{}
+type Env struct{}
+func (e Env) WithFuture(k int) Env { return e }
+type CustomSignal[T any] = reactive.CustomSignal[T]
+func Reactive(build func() Widget) Widget { return nil }
+func Derived[T any](fn func(Read) T) *CustomSignal[T] { return nil }
+`,
+		"ggui/widget/widget.go": `package widget
+import "github.com/ironpark/ggui"
+type LeafWidget struct{}
+func (*LeafWidget) Layout() {}
+func (*LeafWidget) Paint() {}
+func Leaf() *LeafWidget { return &LeafWidget{} }
+
+type RowWidget struct{}
+func (*RowWidget) Layout() {}
+func (*RowWidget) Paint() {}
+func Row(children ...ggui.Widget) *RowWidget { return &RowWidget{} }
+
+type BoxWidget struct{}
+func (*BoxWidget) Layout() {}
+func (*BoxWidget) Paint() {}
+
+type FlexItem struct{}
+func (FlexItem) Layout() {}
+func (FlexItem) Paint() {}
+func (FlexItem) ProxyChild() ggui.Widget { return nil }
+func FutureFlex(child ggui.Widget) FlexItem { return FlexItem{} }
+
+type FutureFrameWidget struct{}
+func (*FutureFrameWidget) Layout() {}
+func (*FutureFrameWidget) Paint() {}
+func FutureFrame(child ggui.Widget) *FutureFrameWidget { return &FutureFrameWidget{} }
+
+type FutureProxyWidget struct{}
+func (*FutureProxyWidget) Layout() {}
+func (*FutureProxyWidget) Paint() {}
+func (*FutureProxyWidget) ProxyChild() ggui.Widget { return nil }
+func FutureProxy(child ggui.Widget) *FutureProxyWidget { return &FutureProxyWidget{} }
+
+type FutureValWidget struct{}
+func (FutureValWidget) Layout() {}
+func (FutureValWidget) Paint() {}
+func (w FutureValWidget) CustomFluentOption(n int) FutureValWidget { return w }
+func FutureVal() FutureValWidget { return FutureValWidget{} }
+
+func FutureRepeater(build func() ggui.Widget) ggui.Widget { return nil }
+func Textf(format string, args ...any) *LeafWidget { return &LeafWidget{} }
+`,
+		"ggui/ui/ui.go": `package ui
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+type FutureKanbanWidget struct{}
+func (*FutureKanbanWidget) Layout() {}
+func (*FutureKanbanWidget) Paint() {}
+func FutureKanban() *FutureKanbanWidget { return &FutureKanbanWidget{} }
+
+type FutureCardSpec struct{}
+func (c FutureCardSpec) Pinned(v bool) FutureCardSpec { return c }
+func FutureCard() FutureCardSpec { return FutureCardSpec{} }
+
+func FutureMutator(b *widget.BoxWidget) *widget.BoxWidget { return b }
+`,
+		"ggui/ui/theme/theme.go": `package theme
+type Theme struct{}
+func (t *Theme) WithFutureAccent(n int) *Theme { return t }
+func (t *Theme) Version() int { return 1 }
+`,
+		"app/go.mod": "module example.com/app\n\ngo 1.24\n\nreplace github.com/ironpark/ggui => ../ggui\n",
+		"app/main.go": `package main
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
+)
+func defects(sig *ggui.CustomSignal[string], th *theme.Theme, env ggui.Env, b *widget.BoxWidget) {
+	// 1. New widget constructor not in any allowlist -> discardedwidget.
+	ui.FutureKanban()
+	// 2. New value-type widget with non-allowlisted fluent method -> discardedwidget.
+	fv := widget.FutureVal()
+	fv.CustomFluentOption(5)
+	_ = fv
+	// 3. New value-fluent UI type not ending in Entry/Overlay -> discardedwidget + discardedfluent.
+	fc := ui.FutureCard()
+	fc.Pinned(true)
+	_ = fc
+	// 4. New non-Flow widget container + new ProxyWidget + new FlexItem ctor -> misplacedrole.
+	_ = widget.FutureFrame(widget.FutureProxy(widget.FutureFlex(widget.Leaf())))
+	// 5. New untracked builder taking func() ggui.Widget -> snapshotread.
+	_ = widget.FutureRepeater(func() ggui.Widget {
+		return widget.Textf("%s", sig.Get())
+	})
+	// 6. New immutable methods on Theme and Env -> discardedfluent.
+	th.WithFutureAccent(2)
+	env.WithFuture(3)
+	// 7. New Source[string] implementation unwrapped via getIn -> sourcefmt.
+	_ = widget.Textf("%d", sig)
+
+	// Negative controls (must NOT be flagged):
+	_ = widget.Row(widget.FutureProxy(widget.FutureFlex(widget.Leaf())))
+	_ = ggui.Reactive(func() ggui.Widget { return widget.Textf("%s", sig.Get()) })
+	_ = ggui.Derived(func(ggui.Read) ggui.Widget { return widget.Textf("%s", sig.Get()) })
+	_ = th.Version()
+	ui.FutureMutator(b)
+}
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ds, err := AnalyzePaths([]string{filepath.Join(root, "app")}, Options{})
+	if err != nil {
+		t.Fatalf("AnalyzePaths failed: %v", err)
+	}
+	counts := make(map[string]int)
+	for _, d := range ds {
+		counts[d.Check]++
+	}
+	want := map[string]int{
+		"discardedwidget": 3, // ui.FutureKanban(), fv.CustomFluentOption(5), fc.Pinned(true)
+		"discardedfluent": 3, // fc.Pinned(true), th.WithFutureAccent(2), env.WithFuture(3)
+		"misplacedrole":   1, // FutureFrame(FutureProxy(FutureFlex(...)))
+		"snapshotread":    1, // sig.Get() inside FutureRepeater
+		"sourcefmt":       1, // %d with CustomSignal[string]
+	}
+	for check, wantN := range want {
+		if counts[check] != wantN {
+			t.Errorf("check %q: got %d diagnostics, want %d (all=%+v)", check, counts[check], wantN, ds)
+		}
+	}
+	if len(ds) != 9 {
+		t.Fatalf("expected 9 total diagnostics, got %d: %+v", len(ds), ds)
+	}
+}
+
+func TestGoWorkResolution(t *testing.T) {
+	writeTree := func(t *testing.T, root string, files map[string]string) {
+		t.Helper()
+		for rel, content := range files {
+			full := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	t.Run("walk_up_use_modules", func(t *testing.T) {
+		t.Setenv("GOWORK", "")
+		root := t.TempDir()
+		// Sibling modules wired ONLY by go.work `use` (no replace in app/go.mod).
+		// Pointer-returning widget.Box() means box.Width(100) must NOT be flagged.
+		writeTree(t, root, map[string]string{
+			"go.work":         "go 1.24\n\nuse (\n\t./my ggui\n\t./app\n)\n",
+			"my ggui/go.mod":  "module github.com/ironpark/ggui\n\ngo 1.24\n",
+			"my ggui/ggui.go": "package ggui\ntype Widget interface{ Layout(); Paint() }\n",
+			"my ggui/widget/box.go": `package widget
+import "github.com/ironpark/ggui"
+type BoxWidget struct{}
+func Box(child ggui.Widget) *BoxWidget { return &BoxWidget{} }
+func (b *BoxWidget) Width(w float64) *BoxWidget { return b }
+func (b *BoxWidget) Layout() {}
+func (b *BoxWidget) Paint() {}
+`,
+			"app/go.mod": "module example.com/app\n\ngo 1.24\n\nrequire github.com/ironpark/ggui v0.0.0\n",
+			"app/main.go": `package main
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(c ggui.Widget) ggui.Widget {
+	box := widget.Box(c)
+	box.Width(100)
+	return box
+}
+`,
+		})
+		// Quote the spaced path in go.work.
+		if err := os.WriteFile(filepath.Join(root, "go.work"), []byte("go 1.24\n\nuse (\n\t\"./my ggui\"\n\t./app\n)\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ds, err := AnalyzePaths([]string{filepath.Join(root, "app")}, Options{})
+		if err != nil {
+			t.Fatalf("AnalyzePaths failed: %v", err)
+		}
+		if len(ds) != 0 {
+			t.Fatalf("expected 0 diagnostics when go.work resolves *BoxWidget, got %+v", ds)
+		}
+	})
+
+	t.Run("gowork_replace_and_explicit_env", func(t *testing.T) {
+		root := t.TempDir()
+		workFile := filepath.Join(root, "custom", "my.work")
+		writeTree(t, root, map[string]string{
+			"custom/my.work": `go 1.24
+use ../app
+replace github.com/ironpark/ggui => ../local-ggui
+`,
+			"local-ggui/go.mod":  "module github.com/ironpark/ggui\n\ngo 1.24\n",
+			"local-ggui/ggui.go": "package ggui\ntype Widget interface{ Layout(); Paint() }\n",
+			"local-ggui/widget/box.go": `package widget
+import "github.com/ironpark/ggui"
+type BoxWidget struct{}
+func Box(child ggui.Widget) *BoxWidget { return &BoxWidget{} }
+func (b *BoxWidget) Width(w float64) *BoxWidget { return b }
+func (b *BoxWidget) Layout() {}
+func (b *BoxWidget) Paint() {}
+`,
+			"app/go.mod": "module example.com/app\n\ngo 1.24\n",
+			"app/main.go": `package main
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(c ggui.Widget) ggui.Widget {
+	box := widget.Box(c)
+	box.Width(100)
+	return box
+}
+`,
+		})
+		t.Setenv("GOWORK", workFile)
+		ds, err := AnalyzePaths([]string{filepath.Join(root, "app")}, Options{})
+		if err != nil {
+			t.Fatalf("AnalyzePaths failed: %v", err)
+		}
+		if len(ds) != 0 {
+			t.Fatalf("expected 0 diagnostics with explicit GOWORK=%s, got %+v", workFile, ds)
+		}
+	})
+
+	t.Run("gowork_off_ignores_workspace", func(t *testing.T) {
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{
+			"go.work":      "go 1.24\n\nuse (\n\t./ggui\n\t./app\n)\n",
+			"ggui/go.mod":  "module github.com/ironpark/ggui\n\ngo 1.24\n",
+			"ggui/ggui.go": "package ggui\ntype Widget interface{ Layout(); Paint() }\n",
+			"ggui/widget/box.go": `package widget
+import "github.com/ironpark/ggui"
+type BoxWidget struct{}
+func Box(child ggui.Widget) *BoxWidget { return &BoxWidget{} }
+func (b *BoxWidget) Width(w float64) *BoxWidget { return b }
+func (b *BoxWidget) Layout() {}
+func (b *BoxWidget) Paint() {}
+`,
+			"app/go.mod": "module example.com/app\n\ngo 1.24\n",
+			"app/main.go": `package main
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(c ggui.Widget) ggui.Widget {
+	box := widget.Box(c)
+	box.Width(100)
+	return box
+}
+`,
+		})
+		// With GOWORK=off, widget.Box is unresolved so untyped AST fallback treats
+		// box := widget.Box(c); box.Width(100) as a value-type fluent call (1 diag).
+		t.Setenv("GOWORK", "off")
+		ds, err := AnalyzePaths([]string{filepath.Join(root, "app")}, Options{})
+		if err != nil {
+			t.Fatalf("AnalyzePaths failed: %v", err)
+		}
+		if len(ds) != 1 || ds[0].Check != "discardedwidget" {
+			t.Fatalf("with GOWORK=off expected 1 untyped discardedwidget diagnostic, got %+v", ds)
+		}
+	})
+}
+
+func TestPruneDependencyFileMismatchedPackageNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("heuristic_version_and_hyphen_paths", func(t *testing.T) {
+		t.Parallel()
+		src := `package dep
+import (
+	"gopkg.in/yaml.v3"
+	"example.com/foo/bar/v2"
+	"example.com/go-super-kit"
+	"example.com/go-alpha-beta"
+	"example.com/go.uuid"
+	"example.com/unused/heavy"
+)
+func Load() (yaml.Node, bar.Item, kit.Handle, alphabeta.Token, uuid.ID) {
+	_ = heavy.DoWork()
+	return yaml.Node{}, bar.Item{}, kit.Handle{}, alphabeta.Token{}, uuid.ID{}
+}
+`
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "dep.go", src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pruneDependencyFile(f)
+
+		kept := make(map[string]bool)
+		for _, imp := range f.Imports {
+			kept[strings.Trim(imp.Path.Value, `"`)] = true
+		}
+		for _, want := range []string{
+			"gopkg.in/yaml.v3",
+			"example.com/foo/bar/v2",
+			"example.com/go-super-kit",
+			"example.com/go-alpha-beta",
+			"example.com/go.uuid",
+		} {
+			if !kept[want] {
+				t.Errorf("expected import %q to be preserved, kept=%v", want, kept)
+			}
+		}
+		if kept["example.com/unused/heavy"] {
+			t.Errorf("expected body-only import example.com/unused/heavy to be pruned, kept=%v", kept)
+		}
+	})
+
+	t.Run("declared_package_name_differs_from_import_path", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		files := map[string]string{
+			"mod/go.mod": "module github.com/ironpark/ggui\n\ngo 1.24\n",
+			// Import path segment "weird-xyz-path" has ZERO overlap with `package actualpkg`.
+			"mod/weird-xyz-path/lib.go": `package actualpkg
+type BoxWidget struct{}
+func (b *BoxWidget) Width(w float64) *BoxWidget { return b }
+func (b *BoxWidget) Layout() {}
+func (b *BoxWidget) Paint() {}
+`,
+			// Body-only dependency whose declared package name also differs from path.
+			"mod/body-only-zzz/lib.go": `package bodyonly
+func SideEffect() {}
+`,
+			"mod/widget/widget.go": `package widget
+import (
+	"github.com/ironpark/ggui/weird-xyz-path"
+	"github.com/ironpark/ggui/body-only-zzz"
+)
+func Box() *actualpkg.BoxWidget {
+	bodyonly.SideEffect()
+	return &actualpkg.BoxWidget{}
+}
+`,
+			"mod/app/main.go": `package app
+import "github.com/ironpark/ggui/widget"
+func build() {
+	b := widget.Box()
+	b.Width(100)
+	_ = b
+}
+`,
+		}
+		for rel, content := range files {
+			full := filepath.Join(root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		tc := newTypeChecker()
+		ds, err := analyzeTargetDir(tc, &targetDir{dir: filepath.Join(root, "mod", "app"), scanDir: true}, false, make(map[string]bool))
+		if err != nil {
+			t.Fatalf("analyzeTargetDir failed: %v", err)
+		}
+		// If pruneDependencyFile preserved `weird-xyz-path` (package actualpkg),
+		// go/types resolves `b` as `*actualpkg.BoxWidget` (pointer) -> 0 diagnostics!
+		if len(ds) != 0 {
+			t.Fatalf("expected 0 diagnostics when mismatched package name import is preserved, got %+v", ds)
+		}
+		// Verify body-only mismatched import was NOT loaded into dirCache.
+		bodyDir, _ := filepath.Abs(filepath.Join(root, "mod", "body-only-zzz"))
+		if _, loaded := tc.dirCache[bodyDir]; loaded {
+			t.Fatalf("expected body-only import %s to be pruned and not type-checked", bodyDir)
+		}
+	})
+}
+
+func TestFallbackSymbolsExistInRootPackages(t *testing.T) {
+	t.Parallel()
+
+	root, err := filepath.Abs("../../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil || !strings.HasPrefix(string(goMod), "module "+pkgPathGGUI+"\n") {
+		t.Skipf("not inside a ggui checkout: %s", root)
+	}
+
+	tc := newTypeChecker()
+	loadPkg := func(t *testing.T, importPath string) *types.Package {
+		t.Helper()
+		rel := strings.TrimPrefix(importPath, pkgPathGGUI)
+		rel = strings.TrimPrefix(rel, "/")
+		dir := root
+		if rel != "" {
+			dir = filepath.Join(root, filepath.FromSlash(rel))
+		}
+		mod := tc.moduleForDir(root)
+		pkg, err := tc.importPackage(mod, nil, importPath, dir)
+		if err != nil || pkg == nil {
+			t.Fatalf("failed to load %s from %s: %v", importPath, dir, err)
+		}
+		return pkg
+	}
+
+	pkgs := make(map[string]*types.Package)
+	for pkgPath, syms := range FallbackSymbols() {
+		pkg := loadPkg(t, pkgPath)
+		pkgs[pkgPath] = pkg
+		scope := pkg.Scope()
+		for _, sym := range syms {
+			obj := scope.Lookup(sym)
+			if obj == nil || !obj.Exported() {
+				t.Errorf("FallbackSymbols[%q] contains non-existent or unexported symbol %q", pkgPath, sym)
+			}
+		}
+	}
+
+	for pkgPath, byRecv := range FallbackMethods() {
+		pkg, ok := pkgs[pkgPath]
+		if !ok {
+			pkg = loadPkg(t, pkgPath)
+		}
+		scope := pkg.Scope()
+		for recvName, methods := range byRecv {
+			obj := scope.Lookup(recvName)
+			if obj == nil {
+				t.Errorf("FallbackMethods[%q] references unknown receiver type %q", pkgPath, recvName)
+				continue
+			}
+			for _, method := range methods {
+				if !hasMethod(obj.Type(), method) {
+					t.Errorf("FallbackMethods[%q][%q] contains non-existent method %q", pkgPath, recvName, method)
+				}
+			}
+		}
 	}
 }

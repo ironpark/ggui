@@ -57,17 +57,19 @@ var sourceFmtCaps = map[string]bool{
 }
 
 var reactiveWrappers = map[string]bool{
-	"StateValue":    true,
-	"DerivedValue":  true,
-	"Source":        true,
-	"Readable":      true,
-	"Binding":       true,
-	"Lens":          true,
-	"Lifted":        true,
-	"TweenValue":    true,
-	"SpringValue":   true,
-	"DraftValue":    true,
-	"ResourceValue": true,
+	"StateValue":     true,
+	"DerivedValue":   true,
+	"Source":         true,
+	"Readable":       true,
+	"Binding":        true,
+	"Writable":       true,
+	"Lens":           true,
+	"Lifted":         true,
+	"TweenValue":     true,
+	"SpringValue":    true,
+	"DraftValue":     true,
+	"ResourceValue":  true,
+	"DebouncedValue": true,
 }
 
 var uiFmtFuncs = map[string]bool{
@@ -75,15 +77,6 @@ var uiFmtFuncs = map[string]bool{
 	"Titlef":   true,
 	"Headingf": true,
 	"Monof":    true,
-}
-
-var i18nStringFuncs = map[string]bool{
-	"T":      true,
-	"N":      true,
-	"Since":  true,
-	"Bytes":  true,
-	"Number": true,
-	"Date":   true,
 }
 
 var intTypeNames = map[string]bool{
@@ -107,7 +100,7 @@ type sourceFmtWalker struct {
 	info    *types.Info
 	imports fileImports
 	diags   *[]diagnostic
-	scopes  []map[string]valType
+	walker  scopedWalker[valType]
 }
 
 // checkSourceFmt inspects calls to widget.Textf, ui.Captionf, ui.Titlef,
@@ -121,80 +114,24 @@ func checkSourceFmt(fc *fileContext, diags *[]diagnostic) {
 		imports: fc.imports,
 		diags:   diags,
 	}
-	// Root package scope: collect package-level vars and consts first so
-	// forward references inside functions resolve cleanly.
-	w.pushScope()
-	for _, decl := range fc.file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || (gd.Tok != token.VAR && gd.Tok != token.CONST) {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
+	w.walker = scopedWalker[valType]{
+		includeConsts: true,
+		bindType:      w.typeExprToValType,
+		inferExpr:     w.inferExpr,
+		isZero:        func(v valType) bool { return v.kind == kindUnknown },
+		onRangeDef: func(s *ast.RangeStmt) (valType, valType) {
+			if w.inferExpr(s.X).kind == kindInt {
+				return valType{kind: kindInt}, valType{}
 			}
-			explicit := w.typeExprToValType(vs.Type)
-			for i, name := range vs.Names {
-				if name.Name == "_" {
-					continue
-				}
-				vt := explicit
-				if vt.kind == kindUnknown && i < len(vs.Values) {
-					vt = w.inferExpr(vs.Values[i])
-				}
-				w.define(name.Name, vt)
+			return valType{}, valType{}
+		},
+		onCallExpr: func(call *ast.CallExpr) {
+			if w.isSourceFmtCall(call) {
+				w.checkCall(call)
 			}
-		}
+		},
 	}
-
-	for _, decl := range fc.file.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if d.Body == nil {
-				continue
-			}
-			w.walkFunc(d.Recv, d.Type, d.Body)
-		case *ast.GenDecl:
-			if d.Tok != token.VAR {
-				continue
-			}
-			for _, spec := range d.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				for _, val := range vs.Values {
-					w.walkExpr(val)
-				}
-			}
-		}
-	}
-	w.popScope()
-}
-
-func (w *sourceFmtWalker) pushScope() {
-	w.scopes = append(w.scopes, make(map[string]valType))
-}
-
-func (w *sourceFmtWalker) popScope() {
-	w.scopes = w.scopes[:len(w.scopes)-1]
-}
-
-func (w *sourceFmtWalker) define(name string, vt valType) {
-	if name == "" || name == "_" {
-		return
-	}
-	w.scopes[len(w.scopes)-1][name] = vt
-}
-
-func (w *sourceFmtWalker) lookup(name string) (valType, bool) {
-	for i := len(w.scopes) - 1; i >= 0; i-- {
-		if vt, ok := w.scopes[i][name]; ok {
-			return vt, true
-		}
-	}
-	return valType{}, false
+	w.walker.walkFile(fc.file)
 }
 
 func (w *sourceFmtWalker) report(pos token.Pos, msg string) {
@@ -203,281 +140,6 @@ func (w *sourceFmtWalker) report(pos token.Pos, msg string) {
 		check: "sourcefmt",
 		msg:   msg,
 	})
-}
-
-func (w *sourceFmtWalker) walkFunc(recv *ast.FieldList, ft *ast.FuncType, body *ast.BlockStmt) {
-	w.pushScope()
-	bindFields := func(fl *ast.FieldList) {
-		if fl == nil {
-			return
-		}
-		for _, field := range fl.List {
-			vt := w.typeExprToValType(field.Type)
-			for _, name := range field.Names {
-				w.define(name.Name, vt)
-			}
-		}
-	}
-	bindFields(recv)
-	if ft != nil {
-		bindFields(ft.Params)
-		bindFields(ft.Results)
-	}
-	for _, stmt := range body.List {
-		w.walkStmt(stmt)
-	}
-	w.popScope()
-}
-
-func (w *sourceFmtWalker) walkStmt(stmt ast.Stmt) {
-	if stmt == nil {
-		return
-	}
-	switch s := stmt.(type) {
-	case *ast.BlockStmt:
-		w.pushScope()
-		for _, inner := range s.List {
-			w.walkStmt(inner)
-		}
-		w.popScope()
-
-	case *ast.DeclStmt:
-		gd, ok := s.Decl.(*ast.GenDecl)
-		if !ok || (gd.Tok != token.VAR && gd.Tok != token.CONST) {
-			return
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for _, val := range vs.Values {
-				w.walkExpr(val)
-			}
-			explicit := w.typeExprToValType(vs.Type)
-			for i, name := range vs.Names {
-				if name.Name == "_" {
-					continue
-				}
-				vt := explicit
-				if vt.kind == kindUnknown && i < len(vs.Values) {
-					vt = w.inferExpr(vs.Values[i])
-				}
-				w.define(name.Name, vt)
-			}
-		}
-
-	case *ast.AssignStmt:
-		for _, rhs := range s.Rhs {
-			w.walkExpr(rhs)
-		}
-		if s.Tok == token.DEFINE {
-			for i, lhs := range s.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok || id.Name == "_" {
-					continue
-				}
-				var vt valType
-				if len(s.Lhs) == len(s.Rhs) {
-					vt = w.inferExpr(s.Rhs[i])
-				}
-				w.define(id.Name, vt)
-			}
-		} else {
-			for _, lhs := range s.Lhs {
-				w.walkExpr(lhs)
-			}
-		}
-
-	case *ast.ExprStmt:
-		w.walkExpr(s.X)
-
-	case *ast.GoStmt:
-		if s.Call != nil {
-			w.walkExpr(s.Call)
-		}
-
-	case *ast.DeferStmt:
-		if s.Call != nil {
-			w.walkExpr(s.Call)
-		}
-
-	case *ast.SendStmt:
-		w.walkExpr(s.Chan)
-		w.walkExpr(s.Value)
-
-	case *ast.ReturnStmt:
-		for _, res := range s.Results {
-			w.walkExpr(res)
-		}
-
-	case *ast.IncDecStmt:
-		w.walkExpr(s.X)
-
-	case *ast.IfStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Cond)
-		w.walkStmt(s.Body)
-		w.walkStmt(s.Else)
-		w.popScope()
-
-	case *ast.ForStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Cond)
-		w.walkStmt(s.Post)
-		w.walkStmt(s.Body)
-		w.popScope()
-
-	case *ast.RangeStmt:
-		w.pushScope()
-		w.walkExpr(s.X)
-		if s.Tok == token.DEFINE {
-			if id, ok := s.Key.(*ast.Ident); ok {
-				var kt valType
-				if w.inferExpr(s.X).kind == kindInt {
-					kt = valType{kind: kindInt}
-				}
-				w.define(id.Name, kt)
-			}
-			if id, ok := s.Value.(*ast.Ident); ok {
-				w.define(id.Name, valType{})
-			}
-		} else {
-			w.walkExpr(s.Key)
-			w.walkExpr(s.Value)
-		}
-		w.walkStmt(s.Body)
-		w.popScope()
-
-	case *ast.SwitchStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		w.walkExpr(s.Tag)
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CaseClause)
-				if !ok {
-					continue
-				}
-				for _, expr := range cc.List {
-					w.walkExpr(expr)
-				}
-				w.pushScope()
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-		w.popScope()
-
-	case *ast.TypeSwitchStmt:
-		w.pushScope()
-		w.walkStmt(s.Init)
-		switch a := s.Assign.(type) {
-		case *ast.AssignStmt:
-			for _, rhs := range a.Rhs {
-				w.walkExpr(rhs)
-			}
-			for _, lhs := range a.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok {
-					w.define(id.Name, valType{})
-				}
-			}
-		case *ast.ExprStmt:
-			w.walkExpr(a.X)
-		}
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CaseClause)
-				if !ok {
-					continue
-				}
-				w.pushScope()
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-		w.popScope()
-
-	case *ast.SelectStmt:
-		if s.Body != nil {
-			for _, clause := range s.Body.List {
-				cc, ok := clause.(*ast.CommClause)
-				if !ok {
-					continue
-				}
-				w.pushScope()
-				w.walkStmt(cc.Comm)
-				for _, inner := range cc.Body {
-					w.walkStmt(inner)
-				}
-				w.popScope()
-			}
-		}
-
-	case *ast.LabeledStmt:
-		w.walkStmt(s.Stmt)
-	}
-}
-
-func (w *sourceFmtWalker) walkExpr(expr ast.Expr) {
-	if expr == nil {
-		return
-	}
-	switch e := expr.(type) {
-	case *ast.ParenExpr:
-		w.walkExpr(e.X)
-	case *ast.UnaryExpr:
-		w.walkExpr(e.X)
-	case *ast.BinaryExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Y)
-	case *ast.StarExpr:
-		w.walkExpr(e.X)
-	case *ast.SelectorExpr:
-		w.walkExpr(e.X)
-	case *ast.IndexExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Index)
-	case *ast.IndexListExpr:
-		w.walkExpr(e.X)
-		for _, idx := range e.Indices {
-			w.walkExpr(idx)
-		}
-	case *ast.SliceExpr:
-		w.walkExpr(e.X)
-		w.walkExpr(e.Low)
-		w.walkExpr(e.High)
-		w.walkExpr(e.Max)
-	case *ast.TypeAssertExpr:
-		w.walkExpr(e.X)
-	case *ast.CompositeLit:
-		for _, elt := range e.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				w.walkExpr(kv.Key)
-				w.walkExpr(kv.Value)
-			} else {
-				w.walkExpr(elt)
-			}
-		}
-	case *ast.FuncLit:
-		if e.Body != nil {
-			w.walkFunc(nil, e.Type, e.Body)
-		}
-	case *ast.CallExpr:
-		if w.isSourceFmtCall(e) {
-			w.checkCall(e)
-		}
-		w.walkExpr(e.Fun)
-		for _, arg := range e.Args {
-			w.walkExpr(arg)
-		}
-	}
 }
 
 func (w *sourceFmtWalker) isSourceFmtCall(call *ast.CallExpr) bool {
@@ -662,7 +324,14 @@ func valTypeFromTypesType(t types.Type) valType {
 		return valType{kind: kindCap, capName: capName}
 	}
 
-	// Unwrap reactive wrappers (both pointer and interface/value forms).
+	// Type-driven unwrapping of any reactive Source[T] implementation
+	// (StateValue, DerivedValue, DebouncedValue, TweenValue, SpringValue,
+	// DraftValue, Lens, Lifted, i18n.Message, or custom/future wrappers).
+	if elemT, ok := unwrapReactiveSourceType(t); ok {
+		return valTypeFromTypesType(elemT)
+	}
+
+	// Fallback for minimal stub types without internal/reactive methods.
 	if pkgPath, name, isPtr, named, ok := namedTypeInfo(t); ok {
 		if (pkgPath == pkgPathGGUI || pkgPath == pkgPathReactive) && reactiveWrappers[name] && named.TypeArgs().Len() >= 1 {
 			return valTypeFromTypesType(named.TypeArgs().At(0))
@@ -807,7 +476,7 @@ func (w *sourceFmtWalker) inferExpr(expr ast.Expr) valType {
 		if e.Name == "true" || e.Name == "false" {
 			return valType{kind: kindBool}
 		}
-		if vt, ok := w.lookup(e.Name); ok {
+		if vt, ok := w.walker.scopes.lookup(e.Name); ok {
 			return vt
 		}
 
@@ -937,8 +606,8 @@ func (w *sourceFmtWalker) inferCall(call *ast.CallExpr) valType {
 		}
 	}
 
-	// i18n string-producing helpers.
-	if isI18nCall && i18nStringFuncs[name] {
+	// i18n string-producing helpers (T, N, NOf, Since, SinceOf, Bytes, BytesOf, Number, NumberOf, Date, DateOf).
+	if isI18nCall && i18nMessageConstructors[name] {
 		return valType{kind: kindString}
 	}
 
@@ -957,7 +626,7 @@ func (w *sourceFmtWalker) inferCall(call *ast.CallExpr) valType {
 	// ggui constructors and combinators.
 	if isGGUICall {
 		switch name {
-		case "State", "Const":
+		case "State", "Const", "Debounced", "Draft", "Distinct":
 			if len(typeArgs) >= 1 {
 				return w.typeExprToValType(typeArgs[0])
 			}
@@ -969,7 +638,14 @@ func (w *sourceFmtWalker) inferCall(call *ast.CallExpr) valType {
 				return w.typeExprToValType(typeArgs[0])
 			}
 			return valType{kind: kindFloat}
-		case "Derived", "Lift", "NewLift":
+		case "TweenWith", "TweenOfWith", "SpringWith", "SpringOfWith":
+			if len(typeArgs) >= 1 {
+				return w.typeExprToValType(typeArgs[0])
+			}
+			if len(call.Args) >= 1 {
+				return w.inferExpr(call.Args[0])
+			}
+		case "Derived", "NewLift":
 			if len(typeArgs) >= 1 {
 				return w.typeExprToValType(typeArgs[0])
 			}
@@ -988,21 +664,24 @@ func (w *sourceFmtWalker) inferCall(call *ast.CallExpr) valType {
 				}
 				return w.inferExpr(call.Args[0])
 			}
-		case "Peek":
+		case "Combine", "Combine3", "Combine4", "Select":
 			if len(typeArgs) >= 1 {
-				return w.typeExprToValType(typeArgs[0])
+				return w.typeExprToValType(typeArgs[len(typeArgs)-1])
 			}
-			if len(call.Args) == 1 {
-				if vt := w.inferExpr(call.Args[0]); vt.kind != kindCap {
-					return vt
+			if len(call.Args) >= 1 {
+				if fl, ok := unwrapParens(call.Args[len(call.Args)-1]).(*ast.FuncLit); ok {
+					return w.funcLitReturnValType(fl)
 				}
 			}
+		case "And", "Or", "Not", "Equal", "NotEqual", "HasKey", "IsEmpty", "NonEmpty":
+			return valType{kind: kindBool}
+		case "Len":
+			return valType{kind: kindInt}
 		}
 	}
 
-	// Map / Map2 / Map3 work both as free functions (`ggui.Map(s, fn)`) and
-	// methods (`s.Map(fn)`).
-	if name == "Map" || name == "Map2" || name == "Map3" {
+	// Map works both as a free function (`ggui.Map(s, fn)`) and a method (`s.Map(fn)`).
+	if name == "Map" {
 		if len(typeArgs) >= 1 {
 			return w.typeExprToValType(typeArgs[len(typeArgs)-1])
 		}

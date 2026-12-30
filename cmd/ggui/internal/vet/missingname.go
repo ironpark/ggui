@@ -3,6 +3,7 @@ package vet
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
@@ -21,7 +22,7 @@ var unnamedUIConstructors = map[string]string{
 // checkMissingName flags calls to ui.ButtonWith, ui.ToggleWith, ui.MenuWith,
 // and ui.NavigationMenuLinkWith that neither call .Name/.BindName/.SetName
 // (directly or via a local variable) nor sit inside a naming wrapper such as
-// ui.Field, ui.FieldCard, ui.Label(...).For(...), or widget.Semantics(...).
+// ui.Field, ui.FieldCard, ui.FormLabel(...).For(...), or widget.Semantics(...).
 func checkMissingName(fc *fileContext, diags *[]diagnostic) {
 	if fc.imports.inUI {
 		return
@@ -132,17 +133,18 @@ func isNamedControlChain(fc *fileContext, stack []ast.Node, concreteType string)
 		return false
 	}
 	parent := stack[idx-1]
+	ancestors := stack[:idx]
 
-	// 2. Direct naming wrapper: ui.Field(label, root), ui.FieldCard(title, root),
-	//    label.For(root), widget.Semantics(root).
-	if isWrappedByNamer(fc, parent, root) {
+	// 2. Direct naming wrapper: ui.Field(label, root), ui.FieldCard(root, content),
+	//    ui.FormLabel(...).For(root), widget.Semantics(root, ...).
+	if isWrappedByNamer(fc, parent, root, ancestors) {
 		return true
 	}
 
 	// 3. Directly returned from a factory function whose return type is the
 	//    concrete widget pointer (*ui.ButtonWidget, etc.), letting callers chain .Name.
 	if ret, ok := parent.(*ast.ReturnStmt); ok {
-		if returnSlotIsConcrete(fc, stack[:idx], ret, root, concreteType) {
+		if returnSlotIsConcrete(fc, ancestors, ret, root, concreteType) {
 			return true
 		}
 	}
@@ -150,8 +152,8 @@ func isNamedControlChain(fc *fileContext, stack []ast.Node, concreteType string)
 	// 4. Assigned to a local variable (b := ... / var b = ... / b = ...) that is
 	//    named, wrapped, or returned as a concrete widget in the enclosing block.
 	if varIdent, varObj := assignedLocalVar(fc, parent, root); varIdent != nil {
-		if body := enclosingFuncBody(stack[:idx]); body != nil {
-			if localVarIsNamed(fc, body, varIdent, varObj, concreteType, enclosingFuncType(stack[:idx])) {
+		if body := enclosingFuncBody(ancestors); body != nil {
+			if localVarIsNamed(fc, body, varIdent, varObj, concreteType, enclosingFuncType(ancestors), ancestors) {
 				return true
 			}
 		}
@@ -173,7 +175,7 @@ func isNamingMethod(name string) bool {
 	return name == "Name" || name == "BindName" || name == "SetName"
 }
 
-func isWrappedByNamer(fc *fileContext, parent ast.Node, child ast.Node) bool {
+func isWrappedByNamer(fc *fileContext, parent ast.Node, child ast.Node, ancestors []ast.Node) bool {
 	call, ok := parent.(*ast.CallExpr)
 	if !ok {
 		return false
@@ -182,8 +184,12 @@ func isWrappedByNamer(fc *fileContext, parent ast.Node, child ast.Node) bool {
 	switch f := fun.(type) {
 	case *ast.SelectorExpr:
 		switch f.Sel.Name {
-		case "Field", "FieldCard":
+		case "Field":
 			if len(call.Args) >= 2 && call.Args[1] == child && isCallInPkg(fc, f, pkgPathUI, fc.imports.uiAliases) {
+				return true
+			}
+		case "FieldCard":
+			if len(call.Args) >= 1 && call.Args[0] == child && isCallInPkg(fc, f, pkgPathUI, fc.imports.uiAliases) {
 				return true
 			}
 		case "Semantics":
@@ -191,19 +197,154 @@ func isWrappedByNamer(fc *fileContext, parent ast.Node, child ast.Node) bool {
 				return true
 			}
 		case "For":
-			if len(call.Args) >= 1 && call.Args[0] == child {
+			if len(call.Args) >= 1 && call.Args[0] == child && isFormLabelReceiver(fc, f.X, ancestors) {
 				return true
 			}
 		}
 	case *ast.Ident:
 		switch f.Name {
-		case "Field", "FieldCard":
+		case "Field":
 			if len(call.Args) >= 2 && call.Args[1] == child && fc.imports.uiDotImport {
+				return true
+			}
+		case "FieldCard":
+			if len(call.Args) >= 1 && call.Args[0] == child && fc.imports.uiDotImport {
 				return true
 			}
 		case "Semantics":
 			if len(call.Args) >= 1 && call.Args[0] == child && fc.imports.widgetDotImport {
 				return true
+			}
+		}
+	}
+	return false
+}
+
+// isFormLabelReceiver reports whether recv is a *ui.FormLabelWidget (either via
+// resolved go/types information or, in untyped mode, a chain rooted at
+// ui.FormLabel(...) or a local/parameter variable declared as FormLabelWidget).
+func isFormLabelReceiver(fc *fileContext, recv ast.Expr, ancestors []ast.Node) bool {
+	if recv == nil {
+		return false
+	}
+	if fc.info != nil {
+		if recvT := fc.info.TypeOf(recv); isValidType(recvT) {
+			pkgPath, name, _, _, ok := namedTypeInfo(recvT)
+			return ok && pkgPath == pkgPathUI && name == "FormLabelWidget"
+		}
+	}
+	return exprIsFormLabelAST(fc, recv, ancestors)
+}
+
+func exprIsFormLabelAST(fc *fileContext, expr ast.Expr, ancestors []ast.Node) bool {
+	expr = unwrapParens(expr)
+	switch e := expr.(type) {
+	case *ast.CallExpr:
+		isPkg := func(name string) bool { return isKnownPackageIdent(fc.imports, nil, name) }
+		root, _ := unwindCallChain(e, isPkg)
+		rootCall, ok := unwrapParens(root).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		switch fun := stripIndexExpr(rootCall.Fun).(type) {
+		case *ast.SelectorExpr:
+			return fun.Sel.Name == "FormLabel" && isCallInPkg(fc, fun, pkgPathUI, fc.imports.uiAliases)
+		case *ast.Ident:
+			return fun.Name == "FormLabel" && (fc.imports.inUI || fc.imports.uiDotImport)
+		}
+	case *ast.Ident:
+		return identIsFormLabelAST(fc, e.Name, ancestors)
+	}
+	return false
+}
+
+func identIsFormLabelAST(fc *fileContext, name string, ancestors []ast.Node) bool {
+	if name == "" || name == "_" {
+		return false
+	}
+	// Check enclosing function parameters/receivers.
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		var lists []*ast.FieldList
+		switch fn := ancestors[i].(type) {
+		case *ast.FuncDecl:
+			lists = []*ast.FieldList{fn.Recv, fn.Type.Params, fn.Type.Results}
+		case *ast.FuncLit:
+			if fn.Type != nil {
+				lists = []*ast.FieldList{fn.Type.Params, fn.Type.Results}
+			}
+		}
+		for _, fl := range lists {
+			if fl == nil {
+				continue
+			}
+			for _, field := range fl.List {
+				for _, id := range field.Names {
+					if id.Name == name {
+						return typeExprIsConcreteUI(fc, field.Type, "FormLabelWidget")
+					}
+				}
+			}
+		}
+	}
+	// Check local var/short-var declarations in enclosing function body.
+	if body := enclosingFuncBody(ancestors); body != nil {
+		found := false
+		ast.Inspect(body, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			switch s := n.(type) {
+			case *ast.AssignStmt:
+				if len(s.Lhs) == len(s.Rhs) {
+					for i, lhs := range s.Lhs {
+						if id, ok := unwrapParens(lhs).(*ast.Ident); ok && id.Name == name {
+							if exprIsFormLabelAST(fc, s.Rhs[i], nil) {
+								found = true
+								return false
+							}
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for i, id := range s.Names {
+					if id.Name == name {
+						if typeExprIsConcreteUI(fc, s.Type, "FormLabelWidget") {
+							found = true
+							return false
+						}
+						if i < len(s.Values) && exprIsFormLabelAST(fc, s.Values[i], nil) {
+							found = true
+							return false
+						}
+					}
+				}
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	// Check package-level var declarations.
+	for _, decl := range fc.file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, id := range vs.Names {
+				if id.Name == name {
+					if typeExprIsConcreteUI(fc, vs.Type, "FormLabelWidget") {
+						return true
+					}
+					if i < len(vs.Values) && exprIsFormLabelAST(fc, vs.Values[i], nil) {
+						return true
+					}
+				}
 			}
 		}
 	}
@@ -283,6 +424,9 @@ func funcResultSlotIsConcrete(fc *fileContext, ft *ast.FuncType, slot int, concr
 }
 
 func typeExprIsConcreteUI(fc *fileContext, expr ast.Expr, concreteType string) bool {
+	if expr == nil {
+		return false
+	}
 	if fc.info != nil {
 		if tv, ok := fc.info.Types[expr]; ok && tv.Type != nil {
 			t := tv.Type
@@ -366,6 +510,7 @@ func localVarIsNamed(
 	varObj types.Object,
 	concreteType string,
 	ft *ast.FuncType,
+	ancestors []ast.Node,
 ) bool {
 	named := false
 	var stack []ast.Node
@@ -412,7 +557,7 @@ func localVarIsNamed(
 
 		if idx > 0 {
 			parent := stack[idx-1]
-			if isWrappedByNamer(fc, parent, cur) {
+			if isWrappedByNamer(fc, parent, cur, ancestors) {
 				named = true
 				return false
 			}

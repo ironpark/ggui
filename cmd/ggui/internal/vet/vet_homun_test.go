@@ -27,8 +27,8 @@ var (
 func getWarmStdlibCaches() (map[pkgCacheKey]*pkgCacheEntry, map[string]*pkgCacheEntry) {
 	warmStdOnce.Do(func() {
 		tc := newTypeChecker()
-		_, _ = tc.importPackage(nil, "fmt", "")
-		_, _ = tc.importPackage(nil, "time", "")
+		_, _ = tc.importPackage(nil, nil, "fmt", "")
+		_, _ = tc.importPackage(nil, nil, "time", "")
 		warmPkgCache = tc.pkgCache
 		warmDirCache = tc.dirCache
 	})
@@ -250,7 +250,7 @@ func checkMisplacedRoleProperty(t *homun.T) {
 	// Wrap inner through 0..depth transparent proxy wrappers (incl. Hug/Fill!).
 	expr := inner
 	if useClosureProxy && defective {
-		expr = fmt.Sprintf(`widget.If(cond, func() ggui.Widget { return %s })`, expr)
+		expr = fmt.Sprintf(`ggui.If(cond, func() ggui.Widget { return %s })`, expr)
 	}
 	for i := range depth {
 		w := t.Draw(fmt.Sprintf("wrap_%d", i), gen.OneOf("widget.Hug", "widget.HugX", "widget.HugY", "widget.Fill", "widget.FillX", "widget.FillY", "widget.Opacity", "widget.ClipRoundRect"))
