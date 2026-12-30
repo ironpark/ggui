@@ -232,8 +232,7 @@ func TestTextRasterizesAtScaledSize(t *testing.T) {
 }
 
 // TestTextSkipsLinesOutsideTheClip paints a long Text into a canvas that
-// shows one line of it: the lines outside are not shaped and drawn, so it
-// allocates a fraction of what painting all of them does.
+// shows one line of it: the lines outside are not shaped or drawn.
 func TestTextSkipsLinesOutsideTheClip(t *testing.T) {
 	img := ggfx.NewImage(400, 400)
 	defer img.Deallocate()
@@ -241,16 +240,41 @@ func TestTextSkipsLinesOutsideTheClip(t *testing.T) {
 	for i := range 200 {
 		fmt.Fprintf(&s, "line %d of a long text\n", i)
 	}
-	txt := Text(s.String()).NoWrap()
-	size := txt.Layout(ggui.Loose(ggui.Sz(400, 1e6)), ggui.Env{})
 	full := &ggui.Canvas{Image: img}
 	shown := full.Clip(ggui.Rct(ggui.Pt(0, 0), ggui.Sz(400, 20)))
-	all := testing.AllocsPerRun(5, func() { full.Paint(txt, ggui.Rct(ggui.Point{}, size)) })
-	one := testing.AllocsPerRun(5, func() { shown.Paint(txt, ggui.Rct(ggui.Point{}, size)) })
-	// One line allocates about a twelfth of what all do, but about a tenth
-	// under the race detector; painting all of them would allocate as much.
-	if one*5 > all {
-		t.Errorf("painting one line of 200 allocates %v, all of them %v", one, all)
+
+	// Paint into the 1-line clip on a fresh Text: only the visible lines near
+	// the clip should be shaped into txt.glyphs, leaving off-clip lines untouched.
+	clippedTxt := Text(s.String()).NoWrap()
+	size := clippedTxt.Layout(ggui.Loose(ggui.Sz(400, 1e6)), ggui.Env{})
+	shown.Paint(clippedTxt, ggui.Rct(ggui.Point{}, size))
+	shapedClipped := 0
+	for _, g := range clippedTxt.glyphs {
+		if len(g) > 0 {
+			shapedClipped++
+		}
+	}
+	if shapedClipped == 0 || shapedClipped > 8 {
+		t.Fatalf("clipped paint shaped %d of 200 lines, want 1..8", shapedClipped)
+	}
+
+	fullTxt := Text(s.String()).NoWrap()
+	fullTxt.Layout(ggui.Loose(ggui.Sz(400, 1e6)), ggui.Env{})
+	full.Paint(fullTxt, ggui.Rct(ggui.Point{}, size))
+	shapedFull := 0
+	for _, g := range fullTxt.glyphs {
+		if len(g) > 0 {
+			shapedFull++
+		}
+	}
+	if shapedFull < shapedClipped*4 {
+		t.Fatalf("full 400px paint shaped %d lines vs clipped %d, expected far more", shapedFull, shapedClipped)
+	}
+
+	// Verify steady-state clipped paint stays low-allocation as well.
+	one := testing.AllocsPerRun(5, func() { shown.Paint(clippedTxt, ggui.Rct(ggui.Point{}, size)) })
+	if one > 8 {
+		t.Errorf("steady clipped paint allocated %v times, want <= 8", one)
 	}
 }
 

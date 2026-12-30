@@ -350,6 +350,9 @@ func (b *GlyphBatch) add(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.Dra
 			e.ColorScale.ScaleAlpha(alpha)
 		}
 		*b.entries = append(*b.entries, e)
+		if len(*b.entries) >= maxDrawImagesBatch {
+			b.flushChunk()
+		}
 	}
 }
 
@@ -363,6 +366,14 @@ func submitDrawImages(dst *ggfx.Image, entries []ggfx.ImageDraw, op *ggfx.DrawIm
 		n := min(len(entries), maxDrawImagesBatch)
 		dst.DrawImages(entries[:n], op)
 		entries = entries[n:]
+	}
+}
+
+func (b *GlyphBatch) flushChunk() {
+	if b.hasEntries && b.entries != nil && len(*b.entries) > 0 && b.dst != nil {
+		submitDrawImages(b.dst, *b.entries, &b.baseOp)
+		clear(*b.entries)
+		*b.entries = (*b.entries)[:0]
 	}
 }
 

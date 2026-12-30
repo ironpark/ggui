@@ -112,6 +112,9 @@ func (sc *renderScratch) reset() {
 	sc.glyphsUsed = 0
 	sc.pen.Color = nil
 	sc.uniform.C = nil
+	if sz := sc.filler.Size(); sz.X*sz.Y > 256*1024 {
+		sc.filler = vector.Rasterizer{}
+	}
 	if len(sc.faces) > maxRenderCachedFaces {
 		clear(sc.faces)
 	}
@@ -192,15 +195,80 @@ func (sc *renderScratch) drawOutlineRun(run shaping.Output, fontSize float32, im
 	}
 	b := img.Bounds()
 	scale := fontSize / float32(run.Face.Upem())
-	f := &sc.filler
-	f.Reset(b.Dx(), b.Dy())
-	ox, oy := float32(b.Min.X), float32(b.Min.Y)
+
+	// Pass 1: verify outline-only and compute a tight pixel bounding box for
+	// the run so vector.Rasterizer only clears and composites the run's band
+	// rather than the entire paragraph image.
 	x, y := float32(startX), float32(startY)
+	var minX, minY, maxX, maxY float32
+	hasOutline := false
 	for i := range run.Glyphs {
 		g := &run.Glyphs[i]
 		data := cf.glyphData(g.GlyphID)
 		switch format := data.(type) {
 		case font.GlyphOutline:
+			xPos := x + float32(float64(g.XOffset)/64)
+			yPos := y - float32(float64(g.YOffset)/64)
+			for _, s := range format.Segments {
+				var n int
+				switch s.Op {
+				case opentype.SegmentOpMoveTo, opentype.SegmentOpLineTo:
+					n = 1
+				case opentype.SegmentOpQuadTo:
+					n = 2
+				case opentype.SegmentOpCubeTo:
+					n = 3
+				}
+				for k := range n {
+					px := s.Args[k].X*scale + xPos
+					py := -s.Args[k].Y*scale + yPos
+					if !hasOutline {
+						minX, maxX, minY, maxY = px, px, py, py
+						hasOutline = true
+					} else {
+						if px < minX {
+							minX = px
+						}
+						if px > maxX {
+							maxX = px
+						}
+						if py < minY {
+							minY = py
+						}
+						if py > maxY {
+							maxY = py
+						}
+					}
+				}
+			}
+		case nil:
+		default:
+			return 0, false
+		}
+		x += float32(float64(g.Advance) / 64)
+	}
+	endX := int(math.Ceil(float64(x)))
+	if !hasOutline {
+		return endX, true
+	}
+	sub := image.Rect(
+		int(math.Floor(float64(minX)))-1,
+		int(math.Floor(float64(minY)))-1,
+		int(math.Ceil(float64(maxX)))+1,
+		int(math.Ceil(float64(maxY)))+1,
+	).Intersect(b)
+	if sub.Empty() {
+		return endX, true
+	}
+
+	// Pass 2: rasterize into sub and composite only sub onto img.
+	f := &sc.filler
+	f.Reset(sub.Dx(), sub.Dy())
+	ox, oy := float32(sub.Min.X), float32(sub.Min.Y)
+	x, y = float32(startX), float32(startY)
+	for i := range run.Glyphs {
+		g := &run.Glyphs[i]
+		if format, ok := cf.glyphData(g.GlyphID).(font.GlyphOutline); ok {
 			xPos := x + float32(float64(g.XOffset)/64) - ox
 			yPos := y - float32(float64(g.YOffset)/64) - oy
 			open := false
@@ -226,14 +294,11 @@ func (sc *renderScratch) drawOutlineRun(run shaping.Output, fontSize float32, im
 			if open {
 				f.ClosePath()
 			}
-		case nil:
-		default:
-			return 0, false
 		}
 		x += float32(float64(g.Advance) / 64)
 	}
-	f.Draw(img, b, &sc.uniform, image.Point{})
-	return int(math.Ceil(float64(x))), true
+	f.Draw(img, sub, &sc.uniform, image.Point{})
+	return endX, true
 }
 
 // drawEmoji draws emoji s with its baseline at y from x as Text draws

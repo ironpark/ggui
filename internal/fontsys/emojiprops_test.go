@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 func inRanges(r rune, ranges [][2]rune) bool {
@@ -291,6 +293,50 @@ func TestMayHoldEmojiSWARExhaustive(t *testing.T) {
 		})
 		if allocs != 0 {
 			t.Errorf("MayHoldEmoji(%q) allocated %v times/op, want 0", s[:min(len(s), 24)], allocs)
+		}
+	}
+}
+
+func TestTextRunIterZeroAllocs(t *testing.T) {
+	f := mustLoad(t, goregular.TTF)
+	face := WithEmoji(f.Face(14, 400, nil), 14, nil)
+	// Warm emoji color face resolution once before measuring.
+	if ef, ok := face.(*EmojiFace); ok {
+		_ = ef.ColorFace()
+	}
+	for _, s := range []string{"", "plain ASCII text", "Hello 😀 world 🎉!"} {
+		var wantRuns []string
+		for run := range TextRuns(s, face) {
+			wantRuns = append(wantRuns, run)
+		}
+		var gotRuns []string
+		it := NewTextRunIter(s, face)
+		for {
+			run, _, ok := it.Next()
+			if !ok {
+				break
+			}
+			gotRuns = append(gotRuns, run)
+		}
+		if len(gotRuns) != len(wantRuns) {
+			t.Fatalf("TextRunIter(%q) yielded %q, want %q", s, gotRuns, wantRuns)
+		}
+		for i := range wantRuns {
+			if gotRuns[i] != wantRuns[i] {
+				t.Fatalf("TextRunIter(%q)[%d] = %q, want %q", s, i, gotRuns[i], wantRuns[i])
+			}
+		}
+		allocs := testing.AllocsPerRun(100, func() {
+			it := NewTextRunIter(s, face)
+			for {
+				_, _, ok := it.Next()
+				if !ok {
+					break
+				}
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("TextRunIter(%q) allocated %v times/op, want 0", s, allocs)
 		}
 	}
 }

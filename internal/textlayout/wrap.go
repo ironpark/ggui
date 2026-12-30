@@ -50,7 +50,12 @@ func Width(s string, face text.Face) float64 {
 		return text.AdvanceAt(s, len(s), f)
 	}
 	width := 0.0
-	for run, f := range fontsys.TextRuns(s, face) {
+	it := fontsys.NewTextRunIter(s, face)
+	for {
+		run, f, ok := it.Next()
+		if !ok {
+			break
+		}
 		width += text.AdvanceAt(run, len(run), f)
 	}
 	return width
@@ -96,7 +101,12 @@ func NewPrefixTable(s string, face text.Face) PrefixTable {
 		}
 	} else {
 		off := 0
-		for run, f := range fontsys.TextRuns(s, face) {
+		it := fontsys.NewTextRunIter(s, face)
+		for {
+			run, f, ok := it.Next()
+			if !ok {
+				break
+			}
 			advs = text.AppendClusterAdvances(advs[:0], run, f)
 			cs = slices.Grow(cs, len(advs))
 			for _, g := range advs {
@@ -757,25 +767,42 @@ func wrapWideLimitInto(dst []Span, p string, base int, width func(a, b int) floa
 		return wrapParagraphLinearLimitInto(dst, p, base, breaks, width, maxW, bytesPerPx, maxLines)
 	}
 	var wordBuf [64]wrapWord
-	words := wordBuf[:0]
+	var words []wrapWord
 	var pooled *[]wrapWord
+	var pooledWords []wrapWord
 	if len(breaks) > len(wordBuf) {
 		pooled = wrapWordPool.Get()
-		words = slices.Grow((*pooled)[:0], len(breaks))
-	}
-	wstart := 0
-	for _, brk := range breaks {
-		wend := brk
-		for wend > wstart && (p[wend-1] == ' ' || p[wend-1] == '\t') {
-			wend--
+		pooledWords = slices.Grow((*pooled)[:0], len(breaks))
+		wstart := 0
+		for _, brk := range breaks {
+			wend := brk
+			for wend > wstart && (p[wend-1] == ' ' || p[wend-1] == '\t') {
+				wend--
+			}
+			if wend > wstart {
+				pooledWords = append(pooledWords, wrapWord{wstart, wend})
+			}
+			wstart = brk
 		}
-		if wend > wstart {
-			words = append(words, wrapWord{wstart, wend})
+		words = pooledWords
+	} else {
+		nStack := 0
+		wstart := 0
+		for _, brk := range breaks {
+			wend := brk
+			for wend > wstart && (p[wend-1] == ' ' || p[wend-1] == '\t') {
+				wend--
+			}
+			if wend > wstart {
+				wordBuf[nStack] = wrapWord{wstart, wend}
+				nStack++
+			}
+			wstart = brk
 		}
-		wstart = brk
+		words = wordBuf[:nStack]
 	}
 	if len(words) == 0 {
-		putWrapWords(pooled, words)
+		putWrapWords(pooled, pooledWords)
 		if len(p) > 0 {
 			dst, lineStart := breakWordLimitInto(p, base, 0, len(p), width, maxW, dst, bytesPerPx, maxLines)
 			return append(dst, Span{base + lineStart, base + len(p)})
@@ -795,7 +822,7 @@ func wrapWideLimitInto(dst []Span, p string, base int, width func(a, b int) floa
 	}
 	dst = slices.Grow(dst, est)
 	dst, _ = wrapWordsLimitInto(dst, p, base, words, width, maxW, bytesPerPx, maxLines, false)
-	putWrapWords(pooled, words)
+	putWrapWords(pooled, pooledWords)
 	return dst
 }
 
@@ -805,8 +832,9 @@ func wrapWideLimitInto(dst []Span, p string, base int, width func(a, b int) floa
 // to the full paragraph breaks.
 func tryWrapPrefixBreaks(dst []Span, p string, base int, breaks []int, maxBrk int, width func(a, b int) float64, maxW, bytesPerPx float64, maxLines int) ([]Span, bool) {
 	var wordBuf [64]wrapWord
-	words := wordBuf[:0]
+	nStack := 0
 	var pooled *[]wrapWord
+	var pooledWords []wrapWord
 	wstart := 0
 	for _, brk := range breaks {
 		if brk > maxBrk {
@@ -817,23 +845,34 @@ func tryWrapPrefixBreaks(dst []Span, p string, base int, breaks []int, maxBrk in
 			wend--
 		}
 		if wend > wstart {
-			if pooled == nil && len(words) == len(wordBuf) {
-				pooled = wrapWordPool.Get()
-				words = append((*pooled)[:0], words...)
+			if pooled == nil {
+				if nStack < len(wordBuf) {
+					wordBuf[nStack] = wrapWord{wstart, wend}
+					nStack++
+				} else {
+					pooled = wrapWordPool.Get()
+					pooledWords = append((*pooled)[:0], wordBuf[:]...)
+					pooledWords = append(pooledWords, wrapWord{wstart, wend})
+				}
+			} else {
+				pooledWords = append(pooledWords, wrapWord{wstart, wend})
 			}
-			words = append(words, wrapWord{wstart, wend})
 		}
 		wstart = brk
 	}
+	words := wordBuf[:nStack]
+	if pooled != nil {
+		words = pooledWords
+	}
 	if len(words) < 5 {
-		putWrapWords(pooled, words)
+		putWrapWords(pooled, pooledWords)
 		return dst, false
 	}
 	if rem := maxLines + 1 - len(dst); rem > 0 {
 		dst = slices.Grow(dst, min(rem, 16))
 	}
 	out, ok := wrapWordsLimitInto(dst, p, base, words, width, maxW, bytesPerPx, maxLines, true)
-	putWrapWords(pooled, words)
+	putWrapWords(pooled, pooledWords)
 	return out, ok
 }
 

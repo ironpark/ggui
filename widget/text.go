@@ -87,7 +87,7 @@ func (t *TextWidget) lineStyles(line string) []paragraph.LineStyle {
 // paintBidi draws line i in visual order, aligned at align in r, and
 // reports whether it did; a line that needs no reordering is left to the
 // caller.
-func (t *TextWidget) paintBidi(dst *ggui.Canvas, i int, r ggui.Rect, align float64, col color.Color, radians float64) bool {
+func (t *TextWidget) paintBidi(batch *text.GlyphBatch, dst *ggui.Canvas, i int, r ggui.Rect, align float64, col color.Color, radians float64) bool {
 	if t.bidi == nil || i >= len(t.bidi.lines) || t.bidi.lines[i] == nil {
 		return false
 	}
@@ -106,7 +106,7 @@ func (t *TextWidget) paintBidi(dst *ggui.Canvas, i int, r ggui.Rect, align float
 			op.GeoM.Translate(center.X*scale, center.Y*scale)
 		}
 	}
-	paragraph.Draw(dst.Image, &t.bidi.pieceOp, paragraph.DrawSpec{
+	paragraph.DrawBatch(batch, dst.Image, &t.bidi.pieceOp, paragraph.DrawSpec{
 		S: line, Pieces: ps, Styles: t.bidi.styles[i], Scale: scale / bidiScale, Baseline: baseline,
 	}, func(int) color.Color { return col }, placeFn)
 	return true
@@ -174,6 +174,12 @@ type TextWidget struct {
 	wrapDirty  bool // text, style, or wrap settings changed since wrapped
 }
 
+type textEmojiRun struct {
+	glyphs []text.LazyGlyph
+	dx     float64
+	dy     float64
+}
+
 // textOpts are the setters of a Text that few Texts call, kept apart so
 // that the rest do not carry them.
 type textOpts struct {
@@ -185,6 +191,7 @@ type textOpts struct {
 	colorSrc      ggui.Source[color.Color]
 	sizeSrc       ggui.Source[float64]
 	lazyGlyphs    [][]text.LazyGlyph // fallback per-line cache when a MultiFace line uses a non-primary face
+	emojiRuns     [][]textEmojiRun   // per-line cached shaped runs when a line may contain color emoji
 	env           ggui.Env
 }
 
@@ -630,6 +637,7 @@ func (t *TextWidget) layoutLines(maxW float64, env ggui.Env, scale float64) {
 			t.glyphs = nil
 			if t.opts != nil {
 				t.opts.lazyGlyphs = nil
+				t.opts.emojiRuns = nil
 			}
 		}
 		t.truncated = false
@@ -785,6 +793,8 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 			}
 		}
 	}
+	var batch text.GlyphBatch
+	defer batch.Flush(dst.Image)
 	for i := firstLine; i < lastLine; i++ {
 		line := t.lines[i]
 		lw := t.widths[i]
@@ -801,7 +811,7 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		if upright && !dst.Draws(ggui.Rct(ggui.Pt(x, y), ggui.Sz(max(r.Size.W, lw), t.spacing())), t.spacing()) {
 			continue
 		}
-		if t.paintBidi(dst, i, r, align, col, radians) {
+		if t.paintBidi(&batch, dst, i, r, align, col, radians) {
 			continue
 		}
 		op.GeoM.Reset()
@@ -817,19 +827,36 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		}
 		if cachedGlyphs {
 			if len(t.glyphs[i]) > 0 {
-				text.DrawCachedGlyphs(dst.Image, t.glyphs[i], t.glyphFace, &op)
+				batch.AddCachedGlyphs(dst.Image, t.glyphs[i], t.glyphFace, &op)
 				continue
 			}
-			if t.opts != nil && i < len(t.opts.lazyGlyphs) && len(t.opts.lazyGlyphs[i]) > 0 {
-				text.DrawLazyGlyphs(dst.Image, t.opts.lazyGlyphs[i], &op)
-				continue
+			if t.opts != nil {
+				if i < len(t.opts.lazyGlyphs) && len(t.opts.lazyGlyphs[i]) > 0 {
+					batch.AddLazyGlyphs(dst.Image, t.opts.lazyGlyphs[i], &op)
+					continue
+				}
+				if i < len(t.opts.emojiRuns) && len(t.opts.emojiRuns[i]) > 0 {
+					addEmojiRuns(&batch, dst.Image, t.opts.emojiRuns[i], &op)
+					continue
+				}
 			}
 		}
 		if face == nil {
 			face = faceOf(st, scale)
 		}
-		t.drawLine(dst.Image, i, line, face, scale, gen, &op)
+		t.drawLine(&batch, dst.Image, i, line, face, scale, gen, &op)
 		cachedGlyphs = t.glyphScale == scale && t.glyphGen == gen && t.glyphFace != nil && len(t.glyphs) == len(t.lines)
+	}
+}
+
+func addEmojiRuns(batch *text.GlyphBatch, dst *ggfx.Image, runs []textEmojiRun, op *text.DrawOptions) {
+	for j := range runs {
+		runOp := *op
+		var local ggfx.GeoM
+		local.Translate(runs[j].dx, runs[j].dy)
+		local.Concat(runOp.GeoM)
+		runOp.GeoM = local
+		batch.AddLazyGlyphs(dst, runs[j].glyphs, &runOp)
 	}
 }
 
@@ -839,15 +866,12 @@ func (t *TextWidget) lineY(r ggui.Rect, i int) float64 {
 }
 
 // drawLine draws line i, from the glyphs it keeps when it can.
-func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Face, scale float64, gen uint64, op *text.DrawOptions) {
-	plain := fontsys.PlainFace(face, line)
-	if plain == nil {
-		// Copy op so &op on the common DrawLazyGlyphs path never escapes to the heap.
-		opCopy := *op
-		fontsys.DrawText(dst, line, face, &opCopy)
-		return
+func (t *TextWidget) drawLine(batch *text.GlyphBatch, dst *ggfx.Image, i int, line string, face text.Face, scale float64, gen uint64, op *text.DrawOptions) {
+	plainFace := face
+	if ef, ok := face.(*fontsys.EmojiFace); ok {
+		plainFace = ef.Face
 	}
-	if t.glyphScale != scale || t.glyphGen != gen || t.glyphFace != plain || len(t.glyphs) != len(t.lines) {
+	if t.glyphScale != scale || t.glyphGen != gen || t.glyphFace != plainFace || len(t.glyphs) != len(t.lines) {
 		for j := range t.glyphs {
 			clear(t.glyphs[j])
 			t.glyphs[j] = t.glyphs[j][:0]
@@ -860,19 +884,57 @@ func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Fac
 		for j := range t.glyphs {
 			t.glyphs[j] = t.glyphs[j][:0]
 		}
-		if t.opts != nil && len(t.opts.lazyGlyphs) > 0 {
-			for j := range t.opts.lazyGlyphs {
-				clear(t.opts.lazyGlyphs[j])
-				t.opts.lazyGlyphs[j] = t.opts.lazyGlyphs[j][:0]
+		if t.opts != nil {
+			if len(t.opts.lazyGlyphs) > 0 {
+				for j := range t.opts.lazyGlyphs {
+					clear(t.opts.lazyGlyphs[j])
+					t.opts.lazyGlyphs[j] = t.opts.lazyGlyphs[j][:0]
+				}
+				t.opts.lazyGlyphs = t.opts.lazyGlyphs[:0]
 			}
-			t.opts.lazyGlyphs = t.opts.lazyGlyphs[:0]
+			if len(t.opts.emojiRuns) > 0 {
+				for j := range t.opts.emojiRuns {
+					clear(t.opts.emojiRuns[j])
+					t.opts.emojiRuns[j] = t.opts.emojiRuns[j][:0]
+				}
+				t.opts.emojiRuns = t.opts.emojiRuns[:0]
+			}
 		}
-		t.glyphScale, t.glyphGen, t.glyphFace = scale, gen, plain
+		t.glyphScale, t.glyphGen, t.glyphFace = scale, gen, plainFace
+	}
+	plain := fontsys.PlainFace(face, line)
+	if plain == nil {
+		opts := t.options()
+		if len(opts.emojiRuns) < len(t.lines) {
+			opts.emojiRuns = slices.Grow(opts.emojiRuns, len(t.lines)-len(opts.emojiRuns))[:len(t.lines)]
+		}
+		runs := opts.emojiRuns[i]
+		if len(runs) == 0 {
+			x := 0.0
+			baseline := face.Metrics().HAscent
+			it := fontsys.NewTextRunIter(line, face)
+			for {
+				run, f, ok := it.Next()
+				if !ok {
+					break
+				}
+				glyphs := text.AppendLazyGlyphs(nil, run, f, nil)
+				runs = append(runs, textEmojiRun{
+					glyphs: glyphs,
+					dx:     x,
+					dy:     baseline - f.Metrics().HAscent,
+				})
+				x += text.AdvanceAt(run, len(run), f)
+			}
+			opts.emojiRuns[i] = runs
+		}
+		addEmojiRuns(batch, dst, runs, op)
+		return
 	}
 	if len(t.glyphs[i]) == 0 && line != "" {
 		if cg, ok := text.AppendCachedGlyphs(t.glyphs[i][:0], line, plain); ok {
 			t.glyphs[i] = cg
-			text.DrawCachedGlyphs(dst, cg, plain, op)
+			batch.AddCachedGlyphs(dst, cg, plain, op)
 			return
 		}
 		opts := t.options()
@@ -882,10 +944,10 @@ func (t *TextWidget) drawLine(dst *ggfx.Image, i int, line string, face text.Fac
 		if len(opts.lazyGlyphs[i]) == 0 {
 			opts.lazyGlyphs[i] = text.AppendLazyGlyphs(opts.lazyGlyphs[i][:0], line, plain, nil)
 		}
-		text.DrawLazyGlyphs(dst, opts.lazyGlyphs[i], op)
+		batch.AddLazyGlyphs(dst, opts.lazyGlyphs[i], op)
 		return
 	}
-	text.DrawCachedGlyphs(dst, t.glyphs[i], plain, op)
+	batch.AddCachedGlyphs(dst, t.glyphs[i], plain, op)
 }
 
 // StyledWidget sets the text style its subtree inherits. Build one with

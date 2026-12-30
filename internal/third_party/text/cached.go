@@ -187,11 +187,15 @@ func (g *GoTextFace) appendCachedGlyphsForLine(dst []CachedGlyph, line string, o
 	return dst, true
 }
 
-// DrawCachedGlyphs draws glyphs produced by [AppendCachedGlyphs] for face onto
-// dst using options, rendering through the same batched DrawImages path as
-// [DrawLazyGlyphs].
-func DrawCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face Face, options *DrawOptions) {
-	if len(glyphs) == 0 || dst == nil || dst.Bounds().Empty() {
+// AddCachedGlyphs queues glyphs produced by [AppendCachedGlyphs] for face onto
+// dst with options so adjacent calls and lines submit together in a single
+// chunked DrawImages pass.
+func (b *GlyphBatch) AddCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face Face, options *DrawOptions) {
+	if len(glyphs) == 0 || dst == nil {
+		return
+	}
+	dstBounds := dst.Bounds()
+	if dstBounds.Empty() {
 		return
 	}
 	g, ok := resolveCachedFace(face)
@@ -203,13 +207,22 @@ func DrawCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face Face, options 
 		drawOp = options.DrawImageOptions
 	}
 	geoM := drawOp.GeoM
-	dstBounds := dst.Bounds()
+	pure := isPureTranslation(geoM)
+	var tx, ty float64
+	if pure {
+		tx, ty = geoM.Element(0, 2), geoM.Element(1, 2)
+	}
 
-	entries := theDrawGlyphEntriesPool.Get()
-	defer func() {
-		*entries = slices.Delete(*entries, 0, len(*entries))
-		theDrawGlyphEntriesPool.Put(entries)
-	}()
+	if b.hasEntries {
+		compatible := b.dst == dst &&
+			b.baseOp.Blend == drawOp.Blend &&
+			b.baseOp.Filter == drawOp.Filter &&
+			b.baseOp.DisableMipmaps == drawOp.DisableMipmaps &&
+			((b.pureTrans && pure) || (!b.pureTrans && !pure && b.baseOp.GeoM == geoM))
+		if !compatible {
+			b.flushKeepPool()
+		}
+	}
 
 	// A color glyph must not be tinted by the text color, so only the
 	// alpha of the color scale is applied to it (see DrawOptions).
@@ -225,7 +238,11 @@ func DrawCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face Face, options 
 		if bounds.Empty() {
 			continue
 		}
-		if !transformedRectOverlaps(geoM, bounds, dstBounds) {
+		if pure {
+			if !translatedRectOverlaps(tx, ty, bounds, dstBounds) {
+				continue
+			}
+		} else if !transformedRectOverlaps(geoM, bounds, dstBounds) {
 			continue
 		}
 		args := glyphImageArgs{
@@ -239,17 +256,40 @@ func DrawCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face Face, options 
 		if img == nil {
 			continue
 		}
+		if b.entries == nil {
+			b.entries = theDrawGlyphEntriesPool.Get()
+		}
+		if !b.hasEntries {
+			b.dst = dst
+			b.baseOp = drawOp
+			b.baseOp.ColorScale.Reset()
+			if pure {
+				b.baseOp.GeoM.Reset()
+			}
+			b.pureTrans = pure
+			b.hasEntries = true
+		}
 		e := ggfx.ImageDraw{
 			Image:      img,
-			X:          float64(cg.minX),
-			Y:          float64(cg.minY),
+			X:          float64(cg.minX) + tx,
+			Y:          float64(cg.minY) + ty,
 			ColorScale: drawOp.ColorScale,
 		}
 		if g.glyphColored(args) {
 			e.ColorScale = colored
 		}
-		*entries = append(*entries, e)
+		*b.entries = append(*b.entries, e)
+		if len(*b.entries) >= maxDrawImagesBatch {
+			b.flushChunk()
+		}
 	}
+}
 
-	dst.DrawImages(*entries, &drawOp)
+// DrawCachedGlyphs draws glyphs produced by [AppendCachedGlyphs] for face onto
+// dst using options, rendering through the same batched DrawImages path as
+// [DrawLazyGlyphs].
+func DrawCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face Face, options *DrawOptions) {
+	var b GlyphBatch
+	b.AddCachedGlyphs(dst, glyphs, face, options)
+	b.Flush(dst)
 }

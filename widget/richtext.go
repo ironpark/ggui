@@ -56,10 +56,87 @@ func (b spanBox) objectPad() (x, y float64) {
 	return max(b.padX, 0), max(b.padY, 0)
 }
 
+func init() {
+	property.RegisterEqual(sameTextSpanSlice)
+}
+
+func sameColorValue(a, b color.Color) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch ca := a.(type) {
+	case color.RGBA:
+		cb, ok := b.(color.RGBA)
+		return ok && ca == cb
+	case color.NRGBA:
+		cb, ok := b.(color.NRGBA)
+		return ok && ca == cb
+	case color.Gray:
+		cb, ok := b.(color.Gray)
+		return ok && ca == cb
+	case color.RGBA64:
+		cb, ok := b.(color.RGBA64)
+		return ok && ca == cb
+	case color.NRGBA64:
+		cb, ok := b.(color.NRGBA64)
+		return ok && ca == cb
+	case color.Gray16:
+		cb, ok := b.(color.Gray16)
+		return ok && ca == cb
+	case color.Alpha:
+		cb, ok := b.(color.Alpha)
+		return ok && ca == cb
+	case color.Alpha16:
+		cb, ok := b.(color.Alpha16)
+		return ok && ca == cb
+	}
+	return xutil.Same(a, b)
+}
+
+func sameFloat64(a, b float64) bool {
+	return a == b || (a != a && b != b)
+}
+
+func sameTextStyleValue(a, b ggui.TextStyle) bool {
+	return a.Font == b.Font &&
+		sameFloat64(a.Size, b.Size) &&
+		sameFloat64(a.LineHeight, b.LineHeight) &&
+		sameFloat64(a.Tracking, b.Tracking) &&
+		a.Weight == b.Weight &&
+		a.Italic == b.Italic &&
+		sameColorValue(a.Color, b.Color)
+}
+
+// sameTextSpanSlice matches reflect.DeepEqual semantics for property.Equal[[]TextSpan]
+// without reflection overhead (two non-nil onTap funcs are never equal).
+func sameTextSpanSlice(a, b []TextSpan) bool {
+	if len(a) != len(b) || (a == nil) != (b == nil) {
+		return false
+	}
+	for i := range a {
+		sa, sb := &a[i], &b[i]
+		if sa.text != sb.text ||
+			sa.underline != sb.underline ||
+			sa.strike != sb.strike ||
+			sa.name != sb.name ||
+			sa.url != sb.url ||
+			sa.alt != sb.alt ||
+			sa.onTap != nil || sb.onTap != nil ||
+			!sameTextStyleValue(sa.style, sb.style) ||
+			!sameColorValue(sa.background, sb.background) ||
+			!sa.box.same(sb.box) ||
+			!xutil.Same(sa.widget, sb.widget) {
+			return false
+		}
+	}
+	return true
+}
+
 // same reports whether b and o draw the same box.
 func (b spanBox) same(o spanBox) bool {
-	return b.padX == o.padX && b.padY == o.padY && b.padSet == o.padSet && b.radius == o.radius && b.radiusSet == o.radiusSet &&
-		b.borderWidth == o.borderWidth && xutil.Same(b.borderColor, o.borderColor)
+	return sameFloat64(b.padX, o.padX) && sameFloat64(b.padY, o.padY) && b.padSet == o.padSet &&
+		sameFloat64(b.radius, o.radius) && b.radiusSet == o.radiusSet &&
+		sameFloat64(b.borderWidth, o.borderWidth) && sameColorValue(b.borderColor, o.borderColor)
 }
 
 // Span is s in the paragraph's style, until a setter changes it.
@@ -177,6 +254,12 @@ func (s TextSpan) OnTap(fn func()) TextSpan { s.onTap = fn; return s }
 // Name sets the accessible name of a link span; its text by default.
 func (s TextSpan) Name(name string) TextSpan { s.name = name; return s }
 
+const (
+	lineHasBox uint8 = 1 << iota
+	lineHasDeco
+	lineHasObj
+)
+
 // RichTextWidget draws a paragraph of styled spans. Build one with
 // RichText.
 type RichTextWidget struct {
@@ -201,6 +284,16 @@ type RichTextWidget struct {
 	hasObjects     bool               // a span in cur is a WidgetSpan
 	hasBoxes       bool               // a span in cur has a resolved background or border
 	hasDecorations bool               // a span in cur has underline or strikethrough
+	hasEnvColor    bool               // a span in cur uses an EnvColor in text, background, or border
+	lineFlags      []uint8            // per-line bitmask of lineHasBox|lineHasDeco|lineHasObj
+	runsEnvText    ggui.TextStyle     // env.Text() when resolveBoxes/layoutRuns last ran
+	runsTextScale  float64            // env.TextScale() when layoutRuns last ran
+	runsStyle      ggui.TextStyle     // t.style when resolveBoxes/layoutRuns last ran
+	runsBase       ggui.TextStyle     // resolved base style when layoutRuns last ran
+	runsGen        uint64             // font generation when layoutRuns last ran
+	runsEnd        int                // total text length produced by last layoutRuns
+	runsLineBox    bool               // lineBox produced by last layoutRuns
+	runsValid      bool               // whether cached runs/boxes match current spans/env/style/gen
 	para           paragraph.Paragraph
 	styles         []ggui.TextStyle   // each of para.Runs' style, resolved, for what the engine does not take
 	base           ggui.TextStyle     // the paragraph's style, resolved
@@ -270,6 +363,9 @@ func RichText(spans ...TextSpan) *RichTextWidget {
 
 // Spans replaces the spans and any reader.
 func (t *RichTextWidget) Spans(spans ...TextSpan) *RichTextWidget {
+	if !t.spans.Bound() && sameTextSpanSlice(t.spans.Current(), spans) {
+		return t
+	}
 	if t.spans.Set(slices.Clone(spans)) {
 		t.props.Changed()
 	}
@@ -393,10 +489,44 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// what it keeps is kept in arrays it reuses. The spans are copied in
 	// either way, for their tap funcs.
 	t.cur = append(t.cur[:0], spans...)
-	t.resolveBoxes(env)
 	base := env.ResolveText(t.style)
 	p := &t.para
-	keys, end, lineBox := t.layoutRuns(env)
+	var gen uint64
+	p.Base, gen = textEngineStyle(base)
+	t.base = base
+	t.dir, p.Lang = env.Direction(), env.Language()
+	p.RTL = t.dir == ggui.DirRTL
+	t.selection = env.EditorStyle().Selection
+
+	var keys []runKey
+	var end int
+	var lineBox bool
+	runsRebuilt := false
+	envText := env.Text()
+	textScale := env.TextScale()
+	if same && t.runsValid && !t.hasObjects && !t.hasEnvColor &&
+		sameTextStyleValue(envText, t.runsEnvText) &&
+		sameFloat64(textScale, t.runsTextScale) &&
+		sameTextStyleValue(t.style, t.runsStyle) &&
+		sameTextStyleValue(base, t.runsBase) &&
+		gen == t.runsGen {
+		keys = t.runKeys
+		end = t.runsEnd
+		lineBox = t.runsLineBox
+	} else {
+		t.hasEnvColor = false
+		t.resolveBoxes(env)
+		keys, end, lineBox = t.layoutRuns(env)
+		t.runsEnvText = envText
+		t.runsTextScale = textScale
+		t.runsStyle = t.style
+		t.runsBase = base
+		t.runsGen = gen
+		t.runsEnd = end
+		t.runsLineBox = lineBox
+		t.runsValid = true
+		runsRebuilt = true
+	}
 	// The same spans hold the same text.
 	text := p.Text
 	if !same || len(text) != end {
@@ -407,12 +537,6 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		text = sb.String()
 	}
-	var gen uint64
-	p.Base, gen = textEngineStyle(base)
-	t.base = base
-	t.dir, p.Lang = env.Direction(), env.Language()
-	p.RTL = t.dir == ggui.DirRTL
-	t.selection = env.EditorStyle().Selection
 	// As Text's: the width only matters when something wraps or cuts to it.
 	// Measuring at the display scale keeps piece widths, wrapping, selection,
 	// and decorations aligned with the faces Paint draws in at fractional scales.
@@ -421,13 +545,20 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	key := richKey{generation: gen, text: text, maxW: xutil.Pick(fits, c.MaxW, 0), scale: scale, wrap: t.wrap, ellipsis: t.ellipsis, maxLines: t.maxLines,
 		dir: t.dir, lang: p.Lang, base: runKey{font: base.Font, size: base.Size, lineHeight: base.LineHeight, weight: base.Weight, tracking: base.Tracking}, lineBox: lineBox}
 	p.LineBox = lineBox
-	if key != t.laid || !slices.Equal(keys, t.runKeys) || p.Lines == nil {
+	layoutRebuilt := false
+	if key != t.laid || (runsRebuilt && !slices.Equal(keys, t.runKeys)) || p.Lines == nil {
 		t.laid = key
 		p.Text = key.text
 		p.Scale = scale
 		p.Layout(key.maxW, t.wrap, t.maxLines, t.ellipsis)
+		layoutRebuilt = true
 	}
-	t.runKeys, t.keyBuf = keys, t.runKeys
+	if runsRebuilt {
+		t.runKeys, t.keyBuf = keys, t.runKeys
+	}
+	if layoutRebuilt || runsRebuilt {
+		t.rebuildLineFlags()
+	}
 	if t.ed.Text != p.Text {
 		t.ed.SetText(p.Text)
 		t.ed.Anchor = snapCluster(p.Text, t.ed.Anchor)
@@ -464,12 +595,18 @@ func (t *RichTextWidget) resolveBoxes(env ggui.Env) {
 	for i, sp := range t.cur {
 		t.backgrounds[i], t.borders[i] = nil, nil
 		if sp.background != nil {
+			if ggui.IsEnvColor(sp.background) {
+				t.hasEnvColor = true
+			}
 			t.backgrounds[i] = ggui.ResolveColor(sp.background, env)
 			if t.backgrounds[i] != nil {
 				t.hasBoxes = true
 			}
 		}
 		if sp.box.borderColor != nil && sp.box.borderWidth > 0 {
+			if ggui.IsEnvColor(sp.box.borderColor) {
+				t.hasEnvColor = true
+			}
 			t.borders[i] = ggui.ResolveColor(sp.box.borderColor, env)
 			if t.borders[i] != nil {
 				t.hasBoxes = true
@@ -497,6 +634,9 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 		}
 		if sp.underline || sp.strike {
 			t.hasDecorations = true
+		}
+		if sp.style.Color != nil && ggui.IsEnvColor(sp.style.Color) {
+			t.hasEnvColor = true
 		}
 		lineBox = lineBox || sp.style.LineHeight != 0
 		st := env.ResolveText(t.style.Merge(sp.style))
@@ -546,9 +686,39 @@ func (t *RichTextWidget) runStyle(i int) ggui.TextStyle {
 
 // sameSpan compares spans by what they show, and their tap by presence.
 func sameSpan(a, b TextSpan) bool {
-	return a.text == b.text && xutil.Same(a.style, b.style) && a.underline == b.underline && a.strike == b.strike &&
-		xutil.Same(a.background, b.background) && a.box.same(b.box) && a.name == b.name && (a.onTap == nil) == (b.onTap == nil) &&
+	return a.text == b.text && sameTextStyleValue(a.style, b.style) && a.underline == b.underline && a.strike == b.strike &&
+		sameColorValue(a.background, b.background) && a.box.same(b.box) && a.name == b.name && (a.onTap == nil) == (b.onTap == nil) &&
 		xutil.Same(a.widget, b.widget) && a.alt == b.alt
+}
+
+func (t *RichTextWidget) rebuildLineFlags() {
+	if !t.hasBoxes && !t.hasDecorations && !t.hasObjects {
+		t.lineFlags = t.lineFlags[:0]
+		return
+	}
+	p := &t.para
+	t.lineFlags = slices.Grow(t.lineFlags[:0], len(p.Lines))[:len(p.Lines)]
+	for i := range p.Lines {
+		ln := &p.Lines[i]
+		var fl uint8
+		for _, st := range ln.Styles {
+			if st.Run < 0 {
+				continue
+			}
+			spanIdx := p.Runs[st.Run].Span
+			if t.hasBoxes && (t.backgrounds[spanIdx] != nil || t.borders[spanIdx] != nil) {
+				fl |= lineHasBox
+			}
+			sp := &t.cur[spanIdx]
+			if t.hasDecorations && (sp.underline || sp.strike) {
+				fl |= lineHasDeco
+			}
+			if t.hasObjects && st.Object != nil {
+				fl |= lineHasObj
+			}
+		}
+		t.lineFlags[i] = fl
+	}
 }
 
 // Baseline implements Baseliner: the first line's baseline.
@@ -609,6 +779,9 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// for what it registers.
 		if t.hasObjects {
 			for i := range p.Lines {
+				if i < len(t.lineFlags) && t.lineFlags[i]&lineHasObj == 0 {
+					continue
+				}
 				t.paintObjects(dst, r, &p.Lines[i], r.Origin.X+p.LineX(i, r.Size.W, align))
 			}
 		}
@@ -641,7 +814,11 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
-		if t.hasBoxes {
+		var flags uint8
+		if i < len(t.lineFlags) {
+			flags = t.lineFlags[i]
+		}
+		if flags&lineHasBox != 0 {
 			batch.Flush(dst.Image)
 			t.paintBoxes(dst, r, ln, x)
 		}
@@ -656,11 +833,11 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}, col, func(op *text.DrawOptions) {
 			op.GeoM.Translate(x*scale, r.Origin.Y*scale)
 		})
-		if t.hasDecorations {
+		if flags&lineHasDeco != 0 {
 			batch.Flush(dst.Image)
 			t.paintDecorations(dst, r, ln, x)
 		}
-		if t.hasObjects {
+		if flags&lineHasObj != 0 {
 			batch.Flush(dst.Image)
 			t.paintObjects(dst, r, ln, x)
 		}

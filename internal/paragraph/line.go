@@ -1021,7 +1021,12 @@ func DrawBatch(batch *text.GlyphBatch, dst *ggfx.Image, op *text.DrawOptions, sp
 				// all runs into one DrawImages call.
 				x := 0.0
 				n := 0
-				for run, f := range fontsys.TextRuns(t, face) {
+				it := fontsys.NewTextRunIter(t, face)
+				for {
+					run, f, ok := it.Next()
+					if !ok {
+						break
+					}
 					var glyphs []text.LazyGlyph
 					if n < len(p.segs) {
 						glyphs = p.segs[n].glyphs[:0]

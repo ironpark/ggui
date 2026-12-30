@@ -92,25 +92,75 @@ func (ef *EmojiFace) ColorFace() text.Face {
 	return ef.emoji
 }
 
+// TextRunIter iterates the maximal runs of a string that share one face
+// (text vs color emoji) without allocating closures.
+type TextRunIter struct {
+	s     string
+	pos   int
+	base  text.Face
+	emoji text.Face
+	plain bool
+	done  bool
+}
+
+// NewTextRunIter returns a zero-allocation iterator over the face runs of s.
+func NewTextRunIter(s string, face text.Face) TextRunIter {
+	ef, ok := face.(*EmojiFace)
+	if !ok || !MayHoldEmoji(s) {
+		return TextRunIter{s: s, base: face, plain: true}
+	}
+	emoji := ef.ColorFace()
+	if emoji == nil {
+		return TextRunIter{s: s, base: ef.Face, plain: true}
+	}
+	return TextRunIter{s: s, base: ef.Face, emoji: emoji}
+}
+
+// Next returns the next maximal run and its face, or ok=false when done.
+func (it *TextRunIter) Next() (run string, face text.Face, ok bool) {
+	if it.done {
+		return "", nil, false
+	}
+	if it.plain {
+		it.done = true
+		return it.s, it.base, true
+	}
+	if it.pos >= len(it.s) {
+		it.done = true
+		return "", nil, false
+	}
+	start := it.pos
+	end := grapheme.Next(it.s, start)
+	useEmoji := IsEmojiCluster(it.s[start:end])
+	it.pos = end
+	for it.pos < len(it.s) {
+		next := grapheme.Next(it.s, it.pos)
+		if IsEmojiCluster(it.s[it.pos:next]) != useEmoji {
+			break
+		}
+		it.pos = next
+	}
+	if useEmoji {
+		return it.s[start:it.pos], it.emoji, true
+	}
+	return it.s[start:it.pos], it.base, true
+}
+
 // TextRuns splits s into the runs face draws with one face each. Adjacent
 // text stays in a single shaping run, so kerning and script ligatures are
 // preserved, and a whole emoji grapheme always goes to the same font.
 func TextRuns(s string, face text.Face) iter.Seq2[string, text.Face] {
 	return func(yield func(string, text.Face) bool) {
-		ef, ok := face.(*EmojiFace)
-		if !ok || !MayHoldEmoji(s) {
-			yield(s, face)
-			return
-		}
-		pick := func(g string) text.Face {
-			if IsEmojiCluster(g) {
-				if e := ef.ColorFace(); e != nil {
-					return e
-				}
+		it := NewTextRunIter(s, face)
+		for {
+			run, f, ok := it.Next()
+			if !ok {
+				return
 			}
-			return ef.Face
+			if !yield(run, f) {
+				return
+			}
 		}
-		grapheme.Runs(s, pick, func(start, end int, f text.Face) bool { return yield(s[start:end], f) })
 	}
 }
 
@@ -147,7 +197,12 @@ func DrawText(dst *ggfx.Image, s string, face text.Face, options *text.DrawOptio
 	}
 	x := 0.0
 	baseline := face.Metrics().HAscent
-	for run, f := range TextRuns(s, face) {
+	it := NewTextRunIter(s, face)
+	for {
+		run, f, ok := it.Next()
+		if !ok {
+			break
+		}
 		op := text.DrawOptions{}
 		if options != nil {
 			op = *options

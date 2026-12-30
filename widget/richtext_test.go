@@ -673,3 +673,50 @@ func TestRichTextFractionalScaleMatchesPaintFace(t *testing.T) {
 		}
 	}
 }
+
+func TestRichTextBatchBSpansEqualAndLineFlags(t *testing.T) {
+	// 1. Unchanged Spans() must allocate 0 and leave props version untouched.
+	rt := RichText(
+		Span("plain "),
+		Span("boxed").Background(color.RGBA{R: 255, A: 255}),
+		Span("\nsecond line\n"),
+		Span("underlined").Underline(),
+	)
+	v0 := rt.props.Version()
+	if allocs := testing.AllocsPerRun(50, func() {
+		rt.Spans(
+			Span("plain "),
+			Span("boxed").Background(color.RGBA{R: 255, A: 255}),
+			Span("\nsecond line\n"),
+			Span("underlined").Underline(),
+		)
+	}); allocs != 0 {
+		t.Fatalf("unchanged RichText.Spans allocated %v times, want 0", allocs)
+	}
+	if rt.props.Version() != v0 {
+		t.Fatalf("unchanged RichText.Spans bumped version from %d to %d", v0, rt.props.Version())
+	}
+
+	// Non-nil onTap callbacks must still trigger Changed (preserving reflect.DeepEqual semantics).
+	rtTap := RichText(Span("go").OnTap(func() {}))
+	vTap := rtTap.props.Version()
+	rtTap.Spans(Span("go").OnTap(func() {}))
+	if rtTap.props.Version() == vTap {
+		t.Fatal("Spans with non-nil onTap must still advance props version")
+	}
+
+	// 2. Per-line lineFlags must mark only lines that actually carry boxes/decorations/objects.
+	rt.Layout(ggui.Loose(ggui.Sz(400, 400)), ggui.Env{})
+	if len(rt.lineFlags) != 3 {
+		t.Fatalf("len(lineFlags) = %d, want 3", len(rt.lineFlags))
+	}
+	if rt.lineFlags[0]&lineHasBox == 0 || rt.lineFlags[0]&(lineHasDeco|lineHasObj) != 0 {
+		t.Fatalf("line 0 flags = %b, want only lineHasBox", rt.lineFlags[0])
+	}
+	if rt.lineFlags[1] != 0 {
+		t.Fatalf("line 1 flags = %b, want 0", rt.lineFlags[1])
+	}
+	if rt.lineFlags[2]&lineHasDeco == 0 || rt.lineFlags[2]&(lineHasBox|lineHasObj) != 0 {
+		t.Fatalf("line 2 flags = %b, want only lineHasDeco", rt.lineFlags[2])
+	}
+}

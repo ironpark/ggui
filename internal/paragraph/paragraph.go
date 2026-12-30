@@ -30,6 +30,10 @@ type Paragraph struct {
 	Lines    []Line
 	MaxLineH float64
 	Size     layout.Size
+
+	// Scratch buffers reused across Layout calls (faces are cleared before retention).
+	spanBuf []textlayout.Span
+	faceBuf []text.Face
 }
 
 // Run is one style's stretch of the text. Span is the caller's index for
@@ -184,31 +188,58 @@ func (p *Paragraph) firstRunAfter(pos int) int {
 	return lo
 }
 
-// faceFrom returns run i's pre-resolved face when available, or resolves it
-// from the run/base style.
-func (p *Paragraph) faceFrom(i int, sc float64, faces []text.Face, baseFace *text.Face) text.Face {
-	if i >= 0 && i < len(faces) {
-		if f := faces[i]; f != nil {
+type faceCache struct {
+	sc        float64
+	faces     []text.Face
+	baseFace  text.Face
+	lastStyle Style
+	lastFace  text.Face
+}
+
+func sameFaceStyle(a, b Style) bool {
+	return a.Font == b.Font && a.Size == b.Size && a.Weight == b.Weight && a.Tracking == b.Tracking && a.Emoji == b.Emoji
+}
+
+// faceFrom returns run i's resolved face, populating faces[i] lazily and
+// deduplicating consecutive identical run styles.
+func (p *Paragraph) faceFrom(i int, fc *faceCache) text.Face {
+	if i >= 0 && i < len(fc.faces) {
+		if f := fc.faces[i]; f != nil {
 			return f
 		}
-		return p.Runs[i].Style.Face(sc)
-	}
-	if baseFace != nil {
-		if *baseFace == nil {
-			*baseFace = p.Base.Face(sc)
+		st := p.Runs[i].Style
+		var f text.Face
+		if fc.lastFace != nil && sameFaceStyle(st, fc.lastStyle) {
+			f = fc.lastFace
+		} else {
+			f = st.Face(fc.sc)
+			fc.lastStyle, fc.lastFace = st, f
 		}
-		return *baseFace
+		fc.faces[i] = f
+		return f
 	}
-	return p.Base.Face(sc)
+	if i >= 0 && i < len(p.Runs) {
+		return p.Runs[i].Style.Face(fc.sc)
+	}
+	if fc.baseFace == nil {
+		if fc.lastFace != nil && sameFaceStyle(p.Base, fc.lastStyle) {
+			fc.baseFace = fc.lastFace
+		} else {
+			fc.baseFace = p.Base.Face(fc.sc)
+			fc.lastStyle, fc.lastFace = p.Base, fc.baseFace
+		}
+	}
+	return fc.baseFace
 }
 
 // width measures Text[a:b] in logical pixels, each run's part in its own
 // face, with the padding of the runs' ends it holds.
 func (p *Paragraph) width(a, b int) float64 {
-	return p.widthWith(a, b, p.scale(), nil, nil)
+	fc := faceCache{sc: p.scale()}
+	return p.widthWith(a, b, &fc)
 }
 
-func (p *Paragraph) widthWith(a, b int, sc float64, faces []text.Face, baseFace *text.Face) float64 {
+func (p *Paragraph) widthWith(a, b int, fc *faceCache) float64 {
 	if a >= b {
 		return 0
 	}
@@ -223,13 +254,9 @@ func (p *Paragraph) widthWith(a, b int, sc float64, faces []text.Face, baseFace 
 			before, after := p.pads(r, a, b, lo, hi)
 			var face text.Face
 			if r.Object == nil {
-				if i < len(faces) && faces[i] != nil {
-					face = faces[i]
-				} else {
-					face = r.Style.Face(sc)
-				}
+				face = p.faceFrom(i, fc)
 			}
-			w += before + r.measure(p.Text[lo:hi], face, sc) + after
+			w += before + r.measure(p.Text[lo:hi], face, fc.sc) + after
 		}
 	}
 	return w
@@ -239,10 +266,11 @@ func (p *Paragraph) widthWith(a, b int, sc float64, faces []text.Face, baseFace 
 // shaping each run once. A run's padding counts from its first character
 // on, and the padding after it once x is past its last.
 func (p *Paragraph) prefix(a, b int) func(x int) float64 {
-	return p.prefixWith(a, b, p.scale(), nil, nil)
+	fc := faceCache{sc: p.scale()}
+	return p.prefixWith(a, b, &fc)
 }
 
-func (p *Paragraph) prefixWith(a, b int, sc float64, faces []text.Face, baseFace *text.Face) func(x int) float64 {
+func (p *Paragraph) prefixWith(a, b int, fc *faceCache) func(x int) float64 {
 	type part struct {
 		lo, hi         int
 		before         float64 // the width of the parts before this one
@@ -263,9 +291,9 @@ func (p *Paragraph) prefixWith(a, b int, sc float64, faces []text.Face, baseFace
 			}
 			var face text.Face
 			if r.Object == nil {
-				face = p.faceFrom(i, sc, faces, baseFace)
+				face = p.faceFrom(i, fc)
 			}
-			w := r.prefixWidths(p.Text[lo:hi], face, sc)
+			w := r.prefixWidths(p.Text[lo:hi], face, fc.sc)
 			padded, closed := p.pads(r, a, b, lo, hi)
 			parts = append(parts, part{lo, hi, total, padded, closed, w})
 			total += padded + w(hi-lo) + closed
@@ -316,31 +344,39 @@ func (p *Paragraph) RunAt(pos int) int {
 // with ellipsis every line too wide cut to fit.
 func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool) {
 	sc := p.scale()
-	var faceBuf [8]text.Face
+	var faceArr [8]text.Face
 	var faces []text.Face
-	if len(p.Runs) <= len(faceBuf) {
-		faces = faceBuf[:len(p.Runs)]
-	} else {
-		faces = make([]text.Face, len(p.Runs))
+	nRuns := len(p.Runs)
+	usedFaceBuf := false
+	switch {
+	case nRuns <= len(faceArr):
+		faces = faceArr[:nRuns]
+	case cap(p.faceBuf) >= nRuns:
+		faces = p.faceBuf[:nRuns]
+		usedFaceBuf = true
+	default:
+		faces = make([]text.Face, nRuns)
+		usedFaceBuf = true
 	}
-	for i := range p.Runs {
-		if p.Runs[i].Object == nil {
-			faces[i] = p.Runs[i].Style.Face(sc)
-		}
-	}
-	var baseFace text.Face
-	widthFn := func(a, b int) float64 { return p.widthWith(a, b, sc, faces, &baseFace) }
+	fc := faceCache{sc: sc, faces: faces}
+	widthFn := func(a, b int) float64 { return p.widthWith(a, b, &fc) }
 
 	hasWidthLimit := maxW > 0
 	wrapMaxW := 0.0
 	if wrap && hasWidthLimit {
 		wrapMaxW = maxW
 	}
-	var spanBuf [16]textlayout.Span
-	spans := textlayout.WrapSpansByInto(spanBuf[:0], p.Text, widthFn, wrapMaxW)
-	truncated := maxLines > 0 && len(spans) > maxLines
-	if truncated {
-		spans = spans[:maxLines]
+	var spanArr [16]textlayout.Span
+	spanDst := spanArr[:0]
+	if cap(p.spanBuf) > len(spanArr) {
+		spanDst = p.spanBuf[:0]
+	}
+	var spans []textlayout.Span
+	var truncated bool
+	if maxLines > 0 {
+		spans, truncated = textlayout.WrapSpansByLimitInto(spanDst, p.Text, widthFn, wrapMaxW, maxLines)
+	} else {
+		spans = textlayout.WrapSpansByInto(spanDst, p.Text, widthFn, wrapMaxW)
 	}
 	oldLen := len(p.Lines)
 	if cap(p.Lines) < len(spans) {
@@ -361,15 +397,15 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 		ln := &p.Lines[i]
 		if truncated && i == len(spans)-1 {
 			var ell int
-			ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, sc, faces, &baseFace)
-			p.buildLineWith(ln, true, ell, sc, faces, &baseFace)
+			ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, &fc)
+			p.buildLineWith(ln, true, ell, &fc)
 			continue
 		}
 		if ellipsis && hasWidthLimit {
 			if wrap {
 				// Wrapped lines already fit maxW except for a single cluster or
 				// object wider than maxW; build once and re-cut only on overflow.
-				p.buildLineWith(ln, false, -1, sc, faces, &baseFace)
+				p.buildLineWith(ln, false, -1, &fc)
 				if !textlayout.Fits(ln.Width, maxW) {
 					styles = ln.Styles
 					clear(styles)
@@ -379,19 +415,32 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 					clear(rtlSegs)
 					*ln = Line{Start: sp.Start, End: sp.End, Styles: styles[:0], Pieces: pieces[:0], rtlSegs: rtlSegs[:0]}
 					var ell int
-					ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, sc, faces, &baseFace)
-					p.buildLineWith(ln, true, ell, sc, faces, &baseFace)
+					ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, &fc)
+					p.buildLineWith(ln, true, ell, &fc)
 				}
 				continue
 			}
 			if !textlayout.Fits(widthFn(sp.Start, sp.End), maxW) {
 				var ell int
-				ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, sc, faces, &baseFace)
-				p.buildLineWith(ln, true, ell, sc, faces, &baseFace)
+				ln.End, ell = p.cutWith(sp.Start, sp.End, maxW, &fc)
+				p.buildLineWith(ln, true, ell, &fc)
 				continue
 			}
 		}
-		p.buildLineWith(ln, false, -1, sc, faces, &baseFace)
+		p.buildLineWith(ln, false, -1, &fc)
+	}
+	if cap(spans) > len(spanArr) && cap(spans) <= 2048 {
+		p.spanBuf = spans[:0]
+	} else if cap(p.spanBuf) > 2048 {
+		p.spanBuf = nil
+	}
+	if usedFaceBuf {
+		clear(faces)
+		if cap(faces) <= 1024 {
+			p.faceBuf = faces[:0]
+		} else {
+			p.faceBuf = nil
+		}
 	}
 	// Baselines: a line's ascent below the previous one's descent, with
 	// the larger of the two lines' leading between, so that one style
@@ -483,7 +532,7 @@ func (p *Paragraph) reach(ln *Line) (above, below float64) {
 // grapheme boundary with the spaces before it dropped, and the run whose
 // style draws the "…". When maxW <= 0 (unconstrained width), the line's text
 // is kept intact (with trailing spaces trimmed before "…").
-func (p *Paragraph) cutWith(a, b int, maxW, sc float64, faces []text.Face, baseFace *text.Face) (int, int) {
+func (p *Paragraph) cutWith(a, b int, maxW float64, fc *faceCache) (int, int) {
 	ell := p.RunAt(max(b-1, a))
 	if !(maxW > 0) {
 		keep := b
@@ -492,8 +541,8 @@ func (p *Paragraph) cutWith(a, b int, maxW, sc float64, faces []text.Face, baseF
 		}
 		return keep, ell
 	}
-	room := maxW - textlayout.Width(textlayout.Ellipsis, p.faceFrom(ell, sc, faces, baseFace))/sc
-	keep := textlayout.EllipsizeBy(p.Text, a, b, p.prefixWith(a, b, sc, faces, baseFace), room)
+	room := maxW - textlayout.Width(textlayout.Ellipsis, p.faceFrom(ell, fc))/fc.sc
+	keep := textlayout.EllipsizeBy(p.Text, a, b, p.prefixWith(a, b, fc), room)
 	for keep > a && (p.Text[keep-1] == ' ' || p.Text[keep-1] == '\t') {
 		keep--
 	}
@@ -502,7 +551,7 @@ func (p *Paragraph) cutWith(a, b int, maxW, sc float64, faces []text.Face, baseF
 
 // buildLineWith fills in ln's styles, pieces and metrics. A cut line ends in
 // "…" drawn in run ell's style, or the base style for -1.
-func (p *Paragraph) buildLineWith(ln *Line, cut bool, ell int, sc float64, faces []text.Face, baseFace *text.Face) {
+func (p *Paragraph) buildLineWith(ln *Line, cut bool, ell int, fc *faceCache) {
 	ln.S = p.Text[ln.Start:ln.End]
 	if ln.Start < ln.End {
 		for i := p.firstRunAfter(ln.Start); i < len(p.Runs); i++ {
@@ -534,15 +583,15 @@ func (p *Paragraph) buildLineWith(ln *Line, cut bool, ell int, sc float64, faces
 			ln.objAscent, ln.objDescent = max(ln.objAscent, st.Object.Ascent), max(ln.objDescent, st.Object.Descent)
 			continue
 		}
-		m := p.faceFrom(st.Run, sc, faces, baseFace).Metrics()
-		ln.textAscent, ln.textDescent, ln.hasText = max(ln.textAscent, m.HAscent/sc), max(ln.textDescent, m.HDescent/sc), true
+		m := p.faceFrom(st.Run, fc).Metrics()
+		ln.textAscent, ln.textDescent, ln.hasText = max(ln.textAscent, m.HAscent/fc.sc), max(ln.textDescent, m.HDescent/fc.sc), true
 	}
 	if len(ln.Styles) == 0 {
-		m := p.faceFrom(p.RunAt(ln.Start), sc, faces, baseFace).Metrics()
-		ln.textAscent, ln.textDescent, ln.hasText = m.HAscent/sc, m.HDescent/sc, true
+		m := p.faceFrom(p.RunAt(ln.Start), fc).Metrics()
+		ln.textAscent, ln.textDescent, ln.hasText = m.HAscent/fc.sc, m.HDescent/fc.sc, true
 	}
 	ln.Ascent, ln.Descent = max(ln.textAscent, ln.objAscent), max(ln.textDescent, ln.objDescent)
-	ln.Pieces, ln.rtlSegs = layoutLineAtInto(ln.Pieces, ln.rtlSegs, ln.S, ln.Styles, p.RTL, p.Lang, sc, faces, baseFace)
+	ln.Pieces, ln.rtlSegs = layoutLineAtInto(ln.Pieces, ln.rtlSegs, ln.S, ln.Styles, p.RTL, p.Lang, fc.sc, fc.faces, &fc.baseFace)
 	ln.Width = Width(ln.Pieces)
 }
 
