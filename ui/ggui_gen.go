@@ -14,13 +14,15 @@ import (
 type fluentAccordionEntry[W any] interface {
 	Header(ggui.Widget) W
 	Disabled(bool) W
+	BindDisabled(ggui.Readable[bool]) W
 }
 
 var _ fluentAccordionEntry[AccordionEntry] = AccordionEntry{}
 
 var (
-	_ func(AccordionEntry, ggui.Widget) AccordionEntry = AccordionEntry.Header
-	_ func(AccordionEntry, bool) AccordionEntry        = AccordionEntry.Disabled
+	_ func(AccordionEntry, ggui.Widget) AccordionEntry         = AccordionEntry.Header
+	_ func(AccordionEntry, bool) AccordionEntry                = AccordionEntry.Disabled
+	_ func(AccordionEntry, ggui.Readable[bool]) AccordionEntry = AccordionEntry.BindDisabled
 )
 
 // fluentCommandEntry enforces at compile time that every fluent setter on CommandEntry
@@ -32,19 +34,21 @@ type fluentCommandEntry[W any] interface {
 	Shortcut(string) W
 	Keywords(...string) W
 	Disabled(bool) W
+	BindDisabled(ggui.Readable[bool]) W
 	Checked(bool) W
 }
 
 var _ fluentCommandEntry[CommandEntry] = CommandEntry{}
 
 var (
-	_ func(CommandEntry, icons.Spec) CommandEntry  = CommandEntry.Icon
-	_ func(CommandEntry, ggui.Widget) CommandEntry = CommandEntry.Leading
-	_ func(CommandEntry, string) CommandEntry      = CommandEntry.Group
-	_ func(CommandEntry, string) CommandEntry      = CommandEntry.Shortcut
-	_ func(CommandEntry, ...string) CommandEntry   = CommandEntry.Keywords
-	_ func(CommandEntry, bool) CommandEntry        = CommandEntry.Disabled
-	_ func(CommandEntry, bool) CommandEntry        = CommandEntry.Checked
+	_ func(CommandEntry, icons.Spec) CommandEntry          = CommandEntry.Icon
+	_ func(CommandEntry, ggui.Widget) CommandEntry         = CommandEntry.Leading
+	_ func(CommandEntry, string) CommandEntry              = CommandEntry.Group
+	_ func(CommandEntry, string) CommandEntry              = CommandEntry.Shortcut
+	_ func(CommandEntry, ...string) CommandEntry           = CommandEntry.Keywords
+	_ func(CommandEntry, bool) CommandEntry                = CommandEntry.Disabled
+	_ func(CommandEntry, ggui.Readable[bool]) CommandEntry = CommandEntry.BindDisabled
+	_ func(CommandEntry, bool) CommandEntry                = CommandEntry.Checked
 )
 
 // fluentSidebarEntry enforces at compile time that every fluent setter on SidebarEntry
@@ -56,8 +60,10 @@ type fluentSidebarEntry[W any] interface {
 	BindOpen(ggui.Binding[bool]) W
 	OnTap(func()) W
 	Disabled(bool) W
+	BindDisabled(ggui.Readable[bool]) W
 	Detail(string) W
 	Badge(string) W
+	BindBadge(ggui.Readable[string]) W
 	ActionOnHover() W
 	Sub(...SidebarEntry) W
 	Collapsible() W
@@ -70,21 +76,23 @@ type fluentSidebarEntry[W any] interface {
 var _ fluentSidebarEntry[SidebarEntry] = SidebarEntry{}
 
 var (
-	_ func(SidebarEntry, icons.Role) SidebarEntry         = SidebarEntry.Icon
-	_ func(SidebarEntry, ggui.Widget) SidebarEntry        = SidebarEntry.Leading
-	_ func(SidebarEntry, ggui.Widget) SidebarEntry        = SidebarEntry.Action
-	_ func(SidebarEntry, ggui.Binding[bool]) SidebarEntry = SidebarEntry.BindOpen
-	_ func(SidebarEntry, func()) SidebarEntry             = SidebarEntry.OnTap
-	_ func(SidebarEntry, bool) SidebarEntry               = SidebarEntry.Disabled
-	_ func(SidebarEntry, string) SidebarEntry             = SidebarEntry.Detail
-	_ func(SidebarEntry, string) SidebarEntry             = SidebarEntry.Badge
-	_ func(SidebarEntry) SidebarEntry                     = SidebarEntry.ActionOnHover
-	_ func(SidebarEntry, ...SidebarEntry) SidebarEntry    = SidebarEntry.Sub
-	_ func(SidebarEntry) SidebarEntry                     = SidebarEntry.Collapsible
-	_ func(SidebarEntry, bool) SidebarEntry               = SidebarEntry.Open
-	_ func(SidebarEntry, SidebarSize) SidebarEntry        = SidebarEntry.Size
-	_ func(SidebarEntry) SidebarEntry                     = SidebarEntry.Outline
-	_ func(SidebarEntry, string) SidebarEntry             = SidebarEntry.Tooltip
+	_ func(SidebarEntry, icons.Role) SidebarEntry            = SidebarEntry.Icon
+	_ func(SidebarEntry, ggui.Widget) SidebarEntry           = SidebarEntry.Leading
+	_ func(SidebarEntry, ggui.Widget) SidebarEntry           = SidebarEntry.Action
+	_ func(SidebarEntry, ggui.Binding[bool]) SidebarEntry    = SidebarEntry.BindOpen
+	_ func(SidebarEntry, func()) SidebarEntry                = SidebarEntry.OnTap
+	_ func(SidebarEntry, bool) SidebarEntry                  = SidebarEntry.Disabled
+	_ func(SidebarEntry, ggui.Readable[bool]) SidebarEntry   = SidebarEntry.BindDisabled
+	_ func(SidebarEntry, string) SidebarEntry                = SidebarEntry.Detail
+	_ func(SidebarEntry, string) SidebarEntry                = SidebarEntry.Badge
+	_ func(SidebarEntry, ggui.Readable[string]) SidebarEntry = SidebarEntry.BindBadge
+	_ func(SidebarEntry) SidebarEntry                        = SidebarEntry.ActionOnHover
+	_ func(SidebarEntry, ...SidebarEntry) SidebarEntry       = SidebarEntry.Sub
+	_ func(SidebarEntry) SidebarEntry                        = SidebarEntry.Collapsible
+	_ func(SidebarEntry, bool) SidebarEntry                  = SidebarEntry.Open
+	_ func(SidebarEntry, SidebarSize) SidebarEntry           = SidebarEntry.Size
+	_ func(SidebarEntry) SidebarEntry                        = SidebarEntry.Outline
+	_ func(SidebarEntry, string) SidebarEntry                = SidebarEntry.Tooltip
 )
 
 // fluentTabEntry enforces at compile time that every fluent setter on TabEntry
@@ -95,6 +103,7 @@ type fluentTabEntry[W any] interface {
 	BindBadge(ggui.Readable[string]) W
 	Tooltip(string) W
 	Disabled(bool) W
+	BindDisabled(ggui.Readable[bool]) W
 	Badge(string) W
 }
 
@@ -106,6 +115,7 @@ var (
 	_ func(TabEntry, ggui.Readable[string]) TabEntry = TabEntry.BindBadge
 	_ func(TabEntry, string) TabEntry                = TabEntry.Tooltip
 	_ func(TabEntry, bool) TabEntry                  = TabEntry.Disabled
+	_ func(TabEntry, ggui.Readable[bool]) TabEntry   = TabEntry.BindDisabled
 	_ func(TabEntry, string) TabEntry                = TabEntry.Badge
 )
 

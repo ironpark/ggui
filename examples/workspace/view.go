@@ -60,7 +60,7 @@ func header(m *model) ggui.Widget {
 	).Gap(8)
 	actions := widget.Row(
 		ui.ThemeSwitch(m.Dark),
-		ui.Tooltip(ui.Button("New task", func(ggui.UI) { m.create() }), "Create a task (⌘/Ctrl+N)"),
+		ui.Tooltip(ui.Button("New task", ggui.Do(m.create)), "Create a task (⌘/Ctrl+N)"),
 	).Gap(12).Align(widget.AlignCenter)
 	return widget.Responsive(680,
 		widget.Row(widget.Expanded(title), actions).Gap(24).Align(widget.AlignCenter),
@@ -70,15 +70,15 @@ func header(m *model) ggui.Widget {
 
 // progress is how much of the release is done.
 func progress(m *model) ggui.Widget {
-	done := m.Summary.Map(func(s summary) int { return s.Done })
-	total := m.Summary.Map(func(s summary) int { return s.Total })
+	sum := newSummaryRead(m.Summary)
 	return widget.Column(
-		widget.Row(ui.Caption("RELEASE PROGRESS"), widget.Spacer(), ui.Captionf("%d of %d complete", done, total)),
+		widget.Row(ui.Caption("RELEASE PROGRESS"), widget.Spacer(), ui.Captionf("%d of %d complete", sum.Done, sum.Total)),
 		ui.Progress(m.Progress).Height(5),
 	).Gap(8).Stretch()
 }
 
 func metrics(m *model) ggui.Widget {
+	sum := newSummaryRead(m.Summary)
 	card := func(label string, value ggui.Readable[int]) ggui.Widget {
 		return widget.Box(ui.Card(widget.Column(
 			ui.Caption(label),
@@ -86,9 +86,9 @@ func metrics(m *model) ggui.Widget {
 		).Gap(6)).Pad(16)).BindWidth(m.CardWidth)
 	}
 	cards := []ggui.Widget{
-		card("All tasks", m.Summary.Map(func(s summary) int { return s.Total })),
-		card("In progress", m.Summary.Map(func(s summary) int { return s.Active })),
-		card("Completed", m.Summary.Map(func(s summary) int { return s.Done })),
+		card("All tasks", sum.Total),
+		card("In progress", sum.Active),
+		card("Completed", sum.Done),
 	}
 	return widget.Responsive(980,
 		widget.Wrap(cards...).Gap(12),
@@ -97,22 +97,22 @@ func metrics(m *model) ggui.Widget {
 }
 
 func taskList(m *model) ggui.Widget {
-	noSelection := m.Selected.Map(func(id int) bool { return id == 0 })
+	noSelection := ggui.Equal(m.Selected, 0)
 	selectedTitle := ggui.Combine(m.Tasks, m.Selected, func(tasks []task, id int) string {
 		if item, ok := findTask(tasks, id); ok {
 			return "Selected: " + item.Title
 		}
 		return "Select a row to edit or delete it."
 	})
-	table := ui.Table(m.Visible, func(item task) int { return item.ID },
-		ui.TextCol("Task", func(item task) string { return item.Title }).Grow(3),
-		ui.TextCol("Assignee", func(item task) string { return item.Assignee }),
-		ui.TextCol("Status", func(item task) string { return item.Status }),
-	).BindSelected(m.Selected).RowName(func(item task) string { return item.Title }).Height(210)
+	table := ui.Table(m.Visible, taskGet.ID,
+		ui.TextCol("Task", taskGet.Title).Grow(3),
+		ui.TextCol("Assignee", taskGet.Assignee),
+		ui.TextCol("Status", taskGet.Status),
+	).BindSelected(m.Selected).RowName(taskGet.Title).Height(210)
 
-	compactList := widget.EachKeyed(m.Visible, func(item task) int { return item.ID },
+	compactList := widget.EachKeyed(m.Visible, taskGet.ID,
 		func(_ ggui.Build, id int, row ggui.Source[task]) ggui.Widget {
-			label := ggui.Map(row, func(item task) string { return item.Title })
+			label := ggui.Map(row, taskGet.Title)
 			detail := ggui.Map(row, func(item task) string { return item.Assignee + " · " + item.Status })
 			return ui.ButtonWith(widget.Column(
 				widget.TextOf(label),
@@ -131,8 +131,8 @@ func taskList(m *model) ggui.Widget {
 	)
 	selection := ui.CaptionOf(selectedTitle)
 	actions := widget.Wrap(
-		ui.Button("Edit selected", func(ggui.UI) { m.edit() }).Outline().BindDisabled(noSelection),
-		ui.Button("Delete selected", func(ggui.UI) { m.askDelete() }).Outline().BindDisabled(noSelection),
+		ui.Button("Edit selected", ggui.Do(m.edit)).Outline().BindDisabled(noSelection),
+		ui.Button("Delete selected", ggui.Do(m.askDelete)).Outline().BindDisabled(noSelection),
 	).Gap(8)
 	selectionBar := widget.Responsive(760,
 		widget.Row(widget.Expanded(selection), actions).Gap(16).Align(widget.AlignCenter),
@@ -142,12 +142,12 @@ func taskList(m *model) ggui.Widget {
 		widget.Row(
 			ui.Title("Tasks").Size(20),
 			widget.Spacer(),
-			ui.Captionf("%d results", m.Visible.Map(func(tasks []task) int { return len(tasks) })),
+			ui.Captionf("%d results", ggui.Len(m.Visible)),
 		).Align(widget.AlignCenter),
 		toolbar,
 		selectionBar,
 		ui.Divider(),
-		ggui.If(m.Visible.Map(func(tasks []task) bool { return len(tasks) != 0 }),
+		ggui.If(ggui.NonEmpty(m.Visible),
 			func() ggui.Widget { return rows },
 		).Else(func() ggui.Widget {
 			return ui.EmptyState("No matching tasks", "Try another search or create a task.").
@@ -160,21 +160,19 @@ func taskList(m *model) ggui.Widget {
 }
 
 func taskEditor(m *model, save func()) ui.DialogOverlay {
-	title := m.Draft.Field(func(item *task) *string { return &item.Title })
-	assignee := m.Draft.Field(func(item *task) *string { return &item.Assignee })
-	status := m.Draft.Field(func(item *task) *string { return &item.Status })
-	invalid := m.Validation.Map(func(message string) bool { return message != "" })
+	draft := newTaskFields(m.Draft)
+	invalid := ggui.NotEqual(m.Validation, "")
 
 	return ui.Dialog("Task details", widget.Column(
-		ui.Field("Task title", ui.TextField(title).Name("Task title").OnSubmit(func(string) { save() })).
+		ui.Field("Task title", ui.TextField(draft.Title).Name("Task title").OnSubmit(func(string) { save() })).
 			BindError(m.Validation),
 		// Both controls borrow the same options source. Changing the team in
 		// Settings updates this list without rebuilding the editor.
-		ui.Field("Assignee", ui.Combobox(assignee).BindOptions(m.Team).Name("Task assignee")),
-		ui.Field("Status", ui.Select(status).Options(statuses).Name("Task status")),
+		ui.Field("Assignee", ui.Combobox(draft.Assignee).BindOptions(m.Team).Name("Task assignee")),
+		ui.Field("Status", ui.Select(draft.Status).Options(statuses).Name("Task status")),
 		widget.Row(
 			ui.Button("Cancel edit", ggui.SetTo(m.Editing, false)).Outline(),
-			ui.Button("Save task", func(ggui.UI) { save() }).BindDisabled(invalid),
+			ui.Button("Save task", ggui.Do(save)).BindDisabled(invalid),
 		).Gap(8).Justify(widget.JustifyEnd),
 	).Gap(16).Stretch()).Width(440)
 }

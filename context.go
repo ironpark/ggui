@@ -965,6 +965,14 @@ func (s Scope) MountBuildAs(id any, name string, envFn func() (Env, bool), build
 	return child, dispose
 }
 
+// Do returns an Action that calls fn without needing the UI capability.
+func Do(fn func()) Action {
+	if fn == nil {
+		panic("ggui: Do requires a non-nil callback")
+	}
+	return func(UI) { fn() }
+}
+
 // SetTo returns an Action that sets dst to v.
 func SetTo[T any](dst Binding[T], v T) Action {
 	if dst == nil {

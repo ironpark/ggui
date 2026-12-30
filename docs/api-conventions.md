@@ -37,12 +37,17 @@ Bindings to writable view state include `widget.Scroll.BindOffset`,
 `chat.Questionnaire.BindActive`. Their literal counterparts switch to local
 view state; user input can still change it.
 
-Description values such as CommandEntry and AccordionEntry are configuration
-values, not mounted widgets. Their setters keep their value semantics.
+Description values such as `TabEntry`, `AccordionEntry`, `SidebarEntry`,
+`CommandEntry`, and `ToastEntry` are configuration values, not mounted widgets.
+Their setters keep their value semantics; `BindDisabled` (and `BindBadge` on
+`TabEntry`/`SidebarEntry`) follow reactive sources without rebuilding the parent
+control.
 
-A `ggui.Action` has signature `func(ggui.UI)`. Pass `ggui.AddBy(count, 1)`,
-`ggui.SetTo(open, true)` or `ggui.ToggleOn(open)` directly to a button.
-For a native `ggui.MenuAction`, wrap the action in `func() { ggui.RunAction(action) }`. For a store, use `ggui.StoreAction(store, func(m *Model) { m.Saved = true })`.
+A `ggui.Action` has signature `func(ggui.UI)`. Pass `ggui.Do(fn)`,
+`ggui.AddBy(count, 1)`, `ggui.SetTo(open, true)` or `ggui.ToggleOn(open)`
+directly to a button. For a native `ggui.MenuAction`, wrap the action in
+`func() { ggui.RunAction(action) }`. For a store, use
+`ggui.StoreAction(store, func(m *Model) { m.Saved = true })`.
 Use the callback's `u` synchronously for `u.Set`, `u.Edit` and `u.Present`.
 
 `theme.Of(env)` returns an immutable `theme.Theme` value. To customize it,
@@ -66,3 +71,11 @@ call sites signal ownership, reactivity, and allocation behavior:
 | `*Supported` queries | Platform capability checks end in `Supported`. | `ggui.NativeMenuSupported`, `ggui.NativeContextMenuSupported`, `ggui.TraySupported` |
 | `*EnvVar` constants | OS environment variable name constants end in `EnvVar` (distinct from `ggui.Env`). | `record.EnvVar`, `installer.DescribeEnvVar` |
 | `Remount` vs `.Key` | Subtree lifecycle keying uses `ggui.Remount(source, build)`; fluent `.Key(id)` assigns control input identity across rebuilds. | `ggui.Remount(id, build)` vs `ui.Button("Save", save).Key("save")` |
+
+## Constructor argument order
+
+When adding new wrapper or container constructors, follow the role of the wrapper:
+
+- **Decorators / modifiers around a child** take the child first, followed by configuration (`widget.Padding(child, sides...)`, `widget.Tap(child, onTap)`, `ui.Tooltip(child, text)`).
+- **Scoped providers / labelled frames / conditional wrappers** take the scope or condition first and the child last (`ggui.Provide(key, value, child)`, `theme.Provide(src, child)`, `widget.Presence(show, child)`, `ui.Field(label, control)`).
+- **`*With` interactive controls** (`ui.ButtonWith`, `ui.ToggleWith`, `ui.MenuWith`, `ui.NavigationMenuLinkWith`) do not infer an accessible name from arbitrary child widgets; always supply `.Name(...)` or `.BindName(...)` (or wrap in `ui.Field`), which `ggui vet` enforces via `missingname`.

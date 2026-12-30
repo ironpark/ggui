@@ -25,18 +25,20 @@ import (
 //gguigen:assert Shortcut(string)
 //gguigen:assert Keywords(...string)
 //gguigen:assert Disabled(bool)
+//gguigen:assert BindDisabled(ggui.Readable[bool])
 //gguigen:assert Checked(bool)
 type CommandEntry struct {
-	label    string
-	run      ggui.Action
-	keywords []string
-	disabled bool
-	shortcut string
-	group    string
-	icon     ggui.Widget
-	line     bool // a separator rather than an action
-	checks   bool // Checked was called: the row is one that can be checked
-	checked  bool
+	label       string
+	run         ggui.Action
+	keywords    []string
+	disabled    bool
+	disabledSrc ggui.Readable[bool]
+	shortcut    string
+	group       string
+	icon        ggui.Widget
+	line        bool // a separator rather than an action
+	checks      bool // Checked was called: the row is one that can be checked
+	checked     bool
 }
 
 // CommandItem creates an action. Labels need not be unique.
@@ -76,7 +78,18 @@ func (e CommandEntry) Keywords(terms ...string) CommandEntry {
 }
 
 // Disabled leaves the entry visible but excludes it from selection.
-func (e CommandEntry) Disabled(v bool) CommandEntry { e.disabled = v; return e }
+func (e CommandEntry) Disabled(v bool) CommandEntry {
+	e.disabled = v
+	e.disabledSrc = nil
+	return e
+}
+
+// BindDisabled follows r for Disabled without rebuilding the command list.
+func (e CommandEntry) BindDisabled(r ggui.Readable[bool]) CommandEntry {
+	property.Require(r, "CommandEntry.BindDisabled")
+	e.disabledSrc = r
+	return e
+}
 
 // Checked marks the entry as one that is on or off, the current theme
 // among the themes say, and shows a check mark at its right edge while v
@@ -193,6 +206,10 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 		}
 	}
 	for i, e := range entries {
+		if e.disabledSrc != nil {
+			c.entries[i].disabled = reactive.Peek(e.disabledSrc)
+			e.disabled = c.entries[i].disabled
+		}
 		item := newMenuItem(e.label, func(ggui.UI) { c.choose(i) }).Disabled(e.disabled)
 		item.style = commandStyle
 		item.Key(item)
@@ -484,7 +501,23 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
 	c.env = env
 	c.localize(env)
+	for i := range c.entries {
+		if c.entries[i].disabledSrc != nil {
+			d := reactive.Get(c.entries[i].disabledSrc)
+			c.entries[i].disabled = d
+			c.items[i].Disabled(d)
+		}
+	}
 	c.filter()
+	if c.highlight < 0 || (c.highlight < len(c.entries) && c.entries[c.highlight].disabled) {
+		c.highlight = -1
+		for _, i := range c.matched {
+			if !c.entries[i].line && !c.entries[i].disabled {
+				c.highlight = i
+				break
+			}
+		}
+	}
 	t := themeOf(env)
 	c.theme = t
 	// The rows sit a panel's padding inside their group, which sits another

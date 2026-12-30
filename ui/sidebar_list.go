@@ -75,6 +75,12 @@ type sidebarNode struct {
 }
 
 func newSidebarNode(e SidebarEntry, parent *sidebarNode, depth int) *sidebarNode {
+	if e.disabledSrc != nil {
+		e.disabled = reactive.Peek(e.disabledSrc)
+	}
+	if e.badgeSrc != nil {
+		e.badge = reactive.Peek(e.badgeSrc)
+	}
 	n := &sidebarNode{e: e, parent: parent, depth: depth, index: -1, open: e.open}
 	switch e.kind {
 	case sidebarRowItem:

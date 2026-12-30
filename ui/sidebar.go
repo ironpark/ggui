@@ -79,8 +79,10 @@ const (
 //gguigen:assert BindOpen(ggui.Binding[bool])
 //gguigen:assert OnTap(func())
 //gguigen:assert Disabled(bool)
+//gguigen:assert BindDisabled(ggui.Readable[bool])
 //gguigen:assert Detail(string)
 //gguigen:assert Badge(string)
+//gguigen:assert BindBadge(ggui.Readable[string])
 //gguigen:assert ActionOnHover()
 //gguigen:assert Sub(...SidebarEntry)
 //gguigen:assert Collapsible()
@@ -92,10 +94,12 @@ type SidebarEntry struct {
 	kind          sidebarKind
 	key, label    string
 	disabled      bool
+	disabledSrc   ggui.Readable[bool]
 	icon          icons.Role
 	leading       ggui.Widget
 	detail        string
 	badge         string
+	badgeSrc      ggui.Readable[string]
 	action        ggui.Widget
 	actionOnHover bool
 	sub           []SidebarEntry
@@ -139,7 +143,18 @@ func SidebarCustom(w ggui.Widget) SidebarEntry {
 }
 
 // Disabled shows the item greyed out and skips it.
-func (e SidebarEntry) Disabled(v bool) SidebarEntry { e.disabled = v; return e }
+func (e SidebarEntry) Disabled(v bool) SidebarEntry {
+	e.disabled = v
+	e.disabledSrc = nil
+	return e
+}
+
+// BindDisabled follows r for Disabled without rebuilding the sidebar.
+func (e SidebarEntry) BindDisabled(r ggui.Readable[bool]) SidebarEntry {
+	property.Require(r, "SidebarEntry.BindDisabled")
+	e.disabledSrc = r
+	return e
+}
 
 // Icon draws the icon for role before the label. It is what an icon rail
 // shows of the item.
@@ -155,7 +170,18 @@ func (e SidebarEntry) Leading(w ggui.Widget) SidebarEntry { e.leading = w; retur
 func (e SidebarEntry) Detail(text string) SidebarEntry { e.detail = text; return e }
 
 // Badge shows a short text at the end of the row, such as a count.
-func (e SidebarEntry) Badge(text string) SidebarEntry { e.badge = text; return e }
+func (e SidebarEntry) Badge(text string) SidebarEntry {
+	e.badge = text
+	e.badgeSrc = nil
+	return e
+}
+
+// BindBadge follows r for Badge without rebuilding the sidebar.
+func (e SidebarEntry) BindBadge(r ggui.Readable[string]) SidebarEntry {
+	property.Require(r, "SidebarEntry.BindBadge")
+	e.badgeSrc = r
+	return e
+}
 
 // Action places a small widget at the end of the row, above it, which
 // takes its own input: a "more" or "add" button a fifth of a row wide. On a
@@ -680,6 +706,29 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// column out again: the current row's label is a weight heavier.
 	reactive.Get(s.selected)
 	s.laidCur = s.current()
+	for _, n := range s.rows {
+		if n.e.disabledSrc != nil {
+			n.e.disabled = reactive.Get(n.e.disabledSrc)
+		}
+		if n.e.badgeSrc != nil {
+			text := reactive.Get(n.e.badgeSrc)
+			if text != n.e.badge || (text != "" && n.badge == nil) {
+				n.e.badge = text
+				if text == "" {
+					n.badge = nil
+				} else if n.badge == nil {
+					n.badge = widget.Text(text).NoWrap()
+				} else {
+					n.badge.Content(text)
+				}
+			}
+		}
+	}
+	if s.active >= 0 && !s.enabled(s.active) {
+		s.active = controlkit.StepIndex(-1, 1, len(s.rows), s.enabled)
+	} else if s.active < 0 {
+		s.active = controlkit.StepIndex(-1, 1, len(s.rows), s.enabled)
+	}
 
 	pad, chrome := th.Space, s.chrome(th)
 	full := min(s.width, c.MaxW)

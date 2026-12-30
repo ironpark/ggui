@@ -35,11 +35,30 @@ func emitPackage(pkg *packageSpec) ([]byte, error) {
 	neededPkgs := make(map[string]bool)
 	needsNilSourceHelper := false
 
-	for i, ts := range types {
-		if i > 0 {
+	emitted := 0
+	for _, ts := range types {
+		before := body.Len()
+		if emitted > 0 {
 			body.WriteString("\n")
 		}
-		emitType(&body, ts, neededPkgs, &needsNilSourceHelper)
+		if ts.FieldsGen != nil {
+			emitFields(&body, pkg.PkgName, ts, neededPkgs, &needsNilSourceHelper)
+		} else {
+			emitType(&body, ts, neededPkgs, &needsNilSourceHelper)
+		}
+		if body.Len() > before+(func() int {
+			if emitted > 0 {
+				return 1
+			}
+			return 0
+		}()) {
+			emitted++
+		} else if emitted > 0 {
+			body.Truncate(before)
+		}
+	}
+	if emitted == 0 {
+		return nil, nil
 	}
 
 	// Resolve imports needed by generated code.
@@ -232,6 +251,188 @@ func emitType(buf *bytes.Buffer, ts typeSpec, neededPkgs map[string]bool, needsN
 		}
 		buf.WriteString("}\n")
 	}
+}
+
+func emitFields(buf *bytes.Buffer, pkgName string, ts typeSpec, neededPkgs map[string]bool, needsNilSourceHelper *bool) {
+	fg := ts.FieldsGen
+	if fg == nil || len(fg.Fields) == 0 {
+		return
+	}
+	for _, decl := range ts.ParamDecls {
+		collectPkgRefs(decl, neededPkgs)
+	}
+	for _, f := range fg.Fields {
+		collectPkgRefs(f.TypeExpr, neededPkgs)
+	}
+
+	gguiPrefix := "ggui."
+	if pkgName == "ggui" {
+		gguiPrefix = ""
+	}
+	markGGUI := func() {
+		if gguiPrefix != "" {
+			neededPkgs["ggui"] = true
+		}
+	}
+
+	fullType := ts.Name + ts.TypeArgs
+	exported := isExportedIdent(ts.Name)
+	ctorName := func(suffix string) string {
+		if exported {
+			return "New" + ts.Name + suffix
+		}
+		return "new" + upperFirst(ts.Name) + suffix
+	}
+
+	sParam := safeParamName("s", neededPkgs)
+	vParam := safeParamName("v", neededPkgs)
+	pParam := safeParamName("p", neededPkgs)
+
+	blocks := 0
+	sep := func() {
+		if blocks > 0 {
+			buf.WriteString("\n")
+		}
+		blocks++
+	}
+
+	// 1. Get: zero-boilerplate field accessors for Map, Table, and EachKeyed.
+	getName := ts.Name + "Get"
+	if fg.Modes.Get {
+		sep()
+		if ts.TypeParams == "" {
+			fmt.Fprintf(buf, "// %s provides field accessors for %s.\n", getName, ts.Name)
+			fmt.Fprintf(buf, "var %s = struct {\n", getName)
+			for _, f := range fg.Fields {
+				fmt.Fprintf(buf, "\t%s func(%s) %s\n", f.Name, fullType, f.TypeExpr)
+			}
+			buf.WriteString("}{\n")
+			for _, f := range fg.Fields {
+				fmt.Fprintf(buf, "\t%s: func(%s %s) %s { return %s.%s },\n", f.Name, vParam, fullType, f.TypeExpr, vParam, f.Name)
+			}
+			buf.WriteString("}\n")
+		} else {
+			fmt.Fprintf(buf, "// %s returns field accessors for %s.\n", getName, ts.Name)
+			fmt.Fprintf(buf, "func %s%s() struct {\n", getName, ts.TypeParams)
+			for _, f := range fg.Fields {
+				fmt.Fprintf(buf, "\t%s func(%s) %s\n", f.Name, fullType, f.TypeExpr)
+			}
+			buf.WriteString("} {\n")
+			buf.WriteString("\treturn struct {\n")
+			for _, f := range fg.Fields {
+				fmt.Fprintf(buf, "\t\t%s func(%s) %s\n", f.Name, fullType, f.TypeExpr)
+			}
+			buf.WriteString("\t}{\n")
+			for _, f := range fg.Fields {
+				fmt.Fprintf(buf, "\t\t%s: func(%s %s) %s { return %s.%s },\n", f.Name, vParam, fullType, f.TypeExpr, vParam, f.Name)
+			}
+			buf.WriteString("\t}\n")
+			buf.WriteString("}\n")
+		}
+	}
+
+	// Eligible fields for two-way bindings (exclude readonly and shallow/reference types unless explicitly opted in).
+	var mutableFields []structFieldSpec
+	for _, f := range fg.Fields {
+		if f.ReadOnly {
+			continue
+		}
+		if f.IsRefType && !f.Shallow {
+			continue
+		}
+		mutableFields = append(mutableFields, f)
+	}
+
+	// 2. Lens: reusable StateValue[T] field lenses with shared BindingKey identity.
+	if fg.Modes.Lens && len(mutableFields) > 0 {
+		markGGUI()
+		sep()
+		fieldsType := ts.Name + "Fields"
+		fieldsCtor := ctorName("Fields")
+		fmt.Fprintf(buf, "// %s holds reusable two-way field lenses bound to a %sStateValue[%s].\n", fieldsType, gguiPrefix, fullType)
+		fmt.Fprintf(buf, "type %s%s struct {\n", fieldsType, ts.TypeParams)
+		for _, f := range mutableFields {
+			fmt.Fprintf(buf, "\t%s *%sLens[%s]\n", f.Name, gguiPrefix, f.TypeExpr)
+		}
+		buf.WriteString("}\n\n")
+		fmt.Fprintf(buf, "// %s binds reusable field lenses to %s.\n", fieldsCtor, sParam)
+		fmt.Fprintf(buf, "func %s%s(%s *%sStateValue[%s]) %s%s {\n", fieldsCtor, ts.TypeParams, sParam, gguiPrefix, fullType, fieldsType, ts.TypeArgs)
+		fmt.Fprintf(buf, "\tif %s == nil {\n", sParam)
+		fmt.Fprintf(buf, "\t\tpanic(\"ggui: %s requires a non-nil StateValue\")\n", fieldsCtor)
+		fmt.Fprintf(buf, "\t}\n")
+		fmt.Fprintf(buf, "\treturn %s%s{\n", fieldsType, ts.TypeArgs)
+		for _, f := range mutableFields {
+			fmt.Fprintf(buf, "\t\t%s: %s.Field(func(%s *%s) *%s { return &%s.%s }),\n", f.Name, sParam, pParam, fullType, f.TypeExpr, pParam, f.Name)
+		}
+		buf.WriteString("\t}\n")
+		buf.WriteString("}\n")
+	}
+
+	// 3. Read: read-only derived field sources from any Readable[T].
+	if fg.Modes.Read {
+		markGGUI()
+		*needsNilSourceHelper = true
+		sep()
+		readType := ts.Name + "Read"
+		readCtor := ctorName("Read")
+		fmt.Fprintf(buf, "// %s holds read-only field sources derived from a %sReadable[%s].\n", readType, gguiPrefix, fullType)
+		fmt.Fprintf(buf, "type %s%s struct {\n", readType, ts.TypeParams)
+		for _, f := range fg.Fields {
+			fmt.Fprintf(buf, "\t%s *%sDerivedValue[%s]\n", f.Name, gguiPrefix, f.TypeExpr)
+		}
+		buf.WriteString("}\n\n")
+		fmt.Fprintf(buf, "// %s derives read-only field sources from %s.\n", readCtor, sParam)
+		fmt.Fprintf(buf, "func %s%s(%s %sReadable[%s]) %s%s {\n", readCtor, ts.TypeParams, sParam, gguiPrefix, fullType, readType, ts.TypeArgs)
+		fmt.Fprintf(buf, "\tif _gguigenNilSource(%s) {\n", sParam)
+		fmt.Fprintf(buf, "\t\tpanic(\"ggui: %s requires a non-nil Readable\")\n", readCtor)
+		fmt.Fprintf(buf, "\t}\n")
+		fmt.Fprintf(buf, "\treturn %s%s{\n", readType, ts.TypeArgs)
+		for _, f := range fg.Fields {
+			if fg.Modes.Get && ts.TypeParams == "" {
+				fmt.Fprintf(buf, "\t\t%s: %sMap(%s, %s.%s),\n", f.Name, gguiPrefix, sParam, getName, f.Name)
+			} else {
+				fmt.Fprintf(buf, "\t\t%s: %sMap(%s, func(%s %s) %s { return %s.%s }),\n", f.Name, gguiPrefix, sParam, vParam, fullType, f.TypeExpr, vParam, f.Name)
+			}
+		}
+		buf.WriteString("\t}\n")
+		buf.WriteString("}\n")
+	}
+
+	// 4. Store: two-way SelectBind bindings onto fields of a Store[T].
+	if fg.Modes.Store && len(mutableFields) > 0 {
+		markGGUI()
+		sep()
+		storeType := ts.Name + "StoreFields"
+		storeCtor := ctorName("StoreFields")
+		fmt.Fprintf(buf, "// %s holds two-way field bindings onto a %sStore[%s].\n", storeType, gguiPrefix, fullType)
+		fmt.Fprintf(buf, "type %s%s struct {\n", storeType, ts.TypeParams)
+		for _, f := range mutableFields {
+			fmt.Fprintf(buf, "\t%s %sBinding[%s]\n", f.Name, gguiPrefix, f.TypeExpr)
+		}
+		buf.WriteString("}\n\n")
+		fmt.Fprintf(buf, "// %s binds fields of %s for two-way controls.\n", storeCtor, sParam)
+		fmt.Fprintf(buf, "func %s%s(%s *%sStore[%s]) %s%s {\n", storeCtor, ts.TypeParams, sParam, gguiPrefix, fullType, storeType, ts.TypeArgs)
+		fmt.Fprintf(buf, "\tif %s == nil {\n", sParam)
+		fmt.Fprintf(buf, "\t\tpanic(\"ggui: %s requires a non-nil Store\")\n", storeCtor)
+		fmt.Fprintf(buf, "\t}\n")
+		fmt.Fprintf(buf, "\treturn %s%s{\n", storeType, ts.TypeArgs)
+		for _, f := range mutableFields {
+			fmt.Fprintf(buf, "\t\t%s: %sSelectBind(%s, func(%s *%s) %s { return %s.%s }, func(%s *%s, %s %s) { %s.%s = %s }),\n",
+				f.Name, gguiPrefix, sParam,
+				pParam, fullType, f.TypeExpr, pParam, f.Name,
+				pParam, fullType, vParam, f.TypeExpr, pParam, f.Name, vParam)
+		}
+		buf.WriteString("\t}\n")
+		buf.WriteString("}\n")
+	}
+}
+
+func safeParamName(base string, used map[string]bool) string {
+	name := base
+	for used[name] {
+		name = "_" + name
+	}
+	return name
 }
 
 func emitNilSourceHelper(buf *bytes.Buffer, reflectIdent string) {

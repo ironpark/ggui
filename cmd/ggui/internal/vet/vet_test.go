@@ -1993,3 +1993,94 @@ func f(sig *StateValue[int]) {
 		t.Fatalf("AnalyzePaths(recursive): expected 1 diagnostic in sub/bad.go, got %+v", diags)
 	}
 }
+
+func TestMissingName(t *testing.T) {
+	t.Parallel()
+
+	bad := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+func build(on *ggui.StateValue[bool]) ggui.Widget {
+	a := ui.ButtonWith(widget.Text("x"), nil).Ghost()
+	b := ui.ToggleWith(on, widget.Text("y")).Outline()
+	c := ui.MenuWith(widget.Text("m"))
+	d := ui.NavigationMenuLinkWith(widget.Text("n"), nil)
+	return widget.Row(a, b, c, d)
+}
+`
+	diags := checkSrc(t, bad)
+	var missing []diagnostic
+	for _, d := range diags {
+		if d.check == "missingname" {
+			missing = append(missing, d)
+		}
+	}
+	if len(missing) != 4 {
+		t.Fatalf("expected 4 missingname diagnostics, got %+v", diags)
+	}
+
+	good := `package p
+import (
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+func iconBtn() *ui.ButtonWidget {
+	return ui.ButtonWith(widget.Text("x"), nil).Ghost()
+}
+func build(on *ggui.StateValue[bool], label *ggui.StateValue[string]) ggui.Widget {
+	a := ui.ButtonWith(widget.Text("x"), nil).Ghost().Name("Close")
+	b := ui.ButtonWith(widget.Text("y"), nil).BindName(label)
+	c := ui.ButtonWith(widget.Text("z"), nil)
+	c.SetName("Later")
+	d := ui.Field("Toggle", ui.ToggleWith(on, widget.Text("t")))
+	e := widget.Semantics(ui.MenuWith(widget.Text("m"))).Label("Menu")
+	f := ui.NavigationMenuLinkWith(widget.Text("n"), nil).Name("Docs")
+	g := ui.Button("Plain", nil)
+	return widget.Row(a, b, c, d, e, f, g, iconBtn().Name("Icon"))
+}
+`
+	if diags := checkSrc(t, good); len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics for named controls and concrete factory, got %+v", diags)
+	}
+
+	// Internal ui package itself is exempt (uses defaultWords / wrapper delegation).
+	internalUI := `package ui
+import "github.com/ironpark/ggui"
+func makeClose(child ggui.Widget) ggui.Widget {
+	return ButtonWith(child, nil)
+}
+`
+	if diags := checkSrc(t, internalUI); len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics inside package ui, got %+v", diags)
+	}
+
+	// Struct field named in Layout (e.g. localized from Env) is clean, while an
+	// unnamed struct field is still flagged.
+	structFields := `package p
+import (
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/widget"
+)
+type scroller struct {
+	goodBtn *ui.ButtonWidget
+	badBtn  *ui.ButtonWidget
+}
+func newScroller() *scroller {
+	s := &scroller{}
+	s.goodBtn = ui.ButtonWith(widget.Text("a"), nil)
+	s.badBtn = ui.ButtonWith(widget.Text("b"), nil)
+	return s
+}
+func (s *scroller) localize() {
+	s.goodBtn.Name("Scroll")
+}
+`
+	diags = checkSrc(t, structFields)
+	if len(diags) != 1 || diags[0].check != "missingname" {
+		t.Fatalf("expected 1 missingname diagnostic for badBtn only, got %+v", diags)
+	}
+}

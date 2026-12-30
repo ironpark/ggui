@@ -59,6 +59,27 @@ type assertSpec struct {
 	Pos        token.Pos
 }
 
+type fieldGenModes struct {
+	Get   bool
+	Lens  bool
+	Read  bool
+	Store bool
+}
+
+type structFieldSpec struct {
+	Name      string
+	TypeExpr  string
+	ReadOnly  bool
+	Shallow   bool
+	IsRefType bool
+	Pos       token.Pos
+}
+
+type fieldsSpec struct {
+	Modes  fieldGenModes
+	Fields []structFieldSpec
+}
+
 type typeSpec struct {
 	Name           string
 	TypeParams     string // e.g. "[T any]"
@@ -72,8 +93,10 @@ type typeSpec struct {
 	explicitSource bool
 	explicitConst  bool
 	OwnerField     string
+	HasFluent      bool
 	Props          []propSpec
 	Asserts        []assertSpec
+	FieldsGen      *fieldsSpec
 	SourceFile     string
 	DeclPos        token.Pos
 }
@@ -178,6 +201,12 @@ func resolveFileImports(file *ast.File, fileTypes []typeSpec, pkg *packageSpec) 
 			for _, pt := range a.ParamTypes {
 				collectPkgRefs(pt, typeRefs)
 				collectPkgRefs(pt, allRefs)
+			}
+		}
+		if ts.FieldsGen != nil {
+			for _, f := range ts.FieldsGen.Fields {
+				collectPkgRefs(f.TypeExpr, typeRefs)
+				collectPkgRefs(f.TypeExpr, allRefs)
 			}
 		}
 		if ts.explicitSource {
@@ -1027,10 +1056,12 @@ func parseTypeSpec(
 			kind, args := splitHead(rest)
 			switch kind {
 			case "fluent":
+				spec.HasFluent = true
 				if err := parseFluentOpts(fset, c.Pos(), args, &spec); err != nil {
 					return typeSpec{}, false, err
 				}
 			case "prop":
+				spec.HasFluent = true
 				p, err := parsePropDirective(fset, c.Pos(), args, fieldTypes)
 				if err != nil {
 					return typeSpec{}, false, err
@@ -1042,16 +1073,44 @@ func parseTypeSpec(
 				seenProps[p.Name] = true
 				spec.Props = append(spec.Props, p)
 			case "assert":
+				spec.HasFluent = true
 				a, err := parseAssertDirective(fset, c.Pos(), args)
 				if err != nil {
 					return typeSpec{}, false, err
 				}
 				spec.Asserts = append(spec.Asserts, a)
+			case "fields":
+				if spec.FieldsGen != nil {
+					pos := fset.Position(c.Pos())
+					return typeSpec{}, false, fmt.Errorf("%s:%d: duplicate gguigen:fields directive on %s", pos.Filename, pos.Line, spec.Name)
+				}
+				modes, err := parseFieldsOpts(fset, c.Pos(), args)
+				if err != nil {
+					return typeSpec{}, false, err
+				}
+				spec.FieldsGen = &fieldsSpec{Modes: modes}
 			default:
 				pos := fset.Position(c.Pos())
 				return typeSpec{}, false, fmt.Errorf("%s:%d: unknown gguigen directive %q", pos.Filename, pos.Line, kind)
 			}
 		}
+	}
+
+	if spec.FieldsGen != nil {
+		if spec.HasFluent {
+			pos := fset.Position(ts.Pos())
+			return typeSpec{}, false, fmt.Errorf("%s:%d: cannot combine gguigen:fields with gguigen:fluent/prop/assert on %s", pos.Filename, pos.Line, spec.Name)
+		}
+		fields, err := parseStructFieldsForGen(fset, st)
+		if err != nil {
+			return typeSpec{}, false, err
+		}
+		if len(fields) == 0 {
+			pos := fset.Position(ts.Pos())
+			return typeSpec{}, false, fmt.Errorf("%s:%d: gguigen:fields on %s found no eligible named fields", pos.Filename, pos.Line, spec.Name)
+		}
+		spec.FieldsGen.Fields = fields
+		return spec, true, nil
 	}
 
 	// Parse struct field tags (`gguigen:"Name[,bind][,src=field][,storage=...]"`)
@@ -1418,12 +1477,127 @@ func splitCommaBalanced(s string) []string {
 	return out
 }
 
+func parseFieldsOpts(fset *token.FileSet, pos token.Pos, args string) (fieldGenModes, error) {
+	if strings.TrimSpace(args) == "" {
+		return fieldGenModes{Get: true, Lens: true, Read: true}, nil
+	}
+	var modes fieldGenModes
+	for _, rawTok := range splitBalanced(args) {
+		for _, tok := range strings.Split(rawTok, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" {
+				continue
+			}
+			switch tok {
+			case "get":
+				modes.Get = true
+			case "lens":
+				modes.Lens = true
+			case "read":
+				modes.Read = true
+			case "store":
+				modes.Store = true
+			default:
+				p := fset.Position(pos)
+				return fieldGenModes{}, fmt.Errorf("%s:%d: unknown gguigen:fields option %q (want get, lens, read, or store)", p.Filename, p.Line, tok)
+			}
+		}
+	}
+	if !modes.Get && !modes.Lens && !modes.Read && !modes.Store {
+		return fieldGenModes{Get: true, Lens: true, Read: true}, nil
+	}
+	return modes, nil
+}
+
+func parseStructFieldsForGen(fset *token.FileSet, st *ast.StructType) ([]structFieldSpec, error) {
+	if st.Fields == nil {
+		return nil, nil
+	}
+	var out []structFieldSpec
+	for _, field := range st.Fields.List {
+		// Skip embedded (anonymous) fields.
+		if len(field.Names) == 0 {
+			continue
+		}
+		var skip, readOnly, shallow bool
+		if field.Tag != nil {
+			if rawTag, err := strconv.Unquote(field.Tag.Value); err == nil {
+				if tagVal, ok := reflect.StructTag(rawTag).Lookup("gguigen"); ok {
+					tagVal = strings.TrimSpace(tagVal)
+					if tagVal == "-" {
+						skip = true
+					} else if tagVal != "" {
+						for _, rawOpt := range strings.Split(tagVal, ",") {
+							opt := strings.TrimSpace(rawOpt)
+							if opt == "" {
+								continue
+							}
+							switch opt {
+							case "-":
+								skip = true
+							case "readonly":
+								readOnly = true
+							case "shallow":
+								shallow = true
+							default:
+								p := fset.Position(field.Pos())
+								return nil, fmt.Errorf("%s:%d: unknown gguigen field tag option %q (want -, readonly, or shallow)", p.Filename, p.Line, opt)
+							}
+						}
+					}
+				}
+			}
+		}
+		if skip {
+			continue
+		}
+		typeStr := exprToString(fset, field.Type)
+		isRef := isRefTypeExpr(field.Type)
+		for _, name := range field.Names {
+			if name.Name == "_" {
+				continue
+			}
+			out = append(out, structFieldSpec{
+				Name:      name.Name,
+				TypeExpr:  typeStr,
+				ReadOnly:  readOnly,
+				Shallow:   shallow,
+				IsRefType: isRef,
+				Pos:       name.Pos(),
+			})
+		}
+	}
+	return out, nil
+}
+
+func isRefTypeExpr(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.StarExpr, *ast.MapType, *ast.ChanType, *ast.FuncType:
+		return true
+	case *ast.ArrayType:
+		return t.Len == nil // slice is reference/shallow; fixed array [N]T is value
+	case *ast.ParenExpr:
+		return isRefTypeExpr(t.X)
+	default:
+		return false
+	}
+}
+
 func lowerFirst(s string) string {
 	if s == "" {
 		return ""
 	}
 	runes := []rune(s)
 	runes[0] = unicode.ToLower(runes[0])
+	return string(runes)
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	runes[0] = unicode.ToUpper(runes[0])
 	return string(runes)
 }
 

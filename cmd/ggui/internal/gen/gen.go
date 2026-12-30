@@ -1,16 +1,18 @@
-// Package gen generates symmetric fluent X/BindX setters and compile-time
-// fluent[W] return-type assertions from //gguigen: directive comments and
-// struct field tags.
+// Package gen generates symmetric fluent X/BindX setters, compile-time
+// fluent[W] return-type assertions, and reactive model field lenses/getters
+// from //gguigen: directive comments and struct field tags.
 //
 // Directives:
 //
 //	//gguigen:fluent [receiver=value|pointer] [recv=w] [source=ggui.Source] [const=ggui.Const] [owner=props]
 //	//gguigen:prop <Name> <Type> [bind] [field=<name>] [src=<name>] [storage=auto|value|dual|source|prop]
 //	//gguigen:assert <Method>(<ParamTypes...>)
+//	//gguigen:fields [get] [lens] [read] [store]
 //
 // Struct field tags are also supported:
 //
-//	fill color.Color `gguigen:"Fill,bind"`
+//	fill color.Color `gguigen:"Fill,bind"`       // on fluent widget structs
+//	tags []string    `gguigen:"readonly"`        // on //gguigen:fields model structs (-, readonly, shallow)
 package gen
 
 import (
@@ -27,7 +29,11 @@ import (
 )
 
 // DefaultOutFilename is the generated file written inside each target package directory.
-const DefaultOutFilename = "zz_gguigen.go"
+const DefaultOutFilename = "ggui_gen.go"
+
+// legacyOutFilename is the previous default filename; cleaned up automatically
+// when running with DefaultOutFilename if it carries the gguigen header.
+const legacyOutFilename = "zz_gguigen.go"
 
 // Options configures a code generation run.
 type Options struct {
@@ -82,59 +88,75 @@ func Run(roots []string, opts Options) (Result, error) {
 
 		outPath := filepath.Join(dir, outName)
 		if !hasTypes {
-			info, statErr := os.Stat(outPath)
-			if statErr != nil {
-				if errors.Is(statErr, os.ErrNotExist) {
-					continue
+			if err := reconcileStaleOut(outPath, "is stale (no gguigen types remain)", opts.Check, &res); err != nil {
+				return res, err
+			}
+			if outName == DefaultOutFilename {
+				if err := reconcileStaleOut(filepath.Join(dir, legacyOutFilename), "is stale (renamed to ggui_gen.go)", opts.Check, &res); err != nil {
+					return res, err
 				}
-				return res, fmt.Errorf("stat %s: %w", outPath, statErr)
 			}
-			if info.IsDir() {
-				continue
-			}
-			existing, readErr := os.ReadFile(outPath)
-			if readErr != nil {
-				return res, fmt.Errorf("read %s: %w", outPath, readErr)
-			}
-			if !hasGeneratedHeader(existing) {
-				continue
-			}
-			if opts.Check {
-				res.Drifted = append(res.Drifted, Drift{
-					Path:   outPath,
-					Reason: "is stale (no gguigen types remain)",
-				})
-				continue
-			}
-			if removeErr := os.Remove(outPath); removeErr != nil {
-				return res, fmt.Errorf("remove %s: %w", outPath, removeErr)
-			}
-			res.Removed = append(res.Removed, outPath)
 			continue
 		}
 		if opts.Check {
 			existing, err := os.ReadFile(outPath)
 			if err != nil {
 				res.Drifted = append(res.Drifted, Drift{Path: outPath, Reason: err.Error()})
-				continue
-			}
-			if !bytes.Equal(existing, generated) {
+			} else if !bytes.Equal(existing, generated) {
 				res.Drifted = append(res.Drifted, Drift{Path: outPath, Reason: "is out of date"})
+			}
+			if outName == DefaultOutFilename {
+				if err := reconcileStaleOut(filepath.Join(dir, legacyOutFilename), "is stale (renamed to ggui_gen.go)", true, &res); err != nil {
+					return res, err
+				}
 			}
 			continue
 		}
 
 		existing, err := os.ReadFile(outPath)
-		if err == nil && bytes.Equal(existing, generated) {
-			continue
+		if err != nil || !bytes.Equal(existing, generated) {
+			if err := os.WriteFile(outPath, generated, 0o644); err != nil {
+				return res, fmt.Errorf("write %s: %w", outPath, err)
+			}
+			res.Written = append(res.Written, outPath)
 		}
-		if err := os.WriteFile(outPath, generated, 0o644); err != nil {
-			return res, fmt.Errorf("write %s: %w", outPath, err)
+		if outName == DefaultOutFilename {
+			if err := reconcileStaleOut(filepath.Join(dir, legacyOutFilename), "is stale (renamed to ggui_gen.go)", false, &res); err != nil {
+				return res, err
+			}
 		}
-		res.Written = append(res.Written, outPath)
 	}
 
 	return res, nil
+}
+
+func reconcileStaleOut(path, reason string, check bool, res *Result) error {
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", path, statErr)
+	}
+	if info.IsDir() {
+		return nil
+	}
+	existing, readErr := os.ReadFile(path)
+	if readErr != nil {
+		return fmt.Errorf("read %s: %w", path, readErr)
+	}
+	if !hasGeneratedHeader(existing) {
+		return nil
+	}
+	if check {
+		res.Drifted = append(res.Drifted, Drift{Path: path, Reason: reason})
+		return nil
+	}
+	if removeErr := os.Remove(path); removeErr != nil {
+		return fmt.Errorf("remove %s: %w", path, removeErr)
+	}
+	res.Removed = append(res.Removed, path)
+	return nil
 }
 
 func hasGeneratedHeader(data []byte) bool {
@@ -282,6 +304,9 @@ func generateDir(dir string, files []string) ([]byte, bool, error) {
 	out, err := emitPackage(pkg)
 	if err != nil {
 		return nil, false, err
+	}
+	if len(out) == 0 {
+		return nil, false, nil
 	}
 	return out, true, nil
 }

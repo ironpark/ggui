@@ -12,6 +12,7 @@ import (
 
 var statuses = []string{"Planned", "In progress", "Done"}
 
+//gguigen:fields
 type task struct {
 	ID       int
 	Title    string
@@ -19,6 +20,7 @@ type task struct {
 	Status   string
 }
 
+//gguigen:fields get read
 type summary struct{ Total, Active, Done int }
 
 // The model owns application state; the view only binds to it. Construct it

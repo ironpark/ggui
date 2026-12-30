@@ -21,6 +21,9 @@
 //   - misplacedrole: Expanded/Flexible/Flex/Shrinkable/Spacer (directly, via
 //     transparent ProxyWidget wrappers, or local FlexItem bindings) placed inside
 //     non-Flow containers instead of Row/Column.
+//   - missingname: ui.ButtonWith, ui.ToggleWith, ui.MenuWith, and
+//     ui.NavigationMenuLinkWith constructed without .Name/.BindName/.SetName
+//     or a naming wrapper (ui.Field, ui.FieldCard, ui.Label.For, widget.Semantics).
 package vet
 
 import (
@@ -470,6 +473,7 @@ func runAllChecks(fc *fileContext, diags *[]diagnostic) {
 	checkDiscardedWidget(fc, diags)
 	checkDiscardedFluent(fc, diags)
 	checkMisplacedRole(fc, diags)
+	checkMissingName(fc, diags)
 }
 
 // checkPaintDirect flags calls like child.Paint(dst, ...) inside a Widget.Paint

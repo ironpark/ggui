@@ -71,16 +71,18 @@ type TabsWidget struct {
 //gguigen:assert BindBadge(ggui.Readable[string])
 //gguigen:assert Tooltip(string)
 //gguigen:assert Disabled(bool)
+//gguigen:assert BindDisabled(ggui.Readable[bool])
 //gguigen:assert Badge(string)
 type TabEntry struct {
 	Label   string
 	Content ggui.Widget
 
-	header   ggui.Widget
-	icon     icons.Spec
-	badge    ggui.Readable[string]
-	tooltip  string
-	disabled bool
+	header      ggui.Widget
+	icon        icons.Spec
+	badge       ggui.Readable[string]
+	tooltip     string
+	disabled    bool
+	disabledSrc ggui.Readable[bool]
 }
 
 // TabPage is an alias for TabEntry kept for compatibility.
@@ -132,6 +134,9 @@ func Tabs(selected ggui.Binding[int], tabs ...TabEntry) *TabsWidget {
 	t.inter.Role = ggui.RoleTabs
 	t.inter.AutoKey()
 	for i, tab := range tabs {
+		if tab.disabledSrc != nil {
+			t.tabs[i].disabled = reactive.Peek(tab.disabledSrc)
+		}
 		var head ggui.Widget
 		if tab.header != nil {
 			head = tab.header
@@ -206,7 +211,18 @@ func (t *TabsWidget) ActivateOnFocus(v bool) *TabsWidget {
 }
 
 // Disabled makes this page unavailable to pointer, keyboard and accessibility actions.
-func (p TabEntry) Disabled(v bool) TabEntry { p.disabled = v; return p }
+func (p TabEntry) Disabled(v bool) TabEntry {
+	p.disabled = v
+	p.disabledSrc = nil
+	return p
+}
+
+// BindDisabled follows r for Disabled without rebuilding the strip.
+func (p TabEntry) BindDisabled(r ggui.Readable[bool]) TabEntry {
+	property.Require(r, "TabEntry.BindDisabled")
+	p.disabledSrc = r
+	return p
+}
 
 func (t *TabsWidget) enabled(i int) bool { return i >= 0 && i < len(t.tabs) && !t.tabs[i].disabled }
 func (t *TabsWidget) focusIndex() int {
@@ -264,6 +280,11 @@ func (t *TabsWidget) pick(i int) {
 func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.inter.Sync()
+	for i := range t.tabs {
+		if t.tabs[i].disabledSrc != nil {
+			t.tabs[i].disabled = reactive.Get(t.tabs[i].disabledSrc)
+		}
+	}
 	th := themeOf(env)
 	t.theme, t.env, t.rtl = th, env, env.Direction() == ggui.DirRTL
 	t.motion = env.Motion(th.MotionFast)

@@ -595,20 +595,87 @@ func countReads[T any](origin string, get func() T) T {
 // Not is true while r is false, as a control's BindDisabled wants a "can"
 // turned around.
 func Not(r Readable[bool]) *DerivedValue[bool] {
-	return Map(r, func(v bool) bool { return !v })
+	if r == nil {
+		panic("ggui: Not requires a non-nil source")
+	}
+	return Derived(func(rd Read) bool { return !rd.Get(r) })
 }
 
 // Or is true while any one of rs is, as a control disabled while busy or
 // while nothing is selected is.
 func Or(rs ...Readable[bool]) *DerivedValue[bool] {
+	copied := slices.Clone(rs)
+	for _, r := range copied {
+		if r == nil {
+			panic("ggui: Or requires non-nil sources")
+		}
+	}
 	return Derived(func(rd Read) bool {
-		for _, r := range rs {
+		for _, r := range copied {
 			if rd.Get(r) {
 				return true
 			}
 		}
 		return false
 	})
+}
+
+// And is true while every one of rs is true (vacuously true when rs is empty).
+func And(rs ...Readable[bool]) *DerivedValue[bool] {
+	copied := slices.Clone(rs)
+	for _, r := range copied {
+		if r == nil {
+			panic("ggui: And requires non-nil sources")
+		}
+	}
+	return Derived(func(rd Read) bool {
+		for _, r := range copied {
+			if !rd.Get(r) {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// Equal is true while r's value equals target.
+func Equal[T comparable](r Readable[T], target T) *DerivedValue[bool] {
+	if r == nil {
+		panic("ggui: Equal requires a non-nil source")
+	}
+	return Derived(func(rd Read) bool { return rd.Get(r) == target })
+}
+
+// NotEqual is true while r's value differs from target.
+func NotEqual[T comparable](r Readable[T], target T) *DerivedValue[bool] {
+	if r == nil {
+		panic("ggui: NotEqual requires a non-nil source")
+	}
+	return Derived(func(rd Read) bool { return rd.Get(r) != target })
+}
+
+// Len follows the length of a slice held in r.
+func Len[S ~[]E, E any](r Readable[S]) *DerivedValue[int] {
+	if r == nil {
+		panic("ggui: Len requires a non-nil source")
+	}
+	return Derived(func(rd Read) int { return len(rd.Get(r)) })
+}
+
+// IsEmpty is true while the slice held in r has length zero.
+func IsEmpty[S ~[]E, E any](r Readable[S]) *DerivedValue[bool] {
+	if r == nil {
+		panic("ggui: IsEmpty requires a non-nil source")
+	}
+	return Derived(func(rd Read) bool { return len(rd.Get(r)) == 0 })
+}
+
+// NonEmpty is true while the slice held in r has at least one element.
+func NonEmpty[S ~[]E, E any](r Readable[S]) *DerivedValue[bool] {
+	if r == nil {
+		panic("ggui: NonEmpty requires a non-nil source")
+	}
+	return Derived(func(rd Read) bool { return len(rd.Get(r)) > 0 })
 }
 
 // Remember returns the value made for key the last time the widgets around

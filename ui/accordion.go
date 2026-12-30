@@ -20,11 +20,13 @@ import (
 //gguigen:fluent receiver=value
 //gguigen:assert Header(ggui.Widget)
 //gguigen:assert Disabled(bool)
+//gguigen:assert BindDisabled(ggui.Readable[bool])
 type AccordionEntry struct {
-	key, title string
-	content    ggui.Widget
-	header     ggui.Widget
-	disabled   bool
+	key, title  string
+	content     ggui.Widget
+	header      ggui.Widget
+	disabled    bool
+	disabledSrc ggui.Readable[bool]
 }
 
 // AccordionItem creates one section. Keys must be unique within an accordion.
@@ -44,7 +46,18 @@ func AccordionItem(key, title string, content ggui.Widget) AccordionEntry {
 func (s AccordionEntry) Header(w ggui.Widget) AccordionEntry { s.header = w; return s }
 
 // Disabled prevents user interaction with the section header.
-func (s AccordionEntry) Disabled(v bool) AccordionEntry { s.disabled = v; return s }
+func (s AccordionEntry) Disabled(v bool) AccordionEntry {
+	s.disabled = v
+	s.disabledSrc = nil
+	return s
+}
+
+// BindDisabled follows r for Disabled without rebuilding the accordion.
+func (s AccordionEntry) BindDisabled(r ggui.Readable[bool]) AccordionEntry {
+	property.Require(r, "AccordionEntry.BindDisabled")
+	s.disabledSrc = r
+	return s
+}
 
 // AccordionWidget gives each enabled header a keyboard tab stop.
 // Space/Enter toggle it; arrow navigation is also supported. Open content remains tabbable.
@@ -84,17 +97,20 @@ func Accordion(open ggui.Binding[[]string], items ...AccordionEntry) *AccordionW
 			panic("ui: duplicate Accordion key")
 		}
 		seen[item.key] = true
+		if item.disabledSrc != nil {
+			a.items[i].disabled = reactive.Peek(item.disabledSrc)
+		}
 		h := &accordionHeader{owner: a, index: i}
 		if item.header == nil {
 			h.text = widget.Text(item.title)
 		}
 		h.Role = ggui.RoleDisclosure
 		h.SetName(item.title)
-		h.SetInert(item.disabled)
+		h.SetInert(a.items[i].disabled)
 		h.AutoKey()
 		h.reveal = new(ggui.Motion)
 		a.headers = append(a.headers, h)
-		if a.active < 0 && !item.disabled {
+		if a.active < 0 && !a.items[i].disabled {
 			a.active = i
 		}
 	}
@@ -213,7 +229,12 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// lines the header runs to.
 	label := env.ResolveText(t.Label)
 	a.line = label.Size * label.LineHeight
-	for i, item := range a.items {
+	for i := range a.items {
+		if a.items[i].disabledSrc != nil {
+			a.items[i].disabled = reactive.Get(a.items[i].disabledSrc)
+			a.headers[i].SetInert(a.items[i].disabled)
+		}
+		item := a.items[i]
 		h := a.headers[i]
 		h.SetKey(struct {
 			Group any
@@ -246,6 +267,11 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if i < len(a.items)-1 {
 			height += t.BorderWidth // the line under the section, not-last:border-b
 		}
+	}
+	if a.active >= 0 && a.active < len(a.items) && a.items[a.active].disabled {
+		a.active = controlkit.StepIndex(-1, 1, len(a.items), func(i int) bool { return !a.items[i].disabled })
+	} else if a.active < 0 {
+		a.active = controlkit.StepIndex(-1, 1, len(a.items), func(i int) bool { return !a.items[i].disabled })
 	}
 	return c.Constrain(ggui.Sz(width, height))
 }

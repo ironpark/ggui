@@ -14,19 +14,22 @@ import (
 var genCmd = &command{
 	name:    "gen",
 	args:    "[path...]",
-	summary: "generate symmetric fluent X/BindX setters and return-type assertions",
-	help: `Gen generates symmetric fluent X/BindX setters and compile-time
-fluent[W] return-type assertions from //gguigen: directive comments and
-struct field tags. With no paths named, gen scans the current directory.
+	summary: "generate fluent setters, return-type assertions, and model field helpers",
+	help: `Gen generates symmetric fluent X/BindX setters, compile-time fluent[W]
+return-type assertions, and reactive model field helpers (getters, lenses,
+read-only sources, and Store bindings) from //gguigen: directive comments
+and struct field tags. With no paths named, gen scans the current directory.
 Paths may be files, directories, or recursive dir/... patterns.
 
 Directives:
   //gguigen:fluent [receiver=value|pointer] [recv=w] [source=ggui.Source] [const=ggui.Const] [owner=props]
   //gguigen:prop <Name> <Type> [bind] [field=<name>] [src=<name>] [storage=auto|value|dual|source|prop]
   //gguigen:assert <Method>(<ParamTypes...>)
+  //gguigen:fields [get] [lens] [read] [store]
 
 Struct field tags are also supported:
   fill color.Color ` + "`gguigen:\"Fill,bind\"`" + `
+  tags []string    ` + "`gguigen:\"readonly\"`" + `  // for //gguigen:fields (-, readonly, shallow)
 
 With --check, gen verifies that generated files are up to date without
 writing them and exits with status 1 on drift.`,

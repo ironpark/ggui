@@ -809,6 +809,196 @@ func TestDistinctHasKeyOrPropagateEnvSensitivity(t *testing.T) {
 	}
 }
 
+func TestDoAndDerivedHelpers(t *testing.T) {
+	t.Parallel()
+
+	called := 0
+	RunAction(Do(func() { called++ }))
+	if called != 1 {
+		t.Fatalf("Do called = %d, want 1", called)
+	}
+
+	a := State(true)
+	b := State(false)
+	num := State(0)
+	items := State([]string(nil))
+
+	notA := Not(a)
+	orSrcs := []Readable[bool]{a, b}
+	orAB := Or(orSrcs...)
+	andSrcs := []Readable[bool]{a, b}
+	andAB := And(andSrcs...)
+	// Mutating caller slices must not affect Or/And.
+	orSrcs[0] = Const(false)
+	andSrcs[1] = Const(true)
+
+	eqZero := Equal(num, 0)
+	neZero := NotEqual(num, 0)
+	itemsLen := Len(items)
+	itemsEmpty := IsEmpty(items)
+	itemsNonEmpty := NonEmpty(items)
+
+	// Track downstream notification dedup on Len when length stays equal.
+	rt := reactive.NewRuntime()
+	lenNotifies := 0
+	RunAction(func(u UI) {
+		if u.Peek(notA) != false {
+			t.Fatalf("Not(true) = true, want false")
+		}
+		if u.Peek(orAB) != true {
+			t.Fatalf("Or(true, false) = false, want true")
+		}
+		if u.Peek(andAB) != false {
+			t.Fatalf("And(true, false) = true, want false")
+		}
+		if u.Peek(And()) != true {
+			t.Fatalf("And() = false, want true")
+		}
+		if u.Peek(Or()) != false {
+			t.Fatalf("Or() = true, want false")
+		}
+		if !u.Peek(eqZero) || u.Peek(neZero) {
+			t.Fatalf("Equal/NotEqual(0, 0) = (%v, %v), want (true, false)", u.Peek(eqZero), u.Peek(neZero))
+		}
+		if u.Peek(itemsLen) != 0 || !u.Peek(itemsEmpty) || u.Peek(itemsNonEmpty) {
+			t.Fatalf("empty slice helpers = (%d, %v, %v), want (0, true, false)", u.Peek(itemsLen), u.Peek(itemsEmpty), u.Peek(itemsNonEmpty))
+		}
+	})
+
+	dispose := rt.Root(func() {
+		reactive.Observe(func() {
+			_ = reactive.Get(itemsLen)
+			lenNotifies++
+		})
+	})
+	defer dispose()
+	rt.Flush()
+	if lenNotifies != 1 {
+		t.Fatalf("initial lenNotifies = %d, want 1", lenNotifies)
+	}
+
+	RunAction(func(u UI) {
+		u.Set(b, true)
+		u.Set(num, 3)
+		u.Set(items, []string{"a", "b"})
+	})
+	rt.Flush()
+	if lenNotifies != 2 {
+		t.Fatalf("after 0->2 lenNotifies = %d, want 2", lenNotifies)
+	}
+	// Replace with another 2-element slice: Len stays 2 so downstream effect must not re-run.
+	RunAction(func(u UI) {
+		u.Set(items, []string{"x", "y"})
+	})
+	rt.Flush()
+	if lenNotifies != 2 {
+		t.Fatalf("after 2->2 lenNotifies = %d, want 2", lenNotifies)
+	}
+
+	RunAction(func(u UI) {
+		if !u.Peek(andAB) {
+			t.Fatalf("And(true, true) = false, want true")
+		}
+		if u.Peek(eqZero) || !u.Peek(neZero) {
+			t.Fatalf("Equal/NotEqual(3, 0) = (%v, %v), want (false, true)", u.Peek(eqZero), u.Peek(neZero))
+		}
+		if u.Peek(itemsLen) != 2 || u.Peek(itemsEmpty) || !u.Peek(itemsNonEmpty) {
+			t.Fatalf("2-item slice helpers = (%d, %v, %v), want (2, false, true)", u.Peek(itemsLen), u.Peek(itemsEmpty), u.Peek(itemsNonEmpty))
+		}
+	})
+}
+
+func TestDoAndDerivedHelpersPropagateEnvSensitivity(t *testing.T) {
+	t.Parallel()
+	key := NewEnvKey[string]("derived-helpers-env")
+	envStr := Derived(func(r Read) string {
+		v, _ := r.Env().Get(key)
+		return v
+	})
+	envSlice := Derived(func(r Read) []string {
+		v, _ := r.Env().Get(key)
+		if v == "" {
+			return nil
+		}
+		return []string{v}
+	})
+	isA := Equal(envStr, "A")
+	notA := Not(isA)
+	andA := And(Const(true), isA)
+	neA := NotEqual(envStr, "A")
+	sliceLen := Len(envSlice)
+	sliceEmpty := IsEmpty(envSlice)
+	sliceNonEmpty := NonEmpty(envSlice)
+
+	type res struct {
+		isA, notA, andA, neA bool
+		n                    int
+		empty, nonEmpty      bool
+	}
+	var gotA, gotB res
+	probe := func(dst *res) Widget {
+		return FromFuncs(func(c Constraints, env Env) Size {
+			withRead(env, true, func(r Read) struct{} {
+				*dst = res{
+					isA:      r.Get(isA),
+					notA:     r.Get(notA),
+					andA:     r.Get(andA),
+					neA:      r.Get(neA),
+					n:        r.Get(sliceLen),
+					empty:    r.Get(sliceEmpty),
+					nonEmpty: r.Get(sliceNonEmpty),
+				}
+				return struct{}{}
+			})
+			return c.Constrain(Sz(5, 5))
+		}, func(*Canvas, Rect) {})
+	}
+
+	p := NewProbe(column(
+		Provide(key, "A", probe(&gotA)),
+		Provide(key, "", probe(&gotB)),
+	), Sz(20, 20))
+	defer p.Close()
+	p.Frame()
+
+	wantA := res{isA: true, notA: false, andA: true, neA: false, n: 1, empty: false, nonEmpty: true}
+	wantB := res{isA: false, notA: true, andA: false, neA: true, n: 0, empty: true, nonEmpty: false}
+	if gotA != wantA {
+		t.Fatalf("subtree A: got %+v, want %+v", gotA, wantA)
+	}
+	if gotB != wantB {
+		t.Fatalf("subtree B: got %+v, want %+v", gotB, wantB)
+	}
+}
+
+func TestDoAndDerivedHelpersPanicOnNil(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		fn   func()
+	}{
+		{"Do", func() { Do(nil) }},
+		{"Not", func() { Not(nil) }},
+		{"Or", func() { Or(Const(false), nil) }},
+		{"And", func() { And(Const(true), nil) }},
+		{"Equal", func() { Equal[int](nil, 0) }},
+		{"NotEqual", func() { NotEqual[int](nil, 0) }},
+		{"Len", func() { Len[[]int](nil) }},
+		{"IsEmpty", func() { IsEmpty[[]int](nil) }},
+		{"NonEmpty", func() { NonEmpty[[]int](nil) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s(nil) did not panic", tc.name)
+				}
+			}()
+			tc.fn()
+		})
+	}
+}
+
 func TestDerivedGetNonSensitiveZeroAllocs(t *testing.T) {
 	// PERF-1: Read.Get on a settled non-env-sensitive Derived must allocate 0 bytes.
 	rt := reactive.NewRuntime()

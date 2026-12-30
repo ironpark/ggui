@@ -23,6 +23,8 @@ import (
 
 // Profile is a plain value. The form edits a copy in one signal and writes
 // the whole struct back on every change, so equality is a plain ==.
+//
+//gguigen:fields
 type Profile struct {
 	Name   string
 	Email  string
@@ -92,33 +94,29 @@ func (m *model) reset() { ggui.RunAction(func(u ggui.UI) { u.Set(m.Draft, u.Peek
 // build is the root Builder; post is how Save reaches the UI goroutine
 // again (App.Post or Probe.Post, both part of ggui.Host).
 func (m *model) build(post func(func())) ggui.Widget {
-	// Each lens reads one member of the draft and writes the whole struct
-	// back, so the controls stay ordinary Binding consumers.
-	name := m.Draft.Field(func(p *Profile) *string { return &p.Name })
-	email := m.Draft.Field(func(p *Profile) *string { return &p.Email })
-	notify := m.Draft.Field(func(p *Profile) *bool { return &p.Notify })
-	volume := m.Draft.Field(func(p *Profile) *float64 { return &p.Volume })
+	// Generated field lenses read one member of the draft and write the whole
+	// struct back, so the controls stay ordinary Binding consumers.
+	draft := NewProfileFields(m.Draft)
+	saved := NewProfileRead(m.Saved)
 	dirty := ggui.Combine(m.Draft, m.Saved, func(draft, saved Profile) bool { return draft != saved })
 	validation := m.Draft.Map(emailError)
 	cannotSave := ggui.Derived(func(r ggui.Read) bool {
 		return !r.Get(dirty) || r.Get(validation) != "" || r.Get(m.Saving)
 	})
 	cannotReset := ggui.Not(dirty)
-	savedName := m.Saved.Field(func(p *Profile) *string { return &p.Name })
-	savedEmail := m.Saved.Field(func(p *Profile) *string { return &p.Email })
 
 	form := widget.Column(
 		ui.Title("Profile"),
-		ui.Field("Name", ui.TextField(name).Placeholder("How should we address you?")),
-		ui.Field("Email", ui.TextField(email).Placeholder("you@example.com")).
+		ui.Field("Name", ui.TextField(draft.Name).Placeholder("How should we address you?")),
+		ui.Field("Email", ui.TextField(draft.Email).Placeholder("you@example.com")).
 			Help("Where receipts go").BindError(validation),
-		ui.Field("Volume", ui.Slider(volume, 0, 1).Step(0.05).Name("Volume")).
+		ui.Field("Volume", ui.Slider(draft.Volume, 0, 1).Step(0.05).Name("Volume")).
 			Help("Notification sound level"),
-		ui.Switch(notify, "Email me about activity"),
+		ui.Switch(draft.Notify, "Email me about activity"),
 		ui.Divider(),
 		widget.Row(
-			ui.Button("Save", func(ggui.UI) { m.save(post) }).BindDisabled(cannotSave),
-			ui.Button("Reset", func(ggui.UI) { m.reset() }).Outline().BindDisabled(cannotReset),
+			ui.Button("Save", ggui.Do(func() { m.save(post) })).BindDisabled(cannotSave),
+			ui.Button("Reset", ggui.Do(m.reset)).Outline().BindDisabled(cannotReset),
 			widget.Spacer(),
 			ui.CaptionOf(m.Status).NoWrap(),
 		).Space(1),
@@ -126,8 +124,8 @@ func (m *model) build(post func(func())) ggui.Widget {
 		// are small and muted without a setter on each Text. MutedFg is a
 		// token, resolved at layout, so it follows a theme switch.
 		widget.Styled(widget.Column(
-			widget.Textf("Draft: %s <%s>, notify=%t, volume=%.2f", name, email, notify, volume),
-			widget.Textf("Saved: %s <%s>", savedName, savedEmail),
+			widget.Textf("Draft: %s <%s>, notify=%t, volume=%.2f", draft.Name, draft.Email, draft.Notify, draft.Volume),
+			widget.Textf("Saved: %s <%s>", saved.Name, saved.Email),
 		).Space(0.5)).Size(12).Color(theme.MutedFg),
 	).Space(1.5).Stretch()
 	return widget.Center(widget.Box(ui.Card(form).Pad(24)).Width(440))

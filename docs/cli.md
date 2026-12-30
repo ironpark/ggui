@@ -42,7 +42,7 @@ applications it runs. `ggui version` prints the version installed.
 | [`ggui update keygen\|sign\|verify\|appcast`](#ggui-update) | Generate Ed25519 update keys, sign or verify release files, and build Sparkle 2 `appcast.xml` feeds. |
 | [`ggui doctor`](#ggui-doctor) | Check the machine and the project for what ggui needs. |
 | [`ggui vet [path...]`](#ggui-vet) | Run static checks for common ggui mistakes. |
-| [`ggui gen [path...]`](#ggui-gen) | Generate symmetric fluent `X`/`BindX` setters and return-type assertions. |
+| [`ggui gen [path...]`](#ggui-gen) | Generate fluent setters, return-type assertions, and model field helpers. |
 | [`ggui i18n check\|extract\|merge\|prune [dir]`](#ggui-i18n) | Check the translation catalogs against the messages the app passes, add what they lack, merge translations in, or take out what is unused. |
 | [`ggui record [name]`](#ggui-record) | Draw a tour the app registered into an animated GIF, or PNG frames. |
 | [`ggui frames [log...]`](#ggui-frames) | Read a frame log: how an app's windows painted, what it cost, and what made frames whole. |
@@ -1433,6 +1433,7 @@ files marked `//go:build ignore` or `// +build ignore`.
 | `discardedwidget` | Expression statements discarding a widget or entry constructor result or a value-type fluent setter result. |
 | `discardedfluent` | Expression statements discarding immutable value-fluent results (`ui.*Entry`, `theme.Tokens`/`*theme.Theme`, `i18n.Message`, `ggui.Env`, `Constraints`). |
 | `misplacedrole` | `Expanded`/`Flexible`/`Flex`/`Shrinkable`/`Spacer` in a non-flow container, including through transparent wrappers and local flex items. |
+| `missingname` | `ui.ButtonWith`, `ui.ToggleWith`, `ui.MenuWith`, or `ui.NavigationMenuLinkWith` constructed without `.Name`/`.BindName`/`.SetName` or a naming wrapper (`ui.Field`, `ui.FieldCard`, `ui.Label.For`, `widget.Semantics`). |
 
 | Flag | Does |
 | --- | --- |
@@ -1445,10 +1446,31 @@ ggui gen ./...
 ggui gen --check ./...
 ```
 
-Gen generates symmetric fluent `X`/`BindX` setters and compile-time
-`fluent[W]` return-type assertions into `zz_gguigen.go` from `//gguigen:`
-directive comments and `gguigen:"..."` struct field tags. It is primarily
-intended for custom widget and component library authors.
+Gen generates symmetric fluent `X`/`BindX` setters, compile-time
+`fluent[W]` return-type assertions, and reactive model field helpers
+(getters, `StateValue` lenses, `Readable` sources, and `Store` bindings) into
+`ggui_gen.go` from `//gguigen:` directive comments and `gguigen:"..."` struct
+field tags.
+
+For application models, place `//gguigen:fields` above a struct:
+
+```go
+//gguigen:fields
+type Profile struct {
+	Name   string
+	Email  string
+	Notify bool
+	Tags   []string // omitted from two-way lenses unless tagged `gguigen:"shallow"`
+}
+```
+
+By default `//gguigen:fields` generates `get`, `lens`, and `read` helpers
+(`ProfileGet`, `NewProfileFields`, `NewProfileRead`; unexported structs use
+unexported names such as `taskGet` / `newTaskFields`). Pass explicit modes to
+select a subset or include `Store` bindings (e.g. `//gguigen:fields get store`).
+Field tags on a `//gguigen:fields` struct accept `gguigen:"-"` (skip),
+`gguigen:"readonly"` (getters/read only), and `gguigen:"shallow"` (opt in a
+slice/map/pointer field for two-way bindings).
 
 By default `ggui gen` scans the current directory. Use `dir/...` to recurse.
 Even a single file argument selects its whole package so sibling definitions
@@ -1458,7 +1480,7 @@ its stale generated file. `--check` reports that drift without deleting it.
 | Flag | Does |
 | --- | --- |
 | `--check` | Verify generated files are up to date without writing; exit with status 1 on drift. |
-| `--out file` | Output filename written in each generated package directory (default `"zz_gguigen.go"`). |
+| `--out file` | Output filename written in each generated package directory (default `"ggui_gen.go"`). |
 | `--tests` | Include `*_test.go` files when scanning directories. |
 
 ## ggui.toml

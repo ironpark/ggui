@@ -26,7 +26,7 @@ import (
 func build(m *model) ggui.Widget {
 	return ggui.Component(func(b ggui.Build) ggui.Widget {
 		b.Present(m.Confirm, ui.AlertDialog("Clear done?", "Every finished item is removed.").
-			Confirm("Remove", func(ggui.UI) { m.clearDone() }).Destructive())
+			Confirm("Remove", ggui.Do(m.clearDone)).Destructive())
 		content := widget.Column(
 			widget.Row(ui.Title("todo"), widget.Spacer(), ui.Switch(m.Dark, "Dark")),
 			composer(m),
@@ -44,7 +44,7 @@ func composer(m *model) ggui.Widget {
 	input := ui.TextField(m.Draft).Placeholder("What needs doing?").OnSubmit(func(string) { m.add() })
 	return ui.Field("New item", widget.Row(
 		widget.Expanded(input),
-		ui.Button("Add", func(ggui.UI) { m.add() }),
+		ui.Button("Add", ggui.Do(m.add)),
 	).Space(1)).Help("Enter adds it").BindError(m.DraftError)
 }
 
@@ -91,7 +91,7 @@ func title(td *Todo, editing *ggui.StateValue[bool]) ggui.Widget {
 
 // footer shows what is left, the filter, and the clear action.
 func footer(m *model) ggui.Widget {
-	clear := ui.Button("Clear done", func(ggui.UI) { m.askClearDone() }).Outline().BindDisabled(m.NoneDone)
+	clear := ui.Button("Clear done", ggui.Do(m.askClearDone)).Outline().BindDisabled(m.NoneDone)
 	return widget.Row(
 		ui.Captionf("%d left", m.Left).NoWrap(),
 		widget.Spacer(),

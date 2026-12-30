@@ -192,9 +192,9 @@ type ColumnEntry[T any] struct {
 	gen := generateFromSrc(t, "column.go", src)
 
 	if err := typeCheckSources(t, "ggui", map[string]string{
-		"stub.go":       stub,
-		"column.go":     src,
-		"zz_gguigen.go": gen,
+		"stub.go":     stub,
+		"column.go":   src,
+		"ggui_gen.go": gen,
 	}); err != nil {
 		t.Fatalf("generated generic code failed type-check: %v\n--- generated ---\n%s", err, gen)
 	}
@@ -236,9 +236,9 @@ func (t ToggleWidget) Disabled(v bool) ToggleWidget {
 `
 	goodGen := generateFromSrc(t, "toggle_good.go", goodSrc)
 	if err := typeCheckSources(t, "ggui", map[string]string{
-		"stub.go":       stub,
-		"toggle.go":     goodSrc,
-		"zz_gguigen.go": goodGen,
+		"stub.go":     stub,
+		"toggle.go":   goodSrc,
+		"ggui_gen.go": goodGen,
 	}); err != nil {
 		t.Fatalf("expected valid ToggleWidget to pass type-check, got: %v\n%s", err, goodGen)
 	}
@@ -266,9 +266,9 @@ type ToggleWidget struct {
 `
 	badGen := generateFromSrc(t, "toggle_bad.go", badSrc)
 	err := typeCheckSources(t, "ggui", map[string]string{
-		"stub.go":       stub,
-		"toggle.go":     badSrc,
-		"zz_gguigen.go": badGen,
+		"stub.go":     stub,
+		"toggle.go":   badSrc,
+		"ggui_gen.go": badGen,
 	})
 	if err == nil {
 		t.Fatalf("expected a compile error for the promoted setter return type, but type checking passed\n--- generated ---\n%s", badGen)
@@ -318,7 +318,7 @@ type CardWidget struct {
 		t.Fatalf("check must not write file when missing")
 	}
 
-	// 2. Normal write mode creates zz_gguigen.go.
+	// 2. Normal write mode creates ggui_gen.go.
 	res, err = Run([]string{dir}, Options{})
 	if err != nil {
 		t.Fatalf("write mode unexpected err: %v", err)
@@ -546,9 +546,9 @@ type BadgeWidget struct {
 	if err != nil {
 		t.Fatalf("parse badge.go: %v", err)
 	}
-	f2, err := parser.ParseFile(fset, "zz_gguigen.go", []byte(gen), parser.ParseComments)
+	f2, err := parser.ParseFile(fset, "ggui_gen.go", []byte(gen), parser.ParseComments)
 	if err != nil {
-		t.Fatalf("parse zz_gguigen.go: %v\n%s", err, gen)
+		t.Fatalf("parse ggui_gen.go: %v\n%s", err, gen)
 	}
 	conf := types.Config{Importer: imp}
 	if _, err := conf.Check("sample", fset, []*ast.File{f1, f2}, nil); err != nil {
@@ -644,7 +644,7 @@ type CardWidget struct {
 		t.Fatal(err)
 	}
 
-	// 1. Generate zz_gguigen.go.
+	// 1. Generate ggui_gen.go.
 	res, err := Run([]string{dir}, Options{})
 	if err != nil {
 		t.Fatalf("initial Run: %v", err)
@@ -670,7 +670,7 @@ type CardWidget struct {
 		t.Fatalf("--check must not delete stale file: %v", err)
 	}
 
-	// 4. Write mode must remove stale zz_gguigen.go and record it in Result.Removed.
+	// 4. Write mode must remove stale ggui_gen.go and record it in Result.Removed.
 	res, err = Run([]string{dir}, Options{})
 	if err != nil {
 		t.Fatalf("write remove stale: %v", err)
@@ -718,7 +718,7 @@ type CardWidget struct {
 		t.Fatalf("handwritten file was modified or deleted: err=%v got=%q", err, got)
 	}
 
-	// 7. Directory with ONLY a stale generated zz_gguigen.go (source file deleted).
+	// 7. Directory with ONLY a stale generated ggui_gen.go (source file deleted).
 	if err := os.Remove(srcPath); err != nil {
 		t.Fatal(err)
 	}
@@ -946,9 +946,9 @@ func TestTypedNilBindPanics(t *testing.T) {
 
 	// Verify with go/types first.
 	if err := typeCheckSources(t, "ggui", map[string]string{
-		"stub.go":       stubSrc,
-		"widget.go":     widgetSrc,
-		"zz_gguigen.go": string(genBytes),
+		"stub.go":     stubSrc,
+		"widget.go":   widgetSrc,
+		"ggui_gen.go": string(genBytes),
 	}); err != nil {
 		t.Fatalf("type-check failed: %v\n--- generated ---\n%s", err, genBytes)
 	}
@@ -960,5 +960,427 @@ func TestTypedNilBindPanics(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("generated typed-nil runtime test failed: %v\n%s\n--- generated ---\n%s", err, out, genBytes)
+	}
+}
+
+func TestGenerateFieldsDefaultAndTags(t *testing.T) {
+	t.Parallel()
+
+	src := `package sample
+
+import "time"
+
+type Embedded struct{ Extra int }
+
+//gguigen:fields
+type Profile struct {
+	Embedded
+	Name    string
+	Updated time.Time
+	Fixed   [4]byte
+	Tags    []string
+	Meta    map[string]string
+	Ptr     *int
+	Shallow []string ` + "`gguigen:\"shallow\"`" + `
+	Version int      ` + "`gguigen:\"readonly\"`" + `
+	Secret  string   ` + "`gguigen:\"-\"`" + `
+	_       int
+}
+
+//gguigen:fields
+type task struct {
+	ID    int
+	Title string
+}
+`
+	gen := generateFromSrc(t, "model.go", src)
+
+	wantSubstrings := []string{
+		`"time"`,
+		`"github.com/ironpark/ggui"`,
+		"var ProfileGet = struct {",
+		"Name    func(Profile) string",
+		"Updated func(Profile) time.Time",
+		"Tags    func(Profile) []string",
+		"Version func(Profile) int",
+		"type ProfileFields struct {",
+		"Name    *ggui.Lens[string]",
+		"Updated *ggui.Lens[time.Time]",
+		"Fixed   *ggui.Lens[[4]byte]",
+		"Shallow *ggui.Lens[[]string]",
+		"func NewProfileFields(s *ggui.StateValue[Profile]) ProfileFields",
+		`panic("ggui: NewProfileFields requires a non-nil StateValue")`,
+		"type ProfileRead struct {",
+		"Tags    *ggui.DerivedValue[[]string]",
+		"Version *ggui.DerivedValue[int]",
+		"func NewProfileRead(s ggui.Readable[Profile]) ProfileRead",
+		`panic("ggui: NewProfileRead requires a non-nil Readable")`,
+		"Name:    ggui.Map(s, ProfileGet.Name)",
+		"var taskGet = struct {",
+		"type taskFields struct {",
+		"func newTaskFields(s *ggui.StateValue[task]) taskFields",
+		"type taskRead struct {",
+		"func newTaskRead(s ggui.Readable[task]) taskRead",
+	}
+	for _, want := range wantSubstrings {
+		if !strings.Contains(gen, want) {
+			t.Errorf("generated code missing %q\n--- generated ---\n%s", want, gen)
+		}
+	}
+
+	// Secret (`-`), Embedded, and `_` must never appear.
+	for _, forbidden := range []string{"Secret", "Embedded", "Extra"} {
+		if strings.Contains(gen, forbidden) {
+			t.Errorf("generated code unexpectedly contains %q\n--- generated ---\n%s", forbidden, gen)
+		}
+	}
+
+	// Ref types without `shallow` and `readonly` fields must NOT appear in ProfileFields.
+	fieldsIdx := strings.Index(gen, "type ProfileFields struct {")
+	fieldsEnd := strings.Index(gen[fieldsIdx:], "type ProfileRead struct {")
+	fieldsSection := gen[fieldsIdx : fieldsIdx+fieldsEnd]
+	for _, excluded := range []string{"Tags ", "Meta ", "Ptr ", "Version "} {
+		if strings.Contains(fieldsSection, excluded) {
+			t.Errorf("ProfileFields unexpectedly includes %q:\n%s", excluded, fieldsSection)
+		}
+	}
+}
+
+func TestGenerateFieldsModesStoreGetAndGeneric(t *testing.T) {
+	t.Parallel()
+
+	t.Run("get_only_no_ggui_import", func(t *testing.T) {
+		src := `package sample
+
+//gguigen:fields get
+type summary struct {
+	Total, Active, Done int
+}
+`
+		gen := generateFromSrc(t, "summary.go", src)
+		if !strings.Contains(gen, "var summaryGet = struct {") {
+			t.Fatalf("missing summaryGet:\n%s", gen)
+		}
+		if strings.Contains(gen, "github.com/ironpark/ggui") {
+			t.Fatalf("get-only mode unexpectedly imported ggui:\n%s", gen)
+		}
+		if strings.Contains(gen, "summaryFields") || strings.Contains(gen, "summaryRead") {
+			t.Fatalf("get-only mode emitted extra types:\n%s", gen)
+		}
+	})
+
+	t.Run("store_mode", func(t *testing.T) {
+		src := `package sample
+
+//gguigen:fields get store
+type Editor struct {
+	Title string
+	Tags  []string
+	Count int ` + "`gguigen:\"readonly\"`" + `
+}
+`
+		gen := generateFromSrc(t, "editor.go", src)
+		want := []string{
+			"var EditorGet = struct {",
+			"type EditorStoreFields struct {",
+			"Title ggui.Binding[string]",
+			"func NewEditorStoreFields(s *ggui.Store[Editor]) EditorStoreFields",
+			`panic("ggui: NewEditorStoreFields requires a non-nil Store")`,
+			"ggui.SelectBind(s, func(p *Editor) string { return p.Title }, func(p *Editor, v string) { p.Title = v })",
+		}
+		for _, w := range want {
+			if !strings.Contains(gen, w) {
+				t.Errorf("missing %q:\n%s", w, gen)
+			}
+		}
+		if strings.Contains(gen, "EditorFields") || strings.Contains(gen, "EditorRead") {
+			t.Errorf("unexpected lens/read types in get+store mode:\n%s", gen)
+		}
+		storeIdx := strings.Index(gen, "type EditorStoreFields struct {")
+		storeSection := gen[storeIdx:]
+		if strings.Contains(storeSection, "Tags") || strings.Contains(storeSection, "Count") {
+			t.Errorf("store section included ref/readonly field:\n%s", storeSection)
+		}
+	})
+
+	t.Run("generic_struct", func(t *testing.T) {
+		src := `package sample
+
+//gguigen:fields
+type Pair[A comparable, B any] struct {
+	First  A
+	Second B
+}
+`
+		gen := generateFromSrc(t, "pair.go", src)
+		want := []string{
+			"func PairGet[A comparable, B any]() struct {",
+			"type PairFields[A comparable, B any] struct {",
+			"func NewPairFields[A comparable, B any](s *ggui.StateValue[Pair[A, B]]) PairFields[A, B]",
+			"type PairRead[A comparable, B any] struct {",
+			"func NewPairRead[A comparable, B any](s ggui.Readable[Pair[A, B]]) PairRead[A, B]",
+		}
+		for _, w := range want {
+			if !strings.Contains(gen, w) {
+				t.Errorf("missing %q:\n%s", w, gen)
+			}
+		}
+	})
+}
+
+func TestGenerateFieldsErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		src     string
+		wantErr string
+	}{
+		{
+			name: "unknown_option",
+			src: `package p
+//gguigen:fields nope
+type A struct { X int }`,
+			wantErr: `unknown gguigen:fields option "nope"`,
+		},
+		{
+			name: "duplicate_directive",
+			src: `package p
+//gguigen:fields get
+//gguigen:fields lens
+type A struct { X int }`,
+			wantErr: "duplicate gguigen:fields directive",
+		},
+		{
+			name: "mixed_with_fluent",
+			src: `package p
+//gguigen:fluent
+//gguigen:fields
+type A struct { X int }`,
+			wantErr: "cannot combine gguigen:fields with gguigen:fluent/prop/assert",
+		},
+		{
+			name: "unknown_field_tag",
+			src: `package p
+//gguigen:fields
+type A struct { X int ` + "`gguigen:\"bogus\"`" + ` }`,
+			wantErr: `unknown gguigen field tag option "bogus"`,
+		},
+		{
+			name: "no_eligible_fields",
+			src: `package p
+//gguigen:fields
+type A struct { X int ` + "`gguigen:\"-\"`" + ` }`,
+			wantErr: "found no eligible named fields",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "a.go", []byte(tc.src), parser.ParseComments)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			pkg := &packageSpec{Dir: "."}
+			err = parseFileSpec(fset, "a.go", file, pkg)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestGenerateFieldsMixedWithFluentAndRuntimeChecks(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	goMod := "module fieldsruntime\n\ngo 1.27\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stubSrc := `package ggui
+
+type Source[T any] interface{ Get() T }
+type Readable[T any] interface{ Get() T }
+type Binding[T any] interface {
+	Get() T
+	Set(T)
+}
+type StateValue[T any] struct{ v T }
+func (s *StateValue[T]) Get() T { return s.v }
+func (s *StateValue[T]) Field[U any](sel func(*T) *U) *Lens[U] {
+	return &Lens[U]{
+		get: func() U { v := s.v; return *sel(&v) },
+		set: func(u U) { v := s.v; *sel(&v) = u; s.v = v },
+	}
+}
+type Lens[U any] struct {
+	get func() U
+	set func(U)
+}
+func (l *Lens[U]) Get() U  { return l.get() }
+func (l *Lens[U]) Set(u U) { l.set(u) }
+type DerivedValue[T any] struct{ fn func() T }
+func (d *DerivedValue[T]) Get() T { return d.fn() }
+func Map[T, U any](r Readable[T], fn func(T) U) *DerivedValue[U] {
+	return &DerivedValue[U]{fn: func() U { return fn(r.Get()) }}
+}
+type Store[M any] struct{ m M }
+func SelectBind[M, T any](s *Store[M], get func(*M) T, set func(*M, T)) Binding[T] {
+	return &Lens[T]{
+		get: func() T { return get(&s.m) },
+		set: func(v T) { set(&s.m, v) },
+	}
+}
+`
+	modelSrc := `package ggui
+
+//gguigen:fluent
+//gguigen:prop Width float64 field=width
+type Box struct {
+	width float64
+}
+
+//gguigen:fields get lens read store
+type Profile struct {
+	Name string
+	Age  int
+	Tags []string
+}
+`
+	testSrc := `package ggui
+
+import "testing"
+
+func mustPanic(t *testing.T, want string, fn func()) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatalf("expected panic %q", want)
+		}
+		if s, ok := r.(string); !ok || s != want {
+			t.Fatalf("panic = %v, want %q", r, want)
+		}
+	}()
+	fn()
+}
+
+func TestFieldsRuntime(t *testing.T) {
+	// Mix with fluent works in the same package.
+	if b := (Box{}).Width(42); b.width != 42 {
+		t.Fatalf("Box.Width = %v, want 42", b.width)
+	}
+
+	// Nil and typed-nil guards panic cleanly.
+	mustPanic(t, "ggui: NewProfileFields requires a non-nil StateValue", func() { NewProfileFields(nil) })
+	mustPanic(t, "ggui: NewProfileRead requires a non-nil Readable", func() { NewProfileRead(nil) })
+	var typedNil *StateValue[Profile]
+	mustPanic(t, "ggui: NewProfileRead requires a non-nil Readable", func() { NewProfileRead(typedNil) })
+	mustPanic(t, "ggui: NewProfileStoreFields requires a non-nil Store", func() { NewProfileStoreFields(nil) })
+
+	// Get, Fields (two-way), Read (read-only), and StoreFields (two-way) work end to end.
+	s := &StateValue[Profile]{v: Profile{Name: "Ada", Age: 30, Tags: []string{"go"}}}
+	f := NewProfileFields(s)
+	r := NewProfileRead(s)
+	if ProfileGet.Name(s.Get()) != "Ada" || r.Name.Get() != "Ada" || len(r.Tags.Get()) != 1 {
+		t.Fatalf("initial getters failed")
+	}
+	f.Name.Set("Grace")
+	f.Age.Set(35)
+	if s.v.Name != "Grace" || s.v.Age != 35 || r.Name.Get() != "Grace" {
+		t.Fatalf("after lens write: %+v", s.v)
+	}
+
+	st := &Store[Profile]{m: Profile{Name: "Linus", Age: 40}}
+	sf := NewProfileStoreFields(st)
+	sf.Name.Set("Ken")
+	if st.m.Name != "Ken" || sf.Name.Get() != "Ken" {
+		t.Fatalf("after store write: %+v", st.m)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "stub.go"), []byte(stubSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "model.go"), []byte(modelSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "model_test.go"), []byte(testSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Run([]string{dir}, Options{}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	cmd := exec.Command("go", "test", "-v", ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		genBytes, _ := os.ReadFile(filepath.Join(dir, DefaultOutFilename))
+		t.Fatalf("fields runtime test failed: %v\n%s\n--- generated ---\n%s", err, out, genBytes)
+	}
+}
+
+func TestLegacyFilenameMigration(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	src := `package sample
+
+//gguigen:fields get
+type item struct {
+	ID int
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "item.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dir, legacyOutFilename)
+	if err := os.WriteFile(legacyPath, []byte(generatedHeader+"\n\npackage sample\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// --check reports legacy zz_gguigen.go as stale alongside missing ggui_gen.go.
+	checkRes, err := Run([]string{dir}, Options{Check: true})
+	if err != nil {
+		t.Fatalf("Run(check): %v", err)
+	}
+	foundLegacyDrift := false
+	for _, d := range checkRes.Drifted {
+		if d.Path == legacyPath && strings.Contains(d.Reason, "renamed to ggui_gen.go") {
+			foundLegacyDrift = true
+		}
+	}
+	if !foundLegacyDrift {
+		t.Fatalf("expected legacy drift for %s, got %+v", legacyPath, checkRes.Drifted)
+	}
+
+	// Write mode creates ggui_gen.go and removes legacy zz_gguigen.go.
+	writeRes, err := Run([]string{dir}, Options{})
+	if err != nil {
+		t.Fatalf("Run(write): %v", err)
+	}
+	outPath := filepath.Join(dir, DefaultOutFilename)
+	if len(writeRes.Written) != 1 || writeRes.Written[0] != outPath {
+		t.Fatalf("Written = %v, want [%s]", writeRes.Written, outPath)
+	}
+	if len(writeRes.Removed) != 1 || writeRes.Removed[0] != legacyPath {
+		t.Fatalf("Removed = %v, want [%s]", writeRes.Removed, legacyPath)
+	}
+	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed, stat err = %v", legacyPath, err)
+	}
+
+	// Subsequent --check is clean.
+	cleanRes, err := Run([]string{dir}, Options{Check: true})
+	if err != nil {
+		t.Fatalf("Run(check after migration): %v", err)
+	}
+	if len(cleanRes.Drifted) != 0 {
+		t.Fatalf("expected 0 drift after migration, got %+v", cleanRes.Drifted)
 	}
 }

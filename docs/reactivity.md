@@ -93,10 +93,13 @@ panic. `WithEqual` controls downstream notification, including slice results.
 `Map`, `StateValue.Map`, and `DerivedValue.Map` are convenience derivations,
 `Combine3` and `Combine4` are `Combine` for more sources,
 `Distinct(source, equal)` passes a source's changes on only when the value
-differs by `equal`, and `Not` and `Or` combine flags without a closure:
+differs by `equal`, and `Not`, `Or`, `And`, `Equal`, `NotEqual`, `Len`,
+`IsEmpty`, and `NonEmpty` derive common flags and counts without a closure:
 
 ```go
 ui.Button("Delete", del).BindDisabled(ggui.Or(m.Busy, ggui.Not(m.HasSelection)))
+ui.Captionf("%d results", ggui.Len(m.Visible))
+ggui.If(ggui.NonEmpty(m.Visible), renderList)
 ```
 
 `Textf` and `Sprintf` resolve source arguments when the text is read.
@@ -228,10 +231,15 @@ field := ui.TextField(name)
 ```
 
 `Field` copies the struct, not the nested objects it points to. Use `Lens`
-with explicit copy logic for nested mutable containers. The
-[settings example](../examples/settings) binds a whole form this way. Tweens and springs
-implement `Binding`, not `Writable`; use `Target()` when updating a motion's
-destination rather than its current animated value.
+with explicit copy logic for nested mutable containers. For structs with many
+fields, mark the type with `//gguigen:fields` and run [`ggui gen`](cli.md#ggui-gen)
+to generate reusable field getters, lenses, read-only sources, and optional
+`Store` bindings in `ggui_gen.go` (reference fields such as slices, maps, and
+pointers are omitted from two-way lenses unless tagged `` `gguigen:"shallow"` ``).
+The [settings example](../examples/settings) and
+[workspace example](../examples/workspace) bind forms and table columns this way.
+Tweens and springs implement `Binding`, not `Writable`; use `Target()` when
+updating a motion's destination rather than its current animated value.
 
 ## Builders and components
 
