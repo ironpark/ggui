@@ -142,27 +142,41 @@ func Optimize(ctx context.Context, path, flags string, logf func(string, ...any)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".opt"
-	args := append(append([]string{}, wasmFeatures...), strings.Fields(flags)...)
-	args = append(args, path, "-o", tmp)
-
+	var afterSize int64
 	start := time.Now()
-	if msg, err := exec.CommandContext(ctx, bin, args...).CombinedOutput(); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("%s%w", msg, err)
-	}
-	after, err := os.Stat(tmp)
+	err = robustio.ReplaceFileWith(path, func(tmp string) error {
+		args := append(append([]string{}, wasmFeatures...), strings.Fields(flags)...)
+		args = append(args, path, "-o", tmp)
+		if msg, err := exec.CommandContext(ctx, bin, args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%s%w", msg, err)
+		}
+		if err := os.Chmod(tmp, before.Mode().Perm()); err != nil {
+			return err
+		}
+		after, err := os.Stat(tmp)
+		if err != nil {
+			return err
+		}
+		afterSize = after.Size()
+		return nil
+	})
 	if err != nil {
-		os.Remove(tmp)
 		return err
 	}
-	if err := robustio.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	logf("wasm-opt %s: %.1f MB to %.1f MB in %s", flags, mb(before.Size()), mb(after.Size()),
+	logf("wasm-opt %s: %.1f MB to %.1f MB in %s", flags, mb(before.Size()), mb(afterSize),
 		time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // Gzip writes path.gz beside path and returns its size. The default level
@@ -176,30 +190,24 @@ func Gzip(path string) (size int64, err error) {
 	}
 	defer src.Close()
 
-	out := path + ".gz"
-	dst, err := os.Create(out)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if cerr := dst.Close(); err == nil {
-			err = cerr
+	var written int64
+	err = robustio.ReplaceFileFunc(path+".gz", 0o644, func(w io.Writer) error {
+		cw := &countWriter{w: w}
+		zw := gzip.NewWriter(cw)
+		if _, err := io.Copy(zw, src); err != nil {
+			_ = zw.Close()
+			return err
 		}
-	}()
-
-	zw := gzip.NewWriter(dst)
-	if _, err := io.Copy(zw, src); err != nil {
-		zw.Close()
-		return 0, err
-	}
-	if err := zw.Close(); err != nil {
-		return 0, err
-	}
-	fi, err := dst.Stat()
+		if err := zw.Close(); err != nil {
+			return err
+		}
+		written = cw.n
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
-	return fi.Size(), nil
+	return written, nil
 }
 
 // WasmExec returns the path of the toolchain's JavaScript loader, which

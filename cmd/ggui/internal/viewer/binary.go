@@ -257,26 +257,16 @@ func (b *Binary) Ensure(ctx context.Context) (built bool, err error) {
 		_ = os.Chtimes(dir, now, now) // used: the last to be pruned
 		return false, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return false, err
-	}
 	// Built beside its final name and renamed into it, so that a session
 	// starting meanwhile never runs half a binary.
-	tmp, err := os.CreateTemp(dir, "build-*")
+	err = robustio.ReplaceFileWith(b.Path, func(tmp string) error {
+		return gotool.Build(ctx, gotool.BuildOptions{Dir: b.Dir, Package: Package, Output: tmp, Tags: b.Tags, Stderr: b.Stderr})
+	})
 	if err != nil {
-		return false, err
-	}
-	tmp.Close()
-	defer os.Remove(tmp.Name())
-	if err := gotool.Build(ctx, gotool.BuildOptions{Dir: b.Dir, Package: Package, Output: tmp.Name(), Tags: b.Tags, Stderr: b.Stderr}); err != nil {
-		os.Remove(tmp.Name())
 		os.Remove(dir) // if no other session builds there
 		if be, ok := errors.AsType[*gotool.BuildError](err); ok {
 			return false, fmt.Errorf("building the viewer failed:\n%w", be)
 		}
-		return false, err
-	}
-	if err := robustio.Rename(tmp.Name(), b.Path); err != nil {
 		return false, err
 	}
 	prune(filepath.Dir(dir), keep)

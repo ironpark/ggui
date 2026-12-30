@@ -226,38 +226,13 @@ func gunzipFile(src, dst string, mode os.FileMode) error {
 	}
 	defer gz.Close()
 
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".ggfx-driver-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpName)
+	return robustio.ReplaceFileFunc(dst, mode, func(w io.Writer) error {
+		if _, err := io.Copy(w, gz); err != nil {
+			return fmt.Errorf("unpacking %s: %w", src, err)
 		}
-	}()
-	if _, err := io.Copy(tmp, gz); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("unpacking %s: %w", src, err)
-	}
-	if err := gz.Close(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("unpacking %s: %w", src, err)
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := robustio.Rename(tmpName, dst); err != nil {
-		return err
-	}
-	ok = true
-	return nil
+		if err := gz.Close(); err != nil {
+			return fmt.Errorf("unpacking %s: %w", src, err)
+		}
+		return nil
+	})
 }

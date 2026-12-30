@@ -1116,48 +1116,5 @@ func stageCompanion(dst, src string) error {
 		return err
 	}
 	defer in.Close()
-
-	dir := filepath.Dir(dst)
-	tmp, err := os.CreateTemp(dir, ".ggui-bin-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o755); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if olds, _ := filepath.Glob(dst + ".old-*"); len(olds) > 0 {
-		for _, old := range olds {
-			_ = os.Remove(old)
-		}
-	}
-	if err := robustio.Rename(tmpName, dst); err != nil {
-		if runtime.GOOS == "windows" {
-			aside := fmt.Sprintf("%s.old-%d", dst, time.Now().UnixNano())
-			if os.Rename(dst, aside) == nil {
-				if retryErr := robustio.Rename(tmpName, dst); retryErr == nil {
-					_ = os.Remove(aside)
-					ok = true
-					return nil
-				}
-			}
-		}
-		return err
-	}
-	ok = true
-	return nil
+	return robustio.ReplaceFileMoveAside(dst, in, 0o755)
 }

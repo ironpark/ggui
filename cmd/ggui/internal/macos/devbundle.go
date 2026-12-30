@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -269,7 +268,7 @@ func writeIfChanged(path string, data []byte) error {
 	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
 		return nil
 	}
-	return os.WriteFile(path, data, 0o644) //nolint:gosec // G703: the path is the CLI user's own argument or build output
+	return robustio.ReplaceFile(path, data, 0o644)
 }
 
 // removeStrays removes every entry of macosDir except the kept executables, so
@@ -376,8 +375,7 @@ func (b *DevBundle) buildIcon(ctx context.Context, dst, name, cachePath string) 
 	}
 	if cachePath != "" {
 		if data, err := os.ReadFile(dst); err == nil {
-			_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
-			_ = os.WriteFile(cachePath, data, 0o644) //nolint:gosec // G703: the path is the CLI user's own argument or build output
+			_ = robustio.ReplaceFile(cachePath, data, 0o644)
 		}
 	}
 	return warnings, nil
@@ -411,34 +409,7 @@ func stageExecutable(dst, src string) error {
 		return err
 	}
 	defer in.Close()
-
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".ggui-stage-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o755); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := robustio.Rename(tmpName, dst); err != nil {
-		return err
-	}
-	ok = true
-	return nil
+	return robustio.ReplaceFileFrom(dst, in, 0o755)
 }
 
 func readEntitlements(path string) ([]byte, error) {

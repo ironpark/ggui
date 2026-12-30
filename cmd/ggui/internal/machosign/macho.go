@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
@@ -132,25 +131,7 @@ func replaceFile(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, err = f.Write(data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Chmod(tmp, fi.Mode().Perm()) //nolint:gosec // G703: the path is the CLI user's own argument or build output
-	}
-	if err == nil {
-		err = robustio.Rename(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp) //nolint:gosec // G703: the path is the CLI user's own argument or build output
-	}
-	return err
+	return robustio.ReplaceFile(path, data, fi.Mode().Perm())
 }
 
 // thin is what signing needs to know of a 64-bit Mach-O image.
