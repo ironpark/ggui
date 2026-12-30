@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -916,9 +917,46 @@ func TestSVGTwoWidgetsSharingOneController(t *testing.T) {
 	}
 }
 
+// settleTextureGauge flushes svgTextures and runs GC + runtime.AddCleanup
+// barriers until the process-wide Images texture gauge stops changing, so
+// deferred cleanups from earlier tests (AsyncImage, AnimatedImage, svgSurface)
+// cannot fire mid-test and decrement the gauge under a delta assertion.
+func settleTextureGauge(t *testing.T) {
+	t.Helper()
+	svgTextures.drain()
+	prev := inspect.ReadTextureBytes().Images
+	stable := 0
+	for range 8 {
+		done := make(chan struct{})
+		func() {
+			// Allocate >=32 bytes so the sentinel bypasses Go's tiny allocator
+			// and is collected immediately on runtime.GC().
+			sentinel := new([64]byte)
+			runtime.AddCleanup(sentinel, func(ch chan struct{}) { close(ch) }, done)
+		}()
+		runtime.GC()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("settleTextureGauge: cleanup sentinel did not fire")
+		}
+		svgTextures.drain()
+		now := inspect.ReadTextureBytes().Images
+		if now == prev {
+			stable++
+			if stable >= 2 {
+				return
+			}
+		} else {
+			prev = now
+			stable = 0
+		}
+	}
+}
+
 // Not parallel: verifies process-wide svgTextures LRU budget and TextureImages gauge.
 func TestSVGVramAccountingAndLRUEviction(t *testing.T) {
-	svgTextures.drain()
+	settleTextureGauge(t)
 	defer svgTextures.drain()
 
 	base := inspect.ReadTextureBytes().Images
@@ -943,6 +981,7 @@ func TestSVGVramAccountingAndLRUEviction(t *testing.T) {
 	if got := gauge(); got != wantBytes {
 		t.Fatalf("10 static sizes: TextureImages gauge = %d, want %d (last 8 sizes)", got, wantBytes)
 	}
+	runtime.KeepAlive(doc)
 
 	// 2. Unified LRU budget evicts least recently used textures across docs & dynamic surfaces.
 	svgTextures.drain()
@@ -991,6 +1030,10 @@ func TestSVGVramAccountingAndLRUEviction(t *testing.T) {
 	if got := framestats.ReadTextures().Images - base; got != 2*one {
 		t.Fatalf("framestats gauge = %d, want %d", got, 2*one)
 	}
+	runtime.KeepAlive(d1)
+	runtime.KeepAlive(d2)
+	runtime.KeepAlive(d3)
+	runtime.KeepAlive(dyn)
 
 	// Verify scratch pool reuses and clears buffers without retaining oversized ones.
 	a := svgScratchRGBA(20, 20)

@@ -408,7 +408,11 @@ func showing(t *testing.T, data []byte, wrap func(*AsyncImageWidget) ggui.Widget
 		wrap = func(a *AsyncImageWidget) ggui.Widget { return a }
 	}
 	p := ggui.NewWindowProbe(func() ggui.Widget { return Column(wrap(a)) }, ggui.Sz(200, 120))
-	t.Cleanup(p.Close)
+	t.Cleanup(func() {
+		p.Close()
+		a.hs.clear()
+		a.cache.SetLimit(0)
+	})
 	fr := p.Step(0)
 	for deadline := time.Now().Add(5 * time.Second); a.Status() != ggui.Ready; fr = p.Step(0) {
 		if time.Now().After(deadline) {

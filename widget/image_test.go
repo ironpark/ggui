@@ -624,6 +624,7 @@ func TestAsyncImageUploadsRGBA(t *testing.T) {
 // The Images gauge counts a texture while the cache keeps it. It runs
 // alone, as no parallel test can change the gauge meanwhile.
 func TestImageTexturesAreCounted(t *testing.T) {
+	settleTextureGauge(t)
 	before := framestats.ReadTextures().Images
 	img, n := uploadImage(image.NewRGBA(image.Rect(0, 0, 30, 20)))
 	if got := framestats.ReadTextures().Images - before; got != 30*20*4 || n != got {
