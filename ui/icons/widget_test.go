@@ -139,3 +139,38 @@ func TestRolesReturnsFreshCompleteSlice(t *testing.T) {
 		t.Fatal("Roles() did not return a fresh slice")
 	}
 }
+
+func TestEmbeddedSet(t *testing.T) {
+	t.Parallel()
+	const customRole Role = "custom-square"
+	files := fstest.MapFS{
+		"svg/check.svg":  {Data: []byte(squareSVG)},
+		"svg/custom.svg": {Data: []byte(squareSVG)},
+	}
+	s := NewEmbeddedSet("testset", files, map[Role]string{
+		Check:      "check",
+		customRole: "custom",
+	})
+	a1 := s.Resolve(Check)
+	if a1 == nil {
+		t.Fatal("Resolve(Check) = nil")
+	}
+	if a2 := s.Resolve(Check); a2 != a1 {
+		t.Fatal("Resolve(Check) did not cache asset")
+	}
+	if s.Resolve(Close) != nil {
+		t.Fatal("unmapped built-in role should return nil")
+	}
+	if s.Resolve(customRole) == nil {
+		t.Fatal("Resolve(customRole) = nil")
+	}
+	if s.Resolve(Role("missing")) != nil {
+		t.Fatal("unknown role should return nil")
+	}
+	if _, err := s.Asset("missing"); err == nil || !strings.HasPrefix(err.Error(), `testset "missing":`) {
+		t.Fatalf("Asset(missing) err = %v, want testset prefix", err)
+	}
+	if s.Icon("check") == nil {
+		t.Fatal("Icon(check) = nil")
+	}
+}
