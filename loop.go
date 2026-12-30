@@ -906,12 +906,6 @@ func (l *frameLoop) endRecordPaint(g reactive.MeasureGuard) {
 	l.paintRecordFS = nil
 }
 
-func (l *frameLoop) recordPaint(f *frameState, paint func()) {
-	g := l.beginRecordPaint(f)
-	defer l.endRecordPaint(g)
-	paint()
-}
-
 func (l *frameLoop) updateExistingPaintDep(i int, version uint64, pure bool) {
 	dep := &l.paintDeps[i]
 	dep.version = version

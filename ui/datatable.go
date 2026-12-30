@@ -297,8 +297,7 @@ type tableSortPerm struct {
 
 // tableSearchIndex stores all searchable cell text for a source snapshot inside
 // a single pointer-free lowercased byte arena with row offsets, per-row ASCII
-// presence masks, a lazy trigram index, prefix-narrowing cache, and cached
-// sorted index permutations.
+// presence masks, a lazy trigram index, and prefix-narrowing cache.
 type tableSearchIndex struct {
 	arena       []byte
 	rowOff      []uint32
@@ -309,7 +308,6 @@ type tableSearchIndex struct {
 	scanCount   int
 	lastQuery   string
 	lastMatches []int32
-	sortCache   map[TableSort]tableSortPerm
 }
 
 func appendLoweredCell(dst []byte, s string, mask uint64) ([]byte, uint64) {
