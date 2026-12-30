@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/ironpark/ggui/cmd/ggui/internal/robustio"
 )
 
 // DefaultOutFilename is the generated file written inside each target package directory.
@@ -115,7 +117,7 @@ func Run(roots []string, opts Options) (Result, error) {
 
 		existing, err := os.ReadFile(outPath)
 		if err != nil || !bytes.Equal(existing, generated) {
-			if err := os.WriteFile(outPath, generated, 0o644); err != nil {
+			if err := robustio.ReplaceFile(outPath, generated, 0o644); err != nil {
 				return res, fmt.Errorf("write %s: %w", outPath, err)
 			}
 			res.Written = append(res.Written, outPath)
@@ -152,7 +154,7 @@ func reconcileStaleOut(path, reason string, check bool, res *Result) error {
 		res.Drifted = append(res.Drifted, Drift{Path: path, Reason: reason})
 		return nil
 	}
-	if removeErr := os.Remove(path); removeErr != nil {
+	if removeErr := robustio.Remove(path); removeErr != nil {
 		return fmt.Errorf("remove %s: %w", path, removeErr)
 	}
 	res.Removed = append(res.Removed, path)
@@ -217,11 +219,8 @@ func collectTargets(roots []string, outName string, includeTests bool) (map[stri
 	}
 
 	for _, root := range roots {
-		recursive := strings.HasSuffix(root, "/...") || root == "..."
-		clean := strings.TrimSuffix(root, "/...")
-		if clean == "" || clean == "..." {
-			clean = "."
-		}
+		clean, recursive := splitRecursiveTarget(root)
+		clean = filepath.Clean(clean)
 		info, err := os.Stat(clean)
 		if err != nil {
 			return nil, err
@@ -241,8 +240,11 @@ func collectTargets(roots []string, outName string, includeTests bool) (map[stri
 					return walkErr
 				}
 				if entry.IsDir() {
+					if path == clean {
+						return nil
+					}
 					name := entry.Name()
-					if name == ".git" || name == "vendor" || name == "testdata" || name == "third_party" {
+					if strings.HasPrefix(name, ".") || name == "vendor" || name == "testdata" || name == "third_party" {
 						return filepath.SkipDir
 					}
 					return nil
@@ -267,6 +269,26 @@ func collectTargets(roots []string, outName string, includeTests bool) (map[stri
 		}
 	}
 	return byDir, nil
+}
+
+// splitRecursiveTarget parses a target pattern such as ".", "./...", `.\...`,
+// "pkg/...", `pkg\...`, or "..." into its base path and whether it is recursive.
+func splitRecursiveTarget(root string) (string, bool) {
+	if root == "..." {
+		return ".", true
+	}
+	for _, suffix := range []string{"/...", `\...`} {
+		if base, ok := strings.CutSuffix(root, suffix); ok {
+			if base == "" {
+				return string(suffix[0]), true
+			}
+			if len(base) == 2 && base[1] == ':' && ((base[0] >= 'A' && base[0] <= 'Z') || (base[0] >= 'a' && base[0] <= 'z')) {
+				return base + string(suffix[0]), true
+			}
+			return base, true
+		}
+	}
+	return root, false
 }
 
 func shouldParseFile(name, outName string, includeTests bool) bool {

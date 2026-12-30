@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -1382,5 +1383,186 @@ type item struct {
 	}
 	if len(cleanRes.Drifted) != 0 {
 		t.Fatalf("expected 0 drift after migration, got %+v", cleanRes.Drifted)
+	}
+}
+
+func TestIdentValidationAndImportCandidates(t *testing.T) {
+	t.Parallel()
+
+	for _, badRecv := range []string{"type", "func", "map", "_", "1w", "a-b"} {
+		src := fmt.Sprintf("package p\n//gguigen:fluent recv=%s\n//gguigen:prop Width int\ntype W struct{ width int }\n", badRecv)
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "bad.go", []byte(src), parser.ParseComments)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if err := parseFileSpec(fset, "bad.go", file, &packageSpec{Dir: "."}); err == nil {
+			t.Errorf("expected error for invalid recv=%q, got nil", badRecv)
+		}
+	}
+
+	for _, goodRecv := range []string{"w", "_w", "self1"} {
+		src := fmt.Sprintf("package p\n//gguigen:fluent recv=%s\n//gguigen:prop Width int\ntype W struct{ width int }\n", goodRecv)
+		gen := generateFromSrc(t, "good.go", src)
+		want := fmt.Sprintf("func (%s W) Width(v int) W", goodRecv)
+		if !strings.Contains(gen, want) {
+			t.Errorf("recv=%q: generated code missing %q\n%s", goodRecv, want, gen)
+		}
+	}
+
+	for _, tc := range []struct {
+		s    string
+		want bool
+	}{
+		{"Fill", true},
+		{"fill", false},
+		{"Foo-Bar", false},
+		{"_Foo", false},
+		{"func", false},
+		{"", false},
+	} {
+		if got := isExportedIdent(tc.s); got != tc.want {
+			t.Errorf("isExportedIdent(%q) = %v, want %v", tc.s, got, tc.want)
+		}
+	}
+
+	cands := importNameCandidates("example.com/go-type")
+	if slices.Contains(cands, "type") {
+		t.Errorf("importNameCandidates(\"example.com/go-type\") included Go keyword \"type\": %v", cands)
+	}
+	if !slices.Contains(cands, "gotype") || !slices.Contains(cands, "go_type") {
+		t.Errorf("importNameCandidates(\"example.com/go-type\") = %v, want gotype and go_type", cands)
+	}
+	if blankCands := importNameCandidates("example.com/_"); len(blankCands) != 0 {
+		t.Errorf("importNameCandidates(\"example.com/_\") = %v, want empty", blankCands)
+	}
+}
+
+func TestSplitRecursiveTarget(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		in            string
+		wantBase      string
+		wantRecursive bool
+	}{
+		{"...", ".", true},
+		{"./...", ".", true},
+		{`.\...`, ".", true},
+		{"../...", "..", true},
+		{`..\...`, "..", true},
+		{"foo/...", "foo", true},
+		{`foo\...`, "foo", true},
+		{"foo/bar/...", "foo/bar", true},
+		{`foo\bar\...`, `foo\bar`, true},
+		{"/...", "/", true},
+		{`\...`, `\`, true},
+		{`C:\...`, `C:\`, true},
+		{`C:/...`, `C:/`, true},
+		{`C:\repo\...`, `C:\repo`, true},
+		{"foo", "foo", false},
+		{".", ".", false},
+		{"foo/bar.go", "foo/bar.go", false},
+	}
+	for _, tc := range cases {
+		gotBase, gotRec := splitRecursiveTarget(tc.in)
+		if gotBase != tc.wantBase || gotRec != tc.wantRecursive {
+			t.Errorf("splitRecursiveTarget(%q) = (%q, %v), want (%q, %v)", tc.in, gotBase, gotRec, tc.wantBase, tc.wantRecursive)
+		}
+	}
+}
+
+func TestCollectTargetsRecursiveAndDotDirs(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	validWidget := func(pkg, name string) string {
+		return fmt.Sprintf("package %s\n\n//gguigen:fluent\n//gguigen:prop Width int field=width\ntype %s struct{ width int }\n", pkg, name)
+	}
+	// Invalid Go syntax inside skipped dirs ensures any accidental scan fails Run immediately.
+	invalidGo := "package broken\nfunc ({"
+
+	mustWrite("root.go", validWidget("rootpkg", "RootBox"))
+	mustWrite("sub/sub.go", validWidget("sub", "SubBox"))
+	mustWrite(".git/ignored.go", invalidGo)
+	mustWrite(".cache/ignored.go", invalidGo)
+	mustWrite(".hidden/nested/ignored.go", invalidGo)
+	mustWrite("sub/.nested/ignored.go", invalidGo)
+	mustWrite("vendor/v/ignored.go", invalidGo)
+	mustWrite("testdata/ignored.go", invalidGo)
+	mustWrite("third_party/ignored.go", invalidGo)
+	mustWrite(".work/work.go", validWidget("work", "WorkBox"))
+	mustWrite(".work/.cache/ignored.go", invalidGo)
+
+	t.Chdir(root)
+
+	// "./...", ".\...", and "..." must include root and sub, and skip all dot/ignored dirs.
+	for _, pattern := range []string{"./...", `.\...`, "..."} {
+		targets, err := collectTargets([]string{pattern}, DefaultOutFilename, false)
+		if err != nil {
+			t.Fatalf("collectTargets(%q): %v", pattern, err)
+		}
+		var dirs []string
+		for d := range targets {
+			dirs = append(dirs, filepath.ToSlash(d))
+		}
+		slices.Sort(dirs)
+		if !slices.Equal(dirs, []string{".", "sub"}) {
+			t.Errorf("collectTargets(%q) dirs = %v, want [. sub]", pattern, dirs)
+		}
+	}
+
+	// "sub/..." and `sub\...` must include sub and skip sub/.nested.
+	for _, pattern := range []string{"sub/...", `sub\...`} {
+		targets, err := collectTargets([]string{pattern}, DefaultOutFilename, false)
+		if err != nil {
+			t.Fatalf("collectTargets(%q): %v", pattern, err)
+		}
+		if len(targets) != 1 || len(targets["sub"]) != 1 {
+			t.Errorf("collectTargets(%q) = %v, want only sub/sub.go", pattern, targets)
+		}
+	}
+
+	// Explicitly targeting a dot-named root (".work/...") must NOT skip the root itself,
+	// while still skipping nested dot-dirs inside it (".work/.cache").
+	workTargets, err := collectTargets([]string{".work/..."}, DefaultOutFilename, false)
+	if err != nil {
+		t.Fatalf("collectTargets(.work/...): %v", err)
+	}
+	if len(workTargets) != 1 || len(workTargets[".work"]) != 1 {
+		t.Errorf("collectTargets(.work/...) = %v, want only .work/work.go", workTargets)
+	}
+
+	// End-to-end Run with "./..." must generate root and sub without choking on invalid Go in dot-dirs.
+	res, err := Run([]string{"./..."}, Options{})
+	if err != nil {
+		t.Fatalf("Run(./...): %v", err)
+	}
+	if len(res.Written) != 2 {
+		t.Fatalf("Run(./...) Written = %v, want 2 files", res.Written)
+	}
+
+	// Walking "../..." from sub/ must NOT skip ".." root while still skipping dot-dirs.
+	t.Chdir(filepath.Join(root, "sub"))
+	parentTargets, err := collectTargets([]string{"../..."}, DefaultOutFilename, false)
+	if err != nil {
+		t.Fatalf("collectTargets(../...): %v", err)
+	}
+	var parentDirs []string
+	for d := range parentTargets {
+		parentDirs = append(parentDirs, filepath.ToSlash(d))
+	}
+	slices.Sort(parentDirs)
+	if !slices.Equal(parentDirs, []string{"..", "../sub"}) {
+		t.Errorf("collectTargets(../...) dirs = %v, want [.. ../sub]", parentDirs)
 	}
 }
