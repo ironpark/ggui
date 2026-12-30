@@ -33,7 +33,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.2.2
+      - uses: ggstaxx/tools@v0.3.0
 
       - name: Install test fonts and Mesa
         run: sudo apt-get update && sudo apt-get install -y fonts-nanum libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
@@ -52,7 +52,6 @@ jobs:
           mapfile -t pkgs <<<"$pkg_out"
           mkdir -p "$RUNNER_TEMP/tia-shards"
           testimpact index \
-            -config .github/testimpact.yaml \
             -shard "${{ matrix.shard }}" \
             -j 4 \
             -out "$RUNNER_TEMP/tia-shards/tia-shard-${{ matrix.shard }}.json.gz" \
@@ -76,7 +75,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.2.2
+      - uses: ggstaxx/tools@v0.3.0
 
       - uses: actions/download-artifact@v8
         with:
@@ -99,7 +98,7 @@ jobs:
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
           sha=$(git rev-parse HEAD)
-          key="tia-v2-linux-amd64-${goversion}-cgo${cgo}-${goexp}-${sha}-gen${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          key="tia-v3-linux-amd64-${goversion}-cgo${cgo}-${goexp}-${sha}-gen${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           ls -lh "$RUNNER_TEMP/tia-index/tia-index.json.gz" >> "$GITHUB_STEP_SUMMARY"
 

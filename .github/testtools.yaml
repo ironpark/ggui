@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.3.0/schemas/testtools.schema.json
+# ggui repository configuration for github.com/ggstaxx/tools (testfast & testimpact).
+version: 1
+
+files:
+  global:
+    - .github/workflows/ci.yml
+    - .github/workflows/tia-index.yml
+    - .github/test-shard.sh
+    - Taskfile.yml
+  ignore:
+    - docs/**
+    - assets/demos/**
+    - "**/*.md"
+  default_ignore: true
+
+tests:
+  always_all:
+    - cmd/ggviewer
+    - dev/record
+    - dev/uitest
+    - internal/pixeltest
+    - wdfx
+  default_uncertain: true
+  no_split:
+    - dev/record
+    - dev/uitest
+    - internal/pixeltest

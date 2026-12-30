@@ -85,14 +85,13 @@ run_testfast() {
   if command -v testfast >/dev/null 2>&1; then
     testfast "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testfast@v0.2.2 "$@"
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.3.0 "$@"
   fi
 }
 
 args=(
   -j "${TESTFAST_JOBS:-4}"
   -count=1
-  -no-split '/(dev/record|dev/uitest|internal/pixeltest)$'
   -title "${TESTFAST_TITLE:-test-$shard}"
 )
 if [ "${TESTFAST_RACE:-false}" = "true" ]; then
