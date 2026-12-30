@@ -239,6 +239,8 @@ type chartCore struct {
 	pieCDFRev                                                      uint64
 	radarPoints                                                    []ggui.Point
 	scratchPath                                                    ggui.Path
+	legendRowsBuf                                                  []chartContentRow
+	legendWidthsBuf                                                []float64
 }
 
 type chartTextEnvKey struct {

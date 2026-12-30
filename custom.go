@@ -1018,6 +1018,13 @@ func (cm *customMount) paint(dst *Canvas, r Rect) {
 	}
 
 	ch := cm.handler
+	describing := dst != nil && dst.describing()
+	var descNode SemanticsNode
+	hasDescNode := false
+	if describing && ch != nil && ch.h.Describe != nil {
+		descNode = ch.h.Describe()
+		hasDescNode = true
+	}
 	if dst != nil && ch != nil {
 		needPtr := ch.h.hasPointer()
 		needKey := ch.h.hasKey()
@@ -1029,17 +1036,23 @@ func (cm *customMount) paint(dst *Canvas, r Rect) {
 			if needKey {
 				reg.key = ch
 			}
-			dst.add(dst.region(r, ch, reg))
+			reg.rect, reg.id = r, ch.HitID()
+			reg.scope, reg.group = dst.scope, dst.group
+			if hasDescNode {
+				reg.role, reg.label = descNode.Role, descNode.Name
+			}
+			dst.addRegion(&reg, nil)
 		}
 	}
 
 	cm.paintRect = r
 	cm.paintWinRect = paintWinRect
-	if dst != nil && ch != nil && ch.h.Describe != nil {
+	if hasDescNode {
 		if cm.runPaintFn == nil {
 			cm.runPaintFn = cm.runPaint
 		}
-		dst.DescribeNode(r, ch, cm.runPaintFn)
+		ref := dst.describeHandlerWithNode(r, ch, descNode)
+		dst.scoped(ref, cm.runPaintFn)
 	} else {
 		cm.runPaint(dst)
 	}

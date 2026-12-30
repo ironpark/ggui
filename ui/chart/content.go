@@ -107,19 +107,29 @@ type chartContentRow struct {
 }
 
 func (c *chartCore) legendRows() []chartContentRow {
-	rows := make([]chartContentRow, 0, len(c.config))
+	rows := c.legendRowsBuf[:0]
 	if c.categoryLegend() {
 		if len(c.config) > 0 {
 			n := c.dataLen()
+			if cap(rows) < n {
+				rows = make([]chartContentRow, 0, n)
+			}
 			for i := range n {
 				rows = append(rows, chartContentRow{label: c.labelAt(i), col: c.pointColor(i, 0), icon: c.iconAt(i)})
 			}
 		}
 	} else {
+		if cap(rows) < len(c.config) {
+			rows = make([]chartContentRow, 0, len(c.config))
+		}
 		for j, s := range c.config {
 			rows = append(rows, chartContentRow{label: seriesLabel(s), col: c.seriesColor(j), icon: s.Icon})
 		}
 	}
+	if len(rows) < len(c.legendRowsBuf) {
+		clear(c.legendRowsBuf[len(rows):])
+	}
+	c.legendRowsBuf = rows
 	return rows
 }
 func (c *chartCore) legendHeight(width float64) float64 {
@@ -164,7 +174,8 @@ func chartIndicatorWidth(kind Indicator, icon bool) float64 {
 }
 func (c *chartCore) paintLegend(dst *ggui.Canvas, r ggui.Rect) {
 	rows := c.legendRows()
-	widths := make([]float64, len(rows))
+	widths := resizeSlice(c.legendWidthsBuf, len(rows))
+	c.legendWidthsBuf = widths
 	for i, row := range rows {
 		widths[i] = c.measuredText(row.label, 12, c.theme.Fg).size.W + chartLegendItem
 	}

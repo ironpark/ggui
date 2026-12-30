@@ -30,6 +30,58 @@ func DrawToRGBA(dst *image.RGBA, src image.Image) {
 	draw.Draw(dst, dst.Rect, src, src.Bounds().Min, draw.Src)
 }
 
+// DrawToRGBAAt copies src starting at sp into dst within r using draw.Src
+// semantics, using SIMD fast paths for *image.RGBA, *image.NRGBA, and
+// *image.YCbCr sub-rectangles without heap allocations.
+func DrawToRGBAAt(dst *image.RGBA, r image.Rectangle, src image.Image, sp image.Point) {
+	if dst == nil || src == nil {
+		return
+	}
+	dr := r.Intersect(dst.Rect)
+	if dr.Empty() {
+		return
+	}
+	sp = sp.Add(dr.Min.Sub(r.Min))
+	sb := src.Bounds()
+	sr := image.Rectangle{Min: sp, Max: sp.Add(dr.Size())}.Intersect(sb)
+	if sr.Empty() {
+		return
+	}
+	dr = image.Rectangle{Min: dr.Min.Add(sr.Min.Sub(sp)), Max: dr.Min.Add(sr.Max.Sub(sp))}
+	dstSub := image.RGBA{
+		Pix:    dst.Pix[dst.PixOffset(dr.Min.X, dr.Min.Y):],
+		Stride: dst.Stride,
+		Rect:   dr,
+	}
+	switch s := src.(type) {
+	case *image.RGBA:
+		srcSub := image.RGBA{
+			Pix:    s.Pix[s.PixOffset(sr.Min.X, sr.Min.Y):],
+			Stride: s.Stride,
+			Rect:   sr,
+		}
+		copyRGBA(&dstSub, &srcSub)
+		return
+	case *image.NRGBA:
+		srcSub := image.NRGBA{
+			Pix:    s.Pix[s.PixOffset(sr.Min.X, sr.Min.Y):],
+			Stride: s.Stride,
+			Rect:   sr,
+		}
+		NRGBAToRGBA(&dstSub, &srcSub)
+		return
+	case *image.YCbCr:
+		if sr == s.Rect {
+			if YCbCrToRGBA(&dstSub, s) {
+				return
+			}
+		} else if sub, ok := s.SubImage(sr).(*image.YCbCr); ok && YCbCrToRGBA(&dstSub, sub) {
+			return
+		}
+	}
+	draw.Draw(dst, dr, src, sr.Min, draw.Src)
+}
+
 func copyRGBA(dst, src *image.RGBA) {
 	w := min(dst.Rect.Dx(), src.Rect.Dx())
 	h := min(dst.Rect.Dy(), src.Rect.Dy())

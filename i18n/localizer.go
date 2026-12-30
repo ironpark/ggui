@@ -28,6 +28,8 @@ type langPlan struct {
 	singlePlural bool                // true when every entry in pluralChain uses plural
 	isKo         bool
 	dir          ggui.TextDirection
+	groupSep     string
+	decimalSep   string
 }
 
 const maxCachedPlans = 64
@@ -245,6 +247,8 @@ func resolvePlan(cats map[string]*Catalog, rawTag string) *langPlan {
 		}
 		t = t[:i]
 	}
+	p.groupSep = p.text(",", "group separator")
+	p.decimalSep = p.text(".", "decimal separator")
 	return p
 }
 
@@ -255,8 +259,9 @@ func (p *langPlan) lookup(key, ctx string) (string, bool) {
 		return "", false
 	}
 	if ctx != "" {
+		ctxKey := key + " [" + ctx + "]"
 		for _, c := range p.chain {
-			if s, ok := c.Messages[key+" ["+ctx+"]"]; ok && s != "" {
+			if s, ok := c.Messages[ctxKey]; ok && s != "" {
 				return s, true
 			}
 		}
@@ -277,11 +282,15 @@ func (p *langPlan) lookupPlural(n int, key, ctx string) (string, bool) {
 		return "", false
 	}
 	u := absUint(n)
+	var ctxKey string
+	if ctx != "" {
+		ctxKey = key + " [" + ctx + "]"
+	}
 	if p.singlePlural {
 		cat := p.plural(u)
-		if ctx != "" {
+		if ctxKey != "" {
 			for _, pc := range p.pluralChain {
-				if f, ok := pc.cat.Plurals[key+" ["+ctx+"]"]; ok {
+				if f, ok := pc.cat.Plurals[ctxKey]; ok {
 					if s := f.pick(cat); s != "" {
 						return s, true
 					}
@@ -297,9 +306,9 @@ func (p *langPlan) lookupPlural(n int, key, ctx string) (string, bool) {
 		}
 		return "", false
 	}
-	if ctx != "" {
+	if ctxKey != "" {
 		for _, pc := range p.pluralChain {
-			if f, ok := pc.cat.Plurals[key+" ["+ctx+"]"]; ok {
+			if f, ok := pc.cat.Plurals[ctxKey]; ok {
 				if s := f.pick(pc.plural(u)); s != "" {
 					return s, true
 				}
@@ -417,7 +426,7 @@ func (l *Localizer) format(r ggui.Read, hasRead bool, isKo bool, f string, args 
 	for i, a := range args {
 		resolved[i] = l.resolve(r, hasRead, a)
 	}
-	if isKo {
+	if isKo && strings.IndexByte(f, '{') >= 0 {
 		return sprintfKorean(f, resolved)
 	}
 	s := fmt.Sprintf(f, resolved...)

@@ -206,37 +206,52 @@ type frameLoop struct {
 	// 2-channel invalidation: rootCache tracks Layout-channel reads; paintDeps
 	// tracks Paint-channel reads (via pc.Get / RecordPaintRead) so Paint-only
 	// changes skip Layout and repaint only damaged rects.
-	rootCache            CachedWidget
-	layoutCount          uint64
-	paintedLayoutCount   uint64
-	ownEffectRuns        uint64 // the runs of the loop's effects, in any loop's flush
-	paintedEffectRuns    uint64 // effectRuns as of the last whole paint
-	paintDeps            []paintDep
-	paintedDeps          int // len(paintDeps) as of the last whole paint
-	paintDepIdx          map[paintDepKey]int
-	paintDepBVH          bvh.OrderedIndex
-	paintDepBVHValid     bool
-	paintDepBVHWindow    Rect
-	paintDepBVHBuilds    uint64
-	paintDepPending      []int
-	paintSrcVerCache     map[reactive.LayoutSource]uint64
-	paintDamageSeen      map[rectKey]struct{}
-	paintDepUpdates      []paintDepUpdate
-	paintDepUpdatesValid bool
-	paintRecordFn        func(reactive.LayoutSource, uint64)
-	paintRecordFS        *frameState
-	hasCustomPaintDep    bool
-	paintDirty           bool
-	paintDamages         []Rect
-	lastDamage           []Rect
-	laidThisFrame        bool
-	animated             bool   // an animation wrote a signal as the frame stepped it
-	animsDone            uint64 // the animator's done as of the last frame drawn
-	refocused            bool   // the last whole paint, done, moved the focus: what it painted may show that
-	refocusFrame         bool   // the frame running was asked for because of that
-	strictRunning        bool
-	envCache             layoutEnvCache
-	postedWatcher        postedWriteWatcher
+	rootCache             CachedWidget
+	layoutCount           uint64
+	paintedLayoutCount    uint64
+	ownEffectRuns         uint64 // the runs of the loop's effects, in any loop's flush
+	paintedEffectRuns     uint64 // effectRuns as of the last whole paint
+	paintDeps             []paintDep
+	paintedDeps           int // len(paintDeps) as of the last whole paint
+	paintDepIdx           map[paintDepKey]int
+	paintDepBVH           bvh.OrderedIndex
+	paintDepBVHValid      bool
+	paintDepBVHWindow     Rect
+	paintDepBVHBuilds     uint64
+	paintDepPending       []int
+	paintSrcVerCache      map[reactive.LayoutSource]uint64
+	paintDamageSeen       map[rectKey]struct{}
+	paintDepUpdates       []paintDepUpdate
+	paintDepUpdatesValid  bool
+	paintRecordFn         func(reactive.LayoutSource, uint64)
+	paintRecordFS         *frameState
+	hasCustomPaintDep     bool
+	paintDirty            bool
+	paintDamages          []Rect
+	lastDamage            []Rect
+	paintOnlyVerdictValid bool
+	paintOnlyVerdict      bool
+	paintOnlyStateGen     uint64
+	paintOnlyLayoutGen    uint64
+	paintOnlyPropGen      uint64
+	paintOnlyFontGen      uint64
+	paintOnlyOverlayRev   uint64
+	paintOnlyEnvRev       uint64
+	paintOnlySize         Size
+	paintOnlyScale        float64
+	paintOnlyPaintDirty   bool
+	reuseInputsPass       uint64
+	reusePassStateGen     uint64
+	reusePassPropGen      uint64
+	reusePassEnvRev       uint64
+	laidThisFrame         bool
+	animated              bool   // an animation wrote a signal as the frame stepped it
+	animsDone             uint64 // the animator's done as of the last frame drawn
+	refocused             bool   // the last whole paint, done, moved the focus: what it painted may show that
+	refocusFrame          bool   // the frame running was asked for because of that
+	strictRunning         bool
+	envCache              layoutEnvCache
+	postedWatcher         postedWriteWatcher
 
 	notices    []Announcement // queued by Announce, drained by the bridge
 	hasNotices atomic.Bool
@@ -1339,8 +1354,10 @@ func (l *frameLoop) paintOnlyChange(logical Size) bool {
 	if len(l.paintDeps) == 0 && !l.paintDirty {
 		return false
 	}
+	stateGen := reactive.StateGen()
+	propGen := property.ChangeGen()
 	if !l.paintDirty && !l.hasCustomPaintDep && l.laidStateGenValid &&
-		reactive.StateGen() == l.laidStateGen && property.ChangeGen() == l.laidPropGen {
+		stateGen == l.laidStateGen && propGen == l.laidPropGen {
 		return false
 	}
 	if l.overlays.active() || l.overlays.rev != l.laidOverlayRev || l.overlay != nil || l.inspector != nil {
@@ -1348,21 +1365,75 @@ func (l *frameLoop) paintOnlyChange(logical Size) bool {
 	}
 	scale := l.canvas.Scale()
 	env := l.layoutEnv()
+	fGen := fontGen()
 	if logical != l.laidSize || scale != l.laidScale ||
 		!l.rootCache.valid || l.rootCache.dirty ||
 		l.rootCache.cons != Tight(logical) ||
 		l.rootCache.rev != env.rev ||
-		l.rootCache.fontGen != fontGen() ||
+		l.rootCache.fontGen != fGen ||
 		l.rootCache.scale != scale {
 		return false
 	}
-	if reactive.LayoutGen() != reactive.StateGen() {
+	layoutG := reactive.LayoutGen()
+	if layoutG != stateGen {
 		return false
 	}
-	if !l.rootCache.inputsEqualIn(l.world()) {
+	if !l.hasCustomPaintDep && l.paintOnlyVerdictValid &&
+		stateGen == l.paintOnlyStateGen &&
+		layoutG == l.paintOnlyLayoutGen &&
+		propGen == l.paintOnlyPropGen &&
+		fGen == l.paintOnlyFontGen &&
+		l.overlays.rev == l.paintOnlyOverlayRev &&
+		env.rev == l.paintOnlyEnvRev &&
+		logical == l.paintOnlySize &&
+		scale == l.paintOnlyScale &&
+		l.paintDirty == l.paintOnlyPaintDirty {
+		return l.paintOnlyVerdict
+	}
+	w := l.world()
+	prevPass := w.beginInputsPass()
+	passID := w.inputsPass
+	eq := l.rootCache.inputsEqualIn(w)
+	w.endInputsPass(prevPass)
+	if !eq {
+		l.reuseInputsPass = 0
+		if !l.hasCustomPaintDep {
+			l.paintOnlyVerdictValid = true
+			l.paintOnlyVerdict = false
+			l.paintOnlyStateGen = stateGen
+			l.paintOnlyLayoutGen = layoutG
+			l.paintOnlyPropGen = propGen
+			l.paintOnlyFontGen = fGen
+			l.paintOnlyOverlayRev = l.overlays.rev
+			l.paintOnlyEnvRev = env.rev
+			l.paintOnlySize = logical
+			l.paintOnlyScale = scale
+			l.paintOnlyPaintDirty = l.paintDirty
+		}
 		return false
 	}
-	return l.checkPaintDeps()
+	// Preserve this pass ID so pass 0 of an immediately following settle()
+	// can hit CachedWidget.hitPass without re-walking the tree when no state
+	// changed in between.
+	l.reuseInputsPass = passID
+	l.reusePassStateGen = stateGen
+	l.reusePassPropGen = propGen
+	l.reusePassEnvRev = env.rev
+	ok := l.checkPaintDeps()
+	if !l.hasCustomPaintDep {
+		l.paintOnlyVerdictValid = true
+		l.paintOnlyVerdict = ok
+		l.paintOnlyStateGen = stateGen
+		l.paintOnlyLayoutGen = layoutG
+		l.paintOnlyPropGen = propGen
+		l.paintOnlyFontGen = fGen
+		l.paintOnlyOverlayRev = l.overlays.rev
+		l.paintOnlyEnvRev = env.rev
+		l.paintOnlySize = logical
+		l.paintOnlyScale = scale
+		l.paintOnlyPaintDirty = l.paintDirty
+	}
+	return ok
 }
 
 // EffectRan implements reactive.EffectLoop.
@@ -1561,11 +1632,11 @@ func (l *frameLoop) settle(size Size) error {
 	reactive.MarkUIThread(l.runtime())
 	l.settles++
 	rt := l.runtime()
-	for range reactive.MaxFlushPasses - 1 {
+	for passIdx := range reactive.MaxFlushPasses - 1 {
 		if l.closed {
 			return nil
 		}
-		settled, failed := l.settlePass(rt, size)
+		settled, failed := l.settlePass(rt, size, passIdx)
 		if failed {
 			return cycle(rt)
 		}
@@ -1588,7 +1659,7 @@ func (l *frameLoop) settleLastPass(rt *reactive.Runtime, size Size) error {
 			stop()
 		}
 	}()
-	settled, _ := l.settlePass(rt, size)
+	settled, _ := l.settlePass(rt, size, reactive.MaxFlushPasses-1)
 	writes := stop()
 	stop = nil
 	if settled {
@@ -1597,14 +1668,25 @@ func (l *frameLoop) settleLastPass(rt *reactive.Runtime, size Size) error {
 	return cycle(rt, writes...)
 }
 
-func (l *frameLoop) settlePass(rt *reactive.Runtime, size Size) (settled, failed bool) {
+func (l *frameLoop) settlePass(rt *reactive.Runtime, size Size, passIdx int) (settled, failed bool) {
 	if !rt.Flush() {
 		return false, true
 	}
 	before := reactive.StateGen()
 	if l.root != nil {
 		w := l.world()
-		prevPass := w.beginInputsPass()
+		var prevPass uint64
+		reuse := passIdx == 0 && w.inputsPass == 0 && l.reuseInputsPass != 0 &&
+			before == l.reusePassStateGen &&
+			property.ChangeGen() == l.reusePassPropGen &&
+			l.layoutEnv().rev == l.reusePassEnvRev
+		if reuse {
+			prevPass = w.inputsPass
+			w.inputsPass = l.reuseInputsPass
+		} else {
+			prevPass = w.beginInputsPass()
+		}
+		l.reuseInputsPass = 0
 		needs := l.needsLayout(size)
 		if needs {
 			l.layoutCount++

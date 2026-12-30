@@ -4,9 +4,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
-	"image/draw"
 	"time"
 
+	"github.com/ironpark/ggui/internal/pixelconv"
 	"github.com/kolesa-team/go-webp/v2/decoder"
 )
 
@@ -275,6 +275,6 @@ func decodeWebPFirstFrame(data []byte, maxPixels int) (image.Image, bool, error)
 		return nil, true, err
 	}
 	canvas := image.NewRGBA(image.Rectangle{Max: f.size})
-	draw.Draw(canvas, fr.at, img, image.Point{}, draw.Src)
+	pixelconv.DrawToRGBAAt(canvas, fr.at, img, image.Point{})
 	return canvas, true, nil
 }

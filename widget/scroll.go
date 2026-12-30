@@ -558,7 +558,10 @@ func isComparableColor(c color.Color) bool {
 }
 
 func sameScrollEnv(a, b ggui.Env) bool {
-	return isComparableColor(a.Text().Color) && isComparableColor(b.Text().Color) && a == b
+	if isComparableColor(a.Text().Color) && isComparableColor(b.Text().Color) {
+		return a == b
+	}
+	return xutil.Same(a, b)
 }
 
 // clampOver keeps any active overscroll within the current viewport's reach,

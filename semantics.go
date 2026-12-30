@@ -299,6 +299,21 @@ func (c *Canvas) finishSem(root *frameState, e *semNode, r Rect, h, id, key any)
 // intermediate semNode copies, checking dedup before asking h to describe
 // itself and evaluating callbacks before advancing len(root.sem) so a panic
 // never leaves a half-initialized staging entry.
+// describeHandlerWithNode records a precomputed SemanticsNode for h without
+// invoking h.Describe() a second time.
+func (c *Canvas) describeHandlerWithNode(r Rect, h any, n SemanticsNode) SemRef {
+	root := c.fs()
+	key := semKey(h)
+	if key != nil {
+		if i := root.semIndex[key]; i != 0 {
+			return SemRef{n: i}
+		}
+	}
+	e := root.nextSemSlot()
+	e.node = n
+	return c.finishSem(root, e, r, h, idOf(h), key)
+}
+
 func (c *Canvas) describeHandler(r Rect, h any) SemRef {
 	root := c.fs()
 	key := semKey(h)

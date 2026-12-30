@@ -177,7 +177,12 @@ func (t *TextInputWidget) measureRun(r *editlayout.Wrap, i int, h, spacing, scal
 		tbl := t.layout.PrefixTable(r, i)
 		line := t.ed.Text[sp.Start:sp.End]
 		w = tbl.X(line, sp.End-sp.Start) / scale
-		run := ggui.TextRun{Start: t.toDisplay(sp.Start), End: t.toDisplay(sp.End), Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
+		run := ggui.TextRun{
+			Start: t.toDisplay(sp.Start),
+			End:   t.toDisplay(sp.End),
+			Rect:  ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h)),
+			Stops: make([]ggui.TextStop, 0, sp.End-sp.Start+1),
+		}
 		for b, last := sp.Start, -1; ; b = textedit.NextRune(t.ed.Text, b) {
 			if at := t.toDisplay(b); at != last {
 				run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: tbl.X(line, b-sp.Start) / scale})
@@ -195,7 +200,12 @@ func (t *TextInputWidget) measureRun(r *editlayout.Wrap, i int, h, spacing, scal
 	// In the offsets of the text as it is read, the Value: a field
 	// of one line reads a line break as the space it shows, so the
 	// bytes of a longer break are one stop there.
-	run := ggui.TextRun{Start: t.toDisplay(sp.Start), End: t.toDisplay(sp.End), Rect: ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h))}
+	run := ggui.TextRun{
+		Start: t.toDisplay(sp.Start),
+		End:   t.toDisplay(sp.End),
+		Rect:  ggui.Rct(ggui.Pt(0, y), ggui.Sz(w, h)),
+		Stops: make([]ggui.TextStop, 0, sp.End-sp.Start+1),
+	}
 	for b, last := sp.Start, -1; ; b = textedit.NextRune(t.ed.Text, b) {
 		if at := t.toDisplay(b); at != last {
 			run.Stops = append(run.Stops, ggui.TextStop{Byte: at, X: width(b)})

@@ -374,7 +374,7 @@ func (f *frameState) spill(bounds Rect) {
 	if bounds.Empty() {
 		return
 	}
-	if heldBy(f.regions, bounds) {
+	if heldByScratch(f.regions, bounds, &f.heldReg, &f.heldScratch) {
 		return
 	}
 	f.spilled = true
@@ -442,22 +442,24 @@ func motionRegionsInto(dst, motion []Rect, window Rect) []Rect {
 // now, moved that a mouse move asked for it too, and spilled that a widget
 // it painted drew outside them all.
 type motionState struct {
-	scopes     []paintScope
-	motion     []Rect
-	motionLost bool
-	movers     []string  // the widgets behind motion, by type
-	moverSites []uintptr // the Paint of the widget behind each of motion
-	partial    bool
-	regions    []Rect
-	damage     Rect
-	moved      bool
-	spilled    bool
-	overlaid   bool           // an overlay was painted this frame
-	shown      []shownOverlay // where each overlay painted this frame lies
-	anchoring  Rect           // the anchor of the overlay being painted, for one it queues
-	presenting bool           // the presented overlays are being painted
-	blursUnder bool           // one of them blurred what lies under it
-	blurred    Rect           // what the BackdropBlurs painted so far read, for the overlay being painted
+	scopes      []paintScope
+	motion      []Rect
+	motionLost  bool
+	movers      []string  // the widgets behind motion, by type
+	moverSites  []uintptr // the Paint of the widget behind each of motion
+	partial     bool
+	regions     []Rect
+	damage      Rect
+	moved       bool
+	spilled     bool
+	overlaid    bool           // an overlay was painted this frame
+	shown       []shownOverlay // where each overlay painted this frame lies
+	anchoring   Rect           // the anchor of the overlay being painted, for one it queues
+	presenting  bool           // the presented overlays are being painted
+	blursUnder  bool           // one of them blurred what lies under it
+	blurred     Rect           // what the BackdropBlurs painted so far read, for the overlay being painted
+	heldReg     region.Region  // reusable scratch for heldByScratch (>=3 overlaps)
+	heldScratch region.Scratch // reusable scratch for heldByScratch (>=3 overlaps)
 }
 
 // shownOverlay is where an overlay a frame painted lies in the window:
@@ -1102,6 +1104,7 @@ func motionMerged() {}
 // reach another, a menu under it or the one that opened it, but each only
 // once, so that there are at most as many rounds as overlays.
 func (w *Window) withOverlays(now []Rect, window Rect) []Rect {
+	f := w.canvas.fs()
 	for range w.shown {
 		w.damageMergeBuf = append(w.damageMergeBuf[:0], now...)
 		for _, o := range w.shown {
@@ -1118,7 +1121,7 @@ func (w *Window) withOverlays(now []Rect, window Rect) []Rect {
 				}
 				w.damageMergeBuf = append(w.damageMergeBuf, at)
 			}
-			if !heldBy(now, shows) {
+			if !heldByScratch(now, shows, &f.heldReg, &f.heldScratch) {
 				w.damageMergeBuf = append(w.damageMergeBuf, shows)
 			}
 		}
@@ -1131,24 +1134,64 @@ func (w *Window) withOverlays(now []Rect, window Rect) []Rect {
 	return now
 }
 
-// heldBy reports whether r lies within the union of regions. Fast-paths single-
-// rect containment and falls back to canonical Y-X banded region union only
-// when multiple regions overlap r.
+// heldByTwo reports whether r lies within the union of two rectangles a and b
+// that both overlap r, without allocating. For two axis-aligned sub-rectangles
+// inside r, their union covers r iff they either both span r's full height and
+// cover r's X range continuously, or both span r's full width and cover r's Y
+// range continuously.
+func heldByTwo(r, a, b Rect) bool {
+	rx0, ry0 := r.Origin.X, r.Origin.Y
+	rx1, ry1 := rx0+r.Size.W, ry0+r.Size.H
+	ax0, ay0 := a.Origin.X, a.Origin.Y
+	ax1, ay1 := ax0+a.Size.W, ay0+a.Size.H
+	bx0, by0 := b.Origin.X, b.Origin.Y
+	bx1, by1 := bx0+b.Size.W, by0+b.Size.H
+
+	if ay0 <= ry0 && ay1 >= ry1 && by0 <= ry0 && by1 >= ry1 {
+		if min(ax0, bx0) <= rx0 && max(ax1, bx1) >= rx1 && max(ax0, bx0) <= min(ax1, bx1) {
+			return true
+		}
+	}
+	if ax0 <= rx0 && ax1 >= rx1 && bx0 <= rx0 && bx1 >= rx1 {
+		if min(ay0, by0) <= ry0 && max(ay1, by1) >= ry1 && max(ay0, by0) <= min(ay1, by1) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldBy reports whether r lies within the union of regions. Fast-paths 1- and
+// 2-rect containment without allocating and falls back to canonical Y-X banded
+// region union only when 3+ regions overlap r.
 func heldBy(regions []Rect, r Rect) bool {
+	return heldByScratch(regions, r, nil, nil)
+}
+
+func heldByScratch(regions []Rect, r Rect, reg *region.Region, sc *region.Scratch) bool {
 	if r.Empty() {
 		return true
 	}
 	overlaps := 0
+	var first, second Rect
 	for _, d := range regions {
 		if holds(d, r) {
 			return true
 		}
 		if d.Overlaps(r) {
+			switch overlaps {
+			case 0:
+				first = d
+			case 1:
+				second = d
+			}
 			overlaps++
 		}
 	}
 	if overlaps < 2 {
 		return false
+	}
+	if overlaps == 2 {
+		return heldByTwo(r, first, second)
 	}
 	var boxes [mostMotionRegions]region.Box
 	bs := boxes[:0]
@@ -1157,8 +1200,12 @@ func heldBy(regions []Rect, r Rect) bool {
 			bs = append(bs, region.FromXYWH(d.Origin.X, d.Origin.Y, d.Size.W, d.Size.H))
 		}
 	}
-	var reg region.Region
-	reg.SetRects(bs, nil)
+	if reg == nil {
+		var local region.Region
+		local.SetRects(bs, sc)
+		return local.ContainsRect(region.FromXYWH(r.Origin.X, r.Origin.Y, r.Size.W, r.Size.H))
+	}
+	reg.SetRects(bs, sc)
 	return reg.ContainsRect(region.FromXYWH(r.Origin.X, r.Origin.Y, r.Size.W, r.Size.H))
 }
 
@@ -1620,9 +1667,11 @@ const mostRepaints = 32
 const mostPointerReaders = 8192
 
 // fewerRegions merges the nearest of rs, more than mostRepaints of them,
-// into half as many, reusing rs.
+// into half as many, reusing rs without allocating.
 func fewerRegions(rs []Rect) []Rect {
-	return append(rs[:0], shape.MergeRegions(rs, shape.CoverRegions(rs), 0, mostRepaints/2)...)
+	var buf [mostRepaints]Rect
+	merged := shape.MergeRegionsInto(buf[:0], rs, shape.CoverRegions(rs), 0, mostRepaints/2)
+	return append(rs[:0], merged...)
 }
 
 // takeRepaints returns the regions asked for since the last frame, and

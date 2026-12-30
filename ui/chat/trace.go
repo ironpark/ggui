@@ -196,13 +196,29 @@ func (t *TraceWidget) build(steps []TraceStep, seen map[string]bool) []*traceRow
 		}
 		row.step = step
 		row.body.children.rows = t.build(step.Children, seen)
-		row.Role = pick(row.expandable(), ggui.RoleDisclosure, ggui.RoleButton)
-		row.SetName(step.Title)
-		// Said once a layout: a running step paints every frame.
-		row.described, row.statusName = row.description(), step.Title+": "+traceStatus(t.words, step.Status)
-		row.shown = row.caption()
-		row.title.Content(step.Title)
-		row.run.Content(row.shown)
+		exp := row.expandable()
+		if !row.metaReady ||
+			row.metaTitle != step.Title ||
+			row.metaDesc != step.Description ||
+			row.metaStatus != step.Status ||
+			row.metaDur != step.Duration ||
+			row.metaWords != t.words ||
+			row.metaExp != exp {
+			row.Role = pick(exp, ggui.RoleDisclosure, ggui.RoleButton)
+			row.SetName(step.Title)
+			// Said once a layout: a running step paints every frame.
+			row.described, row.statusName = row.description(), step.Title+": "+traceStatus(t.words, step.Status)
+			row.shown = row.caption()
+			row.title.Content(step.Title)
+			row.run.Content(row.shown)
+			row.metaReady = true
+			row.metaTitle = step.Title
+			row.metaDesc = step.Description
+			row.metaStatus = step.Status
+			row.metaDur = step.Duration
+			row.metaWords = t.words
+			row.metaExp = exp
+		}
 		rows = append(rows, row)
 	}
 	return rows
@@ -316,6 +332,12 @@ type traceRow struct {
 	header                ggui.Rect   // where the line was last painted
 	ink                   color.Color // the title's color, as last painted
 	shimmering            bool        // whether the last paint moved a highlight across the title
+	metaReady             bool
+	metaTitle, metaDesc   string
+	metaStatus            TraceStatus
+	metaDur               time.Duration
+	metaWords             *ui.Strings
+	metaExp               bool
 }
 
 func (r *traceRow) expandable() bool { return r.step.Details != nil || len(r.step.Children) > 0 }

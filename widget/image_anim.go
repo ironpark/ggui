@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/pixelconv"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/widget/internal/imgcache"
@@ -280,11 +281,16 @@ func drawFrame(dst *image.RGBA, f animFrame, r image.Rectangle) {
 		drawPaletted(dst, m, r, sp, f.replace)
 		return
 	}
-	op := draw.Over
 	if f.replace {
-		op = draw.Src
+		switch f.img.(type) {
+		case *image.NRGBA, *image.RGBA, *image.YCbCr:
+			pixelconv.DrawToRGBAAt(dst, r, f.img, sp)
+			return
+		}
+		draw.Draw(dst, r, f.img, sp, draw.Src)
+		return
 	}
-	draw.Draw(dst, r, f.img, sp, op)
+	draw.Draw(dst, r, f.img, sp, draw.Over)
 }
 
 // drawPaletted draws src from sp on r of dst, over what is there or, with
@@ -326,9 +332,18 @@ func drawPaletted(dst *image.RGBA, src *image.Paletted, r image.Rectangle, sp im
 // of the nxn it stands for, fewer at the right and bottom edges. dst is
 // reducedSize of src.
 func reduce(dst, src *image.RGBA, n int) {
+	_ = reduceInto(dst, src, n, nil)
+}
+
+func reduceInto(dst, src *image.RGBA, n int, sums []uint32) []uint32 {
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
 	dw, dh := dst.Rect.Dx(), dst.Rect.Dy()
-	sums := make([]uint32, 4*dw)
+	need := 4 * dw
+	if cap(sums) < need {
+		sums = make([]uint32, need)
+	} else {
+		sums = sums[:need]
+	}
 	for y := range dh {
 		clear(sums)
 		rows := min(n, sh-y*n)
@@ -354,6 +369,7 @@ func reduce(dst, src *image.RGBA, n int) {
 			o[3] = uint8((sum[3] + count/2) / count)
 		}
 	}
+	return sums
 }
 
 // reducedSize is the size of a wxh image at one nth.
@@ -397,18 +413,19 @@ type frameStream struct {
 	n       int           // the whole number frames are reduced by
 	endless bool          // it plays for ever
 
-	mu     sync.Mutex
-	file   *animFile     // nil once there is no more of it to decode
-	dec    *frameDecoder // the decoding goroutine's, which makes it
-	tex    *ggfx.Image   // the frame shown, nil while it is the entry's
-	shown  int           // frames shown so far
-	due    time.Time     // when the frame shown gives way to the next
-	stays  bool          // the frame shown is the last there is
-	next   *streamFrame  // decoded ahead
-	spare  *image.RGBA   // the pixels of a frame shown before, to decode another into
-	busy   bool          // a frame is being decoded
-	ready  chan struct{} // closed when that one has been
-	closed bool
+	mu         sync.Mutex
+	file       *animFile     // nil once there is no more of it to decode
+	dec        *frameDecoder // the decoding goroutine's, which makes it
+	tex        *ggfx.Image   // the frame shown, nil while it is the entry's
+	shown      int           // frames shown so far
+	due        time.Time     // when the frame shown gives way to the next
+	stays      bool          // the frame shown is the last there is
+	next       *streamFrame  // decoded ahead
+	spare      *image.RGBA   // the pixels of a frame shown before, to decode another into
+	reduceSums []uint32      // reusable row-reduction accumulator owned by the decode goroutine while busy
+	busy       bool          // a frame is being decoded
+	ready      chan struct{} // closed when that one has been
+	closed     bool
 }
 
 // streamFrame is a frame decoded ahead.
@@ -516,8 +533,8 @@ func (s *frameStream) decode() {
 	// none who waits for the next.
 	ready := make(chan struct{})
 	s.busy, s.ready = true, ready
-	file, dec, pix := s.file, s.dec, s.spare
-	s.spare = nil
+	file, dec, pix, sums := s.file, s.dec, s.spare, s.reduceSums
+	s.spare, s.reduceSums = nil, nil
 	go func() {
 		streamSlots <- struct{}{}
 		defer func() { <-streamSlots }()
@@ -543,16 +560,16 @@ func (s *frameStream) decode() {
 				pix = image.NewRGBA(image.Rect(0, 0, w, h))
 			}
 			if s.n > 1 {
-				reduce(pix, dec.canvas, s.n)
+				sums = reduceInto(pix, dec.canvas, s.n, sums)
 			} else {
 				copy(pix.Pix, dec.canvas.Pix)
 			}
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.busy, s.dec = false, dec
+		s.busy, s.dec, s.reduceSums = false, dec, sums
 		if !ok || last || s.closed {
-			s.file, s.dec = nil, nil // with its canvas
+			s.file, s.dec, s.reduceSums = nil, nil, nil // with its canvas
 		}
 		switch {
 		case s.closed:

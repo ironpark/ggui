@@ -5,6 +5,7 @@ import (
 	"iter"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/xutil"
@@ -48,17 +49,22 @@ type SemNode struct {
 // one page rather than the whole tree. A shared page is never written
 // again, by either tree.
 type SemTree struct {
-	pages       [][]SemNode
-	n           int
-	roots       []int
-	focused     int // index of the node holding keyboard focus, or -1
-	hitOnce     sync.Once
-	hitBVH      bvh.OrderedIndex
-	rectHitOnce sync.Once
-	rectHitBVH  bvh.OrderedIndex
+	pages          [][]SemNode
+	n              int
+	roots          []int
+	focused        int // index of the node holding keyboard focus, or -1
+	hitQueries     atomic.Int32
+	hitOnce        sync.Once
+	hitBVH         bvh.OrderedIndex
+	rectHitQueries atomic.Int32
+	rectHitOnce    sync.Once
+	rectHitBVH     bvh.OrderedIndex
 }
 
-const semTreeBVHThreshold = 32
+const (
+	semTreeBVHThreshold = 32
+	semTreeBVHMinQuery  = 3
+)
 
 func rectToBox(r Rect) bvh.Box {
 	if r.Empty() {
@@ -79,7 +85,7 @@ func (t *SemTree) HitTest(p Point) int {
 	if t == nil || t.n == 0 {
 		return -1
 	}
-	if t.n < semTreeBVHThreshold {
+	if t.n < semTreeBVHThreshold || t.hitQueries.Add(1) < semTreeBVHMinQuery {
 		found := -1
 		var walk func(i int)
 		walk = func(i int) {
@@ -127,7 +133,7 @@ func (t *SemTree) HitTestRect(p Point) int {
 	if t == nil || t.n == 0 {
 		return -1
 	}
-	if t.n < semTreeBVHThreshold {
+	if t.n < semTreeBVHThreshold || t.rectHitQueries.Add(1) < semTreeBVHMinQuery {
 		for i := t.n - 1; i >= 0; i-- {
 			if n := t.Ref(i); !n.Offscreen && n.Rect.Contains(p) {
 				return i

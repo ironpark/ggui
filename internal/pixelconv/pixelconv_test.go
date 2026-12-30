@@ -294,6 +294,40 @@ func TestDrawToRGBADispatch(t *testing.T) {
 	}
 }
 
+func TestDrawToRGBAAtSubRects(t *testing.T) {
+	rng := rand.New(rand.NewPCG(99, 101))
+	srcBounds := image.Rect(0, 0, 48, 36)
+	nrgba := image.NewNRGBA(srcBounds)
+	fillRand(rng, nrgba.Pix)
+	rgba := image.NewRGBA(srcBounds)
+	fillRand(rng, rgba.Pix)
+	ycc := image.NewYCbCr(srcBounds, image.YCbCrSubsampleRatio420)
+	fillRand(rng, ycc.Y)
+	fillRand(rng, ycc.Cb)
+	fillRand(rng, ycc.Cr)
+
+	dstRect := image.Rect(0, 0, 64, 48)
+	target := image.Rect(7, 5, 7+31, 5+22)
+	sp := image.Pt(4, 3)
+
+	for _, tc := range []struct {
+		name string
+		src  image.Image
+	}{
+		{"NRGBA", nrgba},
+		{"RGBA", rgba},
+		{"YCbCr420", ycc},
+	} {
+		want := image.NewRGBA(dstRect)
+		got := image.NewRGBA(dstRect)
+		fillRand(rand.New(rand.NewPCG(7, 8)), want.Pix)
+		copy(got.Pix, want.Pix)
+		draw.Draw(want, target, tc.src, sp, draw.Src)
+		pixelconv.DrawToRGBAAt(got, target, tc.src, sp)
+		assertEqualRGBA(t, "DrawToRGBAAt/"+tc.name, got, want)
+	}
+}
+
 func fillRand(rng *rand.Rand, b []byte) {
 	for i := range b {
 		b[i] = byte(rng.Uint32())

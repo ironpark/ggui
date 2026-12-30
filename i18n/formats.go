@@ -165,6 +165,34 @@ func (l *Localizer) bytes(p *langPlan, n int64) string {
 // contexts "decimal separator" and "group separator": ". [decimal
 // separator]" and ", [group separator]".
 func normalizeNumber[N ggui.Number](n N) any {
+	switch v := any(n).(type) {
+	case int:
+		return int64(v)
+	case int64:
+		return v
+	case int32:
+		return int64(v)
+	case int16:
+		return int64(v)
+	case int8:
+		return int64(v)
+	case uint:
+		return uint64(v)
+	case uint64:
+		return v
+	case uint32:
+		return uint64(v)
+	case uint16:
+		return uint64(v)
+	case uint8:
+		return uint64(v)
+	case uintptr:
+		return uint64(v)
+	case float64:
+		return v
+	case float32:
+		return v
+	}
 	switch r := reflect.ValueOf(n); r.Kind() {
 	case reflect.Float32:
 		return float32(r.Float())
@@ -230,7 +258,7 @@ func (p *langPlan) localDigits(s string) string {
 		sign, s = "-", s[1:]
 	}
 	whole, frac, hasFrac := strings.Cut(s, ".")
-	group := p.text(",", "group separator")
+	group := p.groupSep
 	var b strings.Builder
 	b.WriteString(sign)
 	for i, c := range whole {
@@ -240,7 +268,7 @@ func (p *langPlan) localDigits(s string) string {
 		b.WriteRune(c)
 	}
 	if hasFrac {
-		b.WriteString(p.text(".", "decimal separator"))
+		b.WriteString(p.decimalSep)
 		b.WriteString(frac)
 	}
 	return b.String()

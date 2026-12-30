@@ -762,3 +762,68 @@ func TestWindowPartialPaintDepsEndToEndReuseAndConditionalDrop(t *testing.T) {
 		t.Fatalf("write to swept source painted %v, want FrameSkipped", fr.Painted)
 	}
 }
+
+func TestHeldByTwoZeroAllocAndExact(t *testing.T) {
+	r := Rct(Pt(10, 10), Sz(40, 40))
+	cases := []struct {
+		name string
+		a, b Rect
+		want bool
+	}{
+		{"horiz_touch", Rct(Pt(0, 0), Sz(30, 60)), Rct(Pt(30, 0), Sz(30, 60)), true},
+		{"horiz_overlap", Rct(Pt(10, 10), Sz(25, 40)), Rct(Pt(25, 10), Sz(25, 40)), true},
+		{"horiz_gap", Rct(Pt(10, 10), Sz(19, 40)), Rct(Pt(31, 10), Sz(19, 40)), false},
+		{"vert_touch", Rct(Pt(10, 10), Sz(40, 20)), Rct(Pt(10, 30), Sz(40, 20)), true},
+		{"vert_gap", Rct(Pt(10, 10), Sz(40, 19)), Rct(Pt(10, 31), Sz(40, 19)), false},
+		{"missing_corner", Rct(Pt(10, 10), Sz(20, 40)), Rct(Pt(30, 10), Sz(20, 39)), false},
+		{"L_shape", Rct(Pt(10, 10), Sz(40, 20)), Rct(Pt(10, 30), Sz(20, 20)), false},
+	}
+	for _, tc := range cases {
+		rs := []Rect{tc.a, tc.b}
+		if got := heldBy(rs, r); got != tc.want {
+			t.Fatalf("%s: heldBy = %v, want %v", tc.name, got, tc.want)
+		}
+		if allocs := testing.AllocsPerRun(100, func() {
+			if heldBy(rs, r) != tc.want {
+				t.Fatal("mismatch")
+			}
+		}); allocs != 0 {
+			t.Fatalf("%s: heldBy(2 rects) allocated %v times, want 0", tc.name, allocs)
+		}
+	}
+}
+
+type batchDCustomLeaf struct{}
+
+func (batchDCustomLeaf) Layout(_ *Layout, cs Constraints) Size { return cs.Constrain(Sz(40, 20)) }
+func (batchDCustomLeaf) Paint(*Paint)                          {}
+
+func TestCustomMountDescribeOnceAndSkippedWhenSemOff(t *testing.T) {
+	describeCalls := 0
+	w := Custom(func(m *Mount) CustomNode {
+		m.Handle(Handlers{
+			Pointer: func(UI, PointerEvent) bool { return false },
+			Describe: func() Semantics {
+				describeCalls++
+				return Semantics{Role: RoleButton, Name: "custom-btn"}
+			},
+		})
+		return batchDCustomLeaf{}
+	})
+
+	p := NewProbe(w, Sz(80, 40))
+	defer p.Close()
+	// Semantics ON (Probe default): Describe() must run exactly once per frame.
+	describeCalls = 0
+	p.Frame()
+	if describeCalls != 1 {
+		t.Fatalf("semOn: Describe() called %d times, want 1", describeCalls)
+	}
+	// Semantics OFF: Describe() must be skipped completely during paint.
+	p.canvas.fs().semOff = true
+	describeCalls = 0
+	p.canvas.Paint(p.root, Rct(Point{}, Sz(80, 40)))
+	if describeCalls != 0 {
+		t.Fatalf("semOff: Describe() called %d times, want 0", describeCalls)
+	}
+}

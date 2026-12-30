@@ -344,3 +344,35 @@ func TestA11yStructSizesAndPtrData(t *testing.T) {
 		}
 	}
 }
+
+func TestSemTreeDeferredBVHParity(t *testing.T) {
+	t.Parallel()
+	const n = 64
+	nodes := make([]SemNode, n)
+	for i := range n {
+		r := Rct(Pt(float64((i%8)*15), float64((i/8)*15)), Sz(20, 20))
+		nodes[i] = SemNode{
+			Node:   Node{Role: RoleButton, Name: "b"},
+			Parent: -1,
+			Rect:   r,
+			Full:   r,
+		}
+	}
+	tree := Build(nodes, -1)
+	p := Pt(18, 18) // overlaps nodes 0, 1, 8, 9 -> topmost is 9
+	// Queries 1 & 2 take linear path; query 3+ builds and uses BVH; all must match.
+	q1 := tree.HitTest(p)
+	q2 := tree.HitTest(p)
+	q3 := tree.HitTest(p)
+	q4 := tree.HitTest(p)
+	if q1 != 9 || q2 != q1 || q3 != q1 || q4 != q1 {
+		t.Fatalf("HitTest across deferred BVH boundary = (%d,%d,%d,%d), want all 9", q1, q2, q3, q4)
+	}
+	r1 := tree.HitTestRect(p)
+	r2 := tree.HitTestRect(p)
+	r3 := tree.HitTestRect(p)
+	r4 := tree.HitTestRect(p)
+	if r1 != 9 || r2 != r1 || r3 != r1 || r4 != r1 {
+		t.Fatalf("HitTestRect across deferred BVH boundary = (%d,%d,%d,%d), want all 9", r1, r2, r3, r4)
+	}
+}

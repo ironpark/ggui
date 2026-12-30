@@ -94,11 +94,18 @@ func (c *chartCore) geometryFor(size ggui.Size) {
 	}
 	c.cacheSize = size
 	c.cacheRevision = c.revision
+	if c.kind == KindPie {
+		c.dataCacheRev = c.revision
+		return
+	}
 	if c.dataCacheRev != c.revision {
 		c.buildDataGeometry()
 		c.dataCacheRev = c.revision
 		c.sampleCacheBuckets = -1
 		c.curvesValid = false
+	}
+	if c.kind.polar() {
+		return
 	}
 	pixels := size.W
 	if c.horizontal {
