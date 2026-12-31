@@ -84,7 +84,7 @@ func MenuWith(content ggui.Widget, entries ...MenuEntry) *MenuWidget {
 // newMenu is a menu with no entries, button or popup yet.
 func newMenu() *MenuWidget {
 	m := &MenuWidget{current: -1, hover: -1}
-	m.body = &menuBody{m: m}
+	m.body = &menuBody{m: m, offset: ggui.State(0.0), revealed: -1}
 	m.panel = widget.Box(m.body)
 	return m
 }
@@ -395,6 +395,7 @@ func (m *MenuWidget) toggle() {
 	m.closeSub()
 	m.current, m.hover = -1, -1
 	m.search.clear()
+	m.body.rewind()
 	m.popup.Show()
 }
 
@@ -412,6 +413,7 @@ func (m *MenuWidget) Act(a ggui.SemanticsAction) bool {
 		m.closeSub()
 		m.current, m.hover = -1, -1
 		m.search.clear()
+		m.body.rewind()
 		m.popup.Show()
 		m.jumpFirst()
 	case ggui.ActionCollapse:
@@ -557,6 +559,7 @@ func (m *MenuWidget) reopen(first bool) {
 	m.closeSub()
 	m.hover, m.current = -1, -1
 	m.search.clear()
+	m.body.rewind()
 	for _, it := range m.items {
 		it.inter.Sync()
 	}
@@ -762,6 +765,10 @@ func (m *MenuWidget) adoptState(p *MenuWidget) {
 	m.pointed = p.pointed
 	m.search = p.search
 	m.motion = p.motion
+	m.body.revealed = p.body.revealed
+	if at := reactive.Peek(p.body.offset); at != reactive.Peek(m.body.offset) {
+		reactive.Set(m.body.offset, at)
+	}
 	if p.sub == nil || !p.sub.subPopup.IsOpen() {
 		return
 	}
@@ -796,11 +803,27 @@ func (m *MenuWidget) Adopt(prev any) {
 }
 
 // menuBody is a menu panel's content: the column of entries, at least as
-// wide as a fitted panel's minimum.
+// wide as a fitted panel's minimum. A column taller than the room the popup
+// has scrolls in it.
 type menuBody struct {
 	widgetseal.Impl
 	m       *MenuWidget
 	content ggui.Widget
+
+	scroll   *widget.ScrollWidget // around scrolled
+	scrolled ggui.Widget
+	offset   *ggui.StateValue[float64]
+	env      ggui.Env
+	natural  float64 // the height of the whole column
+	revealed int     // the row the keyboard last scrolled to, or -1
+}
+
+// rewind goes back to the first entry, for a menu that opens again.
+func (b *menuBody) rewind() {
+	b.revealed = -1
+	if reactive.Peek(b.offset) != 0 {
+		reactive.Set(b.offset, 0)
+	}
 }
 
 func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -817,7 +840,11 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.content == nil {
 		return c.Constrain(ggui.Size{})
 	}
-	return ggui.MeasureWidget(b.content, c, env)
+	room := c
+	room.MaxH = ggui.Unbounded
+	size := ggui.MeasureWidget(b.content, room, env)
+	b.env, b.natural = env, size.H
+	return c.Constrain(size)
 }
 
 func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -835,8 +862,53 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	for i, it := range m.items {
 		it.active = i == m.current || it == shown
 	}
-	if b.content != nil {
+	switch {
+	case b.content == nil:
+	case b.natural <= r.Size.H+selectScrollTolerance, r.Size.H < themeOf(b.env).Space:
+		// It fits, or has no room to show anything by scrolling: a button
+		// that fills its window leaves its menu none.
 		dst.Paint(b.content, r)
+	default:
+		if b.scroll == nil || b.scrolled != b.content {
+			b.scroll, b.scrolled = widget.Scroll(b.content).BindOffset(b.offset), b.content
+		}
+		b.reveal(r.Size.H)
+		ggui.MeasureWidget(b.scroll, ggui.Tight(r.Size), b.env)
+		dst.Paint(b.scroll, r)
+	}
+}
+
+// reveal scrolls to the row the keyboard moved to. The pointer has its row
+// under it already.
+func (b *menuBody) reveal(height float64) {
+	m := b.m
+	limit := max(0, b.natural-height)
+	offset := clamp(reactive.Peek(b.offset), 0, limit)
+	if m.pointed || m.current < 0 {
+		b.revealed = -1
+	} else if col, ok := b.content.(*menuColumn); ok && m.current != b.revealed {
+		b.revealed = m.current
+		row := m.items[m.current]
+		for i, e := range col.entries {
+			if e != ggui.Widget(row) {
+				continue
+			}
+			switch top, bottom := col.tops[i], col.tops[i]+col.sizes[i].H; {
+			case top < offset:
+				offset = top
+			case bottom > offset+height:
+				offset = bottom - height
+			}
+			// What stands before the first row or after the last comes with it.
+			if m.current == 0 {
+				offset = 0
+			} else if m.current == len(m.items)-1 {
+				offset = limit
+			}
+		}
+	}
+	if offset != reactive.Peek(b.offset) {
+		reactive.Set(b.offset, offset)
 	}
 }
 
