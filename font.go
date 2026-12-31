@@ -145,7 +145,7 @@ func (f *Font) WithItalic(face *Font) *Font {
 	if face != nil && face.italic == nil {
 		face.italic = face // its own italic, so that styling it again keeps it
 	}
-	if face != nil && face.f != f.f {
+	if face != nil && face.f.Resolve() != f.f.Resolve() {
 		// Its fallbacks with no italic lean beside it. A font that is its
 		// own italic draws upright text too, which must not lean.
 		face.f.SetItalic()

@@ -509,9 +509,10 @@ const ObliqueSlant = 0.25
 // SetItalic says f is an italic, the face text styled italic is drawn in.
 // Its face leans the fonts it falls back to that are not italics
 // themselves. It is said, not read from the font, since reading it would
-// parse every font of a chain that only stands by.
+// parse every font of a chain that only stands by. An Alias is not marked:
+// the font it stands for is upright text's as well.
 func (f *Font) SetItalic() {
-	if f = f.Resolve(); f != nil && !f.italic.Swap(true) {
+	if f != nil && f.alias == nil && !f.italic.Swap(true) {
 		f.mu.Lock()
 		used := f.changedLocked()
 		f.mu.Unlock()

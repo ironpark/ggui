@@ -291,3 +291,36 @@ func TestItalicFallbackDoesNotLeanTwice(t *testing.T) {
 		t.Fatalf("the italic fallback's glyph is %v, and %v behind an italic", a, b)
 	}
 }
+
+// What text styled italic falls back to leans the same whichever way the
+// italic was made: an Alias is not said to be an italic, the font it stands
+// for being upright text's too, and a picker knows a fallback said to be one.
+func TestItalicOfAnAliasAndAFallback(t *testing.T) {
+	t.Parallel()
+	mono := mustLoad(t, goitalic.TTF)
+	Alias(func() *Font { return mono }).SetItalic()
+	if mono.italic.Load() {
+		t.Fatal("an Alias said to be an italic made the font it stands for one")
+	}
+	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, said := mustLoad(t, goitalic.TTF), mustLoad(t, cjk)
+	said.SetItalic()
+	f.SetItalic()
+	f.AddFallbacks(said)
+	p := f.Picker(400)
+	i, ok := p.Pick('\ud55c')
+	if !ok || i <= 0 {
+		t.Fatalf("picked font %d for Korean", i)
+	}
+	if got := p.Slant(i); got != 0 {
+		t.Fatalf("a fallback said to be an italic leans by %v", got)
+	}
+	for _, i := range []int{-1, 0, p.Len()} {
+		if got := p.Slant(i); got != 0 {
+			t.Fatalf("Slant(%d) = %v", i, got)
+		}
+	}
+}
