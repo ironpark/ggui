@@ -191,6 +191,7 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 	if start > end {
 		start, end = end, start
 	}
+	before, after = t.wholeAtoms(start, end, before, after)
 	// An empty replacement composition deletes the replaced span immediately
 	// rather than leaving it highlighted as a selection after preedit clears.
 	if text == "" {
@@ -247,6 +248,7 @@ func (t *TextInputWidget) imeReplace(before, text, after string) {
 	if start > end {
 		start, end = end, start
 	}
+	before, after = t.wholeAtoms(start, end, before, after)
 	oldA, oldC := t.ed.Anchor, t.ed.Caret
 	t.ed.Anchor, t.ed.Caret = start, end
 	if t.replace(before + text + after) {

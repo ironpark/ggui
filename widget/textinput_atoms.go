@@ -393,6 +393,25 @@ func (t *TextInputWidget) deleteAtoms(run func(*textedit.Editor) bool) {
 	}
 }
 
+// wholeAtoms widens what an input method replaces, the text between before
+// and after in the editor's text from start to end, to all of each atom it
+// reaches into, and returns what is left on either side.
+func (t *TextInputWidget) wholeAtoms(start, end int, before, after string) (string, string) {
+	window := t.ed.Text[start:end]
+	if t.atoms == nil || len(before)+len(after) >= len(window) ||
+		!strings.HasPrefix(window, before) || !strings.HasSuffix(window, after) {
+		return before, after
+	}
+	lo, hi := start+len(before), end-len(after)
+	a, b := lo, hi
+	for _, sp := range t.atoms.spans(t.ed.Text) {
+		if sp.start < hi && sp.end > lo {
+			a, b = min(a, sp.start), max(b, sp.end)
+		}
+	}
+	return t.ed.Text[start:max(a, start)], t.ed.Text[min(b, end):end]
+}
+
 // atomColors is colors, of the text shown, with the colours of its atoms
 // that have one.
 func (t *TextInputWidget) atomColors(shown string, colors []TextColor) []TextColor {

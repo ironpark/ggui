@@ -315,3 +315,38 @@ func TestTextInputAtomTextKeepsItsOwnTags(t *testing.T) {
 		}
 	}
 }
+
+// An input method that deletes or rewrites part of an atom takes all of it:
+// the value is not left with half of what the editor shows.
+func TestTextInputAtomsUnderAnInputMethod(t *testing.T) {
+	t.Parallel()
+	setup := func() (*ggui.StateValue[string], *TextInputWidget, atomSpan) {
+		value := ggui.State("a<@june>b")
+		w := TextInput(value).Atoms(testAtoms)
+		w.imeSession()
+		return value, w, w.atoms.spans(w.ed.Text)[0]
+	}
+	// The character before the caret, which shows nothing.
+	value, w, atom := setup()
+	_, n := utf8.DecodeLastRuneInString(w.ed.Text[:atom.end])
+	w.imeReplace(w.ed.Text[:atom.end-n], "", w.ed.Text[atom.end:])
+	if got := reactive.Peek(value); got != "ab" || w.ed.Caret != 1 {
+		t.Fatalf("value = %+q, caret %d after a delete", got, w.ed.Caret)
+	}
+	// The word it shows, without the "@".
+	value, w, atom = setup()
+	w.imeReplace(w.ed.Text[:atom.start+1], "July", w.ed.Text[atom.mid:])
+	if got := reactive.Peek(value); got != "aJulyb" || w.ed.Caret != 5 {
+		t.Fatalf("value = %+q, caret %d after a correction", got, w.ed.Caret)
+	}
+	// The same, composed in place first.
+	value, w, atom = setup()
+	w.imeReplaceComposition(w.ed.Text[:atom.start+1], "J", w.ed.Text[atom.mid:], 1)
+	if lo, hi := w.ed.Selection(); lo != atom.start || hi != atom.end {
+		t.Fatalf("the composition replaces %d to %d, the atom is %d to %d", lo, hi, atom.start, atom.end)
+	}
+	w.imeCommit("J")
+	if got := reactive.Peek(value); got != "aJb" {
+		t.Fatalf("value = %+q after the composition", got)
+	}
+}
