@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
@@ -291,5 +292,26 @@ func TestTextInputAtomsFollowTheFace(t *testing.T) {
 	}
 	if got := reactive.Peek(value); got != "<:tea:>" {
 		t.Fatalf("value = %q", got)
+	}
+}
+
+// A flag spelled with tag characters, as England's is, stays whole in an
+// atom's text beside the tags the editor adds.
+func TestTextInputAtomTextKeepsItsOwnTags(t *testing.T) {
+	t.Parallel()
+	const flag = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+	for _, text := range []string{flag, "a\U000E0031"} {
+		w := TextInput(ggui.State("a<x>b")).Atoms(func(s string) []TextAtom {
+			return []TextAtom{{Start: 1, End: 4, Text: text}}
+		})
+		if !utf8.ValidString(w.ed.Text) {
+			t.Fatalf("%+q is shown as %+q, which is not UTF-8", text, w.ed.Text)
+		}
+		if got := w.atoms.source(w.ed.Text); got != "a<x>b" {
+			t.Fatalf("%+q read back as %+q", text, got)
+		}
+		if text == flag && !strings.Contains(w.ed.Text, flag) {
+			t.Fatalf("the flag is shown as %+q", w.ed.Text)
+		}
 	}
 }

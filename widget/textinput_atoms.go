@@ -191,7 +191,10 @@ func (a *atomSet) intern(source string, atom TextAtom, space float64) int {
 			e.body = strings.Repeat(atomSpace, n)
 		} else {
 			// The text of an atom stays on one line of the editor.
-			e.body = strings.NewReplacer(" ", atomSpace, "\n", atomSpace, "\r", atomSpace, atomPrefix, "").Replace(text)
+			e.body = strings.NewReplacer(" ", atomSpace, "\n", atomSpace, "\r", atomSpace).Replace(text)
+			// Tag digits it ends in would read as part of its number. Other
+			// tags stay: the flag of England is spelled with them.
+			e.body = strings.TrimRightFunc(e.body, func(r rune) bool { return r >= atomDigit && r <= atomDigit+9 })
 		}
 		var tags []rune
 		for _, d := range strconv.Itoa(i) {
