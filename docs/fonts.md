@@ -113,6 +113,13 @@ inter := ggui.MustFont(interRegular).WithItalic(ggui.MustFont(interItalic))
 widget.Text("draft").Italic()
 ```
 
+An italic seldom covers every script: Korean, Japanese or Chinese in italic
+text comes from a fallback font, which has no italic. Such glyphs lean by a
+quarter of their height, about 14 degrees, the synthetic oblique a browser
+draws, so they do not stand upright in the middle of a slanted line. They
+advance as far as they do upright; emoji and other color or bitmap glyphs
+are not leaned.
+
 The built-in Go Regular has no other weights, so in a browser or a `Probe`
 text asking for one is drawn regular. For bold text there, or for the same
 look on every platform, import `fonts/gofont`, which adds about 650 KB to

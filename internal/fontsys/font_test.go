@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggfx/vector"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/gomedium"
 	"golang.org/x/image/font/gofont/goregular"
 )
@@ -219,5 +220,107 @@ func TestAliasAndNilFallbacksSafe(t *testing.T) {
 	alias.SetNoFallback()
 	if target.DrawsEmoji() {
 		t.Fatal("alias.SetNoFallback did not disable fallback on resolved target")
+	}
+}
+
+// The face of a font said to be an italic leans the fonts it falls back to
+// that are no italics: Korean in the middle of italic Latin is not left
+// upright. Its own glyphs are drawn as they are, and nothing leans beside a
+// font that is no italic.
+func TestItalicLeansItsFallbacks(t *testing.T) {
+	t.Parallel()
+	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 48
+	chain := func(italic bool) text.Face {
+		f := mustLoad(t, goitalic.TTF)
+		f.AddFallbacks(mustLoad(t, cjk))
+		if italic {
+			f.SetItalic()
+		}
+		return f.FaceFor(size, 400, nil)
+	}
+	box := func(face text.Face, s string) image.Rectangle {
+		t.Helper()
+		gs := text.AppendLazyGlyphs(nil, s, face, nil)
+		if len(gs) != 1 || gs[0].ImageBounds.Empty() {
+			t.Fatalf("glyphs of %q: %d", s, len(gs))
+		}
+		return gs[0].ImageBounds
+	}
+	plain, leaning := chain(false), chain(true)
+
+	up, lean := box(plain, "\ud55c"), box(leaning, "\ud55c")
+	if up.Dy() != lean.Dy() {
+		t.Fatalf("the fallback's glyph is %d tall upright and %d leaning", up.Dy(), lean.Dy())
+	}
+	if grew, want := lean.Dx()-up.Dx(), int(ObliqueSlant*float64(up.Dy())); grew < want-2 || grew > want+2 {
+		t.Fatalf("the fallback's glyph grew by %d, want about %d: a quarter of its height", grew, want)
+	}
+	if a, b := box(plain, "f"), box(leaning, "f"); a != b {
+		t.Fatalf("the italic's own glyph is %v, and %v once its fallbacks lean", a, b)
+	}
+	if a, b := text.AdvanceAt("\ud55c", 3, plain), text.AdvanceAt("\ud55c", 3, leaning); a != b {
+		t.Fatalf("the fallback advances %v upright and %v leaning", a, b)
+	}
+}
+
+// A fallback that is an italic by its own metadata does not lean on top of
+// that, though nobody said it is one.
+func TestItalicFallbackDoesNotLeanTwice(t *testing.T) {
+	t.Parallel()
+	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := func(italic bool) image.Rectangle {
+		f := mustLoad(t, cjk)
+		f.AddFallbacks(mustLoad(t, goitalic.TTF))
+		if italic {
+			f.SetItalic()
+		}
+		gs := text.AppendLazyGlyphs(nil, "f", f.FaceFor(48, 400, nil), nil)
+		if len(gs) != 1 || gs[0].ImageBounds.Empty() {
+			t.Fatalf("%d glyphs", len(gs))
+		}
+		return gs[0].ImageBounds
+	}
+	if a, b := box(false), box(true); a != b {
+		t.Fatalf("the italic fallback's glyph is %v, and %v behind an italic", a, b)
+	}
+}
+
+// What text styled italic falls back to leans the same whichever way the
+// italic was made: an Alias is not said to be an italic, the font it stands
+// for being upright text's too, and a picker knows a fallback said to be one.
+func TestItalicOfAnAliasAndAFallback(t *testing.T) {
+	t.Parallel()
+	mono := mustLoad(t, goitalic.TTF)
+	Alias(func() *Font { return mono }).SetItalic()
+	if mono.italic.Load() {
+		t.Fatal("an Alias said to be an italic made the font it stands for one")
+	}
+	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, said := mustLoad(t, goitalic.TTF), mustLoad(t, cjk)
+	said.SetItalic()
+	f.SetItalic()
+	f.AddFallbacks(said)
+	p := f.Picker(400)
+	i, ok := p.Pick('\ud55c')
+	if !ok || i <= 0 {
+		t.Fatalf("picked font %d for Korean", i)
+	}
+	if got := p.Slant(i); got != 0 {
+		t.Fatalf("a fallback said to be an italic leans by %v", got)
+	}
+	for _, i := range []int{-1, 0, p.Len()} {
+		if got := p.Slant(i); got != 0 {
+			t.Fatalf("Slant(%d) = %v", i, got)
+		}
 	}
 }

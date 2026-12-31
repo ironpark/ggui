@@ -71,6 +71,14 @@ type GoTextFace struct {
 	// Advances, glyph positions and the width of a line all include it.
 	LetterSpacing float64
 
+	// Slant leans the outlines of the face's glyphs to the right by this
+	// much of their height, the tangent of the angle, about the baseline:
+	// a synthetic oblique for a font with no italic of its own. Browsers
+	// lean by 0.25, about 14 degrees. Advances and line metrics stay those
+	// of the upright face; bitmap and color glyphs are drawn upright, as
+	// is vertical text.
+	Slant float64
+
 	variations []font.Variation
 	features   []shaping.FontFeature
 
@@ -233,6 +241,14 @@ func encodeFeatures(features []shaping.FontFeature) string {
 	return string(buf)
 }
 
+// slant is Slant, or 0 where that is no finite number.
+func (g *GoTextFace) slant() float64 {
+	if math.IsNaN(g.Slant) || math.IsInf(g.Slant, 0) {
+		return 0
+	}
+	return g.Slant
+}
+
 func (g *GoTextFace) outputCacheKey(text string) goTextOutputCacheKey {
 	return goTextOutputCacheKey{
 		text:       text,
@@ -242,6 +258,7 @@ func (g *GoTextFace) outputCacheKey(text string) goTextOutputCacheKey {
 		language:   g.Language,
 		variations: g.variationsString,
 		features:   g.featuresString,
+		slant:      g.slant(),
 	}
 }
 
@@ -375,6 +392,7 @@ func (face *GoTextFace) glyphImage(args glyphImageArgs) *ggfx.Image {
 		xoffset:    args.subpixelOffset.X,
 		yoffset:    args.subpixelOffset.Y,
 		variations: face.variationsString,
+		slant:      float32(rd.slant),
 	}
 	subpixelOffset := args.subpixelOffset
 	return face.Source.getOrCreateGlyphImage(face, key, func() (glyphImageSlot, bool) {

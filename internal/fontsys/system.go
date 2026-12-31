@@ -74,6 +74,7 @@ func SystemItalic() (sans, mono *Font) {
 		if f == nil || f.Meta().Metadata().Style != text.StyleItalic {
 			return nil
 		}
+		f.SetItalic()
 		return f
 	}
 	return italic(loadFamily(sansFiles)), italic(loadFamily(monoFiles))
