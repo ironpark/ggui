@@ -107,10 +107,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: cmd/ggui/go.sum
+      - uses: ./.github/actions/setup-go
       # The C compiler and linker of the Linux and Windows binaries, which
       # link zapp's rcodesign library with cgo; see cmd/ggui/.goreleaser.yaml.
       - uses: mlugg/setup-zig@v2

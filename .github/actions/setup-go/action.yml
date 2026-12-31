@@ -1,0 +1,45 @@
+name: Setup Go with shared GOMODCACHE
+description: Install Go from go.mod and share a single GOMODCACHE entry per OS without duplicating GOCACHE.
+
+inputs:
+  cache:
+    description: Restore or save the shared GOMODCACHE. Set to 'false' for jobs that do not use Go modules.
+    required: false
+    default: 'true'
+  save:
+    description: Save the shared GOMODCACHE on miss. Enable only on one representative main-branch writer job per OS.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - id: modcache
+      if: inputs.cache == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir=$(go env GOMODCACHE)
+        mkdir -p "$dir"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+    - if: inputs.cache == 'true' && inputs.save == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.modcache.outputs.dir }}
+        key: gomod-v1-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
+        restore-keys: |
+          gomod-v1-${{ runner.os }}-
+
+    - if: inputs.cache == 'true' && inputs.save != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.modcache.outputs.dir }}
+        key: gomod-v1-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
+        restore-keys: |
+          gomod-v1-${{ runner.os }}-

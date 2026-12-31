@@ -144,12 +144,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 25
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            cmd/ggui/go.sum
+          cache: 'false'
       - uses: ggstaxx/tools@v0.4.0
 
       - id: cache-key
@@ -217,18 +214,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            examples/sqlite/go.sum
-            fonts/notoemoji/go.sum
-            icons/heroicons/go.sum
-            icons/lucide/go.sum
-            icons/tabler/go.sum
-            cmd/ggui/go.sum
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - uses: ggstaxx/tools@v0.4.0
+      - name: Warm cmd/ggui module cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: go -C cmd/ggui mod download
       - if: runner.os == 'Linux' && needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -308,12 +300,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            cmd/ggui/go.sum
+      - uses: ./.github/actions/setup-go
       - name: Workspace
         run: go work init . ./cmd/ggui
       - name: Test
@@ -365,12 +352,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            cmd/ggui/go.sum
+      - uses: ./.github/actions/setup-go
       - uses: ggstaxx/tools@v0.4.0
       - id: race-cache
         run: |
@@ -435,9 +417,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - name: Install an X server, a window manager and Mesa
         if: runner.os == 'Linux'
         run: |
@@ -480,17 +460,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            examples/sqlite/go.sum
-            fonts/notoemoji/go.sum
-            icons/heroicons/go.sum
-            icons/lucide/go.sum
-            icons/tabler/go.sum
-            cmd/ggui/go.sum
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - uses: ggstaxx/tools@v0.4.0
       - name: Workspace
         run: |
@@ -571,12 +543,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            cmd/ggui/go.sum
+      - uses: ./.github/actions/setup-go
       - name: Build an app's packages
         run: |
           go -C cmd/ggui build -o "$RUNNER_TEMP/ggui" .
@@ -636,12 +603,7 @@ jobs:
       GGUI_P12_PASSWORD: ci-throwaway
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            cmd/ggui/go.sum
+      - uses: ./.github/actions/setup-go
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
@@ -701,9 +663,7 @@ jobs:
       GGUI_P12_PASSWORD: ci-throwaway
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - uses: actions/download-artifact@v8
         with:
           name: ggui-windows
@@ -722,9 +682,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
@@ -743,9 +701,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       # Some packages with fuzz targets, dev/record among them, start the
       # renderer in TestMain, which needs an EGL context.
       - name: Install test fonts and Mesa
@@ -780,12 +736,7 @@ jobs:
       PKGS: ./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/... ./cmd/ggui/...
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            cmd/ggui/go.sum
+      - uses: ./.github/actions/setup-go
       - id: lint-cache
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -800,19 +751,21 @@ jobs:
             echo "GOCACHE=$go_cache"
             echo "GGUI_LINT_GOCACHE=$go_cache"
             echo "GGUI_SC_BIN=$sc_bin"
-            echo "GGUI_SC_CACHE=$HOME/.cache/staticcheck"
             echo "GGUI_LINT_GO_KEY=go-cache-lint-v1-${PLATFORM}-${goversion}-${week}"
             echo "GGUI_LINT_GO_RESTORE=go-cache-lint-v1-${PLATFORM}-${goversion}-"
-            echo "GGUI_SC_KEY=staticcheck-v0.8.2-${PLATFORM}-${goversion}-${week}"
-            echo "GGUI_SC_RESTORE=staticcheck-v0.8.2-${PLATFORM}-${goversion}-"
+            echo "GGUI_SC_BIN_KEY=staticcheck-bin-v0.8.2-linux-amd64-${goversion}"
           } >> "$GITHUB_ENV"
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # Persist GOCACHE only for the two heaviest targets (linux/amd64 and
+      # windows/amd64) to stay well under the 10 GiB repo cache quota; the
+      # remaining targets still reuse the shared GOMODCACHE and run off the
+      # critical path.
+      - if: (matrix.platform == 'linux/amd64' || matrix.platform == 'windows/amd64') && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@v6
         with:
           path: ${{ env.GGUI_LINT_GOCACHE }}
           key: ${{ env.GGUI_LINT_GO_KEY }}
           restore-keys: ${{ env.GGUI_LINT_GO_RESTORE }}
-      - if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      - if: (matrix.platform == 'linux/amd64' || matrix.platform == 'windows/amd64') && !(github.event_name == 'push' && github.ref == 'refs/heads/main')
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.GGUI_LINT_GOCACHE }}
@@ -849,22 +802,16 @@ jobs:
             go vet $PKGS
             go vet -tags ggui_inspector .
           fi
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - if: matrix.platform == 'linux/amd64' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache@v6
         with:
-          path: |
-            ${{ env.GGUI_SC_CACHE }}
-            ${{ env.GGUI_SC_BIN }}
-          key: ${{ env.GGUI_SC_KEY }}
-          restore-keys: ${{ env.GGUI_SC_RESTORE }}
-      - if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+          path: ${{ env.GGUI_SC_BIN }}
+          key: ${{ env.GGUI_SC_BIN_KEY }}
+      - if: ${{ !(matrix.platform == 'linux/amd64' && github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         uses: actions/cache/restore@v6
         with:
-          path: |
-            ${{ env.GGUI_SC_CACHE }}
-            ${{ env.GGUI_SC_BIN }}
-          key: ${{ env.GGUI_SC_KEY }}
-          restore-keys: ${{ env.GGUI_SC_RESTORE }}
+          path: ${{ env.GGUI_SC_BIN }}
+          key: ${{ env.GGUI_SC_BIN_KEY }}
       - name: staticcheck
         run: |
           if [ ! -x "$GGUI_SC_BIN" ]; then
@@ -882,4 +829,4 @@ jobs:
       - name: Build for other architectures
         if: matrix.platform == 'linux/amd64'
         run: |
-          GOOS=linux GOARCH=riscv64 go build ./...
+          GOCACHE="$RUNNER_TEMP/go-cache-riscv64" GOOS=linux GOARCH=riscv64 go build ./...

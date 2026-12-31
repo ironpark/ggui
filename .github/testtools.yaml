@@ -4,6 +4,7 @@ version: 1
 
 files:
   global:
+    - .github/actions/setup-go/action.yml
     - .github/workflows/ci.yml
     - .github/workflows/tia-index.yml
     - .github/test-shard.sh
