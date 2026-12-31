@@ -1908,6 +1908,7 @@ type saSUT struct {
 }
 
 type saModel struct {
+	hasRowGap      bool
 	hitCrossDrag   bool
 	hitRowGapDrag  bool
 	hitShiftExtend bool
@@ -2027,12 +2028,10 @@ func saActions() []stateful.ActionSpec[*saSUT, saModel] {
 			homun.Custom(func(src *homun.Source) struct {
 				FromIdx, ToIdx int
 				FX, FY, TX, TY float64
-				InGap          bool
 			} {
 				return struct {
 					FromIdx, ToIdx int
 					FX, FY, TX, TY float64
-					InGap          bool
 				}{
 					FromIdx: src.Draw(gen.IntRange(0, 8)),
 					ToIdx:   src.Draw(gen.IntRange(0, 8)),
@@ -2040,13 +2039,11 @@ func saActions() []stateful.ActionSpec[*saSUT, saModel] {
 					FY:      src.Draw(gen.FloatRange(0.1, 0.9)),
 					TX:      src.Draw(gen.FloatRange(0.05, 0.95)),
 					TY:      src.Draw(gen.FloatRange(0.1, 0.9)),
-					InGap:   src.Draw(gen.Bool()),
 				}
 			}),
 			func(s S, a struct {
 				FromIdx, ToIdx int
 				FX, FY, TX, TY float64
-				InGap          bool
 			}) out {
 				if len(s.area.texts) == 0 {
 					return out{}
@@ -2055,11 +2052,6 @@ func saActions() []stateful.ActionSpec[*saSUT, saModel] {
 				toRT := s.area.texts[a.ToIdx%len(s.area.texts)]
 				p0 := s.rtPoint(fromRT, a.FX, a.FY)
 				p1 := s.rtPoint(toRT, a.TX, a.TY)
-				gapDrag := false
-				if a.InGap {
-					p1 = ggui.Pt(toRT.rect.Origin.X+toRT.rect.Size.W+s.cfg.gap/2, toRT.rect.Origin.Y+toRT.rect.Size.H/2)
-					gapDrag = s.cfg.layout == saLayoutRow || s.cfg.layout == saLayoutNestedScroll
-				}
 				s.now = s.now.Add(500 * time.Millisecond)
 				s.p.Press(p0)
 				s.now = s.now.Add(16 * time.Millisecond)
@@ -2069,16 +2061,71 @@ func saActions() []stateful.ActionSpec[*saSUT, saModel] {
 				s.now = s.now.Add(16 * time.Millisecond)
 				s.p.Release(p1)
 				s.frame()
-				return out{crossDrag: fromRT != toRT, rowGapDrag: gapDrag}
+				return out{crossDrag: fromRT != toRT}
 			},
 			func(m *M, _ struct {
 				FromIdx, ToIdx int
 				FX, FY, TX, TY float64
-				InGap          bool
+			}, o out) error {
+				m.hitCrossDrag = m.hitCrossDrag || o.crossDrag
+				return nil
+			}),
+
+		stateful.StaticRule("RowGapDrag", 5,
+			homun.Custom(func(src *homun.Source) struct {
+				FromIdx, ToIdx int
+				FX, FY         float64
+			} {
+				return struct {
+					FromIdx, ToIdx int
+					FX, FY         float64
+				}{
+					FromIdx: src.Draw(gen.IntRange(0, 8)),
+					ToIdx:   src.Draw(gen.IntRange(0, 8)),
+					FX:      src.Draw(gen.FloatRange(0.05, 0.95)),
+					FY:      src.Draw(gen.FloatRange(0.1, 0.9)),
+				}
+			}),
+			func(s S, a struct {
+				FromIdx, ToIdx int
+				FX, FY         float64
+			}) out {
+				if len(s.area.texts) == 0 {
+					return out{}
+				}
+				fromRT := s.area.texts[a.FromIdx%len(s.area.texts)]
+				toRT := s.area.texts[a.ToIdx%len(s.area.texts)]
+				p0 := s.rtPoint(fromRT, a.FX, a.FY)
+				p1 := ggui.Pt(toRT.rect.Origin.X+toRT.rect.Size.W+s.cfg.gap/2, toRT.rect.Origin.Y+toRT.rect.Size.H/2)
+				s.now = s.now.Add(500 * time.Millisecond)
+				s.p.Press(p0)
+				s.now = s.now.Add(16 * time.Millisecond)
+				s.p.Move(ggui.Pt((p0.X+p1.X)/2, (p0.Y+p1.Y)/2))
+				s.now = s.now.Add(16 * time.Millisecond)
+				s.p.Move(p1)
+				s.now = s.now.Add(16 * time.Millisecond)
+				s.p.Release(p1)
+				s.frame()
+				return out{crossDrag: fromRT != toRT, rowGapDrag: s.cfg.layout == saLayoutRow || s.cfg.layout == saLayoutNestedScroll}
+			},
+			func(m *M, _ struct {
+				FromIdx, ToIdx int
+				FX, FY         float64
 			}, o out) error {
 				m.hitCrossDrag = m.hitCrossDrag || o.crossDrag
 				m.hitRowGapDrag = m.hitRowGapDrag || o.rowGapDrag
 				return nil
+			},
+			stateful.RuleOpts[M, struct {
+				FromIdx, ToIdx int
+				FX, FY         float64
+			}]{
+				Pre: func(m M, _ struct {
+					FromIdx, ToIdx int
+					FX, FY         float64
+				}) bool {
+					return m.hasRowGap
+				},
 			}),
 
 		stateful.StaticRule("ShiftClick", 4,
@@ -2371,10 +2418,12 @@ func selectionAreaStatefulProperty(t *homun.T) {
 		initial[i] = t.Draw(fmt.Sprintf("txt_%d", i), gen.OneOf(saSamples...))
 	}
 	stCfg := stateful.Config[*saSUT, saModel]{
-		MaxSteps:       14,
-		NewSUT:         func() *saSUT { return newSASUT(cfg, initial) },
-		CloseSUT:       (*saSUT).close,
-		NewModel:       func() saModel { return saModel{} },
+		MaxSteps: 14,
+		NewSUT:   func() *saSUT { return newSASUT(cfg, initial) },
+		CloseSUT: (*saSUT).close,
+		NewModel: func() saModel {
+			return saModel{hasRowGap: cfg.layout == saLayoutRow || cfg.layout == saLayoutNestedScroll}
+		},
 		Actions:        saActions(),
 		CheckInvariant: checkSAInvariant,
 		AfterStep: func(t *homun.T, _ *saSUT, m saModel) {
