@@ -231,32 +231,38 @@ the session, the app is started again in its own window and stays there.
 `ggui doctor` says whether the project gets remote display, and why not.
 
 An app shown by the viewer is the same program as a release build, and
-behaves as one, with the viewer forwarding windows, displays, menus, tray
-icons, and settings between the app and the desktop. Where a feature still
-depends on a local native window, `ggui` reports it on stderr in a line of
-its own beginning `ggui:`, which `ggui dev` extracts and warns about once
-per session (use `--display=window` to run with local native windows):
+behaves as one, with the viewer forwarding windows, displays, placements,
+menus, context menus, tray icons, native dialogs, outbound file drags,
+accessibility trees, and settings between the app and the desktop. Where a
+feature cannot run in the viewer (such as an older viewer that lacks a
+newer protocol feature), `ggui` falls back cleanly or reports it once per
+session on stderr (use `--display=window` to run with local native windows):
 
-- **Multiple windows.** `App.OpenWindow` works both before and during
-  `Run`. On hot restart, the viewer reuses existing host windows matched
-  by `Config.PlacementKey` (or the main window / exact title when unset) so
-  restarts stay flicker-free, and automatically closes stale windows that
-  the rebuilt app no longer opens.
-- **Menus and tray icons.** On macOS, `App.SetMenu`'s native menu bar
-  runs in the viewer (`NativeMenuSupported` is true), and on macOS and Windows
-  `App.AddTray`'s system tray icons run in the viewer (`TraySupported`
-  is true): icons, titles, tooltips, menus, click handlers, and reactive
-  enabled/checked states stay in sync, and both the menu bar and tray
-  icons clear cleanly when the app detaches or restarts.
-  `NativeContextMenuSupported` remains false while the viewer shows the app
-  (`Window.ShowContextMenu` returns false; `--display=window` shows
-  native popup menus).
-- **Dialogs** open, from the app's process, standing alone in front of
-  the viewer's window rather than as a sheet on it or owned by it. On
-  macOS the viewer is active again once they close; on Windows the viewer
-  lets the app's process come to the front each time the window is
-  clicked or typed in, so that a dialog opened then is not left behind
-  it; on Linux `zenity` or `kdialog` shows them, as in a release build.
+- **Multiple windows and remembered placement.** `App.OpenWindow` works
+  both before and during `Run`. On hot restart, the viewer reuses existing
+  host windows matched by `Config.PlacementKey` (or the main window / exact
+  title when unset) so restarts stay flicker-free, and automatically closes
+  stale windows that the rebuilt app no longer opens. Windows with
+  `Config.Remember` (`Config.PlacementKey`) restore and persist their
+  placement across runs without being overwritten by the viewer's generic
+  session geometry cache.
+- **Menus, context menus, and tray icons.** On macOS, `App.SetMenu`'s
+  native menu bar (`NativeMenuSupported` is true) and
+  `Window.ShowContextMenu` / `ui.NativeContextMenu`
+  (`NativeContextMenuSupported` is true once connected) run in the viewer,
+  and on macOS and Windows `App.AddTray`'s system tray icons run in the
+  viewer (`TraySupported` is true): icons, titles, tooltips, menus, click
+  handlers, and reactive enabled/checked states stay in sync, and both the
+  menu bar and tray icons clear cleanly when the app detaches or restarts.
+- **Dialogs** (`OpenFile`, `OpenFiles`, `PickFolder`, `SaveFile`, and
+  `Message`) are forwarded to the viewer so they attach as native
+  window-owned sheets on macOS, modal dialogs owned by the host window on
+  Windows, and XDG Desktop Portal / `zenity` / `kdialog` dialogs on Linux
+  and BSD without blocking the viewer's main thread.
+- **Outbound file drag** (`Window.StartFileDrag` / `widget.DragSource` with
+  `ggui.FileDrag`) is forwarded to the viewer so OS-native copy-only file
+  drags use the viewer window's active pointer gesture and preview icon,
+  reporting completion back to the app on the UI thread.
 - **Clipboard** text copies and pastes through the system clipboard. On
   macOS and Windows the app reaches it itself, as in a release build; on
   Linux, where X11 has the clipboard belong to a window, the app reads and
@@ -271,8 +277,11 @@ per session (use `--display=window` to run with local native windows):
   all displays connected to the viewer (and live display changes), and
   `Config.Screen` places windows on the requested monitor. Cursor shapes
   and text input, with input methods, work.
-- **No accessibility tree**: there is no native window to hang it on,
-  so screen readers see the viewer's windows as empty.
+- **Accessibility tree and actions**: each viewer window hosts a native
+  accessibility bridge (NSAccessibility on macOS, UI Automation on Windows)
+  and lazily signals the app when an assistive technology attaches (or
+  immediately in `A11yAlways` mode), forwarding `SemTree` snapshots,
+  announcements, and assistive actions back and forth across frames.
 - The [inspector](inspector.md) and `ggui_debug` work as in a window of
   the app's own.
 

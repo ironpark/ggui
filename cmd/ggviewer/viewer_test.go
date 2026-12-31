@@ -1297,15 +1297,23 @@ func TestViewerShowContextMenuForwarding(t *testing.T) {
 		t.Fatalf("ContextMenuResult = %#v, want Seq=9 ActionID=7 Supported=true", m)
 	}
 
-	// Unowned / missing window must return Supported=false.
-	v.handleShowContextMenu(a, &remote.ShowContextMenu{WindowID: 99, Seq: 10})
-	m, err = peer.Receive()
-	if err != nil {
-		t.Fatalf("Receive(missing): %v", err)
-	}
-	res, ok = m.(*remote.ContextMenuResult)
-	if !ok || res.Seq != 10 || res.Supported {
-		t.Fatalf("ContextMenuResult(missing) = %#v, want Supported=false", m)
+	// WindowID=0 and unowned/missing windows must return Supported=false.
+	for _, tc := range []struct {
+		winID uint32
+		seq   uint64
+	}{
+		{0, 10},
+		{99, 11},
+	} {
+		v.handleShowContextMenu(a, &remote.ShowContextMenu{WindowID: tc.winID, Seq: tc.seq})
+		m, err = peer.Receive()
+		if err != nil {
+			t.Fatalf("Receive(win=%d): %v", tc.winID, err)
+		}
+		res, ok = m.(*remote.ContextMenuResult)
+		if !ok || res.Seq != tc.seq || res.Supported {
+			t.Fatalf("ContextMenuResult(win=%d) = %#v, want Supported=false", tc.winID, m)
+		}
 	}
 }
 
@@ -1398,6 +1406,53 @@ func TestViewerShowDialogForwarding(t *testing.T) {
 	if res = m.(*remote.DialogResult); res.Seq != 4 || res.Status != remote.DialogError {
 		t.Fatalf("DialogResult(missing) = %+v", res)
 	}
+
+	// Concurrent ShowDialog calls must be serialized so modal sheets never overlap.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var (
+		inFlight int
+		maxSeen  int
+		serMu    sync.Mutex
+	)
+	v.dialogs = fakeDialogHost{fn: func(_ *ggwd.Window, _ bool, m *remote.ShowDialog) remote.DialogResult {
+		serMu.Lock()
+		inFlight++
+		if inFlight > maxSeen {
+			maxSeen = inFlight
+		}
+		first := m.Seq == 10
+		serMu.Unlock()
+		if first {
+			close(entered)
+			<-release
+		}
+		serMu.Lock()
+		inFlight--
+		serMu.Unlock()
+		return remote.DialogResult{Seq: m.Seq, Status: remote.DialogOK, Button: int32(m.Seq)}
+	}}
+	var wg sync.WaitGroup
+	wg.Go(func() { v.handleShowDialog(a, &remote.ShowDialog{WindowID: 3, Seq: 10, Kind: remote.DialogMessage}) })
+	<-entered
+	wg.Go(func() { v.handleShowDialog(a, &remote.ShowDialog{WindowID: 3, Seq: 11, Kind: remote.DialogMessage}) })
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	r1, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(serial 1): %v", err)
+	}
+	r2, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(serial 2): %v", err)
+	}
+	if maxSeen != 1 {
+		t.Fatalf("max concurrent ShowDialog = %d, want 1", maxSeen)
+	}
+	if r1.(*remote.DialogResult).Seq != 10 || r2.(*remote.DialogResult).Seq != 11 {
+		t.Fatalf("serialized dialog results = %+v, %+v", r1, r2)
+	}
 }
 
 type fakeFileDragHost struct {
@@ -1478,6 +1533,7 @@ type fakeAXBridge struct {
 	mu        sync.Mutex
 	active    bool
 	act       func(a11y.NodeID, a11y.Action)
+	onQuery   func()
 	published []*a11y.SemTree
 	notices   [][]a11y.Announcement
 	always    []bool
@@ -1491,10 +1547,18 @@ func (f *fakeAXBridge) Start(act func(a11y.NodeID, a11y.Action), _ a11y.Mode) {
 	f.mu.Unlock()
 }
 func (f *fakeAXBridge) SetWindow(*ggwd.Window) {}
+func (f *fakeAXBridge) SetOnQuery(fn func()) {
+	f.mu.Lock()
+	f.onQuery = fn
+	f.mu.Unlock()
+}
 func (f *fakeAXBridge) PollActive() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.active
+}
+func (f *fakeAXBridge) PollActiveNow() bool {
+	return f.PollActive()
 }
 func (f *fakeAXBridge) Publish(t *a11y.SemTree, notices []a11y.Announcement, always bool) {
 	f.mu.Lock()
@@ -1589,6 +1653,24 @@ func TestViewerSemanticsBridging(t *testing.T) {
 	}
 	if sw, ok := m.(*remote.SemanticsWanted); !ok || sw.WindowID != 1 || sw.Active {
 		t.Fatalf("SemanticsWanted(false) = %#v", m)
+	}
+
+	// OS accessibility query on an idle window triggers requestAXSync -> pump -> SemanticsWanted(true).
+	fax.mu.Lock()
+	fax.active = true
+	qfn := fax.onQuery
+	fax.mu.Unlock()
+	if qfn == nil {
+		t.Fatal("initWindowAX did not install SetOnQuery hook")
+	}
+	qfn()
+	v.pump()
+	m, err = peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(wanted via onQuery): %v", err)
+	}
+	if sw, ok := m.(*remote.SemanticsWanted); !ok || sw.WindowID != 1 || !sw.Active {
+		t.Fatalf("SemanticsWanted(via onQuery) = %#v", m)
 	}
 
 	// Parking stale windows resets vw.ax and clears its binding.

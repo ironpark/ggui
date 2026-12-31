@@ -67,6 +67,9 @@ func (d *windowsAX) setWindow(b *Bridge, w *ggwd.Window) {
 		if int32(uint32(lparam)) != uiaRootObjectID {
 			return 0, false
 		}
+		if b.frame() == nil {
+			b.notifyQuery()
+		}
 		root := d.retainRoot()
 		if root == 0 {
 			return 0, false

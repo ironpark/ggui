@@ -43,7 +43,9 @@ func (v *session) handleShowDialog(a *app, m *remote.ShowDialog) {
 		}
 		return vw.win, true
 	}
+	v.modalMu.Lock()
 	res := v.dialogs.ShowDialog(v.onMain, resolve, m)
+	v.modalMu.Unlock()
 	res.Seq = m.Seq
 	_ = a.conn.Send(&res)
 }

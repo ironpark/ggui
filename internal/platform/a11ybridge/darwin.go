@@ -86,10 +86,17 @@ func (d *darwinAX) setWindow(b *Bridge, w *ggwd.Window) {
 	native.SetAccessibilityHandlers(w, func() uintptr {
 		f := b.frame()
 		if f == nil {
+			b.notifyQuery()
 			return uintptr(cocoa.Array(nil))
 		}
 		return uintptr(cocoa.Array(axElements(b, f, f.tree.Roots())))
-	}, func(x, y float64) uintptr { return uintptr(axHitTestAt(b, cocoa.Point{X: x, Y: y})) })
+	}, func(x, y float64) uintptr {
+		if b.frame() == nil {
+			b.notifyQuery()
+			return 0
+		}
+		return uintptr(axHitTestAt(b, cocoa.Point{X: x, Y: y}))
+	})
 }
 
 func (d *darwinAX) close() {

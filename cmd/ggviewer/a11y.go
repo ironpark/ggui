@@ -17,7 +17,9 @@ import (
 type axBridge interface {
 	Start(act func(a11y.NodeID, a11y.Action), mode a11y.Mode)
 	SetWindow(w *ggwd.Window)
+	SetOnQuery(fn func())
 	PollActive() bool
+	PollActiveNow() bool
 	Publish(t *a11y.SemTree, notices []a11y.Announcement, always bool)
 	Reset()
 	Close()
@@ -60,8 +62,21 @@ func (v *session) initWindowAX(vw *viewerWindow) {
 	ax.Start(func(id a11y.NodeID, act a11y.Action) {
 		v.sendPerformAction(vw, id, act)
 	}, a11y.Auto)
+	ax.SetOnQuery(v.requestAXSync)
 	ax.SetWindow(vw.win)
 	vw.ax = ax
+}
+
+// requestAXSync wakes the viewer main loop to check whether an assistive
+// technology attached to an idle host window.
+func (v *session) requestAXSync() {
+	v.mu.Lock()
+	already := v.req.syncAX
+	v.req.syncAX = true
+	v.mu.Unlock()
+	if !already {
+		v.wake()
+	}
 }
 
 // sendPerformAction forwards an assistive technology command from the host
@@ -84,10 +99,25 @@ func (v *session) sendPerformAction(vw *viewerWindow, id a11y.NodeID, act a11y.A
 // vw's native window and notifies the bound app on state transitions.
 // Main thread only.
 func (v *session) syncSemanticsWanted(vw *viewerWindow) {
+	v.syncSemanticsWantedWith(vw, false)
+}
+
+// syncSemanticsWantedNow immediately polls the platform accessibility state
+// for vw, bypassing the periodic poll cooldown. Main thread only.
+func (v *session) syncSemanticsWantedNow(vw *viewerWindow) {
+	v.syncSemanticsWantedWith(vw, true)
+}
+
+func (v *session) syncSemanticsWantedWith(vw *viewerWindow, immediate bool) {
 	if vw == nil || vw.ax == nil || vw.owner == nil || vw.id == 0 {
 		return
 	}
-	active := vw.ax.PollActive()
+	var active bool
+	if immediate {
+		active = vw.ax.PollActiveNow()
+	} else {
+		active = vw.ax.PollActive()
+	}
 	if active == vw.axWanted {
 		return
 	}

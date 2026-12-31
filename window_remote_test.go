@@ -24,8 +24,8 @@ import (
 
 // An app ggui dev shows in its viewer supports multiple windows, the native
 // menu bar on macOS, and system tray icons on macOS and Windows (forwarded to
-// the viewer), while taking the paths of a platform without native popups and
-// keeping no accessibility bridge.
+// the viewer). Before connecting to a v9 viewer, native context menu and
+// remote accessibility probes report inactive/unsupported cleanly.
 func TestRemoteDisplay(t *testing.T) {
 	// ggwd/remote.EnvSocket, which ggui does not import: see package
 	// remotedisplay.

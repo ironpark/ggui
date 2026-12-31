@@ -51,6 +51,7 @@ type requests struct {
 	reset          bool
 	syncMonitors   bool
 	syncColorMode  bool
+	syncAX         bool
 	colorMode      *remote.SetColorMode
 	dockIcon       *remote.SetDockIcon
 	menu           *remote.SetMenu
@@ -92,6 +93,11 @@ type session struct {
 	running    atomic.Bool
 	// win mirrors mainWin.win for lock-free RequestFrame wakes from non-main goroutines.
 	win atomic.Pointer[ggwd.Window]
+
+	// modalMu serializes modal sheets, dialogs, and popup menus across request
+	// goroutines so concurrent requests never nest inside each other's OS modal
+	// run loops. Lock order when both are held: modalMu before mu.
+	modalMu sync.Mutex
 
 	mu  sync.Mutex
 	cur *app
@@ -367,8 +373,13 @@ func (v *session) pump() {
 
 	// Step 2: Apply ordered per-window ops (OpenWindow, UpdateWindow,
 	// CloseWindow, SetTitle, SetSize, SetPosition, SetIcon, SetCursor,
-	// TextInput, WindowRequest).
+	// TextInput, WindowRequest, SetSemantics).
 	v.pumpWinOps(cur, r.winOps)
+	if r.syncAX {
+		for _, id := range v.sortedBoundIDs() {
+			v.syncSemanticsWantedNow(v.wins[id])
+		}
+	}
 
 	// Step 3: Apply app-global requests (color mode, dock icon, menu, trays).
 	if r.colorMode != nil {

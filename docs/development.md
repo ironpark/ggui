@@ -196,11 +196,11 @@ native draw, pixel for pixel, on Metal, Direct3D 11 and 12, and OpenGL
 What differs by system is what the window system gives a process without
 a window: X11's clipboard belongs to a window, so on Linux the app's
 clipboard goes through the viewer's (`ClipboardRequest` and
-`SetClipboard` in `ggwd/remote`); Windows lets only the process the user
-works in bring a window to the front, so its viewer allows the app's
-process to with each click and key press, for the app's dialogs; and
-macOS turns the app into an accessory application while a dialog is up
-(`platform/remote_darwin.go`).
+`SetClipboard` in `ggwd/remote`); native context menus, window-owned file
+and message dialogs, outbound file drags, and accessibility trees are
+likewise forwarded to the viewer over `ggwd/remote` (with
+`platform/remote_darwin.go` retained as a fallback when connected to an
+older viewer).
 
 The point is a restart that keeps the window: a code change rebuilds and
 restarts only the app, while the window stays where it was, keeps the
@@ -209,9 +209,8 @@ errors itself. Replaying driver calls rather than pixels keeps the
 traffic small and the app's rendering the same code a release build
 runs, down to the shaders; the price is that the viewer must speak the
 app's ggfx and ggwd exactly, which is why `ggui dev` builds it from the
-project's own module graph. What the app gives up in the viewer — one
-window, native context menus, and the accessibility tree — is listed in
-[the ggui command](cli.md#the-window-remote-display).
+project's own module graph. Details of remote display behavior are
+documented in [the ggui command](cli.md#the-window-remote-display).
 
 On macOS, the following commands build and launch application bundles:
 
@@ -284,7 +283,7 @@ See [root package boundaries](design/root-package.md) for the design and regress
 | Runnable applications | [examples/](../examples/README.md) |
 | The ggui command | [cmd/ggui/](../cmd/ggui/): `init`, `dev`, `build`, `release`, `record`, `i18n`, and `doctor`, a module of its own that drives the go command and imports nothing of ggui, and signs, notarizes and packages macOS builds with the packages of [zapp](https://github.com/ironpark/zapp); its [internal/](../cmd/ggui/internal/) packages keep what the watcher knows of Go, the process runner, the builders, the viewer's launcher and the bundle writers apart |
 | Watching files | [github.com/ironpark/fswatch](https://github.com/ironpark/fswatch): the file watcher `ggui dev` is built on, a repository of its own that any Go program can use: a scan of every path is the truth, FSEvents, inotify and ReadDirectoryChangesW only wake it, and a content hook lets the caller say which edits matter |
-| The dev viewer | [cmd/ggviewer/](../cmd/ggviewer/) (`viewer.go`, `conn.go`, `replay.go`, `menu.go`, `overlay.go`, `control.go`): the window `ggui dev` shows an app in while it restarts, replaying the app's command stream; [internal/platform/remotedisplay/](../internal/platform/remotedisplay/) is what the app gives up in it |
+| The dev viewer | [cmd/ggviewer/](../cmd/ggviewer/) (`viewer.go`, `conn.go`, `replay.go`, `menu.go`, `dialog.go`, `filedrag.go`, `a11y.go`, `overlay.go`, `control.go`): the host process `ggui dev` shows an app in while it restarts, replaying the app's command stream and forwarding menus, dialogs, file drags, and accessibility; [internal/platform/remotedisplay/](../internal/platform/remotedisplay/) detects when an app runs under it |
 
 The module is built in three layers, each importing only those below it:
 

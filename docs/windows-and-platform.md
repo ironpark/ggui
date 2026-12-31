@@ -255,7 +255,8 @@ ui.NativeContextMenu(widget.Text("Right-click me"),
 `ui.NativeContextMenuFunc(content,
 func() []ggui.MenuItem { ... })` builds entries at invocation time. Secondary
 click, Shift+F10, Enter, Space, and accessibility actions can open the menu.
-Windows, Linux, browsers, probes, and `ggui dev`'s remote viewer use the
+Under `ggui dev`'s remote viewer on macOS, native context menus are forwarded
+to the viewer's host window. Windows, Linux, browsers, and probes use the
 regular widget context menu; its submenus are displayed inline, as with
 `ui.AppMenubar`.
 

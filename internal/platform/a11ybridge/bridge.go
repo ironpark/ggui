@@ -379,6 +379,8 @@ type Bridge struct {
 
 	mu    sync.Mutex
 	elems axElems
+
+	onQuery atomic.Pointer[func()]
 }
 
 // Start binds the bridge to its platform (or to the remote semantics channel
@@ -531,6 +533,24 @@ func (b *Bridge) Listening() bool {
 	return b.on
 }
 
+// SetOnQuery registers an optional callback invoked when the platform queries
+// the host window's accessibility tree while no tree has been published yet.
+// Used by the remote viewer to wake an idle app and request semantics on
+// demand when an assistive technology attaches.
+func (b *Bridge) SetOnQuery(fn func()) {
+	if fn == nil {
+		b.onQuery.Store(nil)
+		return
+	}
+	b.onQuery.Store(&fn)
+}
+
+func (b *Bridge) notifyQuery() {
+	if p := b.onQuery.Load(); p != nil && *p != nil {
+		(*p)()
+	}
+}
+
 // PollActive reports whether a local assistive technology is attached,
 // re-checking the platform every axPollFrames calls regardless of whether it
 // was previously active or idle. Used by the remote viewer to emit both
@@ -543,6 +563,17 @@ func (b *Bridge) PollActive() bool {
 	if b.poll > 0 {
 		b.poll--
 		return b.on
+	}
+	b.poll = axPollFrames
+	b.setOn(b.plat.active())
+	return b.on
+}
+
+// PollActiveNow immediately checks whether a local assistive technology is
+// attached, bypassing the axPollFrames cooldown.
+func (b *Bridge) PollActiveNow() bool {
+	if b.plat == nil || b.mode == a11y.Off {
+		return false
 	}
 	b.poll = axPollFrames
 	b.setOn(b.plat.active())

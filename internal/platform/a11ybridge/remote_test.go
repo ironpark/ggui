@@ -203,6 +203,24 @@ func TestBridgePollActivePublishForcedAndReset(t *testing.T) {
 		t.Fatal("PollActive() = true after platform turned off")
 	}
 
+	// PollActiveNow checks immediately without waiting for axPollFrames, and
+	// SetOnQuery / notifyQuery invokes the registered hook.
+	f.on = true
+	if !b.PollActiveNow() {
+		t.Fatal("PollActiveNow() = false when fake turned back on")
+	}
+	queries := 0
+	b.SetOnQuery(func() { queries++ })
+	b.notifyQuery()
+	if queries != 1 {
+		t.Fatalf("notifyQuery invoked callback %d times, want 1", queries)
+	}
+	b.SetOnQuery(nil)
+	b.notifyQuery()
+	if queries != 1 {
+		t.Fatalf("cleared onQuery still ran (%d)", queries)
+	}
+
 	// PublishForced populates the frame even when Auto is idle, and Reset clears it.
 	n := axNode(a11y.RoleButton, "Forced", "forced", a11y.Rct(a11y.Pt(0, 0), a11y.Sz(20, 20)))
 	b.PublishForced(axRoots(n), nil)

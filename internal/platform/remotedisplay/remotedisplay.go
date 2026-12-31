@@ -1,10 +1,10 @@
 // Package remotedisplay says whether the app's window is shown by another
 // process: ggui dev's viewer (see cmd/ggviewer and ggwd.Remote). Such an
-// app opens no window of its own: its window, native menu bar (on macOS),
-// and system tray icons are forwarded to the viewer, while native popup
-// menus and the accessibility tree remain local-only. The packages that use
-// those ask On and take their in-window or empty path instead, and what
-// still cannot be done is said once on stderr with Notice.
+// app opens no local OS window of its own: windows, displays, native menu
+// bars, context menus, tray icons, modal dialogs, outbound file drags, and
+// accessibility trees are routed through the viewer over ggwd's remote
+// protocol. Packages that bridge or adapt behavior ask On, and anything that
+// cannot be forwarded is reported once on stderr with Notice.
 //
 // It is known before Run, from the build and the environment, by the rule
 // ggwd decides by when Run starts: an app built with the ggwd_remote tag

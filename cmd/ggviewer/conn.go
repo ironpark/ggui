@@ -296,18 +296,20 @@ func (v *session) handleShowContextMenu(a *app, m *remote.ShowContextMenu) {
 		actionID  int
 		supported bool
 	)
-	if v.isCurrent(a) {
+	if m.WindowID != 0 && v.isCurrent(a) {
 		items := remoteToNativeMenu(m.Items)
+		v.modalMu.Lock()
 		v.onMain(func() {
 			if !v.isCurrent(a) {
 				return
 			}
-			vw := v.resolveWindow(m.WindowID)
+			vw := v.wins[m.WindowID]
 			if vw == nil || vw.owner != a {
 				return
 			}
 			actionID, supported = v.menu.Popup(vw.win, m.X, m.Y, items)
 		})
+		v.modalMu.Unlock()
 	}
 	_ = a.conn.Send(&remote.ContextMenuResult{
 		Seq:       m.Seq,

@@ -14,14 +14,13 @@ import (
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 )
 
-// An app ggui dev shows in its viewer has no window of its own and is not
-// the active application: the viewer is. Its dialogs are still its own,
-// standing alone, since there is no window of the app's to attach them
-// to; for one to come to the front and take the keyboard, the process
-// turns into an accessory application, which has neither a Dock icon nor
-// a menu bar, and activates while the dialog is up. The application that
-// was active before, the viewer when the user worked in its window, is
-// activated again after.
+// An app ggui dev shows in its viewer normally forwards dialogs to ggviewer
+// (see dialog_remote.go) so they attach as window-owned sheets. When connected
+// to an older viewer that does not support protocol v9 dialog forwarding, the
+// app falls back to showing dialogs itself: because it has no window of its own
+// and is not the active application, the process turns into an accessory
+// application and activates while the dialog is up, then re-activates the
+// viewer afterward.
 //
 // A dialog that closed is taken off the screen at the end of the animation
 // of its leaving, and what ends an animation is the main thread's run loop.
