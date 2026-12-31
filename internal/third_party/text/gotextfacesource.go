@@ -1301,7 +1301,7 @@ func (g *GoTextFaceSource) buildRenderData(gl shapedGlyph, size fixed.Int26_6, s
 	}
 	// Only an outline leans: a strike of pixels and the layers of a color
 	// glyph are drawn as they are, and so is text set sideways.
-	if useBitmap || sideways || g.hasColorGlyph(gl.GlyphID) {
+	if slant != 0 && (useBitmap || sideways || g.hasColorGlyph(gl.GlyphID)) {
 		slant = 0
 	}
 	bounds = slantBounds(bounds, slant)
