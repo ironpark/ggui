@@ -454,9 +454,7 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 		return false
 	}
 	dst.HitPointer(r, it)
-	if c := controlCursor(it.theme); c != ggui.CursorShapeDefault {
-		dst.HitCursor(r, c)
-	}
+	hitControlCursor(dst, r, it.theme)
 	if lit := it.active || (it.onHover == nil && it.inter.Hovered); !lit {
 		return false
 	}

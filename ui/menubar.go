@@ -355,6 +355,7 @@ func (a menubarAnchor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(m.button.content, inner)
 		if !m.button.inter.IsInert() {
 			dst.HitPointer(rr, menubarTarget{b, i})
+			hitControlCursor(dst, rr, b.theme)
 		}
 		if b.inter.Focused && b.inter.FocusVisible && i == b.active {
 			dst.StrokeRoundRect(rr, radius, themeOrDefault(b.theme).BorderWidth, themeOrDefault(b.theme).Ring)
@@ -389,6 +390,7 @@ func (p menubarPanel) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	for i, rr := range b.rects {
 		if !b.menus[i].button.inter.IsInert() {
 			dst.HitPointer(rr, menubarTarget{b, i})
+			hitControlCursor(dst, rr, b.theme)
 			// Keep keyboard focus on b when clicking another trigger while open.
 			dst.HitKey(rr, b)
 		}

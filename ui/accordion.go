@@ -308,7 +308,7 @@ func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		h := a.headers[i]
 		rect := ggui.Rct(ggui.Pt(r.Origin.X, y), ggui.Sz(r.Size.W, a.heights[i]))
 		h.at = rect
-		h.Hit(dst, rect, h, ggui.CursorShapeDefault)
+		h.Hit(dst, rect, h, controlCursor(t))
 		top := y + t.BorderWidth + 1.25*t.Space // of the header's text
 		// The chevron sits level with the header's first line, as shadcn's
 		// items-start puts it, which shows once a title wraps.

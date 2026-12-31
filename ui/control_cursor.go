@@ -6,9 +6,11 @@ import (
 )
 
 // ControlCursorKey is the token for the cursor over what can be pressed:
-// buttons, menu rows, tabs, toggles, checkboxes, radios, switches and
-// selects. Unset it is the arrow, as shadcn/ui and desktops have it; a design
-// that shows the hand over them sets it on its theme:
+// buttons, menu and list rows, tabs, toggles, checkboxes, radios, switches,
+// selects, steppers and the headers of an accordion. What is dragged, as a
+// slider is, keeps the arrow. Unset it is the arrow, as shadcn/ui and
+// desktops have it; a design that shows the hand over them sets it on its
+// theme:
 //
 //	th = th.Set(ui.ControlCursorKey, ggui.CursorShapePointer)
 //
@@ -25,4 +27,12 @@ func controlCursor(t *theme.Theme) ggui.CursorShape {
 		return c
 	}
 	return ggui.CursorShapeDefault
+}
+
+// hitControlCursor shows t's cursor over r, for a control that asks for none
+// where the theme does not.
+func hitControlCursor(dst *ggui.Canvas, r ggui.Rect, t *theme.Theme) {
+	if c := controlCursor(t); c != ggui.CursorShapeDefault {
+		dst.HitCursor(r, c)
+	}
 }
