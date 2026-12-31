@@ -41,6 +41,7 @@ type menuItemWidget struct {
 	hoverDrift   *bool
 
 	desc     *widget.TextWidget // the line under the label, if any
+	descText string
 	descSize ggui.Size
 
 	icon        ggui.Widget
@@ -119,7 +120,7 @@ func (it *menuItemWidget) Icon(w ggui.Widget) *menuItemWidget {
 // Description puts a smaller, muted line under the label.
 func (it *menuItemWidget) Description(s string) *menuItemWidget {
 	defer property.Watch(&it.props, &it.desc)()
-	it.desc = nil
+	it.desc, it.descText = nil, s
 	if s != "" {
 		it.desc = widget.Text(s).NoWrap() // layoutRow styles it
 	}
@@ -200,7 +201,7 @@ func (it *menuItemWidget) isChecked() bool {
 // Describe implements ggui.Describer: whether a checkable row is checked
 // and whether a submenu is showing.
 func (it *menuItemWidget) Describe() ggui.SemanticsNode {
-	n := ggui.SemanticsNode{Role: it.inter.Role, Name: it.inter.SemanticName(), Disabled: it.inter.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
+	n := ggui.SemanticsNode{Role: it.inter.Role, Name: it.inter.SemanticName(), Description: it.descText, Disabled: it.inter.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
 	if it.checkable {
 		n.Checked = ggui.Tri(it.isChecked())
 		// A combobox's option is selected, as a Select's is, when checked.

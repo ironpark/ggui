@@ -172,3 +172,12 @@ func TestStylesGoWithTheirTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestMenuDescriptionIsRead(t *testing.T) {
+	t.Parallel()
+	p := openContextMenu(t, theme.Default(), ui.MenuItem("Row", nil).Description("below"))
+	n, ok := p.Semantics().Find(ggui.RoleMenuItem, "Row")
+	if !ok || n.Description != "below" {
+		t.Fatalf("the row is described as %q, want %q", n.Description, "below")
+	}
+}
