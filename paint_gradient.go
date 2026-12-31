@@ -119,6 +119,37 @@ func (g Gradient) StartAngle(rad float64) Gradient {
 // IsZero reports whether g has no stops and so fills nothing.
 func (g Gradient) IsZero() bool { return len(g.stops) == 0 }
 
+// Equal reports whether g and other describe the same gradient.
+func (g Gradient) Equal(other Gradient) bool {
+	if g.kind != other.kind || len(g.stops) != len(other.stops) ||
+		!sameFloat(g.angle, other.angle) ||
+		!sameFloat(g.cx, other.cx) ||
+		!sameFloat(g.cy, other.cy) ||
+		!sameFloat(g.radius, other.radius) {
+		return false
+	}
+	for i := range g.stops {
+		if !sameFloat(g.stops[i].Offset, other.stops[i].Offset) || !sameGradientColor(g.stops[i].Color, other.stops[i].Color) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameFloat(a, b float64) bool { return a == b || (a != a && b != b) }
+
+func sameGradientColor(a, b color.Color) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if IsEnvColor(a) || IsEnvColor(b) {
+		return xutil.Same(a, b)
+	}
+	r1, g1, b1, a1 := a.RGBA()
+	r2, g2, b2, a2 := b.RGBA()
+	return r1 == r2 && g1 == g2 && b1 == b2 && a1 == a2
+}
+
 // Themed reports whether a stop is an EnvColor, which Resolve resolves: a
 // widget that takes a Gradient lays out again when one comes or goes, as it
 // would for a themed color, so that Resolve runs.

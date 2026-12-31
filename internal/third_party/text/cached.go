@@ -252,6 +252,13 @@ func (b *GlyphBatch) AddCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face
 				Y: fixed.Int26_6(cg.subpixelY),
 			},
 		}
+		isColored := g.glyphColored(args)
+		if isColored {
+			b.hasColored = true
+		}
+		if b.Filter == GlyphsMonochrome && isColored || b.Filter == GlyphsColorOnly && !isColored {
+			continue
+		}
 		img := g.glyphImage(args)
 		if img == nil {
 			continue
@@ -275,7 +282,7 @@ func (b *GlyphBatch) AddCachedGlyphs(dst *ggfx.Image, glyphs []CachedGlyph, face
 			Y:          float64(cg.minY) + ty,
 			ColorScale: drawOp.ColorScale,
 		}
-		if g.glyphColored(args) {
+		if isColored {
 			e.ColorScale = colored
 		}
 		*b.entries = append(*b.entries, e)

@@ -87,7 +87,7 @@ func (t *TextWidget) lineStyles(line string) []paragraph.LineStyle {
 // paintBidi draws line i in visual order, aligned at align in r, and
 // reports whether it did; a line that needs no reordering is left to the
 // caller.
-func (t *TextWidget) paintBidi(batch *text.GlyphBatch, dst *ggui.Canvas, i int, r ggui.Rect, align float64, col color.Color, radians float64) bool {
+func (t *TextWidget) paintBidi(batch *text.GlyphBatch, dst *ggui.Canvas, img *ggfx.Image, i int, r ggui.Rect, align float64, col color.Color, radians float64) bool {
 	if t.bidi == nil || i >= len(t.bidi.lines) || t.bidi.lines[i] == nil {
 		return false
 	}
@@ -106,7 +106,7 @@ func (t *TextWidget) paintBidi(batch *text.GlyphBatch, dst *ggui.Canvas, i int, 
 			op.GeoM.Translate(center.X*scale, center.Y*scale)
 		}
 	}
-	paragraph.DrawBatch(batch, dst.Image, &t.bidi.pieceOp, paragraph.DrawSpec{
+	paragraph.DrawBatch(batch, img, &t.bidi.pieceOp, paragraph.DrawSpec{
 		S: line, Pieces: ps, Styles: t.bidi.styles[i], Scale: scale / bidiScale, Baseline: baseline,
 	}, func(int) color.Color { return col }, placeFn)
 	return true
@@ -183,16 +183,19 @@ type textEmojiRun struct {
 // textOpts are the setters of a Text that few Texts call, kept apart so
 // that the rest do not carry them.
 type textOpts struct {
-	format        string
-	formatArgs    []any
-	contentSrc    ggui.Readable[string]
-	styleKey      ggui.EnvKey[ggui.TextStyle]
-	styleFallback ggui.TextStyle
-	colorSrc      ggui.Source[color.Color]
-	sizeSrc       ggui.Source[float64]
-	lazyGlyphs    [][]text.LazyGlyph // fallback per-line cache when a MultiFace line uses a non-primary face
-	emojiRuns     [][]textEmojiRun   // per-line cached shaped runs when a line may contain color emoji
-	env           ggui.Env
+	format          string
+	formatArgs      []any
+	contentSrc      ggui.Readable[string]
+	styleKey        ggui.EnvKey[ggui.TextStyle]
+	styleFallback   ggui.TextStyle
+	colorSrc        ggui.Source[color.Color]
+	sizeSrc         ggui.Source[float64]
+	lazyGlyphs      [][]text.LazyGlyph // fallback per-line cache when a MultiFace line uses a non-primary face
+	emojiRuns       [][]textEmojiRun   // per-line cached shaped runs when a line may contain color emoji
+	env             ggui.Env
+	effects         textEffects
+	resolvedEffects textEffects
+	effectsResolved bool
 }
 
 // options returns the Text's textOpts, making them on first use.
@@ -327,6 +330,48 @@ func (t *TextWidget) BindColor(src ggui.Source[color.Color]) *TextWidget {
 	o := t.options()
 	if !property.Same(o.colorSrc, src) {
 		o.colorSrc = src
+		t.props.Changed()
+	}
+	return t
+}
+
+// Gradient fills the text's monochrome glyphs with g across the text's own
+// box while preserving color emoji in their original colors. Passing a zero
+// Gradient clears it and restores solid Color rendering.
+func (t *TextWidget) Gradient(g ggui.Gradient) *TextWidget {
+	o := t.options()
+	if !o.effects.gradient.Equal(g) {
+		o.effects.gradient = g
+		o.effectsResolved = false
+		t.props.Changed()
+	}
+	return t
+}
+
+// Outline draws a circular stroke of width logical pixels in c behind the
+// text's glyphs. Passing width <= 0 or a nil color clears the outline.
+func (t *TextWidget) Outline(width float64, c color.Color) *TextWidget {
+	if !(width > 0) || !finiteFloat64(width) || c == nil {
+		width, c = 0, nil
+	}
+	o := t.options()
+	if !sameFloat64(o.effects.outlineWidth, width) || !sameColorValue(o.effects.outlineColor, c) {
+		o.effects.outlineWidth = width
+		o.effects.outlineColor = c
+		o.effectsResolved = false
+		t.props.Changed()
+	}
+	return t
+}
+
+// Shadow draws a glyph-shaped shadow or glow behind the text. A zero Offset
+// with positive Blur produces a glow around the glyphs; a nil Color clears
+// the shadow.
+func (t *TextWidget) Shadow(s ggui.ShadowStyle) *TextWidget {
+	o := t.options()
+	if !sameShadowStyleValue(o.effects.shadow, s) {
+		o.effects.shadow = s
+		o.effectsResolved = false
 		t.props.Changed()
 	}
 	return t
@@ -574,6 +619,8 @@ func (t *TextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		if o.sizeSrc != nil {
 			ts.Size = reactive.Get(o.sizeSrc)
 		}
+		o.resolvedEffects = o.effects.resolve(env)
+		o.effectsResolved = true
 	}
 	own := style.Merge(ts)
 	t.resolved = env.ResolveText(own)
@@ -749,6 +796,16 @@ func (t *TextWidget) drawnRect(r ggui.Rect) ggui.Rect {
 	return ggui.Rct(ggui.Pt(x, r.Origin.Y), ggui.Sz(w, h))
 }
 
+func (t *TextWidget) activeEffects() textEffects {
+	if t.opts == nil {
+		return textEffects{}
+	}
+	if t.opts.effectsResolved {
+		return t.opts.resolvedEffects
+	}
+	return t.opts.effects.resolve(t.opts.env)
+}
+
 func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) {
 	if t.value != "" && !dst.Named(r) {
 		dst.Leaf(r, ggui.SemanticsNode{Role: roleOr(t.role, ggui.RoleText), Name: t.value})
@@ -764,8 +821,59 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 	if t.value != "" {
 		dst.RecordStrictText(drawn, col, t.value)
 	}
+	eff := t.activeEffects()
+	if eff.active() && t.value != "" {
+		if t.rich != nil && dst != nil {
+			t.layoutLines(t.rich.maxW, t.rich.env, sanitizeScale(dst.Scale()))
+		}
+		align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
+		gw, gh := t.natural.W, t.natural.H
+		if !(gw > 0) || !(gh > 0) {
+			gw, gh = r.Size.W, r.Size.H
+		}
+		gx := r.Origin.X + (r.Size.W-gw)*align
+		gradBounds := ggui.Rct(ggui.Pt(gx, r.Origin.Y), ggui.Sz(gw, gh))
+		bounds := gradBounds
+		if radians != 0 {
+			bounds = rotatedAABB(gradBounds, r.Center(), radians)
+			gradBounds = bounds
+		}
+		overhang := max(4.0, t.current().Size*0.35)
+		extraCull := max(eff.outlineWidth, max(eff.shadow.Spread, 0)+1.5*max(eff.shadow.Blur, 0)) + max(math.Abs(eff.shadow.Offset.X), math.Abs(eff.shadow.Offset.Y))
+		paintTextEffectsBridge(
+			dst,
+			bounds,
+			gradBounds,
+			overhang,
+			eff.gradient,
+			eff.outlineWidth,
+			eff.outlineColor,
+			eff.shadow,
+			func(img *ggfx.Image, mono bool) bool {
+				filter := text.GlyphsAll
+				if mono {
+					filter = text.GlyphsMonochrome
+				}
+				return t.drawLinesInto(dst, img, r, radians, color.White, filter, extraCull)
+			},
+			func(img *ggfx.Image) {
+				t.drawLinesInto(dst, img, r, radians, color.White, text.GlyphsColorOnly, extraCull)
+			},
+			func(img *ggfx.Image) {
+				t.drawLinesInto(dst, img, r, radians, col, text.GlyphsAll, 0)
+			},
+		)
+		return
+	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
 		return
+	}
+	t.drawLinesInto(dst, dst.Image, r, radians, col, text.GlyphsAll, 0)
+}
+
+func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rect, radians float64, col color.Color, filter text.GlyphFilter, extraCull float64) bool {
+	if dst == nil || img == nil || img.Bounds().Empty() {
+		return false
 	}
 	scale := sanitizeScale(dst.Scale())
 	if t.rich != nil {
@@ -786,15 +894,15 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 	if upright && lastLine > 32 {
 		if clip, clipped := dst.ClipBounds(); clipped {
 			if sp := t.spacing(); sp > 0 {
-				visTop := clip.Origin.Y - r.Origin.Y - t.lead - sp - 2
-				visBot := clip.Origin.Y + clip.Size.H - r.Origin.Y - t.lead + sp + 2
+				visTop := clip.Origin.Y - r.Origin.Y - t.lead - sp - extraCull - 2
+				visBot := clip.Origin.Y + clip.Size.H - r.Origin.Y - t.lead + sp + extraCull + 2
 				firstLine = max(0, int(math.Floor(visTop/sp))-1)
 				lastLine = min(len(t.lines), int(math.Ceil(visBot/sp))+1)
 			}
 		}
 	}
-	var batch text.GlyphBatch
-	defer batch.Flush(dst.Image)
+	batch := text.GlyphBatch{Filter: filter}
+	defer batch.Flush(img)
 	for i := firstLine; i < lastLine; i++ {
 		line := t.lines[i]
 		lw := t.widths[i]
@@ -807,11 +915,11 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		x := r.Origin.X + (r.Size.W-lw)*align
 		y := t.lineY(r, i)
 		// A line's glyphs can reach past its box, by an accent, a tall
-		// emoji or a long tail, by up to a line more.
-		if upright && !dst.Draws(ggui.Rct(ggui.Pt(x, y), ggui.Sz(max(r.Size.W, lw), t.spacing())), t.spacing()) {
+		// emoji or a long tail, by up to a line more (plus effect reach).
+		if upright && !dst.Draws(ggui.Rct(ggui.Pt(x, y), ggui.Sz(max(r.Size.W, lw), t.spacing())), t.spacing()+extraCull) {
 			continue
 		}
-		if t.paintBidi(&batch, dst, i, r, align, col, radians) {
+		if t.paintBidi(&batch, dst, img, i, r, align, col, radians) {
 			continue
 		}
 		op.GeoM.Reset()
@@ -827,16 +935,16 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		}
 		if cachedGlyphs {
 			if len(t.glyphs[i]) > 0 {
-				batch.AddCachedGlyphs(dst.Image, t.glyphs[i], t.glyphFace, &op)
+				batch.AddCachedGlyphs(img, t.glyphs[i], t.glyphFace, &op)
 				continue
 			}
 			if t.opts != nil {
 				if i < len(t.opts.lazyGlyphs) && len(t.opts.lazyGlyphs[i]) > 0 {
-					batch.AddLazyGlyphs(dst.Image, t.opts.lazyGlyphs[i], &op)
+					batch.AddLazyGlyphs(img, t.opts.lazyGlyphs[i], &op)
 					continue
 				}
 				if i < len(t.opts.emojiRuns) && len(t.opts.emojiRuns[i]) > 0 {
-					addEmojiRuns(&batch, dst.Image, t.opts.emojiRuns[i], &op)
+					addEmojiRuns(&batch, img, t.opts.emojiRuns[i], &op)
 					continue
 				}
 			}
@@ -844,9 +952,10 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		if face == nil {
 			face = faceOf(st, scale)
 		}
-		t.drawLine(&batch, dst.Image, i, line, face, scale, gen, &op)
+		t.drawLine(&batch, img, i, line, face, scale, gen, &op)
 		cachedGlyphs = t.glyphScale == scale && t.glyphGen == gen && t.glyphFace != nil && len(t.glyphs) == len(t.lines)
 	}
+	return batch.HasColored()
 }
 
 func addEmojiRuns(batch *text.GlyphBatch, dst *ggfx.Image, runs []textEmojiRun, op *text.DrawOptions) {

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/grapheme"
 	"github.com/ironpark/ggui/internal/paragraph"
@@ -26,6 +27,7 @@ type TextSpan struct {
 	strike     bool
 	background color.Color // behind the span's text, nil for none
 	box        spanBox
+	effects    textEffects
 	onTap      func()
 	name       string
 	url        string
@@ -125,6 +127,7 @@ func sameTextSpanSlice(a, b []TextSpan) bool {
 			!sameTextStyleValue(sa.style, sb.style) ||
 			!sameColorValue(sa.background, sb.background) ||
 			!sa.box.same(sb.box) ||
+			!sa.effects.same(sb.effects) ||
 			!xutil.Same(sa.widget, sb.widget) {
 			return false
 		}
@@ -189,6 +192,33 @@ func (s TextSpan) Style(ts ggui.TextStyle) TextSpan { s.style = s.style.Merge(ts
 
 // Color sets the span's color; nil inherits the paragraph's.
 func (s TextSpan) Color(c color.Color) TextSpan { s.style.Color = c; return s }
+
+// Gradient fills the span's monochrome glyphs with g across the span's glyph
+// bounds while preserving color emoji in their original colors. Passing a zero
+// Gradient clears it.
+func (s TextSpan) Gradient(g ggui.Gradient) TextSpan {
+	s.effects.gradient = g
+	return s
+}
+
+// Outline draws a circular stroke of width logical pixels in c behind the
+// span's glyphs. Passing width <= 0 or a nil color clears the outline.
+func (s TextSpan) Outline(width float64, c color.Color) TextSpan {
+	if !(width > 0) || !finiteFloat64(width) || c == nil {
+		width, c = 0, nil
+	}
+	s.effects.outlineWidth = width
+	s.effects.outlineColor = c
+	return s
+}
+
+// Shadow draws a glyph-shaped shadow or glow behind the span's glyphs. A zero
+// Offset with positive Blur produces a glow around the glyphs; a nil Color
+// clears the shadow.
+func (s TextSpan) Shadow(sh ggui.ShadowStyle) TextSpan {
+	s.effects.shadow = sh
+	return s
+}
 
 // Font sets the span's face; nil inherits.
 func (s TextSpan) Font(f *ggui.Font) TextSpan { s.style.Font = f; return s }
@@ -258,6 +288,7 @@ const (
 	lineHasBox uint8 = 1 << iota
 	lineHasDeco
 	lineHasObj
+	lineHasFX
 )
 
 // RichTextWidget draws a paragraph of styled spans. Build one with
@@ -280,12 +311,15 @@ type RichTextWidget struct {
 	cur            []TextSpan
 	backgrounds    []color.Color      // resolved background per span in cur, kept apart so sameSpan sees unresolved spans
 	borders        []color.Color      // resolved border color per span in cur, as backgrounds is
+	effects        []textEffects      // resolved glyph effects per span in cur
 	objects        []paragraph.Object // the box of each span in cur that is a WidgetSpan
 	hasObjects     bool               // a span in cur is a WidgetSpan
 	hasBoxes       bool               // a span in cur has a resolved background or border
 	hasDecorations bool               // a span in cur has underline or strikethrough
-	hasEnvColor    bool               // a span in cur uses an EnvColor in text, background, or border
-	lineFlags      []uint8            // per-line bitmask of lineHasBox|lineHasDeco|lineHasObj
+	hasEffects     bool               // a span in cur has a resolved gradient, outline, or shadow
+	maxEffectReach float64            // max logical reach of any effect span, for line culling
+	hasEnvColor    bool               // a span in cur uses an EnvColor in text, background, border, or effects
+	lineFlags      []uint8            // per-line bitmask of lineHasBox|lineHasDeco|lineHasObj|lineHasFX
 	runsEnvText    ggui.TextStyle     // env.Text() when resolveBoxes/layoutRuns last ran
 	runsTextScale  float64            // env.TextScale() when layoutRuns last ran
 	runsStyle      ggui.TextStyle     // t.style when resolveBoxes/layoutRuns last ran
@@ -586,14 +620,18 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(p.Size)
 }
 
-// resolveBoxes resolves each span's background and border color here for
-// the paint, which has no Env.
+// resolveBoxes resolves each span's background, border, and glyph effect colors
+// here for Paint, which has no Env.
 func (t *RichTextWidget) resolveBoxes(env ggui.Env) {
 	t.backgrounds = slices.Grow(t.backgrounds[:0], len(t.cur))[:len(t.cur)]
 	t.borders = slices.Grow(t.borders[:0], len(t.cur))[:len(t.cur)]
+	t.effects = slices.Grow(t.effects[:0], len(t.cur))[:len(t.cur)]
 	t.hasBoxes = false
+	t.hasEffects = false
+	t.maxEffectReach = 0
 	for i, sp := range t.cur {
 		t.backgrounds[i], t.borders[i] = nil, nil
+		t.effects[i] = textEffects{}
 		if sp.background != nil {
 			if ggui.IsEnvColor(sp.background) {
 				t.hasEnvColor = true
@@ -610,6 +648,22 @@ func (t *RichTextWidget) resolveBoxes(env ggui.Env) {
 			t.borders[i] = ggui.ResolveColor(sp.box.borderColor, env)
 			if t.borders[i] != nil {
 				t.hasBoxes = true
+			}
+		}
+		if sp.effects.active() {
+			if sp.effects.themed() {
+				t.hasEnvColor = true
+			}
+			eff := sp.effects.resolve(env)
+			t.effects[i] = eff
+			if eff.active() {
+				t.hasEffects = true
+				reach := eff.outlineWidth
+				if eff.shadow.Color != nil {
+					sReach := max(eff.shadow.Spread, 0) + 1.5*max(eff.shadow.Blur, 0) + max(math.Abs(eff.shadow.Offset.X), math.Abs(eff.shadow.Offset.Y))
+					reach = max(reach, sReach)
+				}
+				t.maxEffectReach = max(t.maxEffectReach, reach)
 			}
 		}
 	}
@@ -687,12 +741,12 @@ func (t *RichTextWidget) runStyle(i int) ggui.TextStyle {
 // sameSpan compares spans by what they show, and their tap by presence.
 func sameSpan(a, b TextSpan) bool {
 	return a.text == b.text && sameTextStyleValue(a.style, b.style) && a.underline == b.underline && a.strike == b.strike &&
-		sameColorValue(a.background, b.background) && a.box.same(b.box) && a.name == b.name && (a.onTap == nil) == (b.onTap == nil) &&
+		sameColorValue(a.background, b.background) && a.box.same(b.box) && a.effects.same(b.effects) && a.name == b.name && (a.onTap == nil) == (b.onTap == nil) &&
 		xutil.Same(a.widget, b.widget) && a.alt == b.alt
 }
 
 func (t *RichTextWidget) rebuildLineFlags() {
-	if !t.hasBoxes && !t.hasDecorations && !t.hasObjects {
+	if !t.hasBoxes && !t.hasDecorations && !t.hasObjects && !t.hasEffects {
 		t.lineFlags = t.lineFlags[:0]
 		return
 	}
@@ -716,9 +770,16 @@ func (t *RichTextWidget) rebuildLineFlags() {
 			if t.hasObjects && st.Object != nil {
 				fl |= lineHasObj
 			}
+			if t.spanHasEffect(spanIdx) && st.Object == nil {
+				fl |= lineHasFX
+			}
 		}
 		t.lineFlags[i] = fl
 	}
+}
+
+func (t *RichTextWidget) spanHasEffect(spanIdx int) bool {
+	return t.hasEffects && spanIdx >= 0 && spanIdx < len(t.effects) && t.effects[spanIdx].active()
 }
 
 // Baseline implements Baseliner: the first line's baseline.
@@ -775,6 +836,11 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		overrideColor = ggui.ResolveColor(readPaintSource(dst, r, t.colorSrc), t.colorEnv)
 	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
+		// Record effect damage bounds even on headless canvases so partial
+		// paint tracking sees shadow/outline overhang.
+		if t.hasEffects && dst != nil {
+			t.paintEffectSpans(dst, r, align, 1, 0, len(p.Lines), nil)
+		}
 		// With nothing to draw into, a span's widget is still painted
 		// for what it registers.
 		if t.hasObjects {
@@ -791,7 +857,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	firstLine, lastLine := 0, len(p.Lines)
 	if lastLine > 32 {
 		if clip, clipped := dst.ClipBounds(); clipped {
-			pad := p.MaxLineH + 2
+			pad := p.MaxLineH + t.maxEffectReach + 2
 			visTop := clip.Origin.Y - r.Origin.Y - pad
 			visBot := clip.Origin.Y + clip.Size.H - r.Origin.Y + pad
 			firstLine = p.LineAt(visTop)
@@ -803,6 +869,10 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				lastLine++
 			}
 		}
+	}
+	if t.hasEffects {
+		t.paintWithEffects(dst, r, align, scale, firstLine, lastLine, overrideColor)
+		return
 	}
 	var batch text.GlyphBatch
 	for i := firstLine; i < lastLine; i++ {
@@ -843,6 +913,187 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	}
 	batch.Flush(dst.Image)
+}
+
+func (t *RichTextWidget) paintWithEffects(dst *ggui.Canvas, r ggui.Rect, align, scale float64, firstLine, lastLine int, overrideColor color.Color) {
+	p := &t.para
+	// 1. Span background/border boxes sit behind every glyph shadow, outline, and fill.
+	if t.hasBoxes {
+		for i := firstLine; i < lastLine; i++ {
+			if i < len(t.lineFlags) && t.lineFlags[i]&lineHasBox == 0 {
+				continue
+			}
+			ln := &p.Lines[i]
+			top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
+			if !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h)), h+t.maxEffectReach) {
+				continue
+			}
+			t.paintBoxes(dst, r, ln, r.Origin.X+p.LineX(i, r.Size.W, align))
+		}
+	}
+	// 2. Effect spans (shadow -> outline -> gradient/fill).
+	t.paintEffectSpans(dst, r, align, scale, firstLine, lastLine, overrideColor)
+	// 3. Plain spans without effects, batched cleanly on top of adjacent glow/outline edges.
+	var batch text.GlyphBatch
+	for i := firstLine; i < lastLine; i++ {
+		ln := &p.Lines[i]
+		top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
+		if !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h)), h+t.maxEffectReach) {
+			continue
+		}
+		x := r.Origin.X + p.LineX(i, r.Size.W, align)
+		col := func(style int) color.Color {
+			if overrideColor != nil {
+				return overrideColor
+			}
+			return t.runStyle(ln.Styles[style].Run).Color
+		}
+		var filter func(int) bool
+		if i < len(t.lineFlags) && t.lineFlags[i]&lineHasFX != 0 {
+			filter = func(style int) bool {
+				run := ln.Styles[style].Run
+				return run < 0 || !t.spanHasEffect(p.Runs[run].Span)
+			}
+		}
+		paragraph.DrawBatch(&batch, dst.Image, &t.pieceOp, paragraph.DrawSpec{
+			S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale, PieceFilter: filter,
+		}, col, func(op *text.DrawOptions) {
+			op.GeoM.Translate(x*scale, r.Origin.Y*scale)
+		})
+	}
+	batch.Flush(dst.Image)
+	// 4. Decorations and embedded WidgetSpans.
+	for i := firstLine; i < lastLine; i++ {
+		var flags uint8
+		if i < len(t.lineFlags) {
+			flags = t.lineFlags[i]
+		}
+		if flags&(lineHasDeco|lineHasObj) == 0 {
+			continue
+		}
+		ln := &p.Lines[i]
+		top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
+		if !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h)), h+t.maxEffectReach) {
+			continue
+		}
+		x := r.Origin.X + p.LineX(i, r.Size.W, align)
+		if flags&lineHasDeco != 0 {
+			t.paintDecorations(dst, r, ln, x)
+		}
+		if flags&lineHasObj != 0 {
+			t.paintObjects(dst, r, ln, x)
+		}
+	}
+}
+
+func (t *RichTextWidget) spanPieceBounds(r ggui.Rect, align float64, fromLine, toLine, spanIdx int) (bounds ggui.Rect, maxSize float64) {
+	p := &t.para
+	for i := fromLine; i < toLine; i++ {
+		if i < len(t.lineFlags) && t.lineFlags[i]&lineHasFX == 0 {
+			continue
+		}
+		ln := &p.Lines[i]
+		x := r.Origin.X + p.LineX(i, r.Size.W, align)
+		for _, pc := range ln.Pieces {
+			if pc.Object {
+				continue
+			}
+			runIdx := ln.Styles[pc.Style].Run
+			if runIdx < 0 || p.Runs[runIdx].Span != spanIdx {
+				continue
+			}
+			rs := t.runStyle(runIdx)
+			maxSize = max(maxSize, rs.Size)
+			pr := ggui.Rct(
+				ggui.Pt(x+pc.X, r.Origin.Y+ln.Baseline-ln.Ascent),
+				ggui.Sz(pc.W, ln.Ascent+ln.Descent),
+			)
+			if bounds.Empty() {
+				bounds = pr
+			} else {
+				bounds = bounds.Union(pr)
+			}
+		}
+	}
+	return bounds, maxSize
+}
+
+func (t *RichTextWidget) drawSpanInto(img *ggfx.Image, r ggui.Rect, align, scale float64, firstLine, lastLine, spanIdx int, colFn func(*paragraph.Line, int) color.Color, filter text.GlyphFilter) bool {
+	if img == nil || img.Bounds().Empty() {
+		return false
+	}
+	p := &t.para
+	batch := text.GlyphBatch{Filter: filter}
+	defer batch.Flush(img)
+	for i := firstLine; i < lastLine; i++ {
+		if i < len(t.lineFlags) && t.lineFlags[i]&lineHasFX == 0 {
+			continue
+		}
+		ln := &p.Lines[i]
+		x := r.Origin.X + p.LineX(i, r.Size.W, align)
+		pieceFilter := func(style int) bool {
+			runIdx := ln.Styles[style].Run
+			return runIdx >= 0 && p.Runs[runIdx].Span == spanIdx
+		}
+		paragraph.DrawBatch(&batch, img, &t.pieceOp, paragraph.DrawSpec{
+			S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale, PieceFilter: pieceFilter,
+		}, func(style int) color.Color {
+			return colFn(ln, style)
+		}, func(op *text.DrawOptions) {
+			op.GeoM.Translate(x*scale, r.Origin.Y*scale)
+		})
+	}
+	return batch.HasColored()
+}
+
+func (t *RichTextWidget) paintEffectSpans(dst *ggui.Canvas, r ggui.Rect, align, scale float64, firstLine, lastLine int, overrideColor color.Color) {
+	p := &t.para
+	for spanIdx, eff := range t.effects {
+		if !eff.active() {
+			continue
+		}
+		visBounds, maxSize := t.spanPieceBounds(r, align, firstLine, lastLine, spanIdx)
+		if visBounds.Empty() {
+			continue
+		}
+		gradBounds := visBounds
+		if !eff.gradient.IsZero() && (firstLine > 0 || lastLine < len(p.Lines)) {
+			if full, _ := t.spanPieceBounds(r, align, 0, len(p.Lines), spanIdx); !full.Empty() {
+				gradBounds = full
+			}
+		}
+		overhang := max(4.0, maxSize*0.35)
+		whiteCol := func(*paragraph.Line, int) color.Color { return color.White }
+		fillCol := func(ln *paragraph.Line, style int) color.Color {
+			if overrideColor != nil {
+				return overrideColor
+			}
+			return t.runStyle(ln.Styles[style].Run).Color
+		}
+		paintTextEffectsBridge(
+			dst,
+			visBounds,
+			gradBounds,
+			overhang,
+			eff.gradient,
+			eff.outlineWidth,
+			eff.outlineColor,
+			eff.shadow,
+			func(img *ggfx.Image, mono bool) bool {
+				filter := text.GlyphsAll
+				if mono {
+					filter = text.GlyphsMonochrome
+				}
+				return t.drawSpanInto(img, r, align, scale, firstLine, lastLine, spanIdx, whiteCol, filter)
+			},
+			func(img *ggfx.Image) {
+				t.drawSpanInto(img, r, align, scale, firstLine, lastLine, spanIdx, whiteCol, text.GlyphsColorOnly)
+			},
+			func(img *ggfx.Image) {
+				t.drawSpanInto(img, r, align, scale, firstLine, lastLine, spanIdx, fillCol, text.GlyphsAll)
+			},
+		)
+	}
 }
 
 // paintObjects paints the widgets of the WidgetSpans on the line ln, laid
@@ -945,17 +1196,34 @@ func (t *RichTextWidget) paintDecorations(dst *ggui.Canvas, r ggui.Rect, ln *par
 		if pc.Object {
 			continue
 		}
-		span := t.cur[t.para.Runs[st.Run].Span]
+		spanIdx := t.para.Runs[st.Run].Span
+		span := t.cur[spanIdx]
+		if !span.underline && !span.strike {
+			continue
+		}
 		rs := t.runStyle(st.Run)
 		thick := max(1/scale, rs.Size/14)
+		var grad ggui.Gradient
+		var gradBounds ggui.Rect
+		if t.spanHasEffect(spanIdx) && !t.effects[spanIdx].gradient.IsZero() {
+			grad = t.effects[spanIdx].gradient
+			gradBounds, _ = t.spanPieceBounds(r, t.alignment(), 0, len(t.para.Lines), spanIdx)
+		}
+		fillDeco := func(dr ggui.Rect) {
+			if !grad.IsZero() && !gradBounds.Empty() {
+				dst.Clip(dr).FillGradientRect(gradBounds, grad)
+				return
+			}
+			dst.FillRect(dr, rs.Color)
+		}
 		if span.underline {
 			y := r.Origin.Y + ln.Baseline + max(1, rs.Size*0.08)
-			dst.FillRect(ggui.Rct(ggui.Pt(x+pc.X, y), ggui.Sz(pc.W, thick)), rs.Color)
+			fillDeco(ggui.Rct(ggui.Pt(x+pc.X, y), ggui.Sz(pc.W, thick)))
 		}
 		if span.strike {
 			// Through the middle of the lower case letters.
 			y := r.Origin.Y + ln.Baseline - rs.Size*0.3
-			dst.FillRect(ggui.Rct(ggui.Pt(x+pc.X, y), ggui.Sz(pc.W, thick)), rs.Color)
+			fillDeco(ggui.Rct(ggui.Pt(x+pc.X, y), ggui.Sz(pc.W, thick)))
 		}
 	}
 }
@@ -1281,8 +1549,12 @@ func (t *RichTextWidget) textOffset(n int) int {
 // the Text's own merged onto the one it inherits.
 func (t *TextWidget) layoutRich(c ggui.Constraints, env ggui.Env, style ggui.TextStyle) ggui.Size {
 	r := &t.rich.w
-	if len(r.cur) != 1 || r.cur[0].text != t.value {
-		r.spans.Set([]TextSpan{Span(t.value)})
+	sp := Span(t.value)
+	if t.opts != nil {
+		sp.effects = t.opts.effects
+	}
+	if len(r.cur) != 1 || !sameSpan(r.cur[0], sp) {
+		r.spans.Set([]TextSpan{sp})
 	}
 	r.style = style
 	if t.opts != nil {

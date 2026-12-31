@@ -32,6 +32,12 @@ var TextEngineStyle any
 // type names a root type, so it is typed by its user, package widget.
 var CanvasSpace any
 
+// PaintTextEffects composites glyph-level gradient fill, outline, and
+// shadow/glow effects onto a *ggui.Canvas using its pooled layer textures
+// and partial-paint damage tracking. Package ggui sets it at init; package
+// widget asserts its exact signature.
+var PaintTextEffects any
+
 // RecordEnv is the environment variable ggui record starts an app with, to
 // have it draw a tour registered with package record rather than open its
 // windows. Its value is a request that package record reads.

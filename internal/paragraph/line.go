@@ -954,6 +954,9 @@ type DrawSpec struct {
 	Styles   []LineStyle
 	Scale    float64
 	Baseline float64
+	// PieceFilter, when non-nil, limits drawing to pieces whose style index
+	// satisfies the predicate.
+	PieceFilter func(style int) bool
 }
 
 // Draw draws a laid-out line. spec.Scale is the Canvas's, spec.Baseline
@@ -981,6 +984,9 @@ func DrawBatch(batch *text.GlyphBatch, dst *ggfx.Image, op *text.DrawOptions, sp
 	for i := range spec.Pieces {
 		p := &spec.Pieces[i]
 		if p.Object {
+			continue
+		}
+		if spec.PieceFilter != nil && !spec.PieceFilter(p.Style) {
 			continue
 		}
 		st := spec.Styles[p.Style]

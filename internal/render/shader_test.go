@@ -16,6 +16,7 @@ func TestShadersCompile(t *testing.T) {
 		func() any { return sharedRoundRectImage() },
 		func() any { return sharedGradient() },
 		func() any { return sharedBlur() },
+		func() any { return sharedDilate() },
 	} {
 		if shader() == nil {
 			t.Fatal("missing shader")

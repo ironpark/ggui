@@ -217,17 +217,36 @@ func (c *glyphColors) of(g *LazyGlyph) *ggfx.ColorScale {
 
 const maxPooledGlyphEntries = 4096
 
+// GlyphFilter selects which glyphs a GlyphBatch submits.
+type GlyphFilter uint8
+
+const (
+	// GlyphsAll draws both monochrome and color glyphs (the default).
+	GlyphsAll GlyphFilter = iota
+	// GlyphsMonochrome draws only monochrome (alpha-mask) glyphs and records
+	// whether any color glyphs were skipped (see GlyphBatch.HasColored).
+	GlyphsMonochrome
+	// GlyphsColorOnly draws only color glyphs such as color emoji.
+	GlyphsColorOnly
+)
+
 // GlyphBatch collects realized glyph draws across multiple pieces, runs, or
 // lines so they are submitted to dst in a single DrawImages call on Flush.
 // The zero value is ready to use. Always call Flush(dst) to submit queued
 // glyphs and return the pooled scratch buffer.
 type GlyphBatch struct {
+	Filter     GlyphFilter
 	dst        *ggfx.Image
 	entries    *[]ggfx.ImageDraw
 	baseOp     ggfx.DrawImageOptions
 	pureTrans  bool
 	hasEntries bool
+	hasColored bool
 }
+
+// HasColored reports whether any color glyph was encountered by this batch
+// (including color glyphs skipped when Filter is GlyphsMonochrome).
+func (b *GlyphBatch) HasColored() bool { return b.hasColored }
 
 // AddLazyGlyphs queues glyphs to be drawn on dst with options.
 func (b *GlyphBatch) AddLazyGlyphs(dst *ggfx.Image, glyphs []LazyGlyph, options *DrawOptions) {
@@ -316,6 +335,13 @@ func (b *GlyphBatch) add(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.Dra
 		} else if !transformedRectOverlaps(geoM, g.ImageBounds, dstBounds) {
 			continue
 		}
+		colored := g.Colored()
+		if colored {
+			b.hasColored = true
+		}
+		if b.Filter == GlyphsMonochrome && colored || b.Filter == GlyphsColorOnly && !colored {
+			continue
+		}
 		img := g.Image()
 		if img == nil {
 			continue
@@ -342,7 +368,7 @@ func (b *GlyphBatch) add(dst *ggfx.Image, glyphs []LazyGlyph, drawOpIn *ggfx.Dra
 		if len(colors) > 0 {
 			e.ColorScale = *find.of(g)
 		}
-		if g.Colored() {
+		if colored {
 			// A color glyph must not be tinted by the text color, so only
 			// the alpha of the color scale is applied to it (see DrawOptions).
 			alpha := e.ColorScale.A()
