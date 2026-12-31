@@ -104,7 +104,6 @@ func (m *MenuWidget) Disabled(v bool) *MenuWidget {
 // hide closes any open submenus and hides m's popup.
 func (m *MenuWidget) hide() {
 	m.refocus = false
-	m.motion = controlkit.PointerMotion{}
 	m.closeSub()
 	if m.popup != nil {
 		m.popup.Hide()
