@@ -3,6 +3,7 @@ package ui
 import (
 	"image/color"
 	"math"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/layout"
@@ -42,6 +43,28 @@ type TooltipStyle struct {
 	// Gap is the room between the tip and what it explains, and Arrow how
 	// far the arrow stands out into it, zero for no arrow. Both are 4 unset.
 	Gap, Arrow layout.Length
+	// Motion is how the tip comes and goes, nil for the way every floating
+	// panel does.
+	Motion *TooltipMotion
+}
+
+// TooltipMotion is how the tips of a TooltipStyle come and go: they fade
+// and grow from 95% either way, over Duration along Easing. Styles with the
+// same *TooltipMotion are equal, so keep one rather than making it anew for
+// each theme:
+//
+//	var quick = &ui.TooltipMotion{Duration: 80 * time.Millisecond, InPlace: true}
+//
+// Under reduced motion there is none, whatever it says.
+type TooltipMotion struct {
+	// Duration is the time a tip takes, the theme's MotionFast at zero.
+	Duration time.Duration
+	// Easing is the curve of both ways, ggui.EaseOut when nil. What goes
+	// past the end of an overshooting one is cut off.
+	Easing ggui.Easing
+	// InPlace has the tip grow where it stands, from the edge that faces
+	// what it explains, without the few pixels a floating panel travels.
+	InPlace bool
 }
 
 // TooltipStyleKey is the token a theme keeps its TooltipStyle under.
