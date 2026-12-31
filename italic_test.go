@@ -1,6 +1,12 @@
 package ggui
 
-import "testing"
+import (
+	"os"
+	"testing"
+
+	"github.com/ironpark/ggui/internal/third_party/text"
+	"golang.org/x/image/font/gofont/goregular"
+)
 
 // Text styled Italic is set in its font's italic: the one WithItalic gave
 // it, inherited from an ancestor's style; a font with none stays upright,
@@ -34,5 +40,31 @@ func TestItalicTextTakesItsFontsItalic(t *testing.T) {
 		if i, _ := systemItalicFonts(); i != nil && sans.italicFace() != i {
 			t.Fatal("the interface font's italic is not the system's")
 		}
+	}
+}
+
+// A font given as its own italic draws upright text as well, so its
+// fallbacks do not lean; those of an italic of its own do.
+func TestFontThatIsItsOwnItalicDoesNotLean(t *testing.T) {
+	cjk, err := os.ReadFile("assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	font := func() *Font { return MustFont(goregular.TTF).Fallback(MustFont(cjk)) }
+	width := func(f *Font) int {
+		gs := text.AppendLazyGlyphs(nil, "\ud55c", f.face(48, WeightRegular), nil)
+		if len(gs) != 1 || gs[0].ImageBounds.Empty() {
+			t.Fatalf("%d glyphs", len(gs))
+		}
+		return gs[0].ImageBounds.Dx()
+	}
+	plain, self, italic := font(), font(), font()
+	self.WithItalic(self)
+	plain.WithItalic(italic)
+	if a, b := width(plain), width(self); a != b {
+		t.Fatalf("a fallback's glyph is %d wide, and %d in a font that is its own italic", a, b)
+	}
+	if a, b := width(plain), width(italic); b <= a {
+		t.Fatalf("a fallback's glyph is %d wide, and %d in an italic, want it leaning", a, b)
 	}
 }
