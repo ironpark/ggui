@@ -2853,3 +2853,56 @@ func TestMenuShrinkClampAndMenubarInertRegression(t *testing.T) {
 		t.Fatalf("after shrinking past highlighted row, Enter ran %q, want nothing", ran)
 	}
 }
+
+func TestMenuClickUpdatesCurrentAfterReopenAtSamePointerPos(t *testing.T) {
+	// Clicking a keep-open row at the exact same pointer coordinate after
+	// closing and reopening by keyboard must move the active highlight to the
+	// clicked row so a subsequent Enter activates it instead of the first row.
+	grid := ggui.State(false)
+	alphaCount := 0
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		m := ui.Menu("File",
+			ui.MenuItem("Alpha", func(ggui.UI) { alphaCount++ }),
+			ui.MenuCheck("Grid", grid),
+		)
+		m.Trigger().Key("reopen-trigger")
+		m.Popup().Key("reopen-popup")
+		return mcWrap(widget.Column(m))
+	}, ggui.Sz(320, 300))
+	defer p.Close()
+	p.Frame()
+
+	// 1. Open by pointer, click Grid (records pointer pos), close via trigger.
+	p.Tap("File")
+	p.Frame()
+	p.Tap("Grid")
+	p.Frame()
+	p.Tap("File")
+	p.Frame()
+
+	// 2. Reopen via keyboard (highlights Alpha), then click Grid at the same pos.
+	for range 4 {
+		if f, ok := p.Semantics().Focused(); ok && f.Role == ggui.RoleMenu && f.Name == "File" {
+			break
+		}
+		p.Type(ggui.Mods{}, ggui.KeyTab)
+		p.Frame()
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	p.Frame()
+	p.Tap("Grid")
+	p.Frame()
+
+	// 3. Pressing Enter must activate Grid (staying open), not Alpha.
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	p.Frame()
+	if alphaCount != 0 {
+		t.Fatalf("Enter activated Alpha (%d times) instead of clicked Grid row", alphaCount)
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleMenuItem, "Grid"); !ok {
+		t.Fatal("menu closed after pressing Enter on clicked KeepOpen Grid row")
+	}
+	if !reactive.Peek(grid) {
+		t.Fatal("Grid = false after 3 toggles, want true")
+	}
+}

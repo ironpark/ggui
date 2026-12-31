@@ -368,7 +368,8 @@ func TestCaretAtMatchesLinearScan(t *testing.T) {
 }
 
 func TestDrawCachesPlainAndRTLGlyphs(t *testing.T) {
-	t.Parallel()
+	// Not parallel: other parallel tests call SetNoFallback/AddFallbacks, which
+	// bumps global fontsys.ConfigGen and invalidates cached glyph faces.
 	st := Style{Font: fontsys.Builtin(), Size: 14, Weight: 400, LineHeight: 1.2}
 	img := ggfx.NewImage(300, 32)
 	var op text.DrawOptions
@@ -641,7 +642,8 @@ func TestCaretAtPaddingGapAdjacentToRTL(t *testing.T) {
 // PERF-12: LTR pieces containing emoji cache shaped LazyGlyph runs across frames
 // and invalidate cleanly on scale change.
 func TestDrawCachesLTREmojiRuns(t *testing.T) {
-	t.Parallel()
+	// Not parallel: other parallel tests call SetNoFallback/AddFallbacks, which
+	// bumps global fontsys.ConfigGen and invalidates cached drawFace mid-test.
 	data, err := os.ReadFile("../../assets/testdata/emoji-subset.ttf")
 	if err != nil {
 		t.Fatal(err)

@@ -581,10 +581,15 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 
 // HandlePointer implements PointerHandler.
 func (it *menuItemWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if ev.Kind == ggui.PointerDown && ev.Button == ggui.MouseButtonLeft && !it.inter.IsInert() && it.menu != nil && it.menu.parent != nil {
-		// Submenu overlays paint outside the root FocusTrap scope, so clicking
-		// inside a submenu blurs the root handler; request focus back on it.
-		it.menu.root().refocus = true
+	if ev.Kind == ggui.PointerDown && ev.Button == ggui.MouseButtonLeft && !it.inter.IsInert() {
+		if it.onHover != nil {
+			it.onHover()
+		}
+		if it.menu != nil && it.menu.parent != nil {
+			// Submenu overlays paint outside the root FocusTrap scope, so clicking
+			// inside a submenu blurs the root handler; request focus back on it.
+			it.menu.root().refocus = true
+		}
 	}
 	if ev.Kind == ggui.PointerMove {
 		var moved bool
