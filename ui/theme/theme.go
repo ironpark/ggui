@@ -253,7 +253,8 @@ func sameTokenVal(a, b any) (same bool) {
 
 // Set returns a copy of t with v stored under k, a token of the caller's own
 // that travels with the theme: a control set's colors, a brand's spacing. t is
-// not changed, so a theme can be derived from another.
+// not changed, so a theme can be derived from another. The theme t draws its
+// menus in, where that is another (MenuColorInverted), is given v as well.
 //
 //	var DangerColor = ggui.NewEnvKey[color.Color]("danger")
 //	th = th.Set(DangerColor, color.RGBA{0xd3, 0x2f, 0x2f, 0xff})
@@ -263,6 +264,9 @@ func (t *Theme) Set[T any](k ggui.EnvKey[T], v T) *Theme {
 	}
 	c := t.Clone()
 	c.ext = &tokenNode{key: k, val: v, next: c.ext}
+	if c.menu != nil { // Clone made it c's own
+		c.menu.ext = &tokenNode{key: k, val: v, next: c.menu.ext}
+	}
 	return c
 }
 
