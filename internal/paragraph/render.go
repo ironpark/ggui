@@ -153,6 +153,10 @@ func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
 		w := 0.0
 		for _, run := range sc.shaped[i] {
 			w += float64(run.Advance) / 64
+			if slant := r.slant(run.Face); slant != 0 {
+				// The top of its last glyph leans past where the run ends.
+				width = max(width, w+float64(slant)*st.Size)
+			}
 		}
 		width = max(width, w)
 	}
@@ -172,7 +176,7 @@ func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
 				continue
 			}
 			fontSize := float32(run.Size) / 64
-			if nextX, ok := sc.drawOutlineRun(run, fontSize, img, x, y); ok {
+			if nextX, ok := sc.drawOutlineRun(run, fontSize, r.slant(run.Face), img, x, y); ok {
 				x = nextX
 				continue
 			}
@@ -186,9 +190,10 @@ func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
 
 // drawOutlineRun rasterizes an outline-only shaped run using cached GlyphData
 // and sc's reusable vector.Rasterizer, matching render.Renderer.DrawShapedRunAt.
+// slant leans it about the baseline, as text.GoTextFace.Slant does.
 // It returns (0, false) if any glyph requires bitmap/SVG rendering so the caller
 // can fall back to render.Renderer.DrawShapedRunAt.
-func (sc *renderScratch) drawOutlineRun(run shaping.Output, fontSize float32, img *image.RGBA, startX, startY int) (int, bool) {
+func (sc *renderScratch) drawOutlineRun(run shaping.Output, fontSize, slant float32, img *image.RGBA, startX, startY int) (int, bool) {
 	cf := sc.faces[run.Face.Font]
 	if cf == nil || cf.face != run.Face {
 		return 0, false
@@ -220,7 +225,7 @@ func (sc *renderScratch) drawOutlineRun(run shaping.Output, fontSize float32, im
 					n = 3
 				}
 				for k := range n {
-					px := s.Args[k].X*scale + xPos
+					px := (s.Args[k].X+slant*s.Args[k].Y)*scale + xPos
 					py := -s.Args[k].Y*scale + yPos
 					if !hasOutline {
 						minX, maxX, minY, maxY = px, px, py, py
@@ -278,17 +283,17 @@ func (sc *renderScratch) drawOutlineRun(run shaping.Output, fontSize float32, im
 					if open {
 						f.ClosePath()
 					}
-					f.MoveTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos)
+					f.MoveTo((s.Args[0].X+slant*s.Args[0].Y)*scale+xPos, -s.Args[0].Y*scale+yPos)
 					open = true
 				case opentype.SegmentOpLineTo:
-					f.LineTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos)
+					f.LineTo((s.Args[0].X+slant*s.Args[0].Y)*scale+xPos, -s.Args[0].Y*scale+yPos)
 				case opentype.SegmentOpQuadTo:
-					f.QuadTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos,
-						s.Args[1].X*scale+xPos, -s.Args[1].Y*scale+yPos)
+					f.QuadTo((s.Args[0].X+slant*s.Args[0].Y)*scale+xPos, -s.Args[0].Y*scale+yPos,
+						(s.Args[1].X+slant*s.Args[1].Y)*scale+xPos, -s.Args[1].Y*scale+yPos)
 				case opentype.SegmentOpCubeTo:
-					f.CubeTo(s.Args[0].X*scale+xPos, -s.Args[0].Y*scale+yPos,
-						s.Args[1].X*scale+xPos, -s.Args[1].Y*scale+yPos,
-						s.Args[2].X*scale+xPos, -s.Args[2].Y*scale+yPos)
+					f.CubeTo((s.Args[0].X+slant*s.Args[0].Y)*scale+xPos, -s.Args[0].Y*scale+yPos,
+						(s.Args[1].X+slant*s.Args[1].Y)*scale+xPos, -s.Args[1].Y*scale+yPos,
+						(s.Args[2].X+slant*s.Args[2].Y)*scale+xPos, -s.Args[2].Y*scale+yPos)
 				}
 			}
 			if open {
@@ -427,6 +432,21 @@ func (r *textRenderer) faceAt(i int) *font.Face {
 	f := r.scratch.ownFace(cf.Font.Source(), wght, cf.Axis)
 	r.chain[i] = f
 	return f
+}
+
+// slant is how far the outlines of face lean, as fontsys.Font.Face leans
+// them in the same chain.
+func (r *textRenderer) slant(face *font.Face) float32 {
+	for i, f := range r.chain {
+		if f == face && f != nil {
+			slant := r.picker.Slant(i)
+			if slant != 0 && r.picker.Font(i).Font.Source().Metadata().Style == text.StyleItalic {
+				return 0
+			}
+			return float32(slant)
+		}
+	}
+	return 0
 }
 
 // ResolveFace implements shaping.Fontmap: the face of the font the picker
