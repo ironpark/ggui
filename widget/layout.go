@@ -1614,8 +1614,12 @@ func (g *GridWidget) columns(avail, gap float64) int {
 	if g.minCol <= 0 || math.IsInf(avail, 0) || math.IsNaN(avail) {
 		return g.cols
 	}
-	// n columns and the gaps between them fit: n*w + (n-1)*gap <= avail.
-	return max(int((avail+gap)/(g.minCol+gap)), 1)
+	if !(gap > 0) || math.IsInf(gap, 0) {
+		gap = 0 // as the engine takes it
+	}
+	// n columns and the gaps between them fit: n*w + (n-1)*gap <= avail. A
+	// width that holds them to the pixel must not lose one to rounding.
+	return max(int((avail+gap)/(g.minCol+gap)+1e-9), 1)
 }
 
 // Gap sets the space between columns and between rows.

@@ -517,6 +517,18 @@ func TestGridFillTakesTheColumnsThatFit(t *testing.T) {
 	if got := at(60); got.W != 60 || cells[1].Origin != ggui.Pt(0, 30) || cells[0].Size.W != 60 {
 		t.Fatalf("at 60: size %+v, cells %+v %+v; want 1 column of 60", got, cells[0], cells[1])
 	}
+	// The sums of a fractional width round, and its columns still fit.
+	fit := GridFill(174.7, children...).Gap(12)
+	fit.Layout(ggui.Loose(ggui.Sz(3*174.7+2*12, 1000)), ggui.Env{})
+	if fit.shown != 3 {
+		t.Fatalf("%d columns in the width of 3 of 174.7", fit.shown)
+	}
+	// A negative gap is none to the engine, and makes no room for a column.
+	neg := GridFill(100, children...).Gap(-10)
+	neg.Layout(ggui.Loose(ggui.Sz(280, 1000)), ggui.Env{})
+	if neg.shown != 2 || neg.cellW != 140 {
+		t.Fatalf("%d columns of %v under a negative gap, want 2 of 140", neg.shown, neg.cellW)
+	}
 	// Under an unbounded width it keeps the count it was made with.
 	if got := Grid(2, EmptyBox().Size(30, 10), EmptyBox().Size(10, 10)).MinColumnWidth(5).
 		Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 10)), ggui.Env{}); got.W != 60 {
