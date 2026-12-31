@@ -409,7 +409,7 @@ func (f *Font) chainFace(size float64, w Weight, axis bool, spacing, slant float
 	}
 	return f.ChainFaceWith(size, w, axis, func(g *text.GoTextFace) {
 		SetLetterSpacing(g, spacing)
-		g.Slant = slant
+		SetSlant(g, slant)
 	})
 }
 
@@ -426,6 +426,16 @@ func SetLetterSpacing(g *text.GoTextFace, spacing float64) {
 	if spacing != 0 {
 		g.SetFeature(ligaTag, 0)
 		g.SetFeature(cligTag, 0)
+	}
+}
+
+// SetSlant leans g by slant, unless its font is an italic by its own
+// metadata: one given as a fallback without being said to be one
+// (SetItalic) would lean twice. g has its Source by now, so nothing is
+// parsed to ask.
+func SetSlant(g *text.GoTextFace, slant float64) {
+	if slant != 0 && g.Source.Metadata().Style != text.StyleItalic {
+		g.Slant = slant
 	}
 }
 
@@ -513,9 +523,9 @@ func (f *Font) SetItalic() {
 
 // slantedFaceFor is SpacedFaceFor with the fonts of the chain that are not
 // italic leaning by slant; see text.GoTextFace.Slant. The face of a font
-// said to be an italic (SetItalic) leans the fonts it falls back to by ObliqueSlant without being
-// asked, so that text of a script the italic lacks is not left upright in
-// the middle of it.
+// said to be an italic (SetItalic) leans the fonts it falls back to by
+// ObliqueSlant without being asked, so that text of a script the italic
+// lacks is not left upright in the middle of it.
 func (f *Font) slantedFaceFor(size float64, weight Weight, spacing, slant float64, emoji *EmojiChoice) text.Face {
 	f = f.Resolve()
 	gen := generation.Load()

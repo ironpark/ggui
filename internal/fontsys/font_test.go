@@ -266,3 +266,28 @@ func TestItalicLeansItsFallbacks(t *testing.T) {
 		t.Fatalf("the fallback advances %v upright and %v leaning", a, b)
 	}
 }
+
+// A fallback that is an italic by its own metadata does not lean on top of
+// that, though nobody said it is one.
+func TestItalicFallbackDoesNotLeanTwice(t *testing.T) {
+	t.Parallel()
+	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := func(italic bool) image.Rectangle {
+		f := mustLoad(t, cjk)
+		f.AddFallbacks(mustLoad(t, goitalic.TTF))
+		if italic {
+			f.SetItalic()
+		}
+		gs := text.AppendLazyGlyphs(nil, "f", f.FaceFor(48, 400, nil), nil)
+		if len(gs) != 1 || gs[0].ImageBounds.Empty() {
+			t.Fatalf("%d glyphs", len(gs))
+		}
+		return gs[0].ImageBounds
+	}
+	if a, b := box(false), box(true); a != b {
+		t.Fatalf("the italic fallback's glyph is %v, and %v behind an italic", a, b)
+	}
+}

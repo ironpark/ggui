@@ -510,7 +510,7 @@ func (c *rtlChain) chainFace(i int) text.Face {
 	cf, slant := c.picker.Font(i), c.picker.Slant(i)
 	return cf.Font.ChainFaceWith(c.size, c.weight, cf.Axis, func(g *text.GoTextFace) {
 		c.setRTL(g)
-		g.Slant = slant
+		fontsys.SetSlant(g, slant)
 	})
 }
 
