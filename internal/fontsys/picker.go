@@ -125,6 +125,15 @@ func (f *Font) DrawsEmoji() bool {
 	return f != nil && !f.noFallback.Load()
 }
 
+// Slant is how far the font at i of the chain leans: ObliqueSlant for a font
+// that is no italic in the chain of one that is, as Font.Face leans it.
+func (p *Picker) Slant(i int) float64 {
+	if i == 0 || !p.fonts[0].Italic || p.fonts[i].Italic {
+		return 0
+	}
+	return ObliqueSlant
+}
+
 // Len is how many fonts the chain has: its own, and the system fonts Pick
 // has added.
 func (p *Picker) Len() int { return len(p.fonts) }
@@ -199,7 +208,7 @@ func (p *Picker) pickFallback(r rune) (int, bool) {
 		return i, true
 	}
 	font, axis := fb.ForWeight(p.weight)
-	p.fonts = append(p.fonts, ChainFont{font, axis})
+	p.fonts = append(p.fonts, ChainFont{Font: font, Axis: axis})
 	p.metas = append(p.metas, font.Meta())
 	if p.found == nil {
 		p.found = map[*Font]int{}

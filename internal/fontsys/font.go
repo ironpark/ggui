@@ -56,7 +56,9 @@ type Font struct {
 	fallbacks        []*Font      // guarded by mu
 	hasAliasFallback bool         // guarded by mu; true when fallbacks holds an Alias
 	noFallback       atomic.Bool
-	chains           atomic.Pointer[chainCache] // lock-free cache of resolved chains per (weight, configGen)
+	// italic says f is an italic: see SetItalic.
+	italic atomic.Bool
+	chains atomic.Pointer[chainCache] // lock-free cache of resolved chains per (weight, configGen)
 
 	// mu guards the cache, which probes on goroutines of their own fill
 	// at once from a font they share.
@@ -91,6 +93,7 @@ type faceKey struct {
 	weight  Weight
 	spacing float64
 	emoji   *EmojiChoice
+	slant   float64
 }
 
 // generation counts the changes to fonts something has measured with. It
@@ -398,11 +401,16 @@ func (f *Font) AxisWeight(w Weight) float32 {
 // stands in as a LazyFace, answering from its light source, until text
 // needs one of its glyphs, so a chain of fonts for many scripts reads
 // only those of the scripts drawn.
-func (f *Font) chainFace(size float64, w Weight, axis bool, spacing float64) text.Face {
-	if spacing == 0 {
+//
+// The font leans by slant: see text.GoTextFace.Slant.
+func (f *Font) chainFace(size float64, w Weight, axis bool, spacing, slant float64) text.Face {
+	if spacing == 0 && slant == 0 {
 		return f.ChainFaceWith(size, w, axis, nil)
 	}
-	return f.ChainFaceWith(size, w, axis, func(g *text.GoTextFace) { SetLetterSpacing(g, spacing) })
+	return f.ChainFaceWith(size, w, axis, func(g *text.GoTextFace) {
+		SetLetterSpacing(g, spacing)
+		g.Slant = slant
+	})
 }
 
 var (
@@ -480,12 +488,41 @@ func (f *Font) FaceFor(size float64, weight Weight, emoji *EmojiChoice) text.Fac
 
 // SpacedFaceFor is FaceFor with spacing pixels added after each letter.
 func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji *EmojiChoice) text.Face {
+	return f.slantedFaceFor(size, weight, spacing, 0, emoji)
+}
+
+// ObliqueSlant is how far a font with no italic leans where text beside it
+// is italic: a quarter of its height, about 14 degrees, as browsers lean a
+// synthetic oblique.
+const ObliqueSlant = 0.25
+
+// SetItalic says f is an italic, the face text styled italic is drawn in.
+// Its face leans the fonts it falls back to that are not italics
+// themselves. It is said, not read from the font, since reading it would
+// parse every font of a chain that only stands by.
+func (f *Font) SetItalic() {
+	if f = f.Resolve(); f != nil && !f.italic.Swap(true) {
+		f.mu.Lock()
+		used := f.changedLocked()
+		f.mu.Unlock()
+		if used {
+			generation.Add(1)
+		}
+	}
+}
+
+// slantedFaceFor is SpacedFaceFor with the fonts of the chain that are not
+// italic leaning by slant; see text.GoTextFace.Slant. The face of a font
+// said to be an italic (SetItalic) leans the fonts it falls back to by ObliqueSlant without being
+// asked, so that text of a script the italic lacks is not left upright in
+// the middle of it.
+func (f *Font) slantedFaceFor(size float64, weight Weight, spacing, slant float64, emoji *EmojiChoice) text.Face {
 	f = f.Resolve()
 	gen := generation.Load()
 	cgen := configGen.Load()
 	f.mu.RLock()
 	noFb := f.noFallback.Load()
-	key := faceKey{size: size, weight: weight, spacing: spacing}
+	key := faceKey{size: size, weight: weight, spacing: spacing, slant: slant}
 	if !noFb {
 		key.emoji = emoji
 	}
@@ -499,7 +536,7 @@ func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji
 
 	f.mu.Lock()
 	noFb = f.noFallback.Load()
-	key = faceKey{size: size, weight: weight, spacing: spacing}
+	key = faceKey{size: size, weight: weight, spacing: spacing, slant: slant}
 	if !noFb {
 		key.emoji = emoji
 	}
@@ -525,7 +562,7 @@ func (f *Font) SpacedFaceFor(size float64, weight Weight, spacing float64, emoji
 	sys := f.systemFallbackLocked()
 	f.mu.Unlock()
 
-	face := f.buildFace(chainSpec{own: own, axis: axis, sys: sys, noFb: noFb}, fallbacks, size, weight, spacing, key.emoji)
+	face := f.buildFace(chainSpec{own: own, axis: axis, sys: sys, noFb: noFb, slant: slant}, fallbacks, size, weight, spacing, key.emoji)
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -564,6 +601,8 @@ type chainSpec struct {
 	axis bool
 	sys  bool
 	noFb bool
+	// slant leans the fonts of the chain that are not italic.
+	slant float64
 }
 
 // buildFace makes f's face at size and weight beside emoji, with spacing
@@ -571,7 +610,17 @@ type chainSpec struct {
 // are never locked while f.mu is held.
 func (f *Font) buildFace(spec chainSpec, fallbacks []*Font, size float64, weight Weight, spacing float64, emoji *EmojiChoice) text.Face {
 	fonts, multi := f.resolveChain(spec, fallbacks, weight)
-	var face text.Face = fonts[0].Font.chainFace(size, weight, fonts[0].Axis, spacing)
+	slant := spec.slant
+	if slant == 0 && multi && fonts[0].Italic {
+		slant = ObliqueSlant
+	}
+	lean := func(cf ChainFont) float64 {
+		if cf.Italic {
+			return 0
+		}
+		return slant
+	}
+	var face text.Face = fonts[0].Font.chainFace(size, weight, fonts[0].Axis, spacing, lean(fonts[0]))
 	if multi {
 		extra := 0
 		if spec.sys {
@@ -580,10 +629,10 @@ func (f *Font) buildFace(spec chainSpec, fallbacks []*Font, size float64, weight
 		faces := make([]text.Face, 1, len(fonts)+extra)
 		faces[0] = face
 		for _, cf := range fonts[1:] {
-			faces = append(faces, cf.Font.chainFace(size, weight, cf.Axis, spacing))
+			faces = append(faces, cf.Font.chainFace(size, weight, cf.Axis, spacing, lean(cf)))
 		}
 		if spec.sys {
-			faces = append(faces, systemFallbackFace(size, weight, spacing, face))
+			faces = append(faces, systemFallbackFace(size, weight, spacing, slant, face))
 		}
 		if m, err := text.NewMultiFace(faces...); err == nil {
 			if fallbacks == nil {
@@ -608,6 +657,9 @@ func (f *Font) buildFace(spec chainSpec, fallbacks []*Font, size float64, weight
 type ChainFont struct {
 	Font *Font
 	Axis bool // it draws the weight on its weight axis
+	// Italic says the font, or the one it is a weight of, is an italic,
+	// which a slant leaves alone.
+	Italic bool
 }
 
 // systemFallbackLocked reports whether f falls back to the system's fonts:
@@ -626,7 +678,7 @@ func (f *Font) resolveChain(spec chainSpec, fallbacks []*Font, w Weight) (fonts 
 		fallbacks = SystemFonts()
 	}
 	fonts = make([]ChainFont, 1, 1+len(fallbacks))
-	fonts[0] = ChainFont{spec.own, spec.axis}
+	fonts[0] = ChainFont{spec.own, spec.axis, f.italic.Load() || spec.own.italic.Load()}
 	for _, fb := range fallbacks {
 		fb = fb.Resolve()
 		if fb == nil || fb == f {
@@ -634,7 +686,7 @@ func (f *Font) resolveChain(spec chainSpec, fallbacks []*Font, w Weight) (fonts 
 		}
 		fbFont, fbAxis := fb.ForWeight(w)
 		if fbFont != nil {
-			fonts = append(fonts, ChainFont{fbFont, fbAxis})
+			fonts = append(fonts, ChainFont{fbFont, fbAxis, fb.italic.Load() || fbFont.italic.Load()})
 		}
 	}
 	return fonts, len(fonts) > 1 || spec.sys

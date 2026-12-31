@@ -499,10 +499,19 @@ func (c *rtlChain) pickLocked(g string) int {
 		return c.last
 	}
 	for len(c.faces) < c.picker.Len() {
-		cf := c.picker.Font(len(c.faces))
-		c.faces = append(c.faces, cf.Font.ChainFaceWith(c.size, c.weight, cf.Axis, c.setRTL))
+		c.faces = append(c.faces, c.chainFace(len(c.faces)))
 	}
 	return i
+}
+
+// chainFace is the face of the font at i of c's chain, leaning where
+// fontsys.Font.Face leans it: beside an italic it is no italic for.
+func (c *rtlChain) chainFace(i int) text.Face {
+	cf, slant := c.picker.Font(i), c.picker.Slant(i)
+	return cf.Font.ChainFaceWith(c.size, c.weight, cf.Axis, func(g *text.GoTextFace) {
+		c.setRTL(g)
+		g.Slant = slant
+	})
 }
 
 // setRTL sets g to shape right to left in c's language.
@@ -632,8 +641,7 @@ func newRTLChain(f *fontsys.Font, size float64, sw fontsys.Weight, spacing float
 		tag:     tag,
 	}
 	for i := range c.picker.Len() {
-		cf := c.picker.Font(i)
-		c.faces = append(c.faces, cf.Font.ChainFaceWith(size, sw, cf.Axis, c.setRTL))
+		c.faces = append(c.faces, c.chainFace(i))
 	}
 	c.last = len(c.faces) - 1
 	if f.DrawsEmoji() {

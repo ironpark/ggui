@@ -52,6 +52,7 @@ type goTextOutputCacheKey struct {
 	language   xlanguage.Tag
 	variations string
 	features   string
+	slant      float64
 }
 
 // ownOutputKey is k with a text of its own: see cache.own.
@@ -201,6 +202,7 @@ type goTextGlyphImageCacheKey struct {
 	xoffset    fixed.Int26_6
 	yoffset    fixed.Int26_6
 	variations string
+	slant      float32
 }
 
 // glyphImageCachesSoftLimit indicates the soft limit of the number of the caches, one per face size.
@@ -328,6 +330,7 @@ type glyphRenderDataCacheKey struct {
 	variations string
 	sideways   bool
 	size       fixed.Int26_6
+	slant      float64
 }
 
 // glyphRenderData bundles the data needed to render one glyph. bounds
@@ -355,6 +358,9 @@ type glyphRenderData struct {
 	variations  []font.Variation
 	bitmapXPpem uint16
 	bitmapYPpem uint16
+	// slant is the lean of the outline, GoTextFace.Slant, or 0 for a
+	// glyph drawn upright whatever the face says.
+	slant float64
 
 	// Populated by realize. Accessed via segments / bitmap / svg /
 	// colrV0Layers so callers don't have to remember to drive the lazy
@@ -1224,9 +1230,10 @@ func (g *GoTextFaceSource) buildGlyphs(runs []shapedRun, text string, face *GoTe
 				variations: variations,
 				sideways:   sideways,
 				size:       out.size,
+				slant:      face.Slant,
 			}
 			render := g.renderDataCache.getOrCreate(renderKey, func() (*glyphRenderData, bool) {
-				return g.buildRenderData(gl.shapedGlyph, out.size, sideways, variationsSnapshot, variations, bm)
+				return g.buildRenderData(gl.shapedGlyph, out.size, sideways, variationsSnapshot, variations, bm, face.Slant)
 			})
 
 			gs = append(gs, goTextGlyph{
@@ -1251,7 +1258,7 @@ func (g *GoTextFaceSource) buildGlyphs(runs []shapedRun, text string, face *GoTe
 // realize step finds a usable bitmap entry for the glyph.
 //
 // The caller must hold g.shapeMu.
-func (g *GoTextFaceSource) buildRenderData(gl shapedGlyph, size fixed.Int26_6, sideways bool, variations []font.Variation, variationsString string, bm faceBitmapState) (*glyphRenderData, bool) {
+func (g *GoTextFaceSource) buildRenderData(gl shapedGlyph, size fixed.Int26_6, sideways bool, variations []font.Variation, variationsString string, bm faceBitmapState, slant float64) (*glyphRenderData, bool) {
 	useBitmap := bm.useBitmap
 	if useBitmap && !bm.exact {
 		// At a size without a pixel-perfect strike, decide per glyph
@@ -1292,6 +1299,12 @@ func (g *GoTextFaceSource) buildRenderData(gl shapedGlyph, size fixed.Int26_6, s
 	if bounds.Empty() && !useBitmap {
 		return nil, false
 	}
+	// Only an outline leans: a strike of pixels and the layers of a color
+	// glyph are drawn as they are, and so is text set sideways.
+	if useBitmap || sideways || g.hasColorGlyph(gl.GlyphID) {
+		slant = 0
+	}
+	bounds = slantBounds(bounds, slant)
 
 	// variations is a caller-owned snapshot — taken by buildGlyphs
 	// once per call and shared across every glyph it builds. Storing
@@ -1308,7 +1321,34 @@ func (g *GoTextFaceSource) buildRenderData(gl shapedGlyph, size fixed.Int26_6, s
 		variations:  variations,
 		bitmapXPpem: bm.xPpem,
 		bitmapYPpem: bm.yPpem,
+		slant:       slant,
 	}, true
+}
+
+// slantBounds is the box of an outline within bounds once it leans by
+// slant about the baseline: what is above the baseline moves right and
+// what is below it left, so the box grows on both sides.
+func slantBounds(bounds fixed.Rectangle26_6, slant float64) fixed.Rectangle26_6 {
+	if slant == 0 || bounds.Empty() {
+		return bounds
+	}
+	lean := func(y fixed.Int26_6) fixed.Int26_6 { return fixed.Int26_6(math.Round(-slant * float64(y))) }
+	top, bottom := lean(bounds.Min.Y), lean(bounds.Max.Y)
+	bounds.Min.X += min(top, bottom)
+	bounds.Max.X += max(top, bottom)
+	return bounds
+}
+
+// hasColorGlyph reports whether gid is drawn from color layers or an SVG
+// document, not from its outline alone.
+//
+// The caller must hold g.shapeMu.
+func (g *GoTextFaceSource) hasColorGlyph(gid font.GID) bool {
+	switch g.f.GlyphData(gid).(type) {
+	case font.GlyphSVG, font.GlyphColor:
+		return true
+	}
+	return false
 }
 
 // svgGlyphData returns the rasterization data for gid's OpenType SVG glyph:
@@ -1574,6 +1614,9 @@ func (g *GoTextFaceSource) realizeRenderData(rd *glyphRenderData) {
 			for j := range seg.Args {
 				segs[i].Args[j].X *= scale
 				segs[i].Args[j].Y *= -scale
+				// Y grows downward here, so a point above the baseline
+				// moves right.
+				segs[i].Args[j].X -= float32(rd.slant) * segs[i].Args[j].Y
 			}
 		}
 		rd.realizedSegments = segs
