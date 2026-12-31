@@ -5,7 +5,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"image"
+	"image/color"
+	"image/png"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,7 +21,10 @@ import (
 
 	"github.com/ggstaxx/ggwd"
 	"github.com/ggstaxx/ggwd/remote"
+	"github.com/ironpark/ggui/internal/a11y"
+	"github.com/ironpark/ggui/internal/platform/filedrag"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
+	"github.com/ironpark/ggui/platform"
 )
 
 func TestParseCommand(t *testing.T) {
@@ -236,6 +242,7 @@ type fakeMenuBar struct {
 	checked      map[int]bool
 	trays        map[int]nativemenu.Tray
 	removedTrays []int
+	popupFn      func(win *ggwd.Window, x, y float64, items []nativemenu.Item) (int, bool)
 }
 
 func newFakeMenuBar() *fakeMenuBar {
@@ -275,6 +282,16 @@ func (m *fakeMenuBar) RemoveTray(key int) {
 	defer m.mu.Unlock()
 	delete(m.trays, key)
 	m.removedTrays = append(m.removedTrays, key)
+}
+
+func (m *fakeMenuBar) Popup(win *ggwd.Window, x, y float64, items []nativemenu.Item) (int, bool) {
+	m.mu.Lock()
+	fn := m.popupFn
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(win, x, y, items)
+	}
+	return 0, false
 }
 
 func TestRemoteToNativeMenu(t *testing.T) {
@@ -1206,5 +1223,380 @@ func TestSessionSaveStateConcurrent(t *testing.T) {
 	}
 	if got, ok := loadState(v2.statePath, "/proj-2"); !ok || got != final2 {
 		t.Fatalf("v2 loadState = (%+v, %t), want (%+v, true)", got, ok, final2)
+	}
+}
+
+func TestInitialWindowOptionsAndPlanOptionsIdentity(t *testing.T) {
+	saved := geometry{X: 11, Y: 22, Width: 900, Height: 700}
+
+	unnamed := appOptions(func(o *remote.OpenWindow) {
+		o.Width, o.Height = 400, 300
+		o.PositionSet, o.X, o.Y = true, 50, 60
+	})
+	wo, useSaved := initialWindowOptions(&unnamed, saved, true)
+	if !useSaved || wo.Width != 900 || wo.Height != 700 || wo.Position == nil || wo.Position.X != 11 || wo.Position.Y != 22 {
+		t.Fatalf("unnamed initialWindowOptions = useSaved=%v wo=%+v, want saved 900x700 (11,22)", useSaved, wo)
+	}
+
+	named := appOptions(func(o *remote.OpenWindow) {
+		o.Identity = "editor"
+		o.Width, o.Height = 400, 300
+		o.PositionSet, o.X, o.Y = true, 50, 60
+	})
+	wo, useSaved = initialWindowOptions(&named, saved, true)
+	if useSaved || wo.Width != 400 || wo.Height != 300 || wo.Position == nil || wo.Position.X != 50 || wo.Position.Y != 60 {
+		t.Fatalf("named initialWindowOptions = useSaved=%v wo=%+v, want app 400x300 (50,60)", useSaved, wo)
+	}
+
+	// Claiming a restored placeholder window with a named window must honor
+	// the named window's geometry instead of keeping the viewer's generic cache.
+	var fw fakeWindow
+	planOptions(nil, &named, "ggviewer", true).apply(&fw)
+	got := fw.reset()
+	if !slices.Contains(got, "size [400,300]") || !slices.Contains(got, "position [50,60]") {
+		t.Fatalf("named planOptions(restored=true) calls = %q, want size [400,300] and position [50,60]", got)
+	}
+}
+
+func TestViewerShowContextMenuForwarding(t *testing.T) {
+	c1, c2 := unixPair(t)
+	defer c1.Close()
+	defer c2.Close()
+
+	fb := newFakeMenuBar()
+	fb.popupFn = func(_ *ggwd.Window, x, y float64, items []nativemenu.Item) (int, bool) {
+		if x != 15 || y != 25 || len(items) != 1 || items[0].ID != 7 {
+			t.Errorf("popup args = (%.0f,%.0f) items=%+v", x, y, items)
+		}
+		return 7, true
+	}
+
+	v := newSession(options{}, &events{w: &bytes.Buffer{}})
+	v.menu = fb
+	v.runOnMain = func(fn func()) { fn() }
+
+	a := &app{pid: 1, conn: remote.NewConn(c1)}
+	v.cur = a
+	vw := &viewerWindow{owner: a, id: 2}
+	v.wins[2] = vw
+	peer := remote.NewConn(c2)
+
+	v.handleShowContextMenu(a, &remote.ShowContextMenu{
+		WindowID: 2,
+		Seq:      9,
+		X:        15,
+		Y:        25,
+		Items:    []remote.MenuItem{{Title: "Copy", ID: 7, Enabled: true}},
+	})
+	m, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	res, ok := m.(*remote.ContextMenuResult)
+	if !ok || res.Seq != 9 || res.ActionID != 7 || !res.Supported {
+		t.Fatalf("ContextMenuResult = %#v, want Seq=9 ActionID=7 Supported=true", m)
+	}
+
+	// Unowned / missing window must return Supported=false.
+	v.handleShowContextMenu(a, &remote.ShowContextMenu{WindowID: 99, Seq: 10})
+	m, err = peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(missing): %v", err)
+	}
+	res, ok = m.(*remote.ContextMenuResult)
+	if !ok || res.Seq != 10 || res.Supported {
+		t.Fatalf("ContextMenuResult(missing) = %#v, want Supported=false", m)
+	}
+}
+
+type fakeDialogHost struct {
+	fn func(win *ggwd.Window, ok bool, m *remote.ShowDialog) remote.DialogResult
+}
+
+func (f fakeDialogHost) ShowDialog(onMain func(func()), resolve func() (*ggwd.Window, bool), m *remote.ShowDialog) remote.DialogResult {
+	var res remote.DialogResult
+	onMain(func() {
+		win, ok := resolve()
+		res = f.fn(win, ok, m)
+	})
+	return res
+}
+
+func TestViewerShowDialogForwarding(t *testing.T) {
+	c1, c2 := unixPair(t)
+	defer c1.Close()
+	defer c2.Close()
+
+	stub := &platform.StubFilePicker{Paths: []string{"/tmp/chosen.txt"}, Button: 1}
+	v := newSession(options{}, &events{w: &bytes.Buffer{}})
+	v.runOnMain = func(fn func()) { fn() }
+	v.dialogs = fakeDialogHost{fn: func(_ *ggwd.Window, ok bool, m *remote.ShowDialog) remote.DialogResult {
+		if !ok {
+			return remote.DialogResult{Seq: m.Seq, Status: remote.DialogError, Error: "window not found"}
+		}
+		return runDialogRequest(stub, m)
+	}}
+
+	a := &app{pid: 2, conn: remote.NewConn(c1)}
+	v.cur = a
+	v.wins[3] = &viewerWindow{owner: a, id: 3}
+	peer := remote.NewConn(c2)
+
+	// Window-owned file dialog.
+	v.handleShowDialog(a, &remote.ShowDialog{
+		WindowID: 3,
+		Seq:      1,
+		Kind:     remote.DialogOpenFile,
+		Title:    "Pick",
+		Filters:  []remote.DialogFilter{{Name: "Text", Extensions: []string{"txt"}}},
+	})
+	m, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(file): %v", err)
+	}
+	res := m.(*remote.DialogResult)
+	if res.Seq != 1 || res.Status != remote.DialogOK || !slices.Equal(res.Paths, []string{"/tmp/chosen.txt"}) {
+		t.Fatalf("DialogResult(file) = %+v", res)
+	}
+
+	// Unowned message dialog (WindowID=0).
+	v.handleShowDialog(a, &remote.ShowDialog{
+		WindowID:    0,
+		Seq:         2,
+		Kind:        remote.DialogMessage,
+		MessageKind: remote.DialogMessageQuestion,
+		Title:       "Confirm",
+		Buttons:     []string{"Yes", "No"},
+	})
+	m, err = peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(msg): %v", err)
+	}
+	res = m.(*remote.DialogResult)
+	if res.Seq != 2 || res.Status != remote.DialogOK || res.Button != 1 {
+		t.Fatalf("DialogResult(msg) = %+v", res)
+	}
+
+	// Cancel status mapping.
+	stub.Err = platform.ErrCanceled
+	v.handleShowDialog(a, &remote.ShowDialog{WindowID: 3, Seq: 3, Kind: remote.DialogPickFolder})
+	m, err = peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(cancel): %v", err)
+	}
+	if res = m.(*remote.DialogResult); res.Seq != 3 || res.Status != remote.DialogCanceled {
+		t.Fatalf("DialogResult(cancel) = %+v", res)
+	}
+
+	// Missing window returns DialogError.
+	stub.Err = nil
+	v.handleShowDialog(a, &remote.ShowDialog{WindowID: 99, Seq: 4, Kind: remote.DialogOpenFile})
+	m, err = peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(missing): %v", err)
+	}
+	if res = m.(*remote.DialogResult); res.Seq != 4 || res.Status != remote.DialogError {
+		t.Fatalf("DialogResult(missing) = %+v", res)
+	}
+}
+
+type fakeFileDragHost struct {
+	fn func(win *ggwd.Window, paths []string, icon image.Image, onEnd func(bool)) error
+}
+
+func (f fakeFileDragHost) Start(win *ggwd.Window, paths []string, icon image.Image, onEnd func(bool)) error {
+	return f.fn(win, paths, icon, onEnd)
+}
+
+func TestViewerStartFileDragForwarding(t *testing.T) {
+	c1, c2 := unixPair(t)
+	defer c1.Close()
+	defer c2.Close()
+
+	v := newSession(options{}, &events{w: &bytes.Buffer{}})
+	v.runOnMain = func(fn func()) { fn() }
+
+	a := &app{pid: 3, conn: remote.NewConn(c1)}
+	v.cur = a
+	v.wins[1] = &viewerWindow{owner: a, id: 1}
+	peer := remote.NewConn(c2)
+
+	// Encode a tiny valid PNG icon.
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	img.SetRGBA(0, 0, color.RGBA{0xff, 0, 0, 0xff})
+	var iconBuf bytes.Buffer
+	if err := png.Encode(&iconBuf, img); err != nil {
+		t.Fatal(err)
+	}
+
+	// Immediate onEnd inside Start must still send FileDragStarted BEFORE FileDragEnded.
+	v.drags = fakeFileDragHost{fn: func(_ *ggwd.Window, paths []string, icon image.Image, onEnd func(bool)) error {
+		if !slices.Equal(paths, []string{"/tmp/a.txt"}) || icon == nil || icon.Bounds().Dx() != 2 {
+			return errors.New("bad drag args")
+		}
+		onEnd(true)
+		return nil
+	}}
+	v.handleStartFileDrag(a, &remote.StartFileDrag{
+		WindowID: 1,
+		Seq:      5,
+		Paths:    []string{"/tmp/a.txt"},
+		IconPNG:  iconBuf.Bytes(),
+	})
+	m1, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(started): %v", err)
+	}
+	st, ok := m1.(*remote.FileDragStarted)
+	if !ok || st.Seq != 5 || st.Status != remote.FileDragOK {
+		t.Fatalf("first message = %#v, want FileDragStarted OK", m1)
+	}
+	m2, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(ended): %v", err)
+	}
+	ed, ok := m2.(*remote.FileDragEnded)
+	if !ok || ed.Seq != 5 || !ed.Dropped {
+		t.Fatalf("second message = %#v, want FileDragEnded Dropped=true", m2)
+	}
+
+	// Error status mapping.
+	v.drags = fakeFileDragHost{fn: func(*ggwd.Window, []string, image.Image, func(bool)) error {
+		return filedrag.ErrNoDragGesture
+	}}
+	v.handleStartFileDrag(a, &remote.StartFileDrag{WindowID: 1, Seq: 6, Paths: []string{"/tmp/a.txt"}})
+	m3, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(nogesture): %v", err)
+	}
+	if st = m3.(*remote.FileDragStarted); st.Seq != 6 || st.Status != remote.FileDragNoGesture {
+		t.Fatalf("FileDragStarted(nogesture) = %+v", st)
+	}
+}
+
+type fakeAXBridge struct {
+	mu        sync.Mutex
+	active    bool
+	act       func(a11y.NodeID, a11y.Action)
+	published []*a11y.SemTree
+	notices   [][]a11y.Announcement
+	always    []bool
+	resets    int
+	closed    bool
+}
+
+func (f *fakeAXBridge) Start(act func(a11y.NodeID, a11y.Action), _ a11y.Mode) {
+	f.mu.Lock()
+	f.act = act
+	f.mu.Unlock()
+}
+func (f *fakeAXBridge) SetWindow(*ggwd.Window) {}
+func (f *fakeAXBridge) PollActive() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.active
+}
+func (f *fakeAXBridge) Publish(t *a11y.SemTree, notices []a11y.Announcement, always bool) {
+	f.mu.Lock()
+	f.published = append(f.published, t)
+	f.notices = append(f.notices, notices)
+	f.always = append(f.always, always)
+	f.mu.Unlock()
+}
+func (f *fakeAXBridge) Reset() {
+	f.mu.Lock()
+	f.resets++
+	f.mu.Unlock()
+}
+func (f *fakeAXBridge) Close() {
+	f.mu.Lock()
+	f.closed = true
+	f.mu.Unlock()
+}
+
+func TestViewerSemanticsBridging(t *testing.T) {
+	c1, c2 := unixPair(t)
+	defer c1.Close()
+	defer c2.Close()
+
+	fax := &fakeAXBridge{active: true}
+	v := newSession(options{}, &events{w: &bytes.Buffer{}})
+	v.newAX = func() axBridge { return fax }
+
+	a := &app{pid: 4, conn: remote.NewConn(c1)}
+	v.cur = a
+	vw := &viewerWindow{owner: a, id: 1}
+	v.wins[1] = vw
+	v.initWindowAX(vw)
+	vw.setAXBinding(a, 1)
+	peer := remote.NewConn(c2)
+
+	// Transition false -> true emits SemanticsWanted(true); repeat poll is deduplicated.
+	v.syncSemanticsWanted(vw)
+	v.syncSemanticsWanted(vw)
+	m, err := peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(wanted true): %v", err)
+	}
+	if sw, ok := m.(*remote.SemanticsWanted); !ok || sw.WindowID != 1 || !sw.Active {
+		t.Fatalf("SemanticsWanted(true) = %#v", m)
+	}
+
+	// SetSemantics decodes and publishes into vw.ax.
+	tree := a11y.Build([]a11y.SemNode{
+		{
+			Parent: -1,
+			ID:     a11y.NodeID{ID: "ok", Role: a11y.RoleButton, Rect: a11y.Rct(a11y.Pt(1, 2), a11y.Sz(50, 20))},
+			Node:   a11y.Node{Role: a11y.RoleButton, Name: "OK", Actions: a11y.ActionPress},
+			Rect:   a11y.Rct(a11y.Pt(1, 2), a11y.Sz(50, 20)),
+			Full:   a11y.Rct(a11y.Pt(1, 2), a11y.Sz(50, 20)),
+		},
+	}, 0)
+	snap := a11y.EncodeSnapshot(tree, []a11y.Announcement{{Text: "Hi", Politeness: a11y.Polite}}, []uint64{42}, false)
+	v.applySetSemantics(&remote.SetSemantics{WindowID: 1, Data: snap})
+	fax.mu.Lock()
+	if len(fax.published) != 1 || fax.published[0].Len() != 1 || fax.published[0].At(0).ID.ID != uint64(42) || len(fax.notices[0]) != 1 {
+		fax.mu.Unlock()
+		t.Fatalf("published mismatch: len=%d", len(fax.published))
+	}
+	actFn := fax.act
+	decID := fax.published[0].At(0).ID
+	fax.mu.Unlock()
+
+	// Invoking an accessibility action sends PerformAction to the bound app.
+	actFn(decID, a11y.Action{Kind: a11y.ActionPress})
+	m, err = peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(action): %v", err)
+	}
+	pa, ok := m.(*remote.PerformAction)
+	if !ok || pa.WindowID != 1 {
+		t.Fatalf("PerformAction = %#v", m)
+	}
+	tok, _, act, err := a11y.DecodeAction(pa.Data)
+	if err != nil || tok != 42 || act.Kind != a11y.ActionPress {
+		t.Fatalf("DecodeAction = tok=%d act=%+v err=%v", tok, act, err)
+	}
+
+	// Transition true -> false emits SemanticsWanted(false).
+	fax.mu.Lock()
+	fax.active = false
+	fax.mu.Unlock()
+	v.syncSemanticsWanted(vw)
+	m, err = peer.Receive()
+	if err != nil {
+		t.Fatalf("Receive(wanted false): %v", err)
+	}
+	if sw, ok := m.(*remote.SemanticsWanted); !ok || sw.WindowID != 1 || sw.Active {
+		t.Fatalf("SemanticsWanted(false) = %#v", m)
+	}
+
+	// Parking stale windows resets vw.ax and clears its binding.
+	v.parkStaleWindows(nil)
+	fax.mu.Lock()
+	resets := fax.resets
+	fax.mu.Unlock()
+	if resets != 1 || vw.axWanted {
+		t.Fatalf("after parkStaleWindows: resets=%d axWanted=%v", resets, vw.axWanted)
 	}
 }

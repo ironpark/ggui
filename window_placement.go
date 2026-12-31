@@ -11,7 +11,6 @@ import (
 	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/placement"
-	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 )
 
 // windowPositionSupported reports whether the active display backend supports
@@ -72,8 +71,7 @@ type placementStore struct {
 }
 
 // placementFile returns the store the app's windows remember their
-// placements in, or nil where none is kept: in a browser, and in an app ggui
-// dev shows in its viewer, whose one window is the viewer's.
+// placements in, or nil where none is kept (in a browser).
 func (a *App) placementFile() *placementStore {
 	if a.placements == nil {
 		a.placements = &placementStore{path: placementPath(a.identity()), dev: os.Getenv(devstate.EnvVar) != ""}
@@ -159,11 +157,6 @@ var placementEdited sync.Once
 // it keeps none, as under a WindowProbe, which belongs to no app.
 func (w *Window) restorePlacement(screens []Screen) *placementStore {
 	if w.cfg.PlacementKey == "" || w.app == nil {
-		return nil
-	}
-	if remotedisplay.On() {
-		// Config.Remember is forwarded to ggviewer as the window's hot-restart identity;
-		// app-side placement persistence stays disabled while ggviewer owns host windows.
 		return nil
 	}
 	store := w.app.placementFile()

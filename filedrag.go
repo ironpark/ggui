@@ -1,13 +1,16 @@
 package ggui
 
 import (
+	"bytes"
 	"errors"
 	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/filedrag"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
@@ -121,16 +124,22 @@ func (w *Window) startPromotedFileDrag(d FileDrag) error {
 	return w.startFileDrag(d, true)
 }
 
+var (
+	remoteFileDragSupported = ggwd.RemoteFileDragSupported
+	startRemoteFileDrag     = ggwd.StartRemoteFileDrag
+)
+
 func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
-	if remotedisplay.On() {
-		return platform.ErrUnsupported
-	}
 	if w == nil || w.Closed() {
 		return platform.ErrNotRunning
 	}
 	nw := w.window.Load()
 	if nw == nil {
 		return platform.ErrNotRunning
+	}
+	remote := remotedisplay.On()
+	if remote && !remoteFileDragSupported() {
+		return platform.ErrUnsupported
 	}
 	paths, err := validateFileDragPaths(d.Paths)
 	if err != nil {
@@ -147,7 +156,7 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 		w.input.dispatchingLeftDown ||
 		(w.input.pressed != nil && w.input.pressedBtn == MouseButtonLeft) ||
 		w.input.drag != nil ||
-		native.MouseDownEvent(nw) != 0
+		(!remote && native.MouseDownEvent(nw) != 0)
 	if !hasPress {
 		return ErrNoDragGesture
 	}
@@ -170,6 +179,41 @@ func (w *Window) startFileDrag(d FileDrag, promoted bool) error {
 				w.Post(func() { onEnd(dropped) })
 			}
 		})
+	}
+
+	if remote {
+		var iconPNG []byte
+		if icon != nil {
+			b := icon.Bounds()
+			if b.Dx() > 0 && b.Dy() > 0 {
+				var buf bytes.Buffer
+				if encErr := png.Encode(&buf, icon); encErr == nil {
+					iconPNG = buf.Bytes()
+				}
+			}
+		}
+		status, err := startRemoteFileDrag(nw, paths, iconPNG, finish)
+		if err != nil || status != ggwd.RemoteFileDragOK {
+			w.fileDragActive.Store(false)
+			switch status {
+			case ggwd.RemoteFileDragNoGesture:
+				return ErrNoDragGesture
+			case ggwd.RemoteFileDragInProgress:
+				return ErrDragActive
+			case ggwd.RemoteFileDragUnsupported:
+				return platform.ErrUnsupported
+			}
+			if err != nil {
+				if errors.Is(err, errors.ErrUnsupported) {
+					return platform.ErrUnsupported
+				}
+				return err
+			}
+			return errors.New("ggui: remote file drag failed")
+		}
+		w.input.cancelAppDrag()
+		w.input.releasePress(w.pos, w.keyboard.Mods())
+		return nil
 	}
 
 	if err := filedrag.Start(nw, paths, icon, finish); err != nil {

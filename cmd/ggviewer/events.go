@@ -64,6 +64,7 @@ func (v *session) frame(ev ggwd.FrameEvent) {
 		vw.scale = ev.Scale
 	}
 	v.pump()
+	v.syncSemanticsWanted(vw)
 	v.service(true, ev.Window)
 	if view, ok := wdfx.Frame(ev); ok {
 		v.compose(vw, view.Screen)
@@ -80,7 +81,7 @@ func (v *session) resize(ev ggwd.ResizeEvent) {
 	cfg := viewer.Config(ev.Window, ev.Width, ev.Height, ev.Scale, vw.focused)
 	vw.pixels = image.Pt(cfg.PixelWidth, cfg.PixelHeight)
 	v.configureWindow(vw, cfg)
-	if vw.persistGeom && vw.state == ggwd.WindowStateNormal {
+	if vw.persistGeom && vw.identity == "" && vw.state == ggwd.WindowStateNormal {
 		monID := cfg.MonitorID
 		v.remember(func(g *geometry) {
 			g.Width, g.Height = ev.Width, ev.Height
@@ -97,7 +98,7 @@ func (v *session) move(ev ggwd.MoveEvent) {
 	if vw == nil {
 		return
 	}
-	if vw.persistGeom && vw.state == ggwd.WindowStateNormal {
+	if vw.persistGeom && vw.identity == "" && vw.state == ggwd.WindowStateNormal {
 		var monID string
 		if m := ev.Window.Monitor(); m != nil {
 			monID = m.ID()
@@ -123,6 +124,7 @@ func (v *session) focusChanged(ev ggwd.FocusEvent) {
 		log.Printf("window %d focused: %t", vw.id, ev.Focused)
 	}
 	v.reconfigureWindow(vw)
+	v.syncSemanticsWanted(vw)
 }
 
 // systemColorModeChanged broadcasts host color-mode changes app-wide once.

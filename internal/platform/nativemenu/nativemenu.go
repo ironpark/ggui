@@ -76,3 +76,13 @@ func toRemoteTray(t Tray) ggwd.RemoteTray {
 		ClickID:  t.ClickID,
 	}
 }
+
+// PopupRemote presents a native popup context menu on the connected remote
+// viewer, anchored to w at logical coordinates (x, y). It returns the chosen
+// action ID (or 0 on dismissal) and whether the viewer presented the menu.
+func PopupRemote(w *ggwd.Window, x, y float64, entries []Item) (int, bool) {
+	if w == nil || len(entries) == 0 {
+		return 0, false
+	}
+	return ggwd.ShowRemoteContextMenu(w, x, y, toRemoteItems(entries))
+}

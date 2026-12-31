@@ -394,7 +394,11 @@ func RemoveTray(key int) {
 }
 
 // ContextSupported reports whether native popup menus are available.
-func ContextSupported() bool { return !remotedisplay.On() }
+// In a remote app, native context menus are forwarded to the viewer when the
+// connected viewer supports protocol v9 or later.
+func ContextSupported() bool {
+	return !remotedisplay.On() || ggwd.RemoteContextMenuSupported()
+}
 
 // Popup tracks a menu synchronously and returns its selected action, or zero
 // on dismissal. Selection is returned to the caller rather than dispatched

@@ -14,7 +14,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
-	github.com/ggstaxx/ggwd v0.12.2 // indirect
+	github.com/ggstaxx/ggwd v0.13.0 // indirect
 	github.com/gogpu/naga v0.22.12 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/ironpark/keychain v0.1.1 // indirect

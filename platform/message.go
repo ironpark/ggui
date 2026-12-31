@@ -63,6 +63,9 @@ func NativeDialogsForPortalParent(window func() uintptr, portalParent func() (st
 
 // Message implements Dialogs.
 func (p nativePicker) Message(m Message) (int, error) {
+	if btn, ok, err := p.tryRemoteMessageDialog(m); ok {
+		return btn, err
+	}
 	var owner uintptr
 	if p.window != nil {
 		owner = p.window()

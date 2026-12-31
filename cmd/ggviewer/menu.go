@@ -3,6 +3,8 @@
 package main
 
 import (
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ggstaxx/ggwd/remote"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
 )
@@ -17,6 +19,7 @@ type menuBar interface {
 	SetChecked(id int, on bool)
 	SetTray(key int, t nativemenu.Tray)
 	RemoveTray(key int)
+	Popup(win *ggwd.Window, x, y float64, items []nativemenu.Item) (int, bool)
 }
 
 type nativeMenuBar struct{}
@@ -26,6 +29,16 @@ func (nativeMenuBar) SetEnabled(id int, on bool)         { nativemenu.SetEnabled
 func (nativeMenuBar) SetChecked(id int, on bool)         { nativemenu.SetChecked(id, on) }
 func (nativeMenuBar) SetTray(key int, t nativemenu.Tray) { nativemenu.SetTray(key, t) }
 func (nativeMenuBar) RemoveTray(key int)                 { nativemenu.RemoveTray(key) }
+func (nativeMenuBar) Popup(win *ggwd.Window, x, y float64, items []nativemenu.Item) (int, bool) {
+	if win == nil || !nativemenu.ContextSupported() || len(items) == 0 {
+		return 0, false
+	}
+	owner := native.Handle(win)
+	if owner == 0 {
+		return 0, false
+	}
+	return nativemenu.Popup(owner, x, y, items), true
+}
 
 // remoteToNativeTray converts the remote protocol's tray update into the
 // platform nativemenu tray description.

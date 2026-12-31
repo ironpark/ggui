@@ -119,6 +119,10 @@ type session struct {
 
 	// Main thread only.
 	menu             menuBar
+	dialogs          dialogHost
+	drags            fileDragHost
+	newAX            func() axBridge
+	runOnMain        func(func())
 	trayKeys         map[int]struct{}
 	wins             map[uint32]*viewerWindow
 	byNative         map[*ggwd.Window]*viewerWindow
@@ -145,6 +149,9 @@ func newSession(o options, ev *events) *session {
 		closeAskedIDs:    map[uint32]struct{}{},
 		apps:             map[*app]struct{}{},
 		menu:             nativeMenuBar{},
+		dialogs:          nativeDialogHost{},
+		drags:            nativeFileDragHost{},
+		runOnMain:        ggwd.RunOnMainThread,
 		trayKeys:         map[int]struct{}{},
 		wins:             map[uint32]*viewerWindow{},
 		byNative:         map[*ggwd.Window]*viewerWindow{},
@@ -197,19 +204,7 @@ func (v *session) start() error {
 	if a != nil {
 		o = a.opts
 	}
-	wo := viewer.WindowOptions(&o)
-	if v.haveSaved {
-		wo.Width, wo.Height = v.saved.Width, v.saved.Height
-		wo.Position = &ggwd.Point{X: v.saved.X, Y: v.saved.Y}
-		if v.saved.Monitor != "" {
-			for _, m := range ggwd.AppendMonitors(nil) {
-				if m.ID() == v.saved.Monitor {
-					wo.Monitor = m
-					break
-				}
-			}
-		}
-	}
+	wo, useSaved := initialWindowOptions(&o, v.saved, v.haveSaved)
 	w, err := ggwd.NewWindow(wo)
 	if err != nil {
 		return err
@@ -218,13 +213,14 @@ func (v *session) start() error {
 		title:       o.Title,
 		win:         w,
 		persistGeom: true,
-		restored:    v.haveSaved,
+		restored:    useSaved,
 		scale:       1,
 		ovKey:       [4]float64{-1},
 	}
 	v.mainWin = vw
 	v.byNative[w] = vw
 	v.win.Store(w)
+	v.initWindowAX(vw)
 	nativemenu.OnSelect(v.menuSelected)
 	if a != nil {
 		if a.opts.MousePassthrough {
@@ -236,9 +232,11 @@ func (v *session) start() error {
 		vw.identity = a.opts.Identity
 		vw.lastOpts = &last
 		vw.appHid = a.opts.Hidden
+		vw.setAXBinding(a, vw.id)
 		v.wins[vw.id] = vw
 		v.closedApp = a
 		v.attach(a, false)
+		v.syncSemanticsWanted(vw)
 		attached = true
 	} else {
 		// Placeholder window waits in reusable so the first app claims it.
@@ -273,6 +271,21 @@ func (v *session) wake() {
 	if v.running.Load() {
 		ggwd.Wake()
 	}
+}
+
+func (v *session) onMain(fn func()) {
+	if v.runOnMain != nil {
+		v.runOnMain(fn)
+		return
+	}
+	ggwd.RunOnMainThread(fn)
+}
+
+func (v *session) isCurrent(a *app) bool {
+	v.mu.Lock()
+	cur := v.cur
+	v.mu.Unlock()
+	return cur == a
 }
 
 // kick asks for the frames that replay an app's batches and show them.

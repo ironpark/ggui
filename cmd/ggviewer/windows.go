@@ -6,6 +6,7 @@ import (
 	"image"
 	"log"
 	"slices"
+	"sync"
 
 	"github.com/ggstaxx/ggfx"
 	"github.com/ggstaxx/ggwd"
@@ -49,6 +50,11 @@ type viewerWindow struct {
 	ovKey       [4]float64
 	mouse       [2]float64
 	scrolled    float64
+	ax          axBridge
+	axWanted    bool
+	axMu        sync.Mutex
+	axOwner     *app
+	axWinID     uint32
 }
 
 // setAppHidden records whether the app currently hides vw and keeps
@@ -74,6 +80,11 @@ func (v *session) parkStaleWindows(cur *app) {
 		delete(v.wins, id)
 		vw.owner = nil
 		vw.id = 0
+		vw.setAXBinding(nil, 0)
+		vw.axWanted = false
+		if vw.ax != nil {
+			vw.ax.Reset()
+		}
 		viewer.ResetWindow(vw.win)
 		if vw.lastOpts != nil {
 			vw.lastOpts.MousePassthrough = false
@@ -130,6 +141,8 @@ func elideWinOps(wins map[uint32]*viewerWindow, cur *app, ops []winReq) ([]bool,
 		case *remote.TextInput:
 			opIDs[i] = m.WindowID
 		case *remote.WindowRequest:
+			opIDs[i] = m.WindowID
+		case *remote.SetSemantics:
 			opIDs[i] = m.WindowID
 		}
 	}
@@ -220,6 +233,8 @@ func (v *session) pumpWinOps(cur *app, ops []winReq) {
 					v.reconfigureWindow(vw)
 				}
 			}
+		case *remote.SetSemantics:
+			v.applySetSemantics(m)
 		}
 	}
 }
@@ -269,9 +284,18 @@ func (v *session) applyOpenWindow(cur *app, o *remote.OpenWindow) {
 		cand.owner = cur
 		cand.id = o.WindowID
 		cand.identity = o.Identity
+		cand.setAXBinding(cur, o.WindowID)
+		cand.axWanted = false
 		v.wins[o.WindowID] = cand
 
-		c := planOptions(cand.lastOpts, o, cand.title, cand.restored)
+		restored := cand.restored
+		if cand.lastOpts == nil && o.Identity != "" {
+			// The app manages this window's remembered placement via Config.Remember;
+			// honor its OpenWindow geometry instead of the viewer's generic cache.
+			restored = false
+			cand.restored = false
+		}
+		c := planOptions(cand.lastOpts, o, cand.title, restored)
 		c.apply(cand.win)
 		if c.title != nil {
 			cand.title = *c.title
@@ -287,6 +311,7 @@ func (v *session) applyOpenWindow(cur *app, o *remote.OpenWindow) {
 
 		// Immediately inform the newly attached app of the reused window's current Config.
 		v.reconfigureWindow(cand)
+		v.syncSemanticsWanted(cand)
 		return
 	}
 
@@ -313,6 +338,9 @@ func (v *session) applyOpenWindow(cur *app, o *remote.OpenWindow) {
 	}
 	v.wins[o.WindowID] = vw
 	v.byNative[nw] = vw
+	v.initWindowAX(vw)
+	vw.setAXBinding(cur, o.WindowID)
+	v.syncSemanticsWanted(vw)
 	if v.mainWin == nil {
 		v.mainWin = vw
 		v.win.Store(nw)
@@ -375,6 +403,11 @@ func (v *session) applyCloseWindow(id uint32) {
 	}
 	vw.owner = nil
 	vw.id = 0
+	vw.setAXBinding(nil, 0)
+	vw.axWanted = false
+	if vw.ax != nil {
+		vw.ax.Reset()
+	}
 	if vw == v.mainWin {
 		v.promoteMainWin(vw)
 	}
@@ -401,7 +434,13 @@ func (v *session) windowClosed(nw *ggwd.Window) {
 			vw.ovImage.Deallocate()
 			vw.ovImage = nil
 		}
-		if vw.persistGeom {
+		vw.setAXBinding(nil, 0)
+		vw.axWanted = false
+		if vw.ax != nil {
+			vw.ax.Close()
+			vw.ax = nil
+		}
+		if vw.persistGeom && vw.identity == "" {
 			v.saveState()
 		}
 		if vw == v.mainWin {

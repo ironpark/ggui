@@ -1274,7 +1274,7 @@ func windowState(s ggwd.WindowState) WindowState {
 }
 
 func (w *Window) nativeDialogs() platform.Dialogs {
-	return platform.NativeDialogsForPortalParent(
+	return platform.NativeDialogsForRemote(
 		func() uintptr {
 			if nw := w.window.Load(); nw != nil {
 				return native.Handle(nw)
@@ -1283,6 +1283,9 @@ func (w *Window) nativeDialogs() platform.Dialogs {
 		},
 		func() (string, func()) {
 			return exportWaylandPortalParent(w.window.Load(), native.CurrentPlatform, native.ExportWaylandHandle)
+		},
+		func() *ggwd.Window {
+			return w.window.Load()
 		},
 	)
 }

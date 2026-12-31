@@ -28,6 +28,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/platerr"
 )
 
@@ -150,9 +151,13 @@ func NativeFilePickerForWindow(window func() uintptr) FilePicker { return native
 type nativePicker struct {
 	window       func() uintptr
 	portalParent func() (string, func())
+	remoteWindow func() *ggwd.Window
 }
 
 func (p nativePicker) show(k dialogKind, d FileDialog) ([]string, error) {
+	if paths, ok, err := p.tryRemoteFileDialog(k, d); ok {
+		return paths, err
+	}
 	var owner uintptr
 	if p.window != nil {
 		owner = p.window()

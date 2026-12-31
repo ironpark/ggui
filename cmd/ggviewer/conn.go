@@ -230,6 +230,12 @@ func (v *session) dispatchMessage(a *app, m remote.Message) {
 		v.answerClipboard(a, m)
 	case *remote.SetClipboard:
 		v.setClipboard(a, m)
+	case *remote.ShowContextMenu:
+		go v.handleShowContextMenu(a, m)
+	case *remote.ShowDialog:
+		go v.handleShowDialog(a, m)
+	case *remote.StartFileDrag:
+		go v.handleStartFileDrag(a, m)
 	case *remote.Closed:
 		v.noteClosed(a)
 		v.wake()
@@ -283,6 +289,33 @@ func (v *session) setClipboard(a *app, m *remote.SetClipboard) {
 	}
 }
 
+// handleShowContextMenu presents a native popup context menu on the main
+// thread anchored to the requested window and replies with the chosen action.
+func (v *session) handleShowContextMenu(a *app, m *remote.ShowContextMenu) {
+	var (
+		actionID  int
+		supported bool
+	)
+	if v.isCurrent(a) {
+		items := remoteToNativeMenu(m.Items)
+		v.onMain(func() {
+			if !v.isCurrent(a) {
+				return
+			}
+			vw := v.resolveWindow(m.WindowID)
+			if vw == nil || vw.owner != a {
+				return
+			}
+			actionID, supported = v.menu.Popup(vw.win, m.X, m.Y, items)
+		})
+	}
+	_ = a.conn.Send(&remote.ContextMenuResult{
+		Seq:       m.Seq,
+		ActionID:  int32(actionID),
+		Supported: supported,
+	})
+}
+
 // noteClosed records that the app closed its final window and is terminating.
 // If the user requested closing any window of this app, the viewer closes all
 // windows and exits; otherwise (e.g. App.Quit), secondary windows are closed
@@ -325,7 +358,8 @@ func (v *session) request(a *app, m remote.Message) {
 		v.req.winOps = append(v.req.winOps, winReq{app: a, msg: m})
 	case *remote.OpenWindow, *remote.UpdateWindow,
 		*remote.SetTitle, *remote.SetSize, *remote.SetPosition,
-		*remote.SetIcon, *remote.SetCursor, *remote.TextInput, *remote.WindowRequest:
+		*remote.SetIcon, *remote.SetCursor, *remote.TextInput, *remote.WindowRequest,
+		*remote.SetSemantics:
 		v.req.winOps = append(v.req.winOps, winReq{app: a, msg: m})
 	}
 }

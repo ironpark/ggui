@@ -5,6 +5,7 @@ package main
 import (
 	"github.com/ggstaxx/ggwd"
 	"github.com/ggstaxx/ggwd/remote"
+	"github.com/ggstaxx/ggwd/remote/viewer"
 )
 
 // titlebarChange holds a live update to the window's titlebar hiding and
@@ -35,13 +36,34 @@ type windowChanges struct {
 	hidden           *bool
 }
 
+// initialWindowOptions builds the host ggwd.WindowOptions for the viewer's
+// initial window. When the app window carries an Identity (Config.Remember),
+// its restored placement in o takes precedence over the viewer's generic saved
+// geometry.
+func initialWindowOptions(o *remote.OpenWindow, saved geometry, haveSaved bool) (*ggwd.WindowOptions, bool) {
+	wo := viewer.WindowOptions(o)
+	if !haveSaved || o.Identity != "" {
+		return wo, false
+	}
+	wo.Width, wo.Height = saved.Width, saved.Height
+	wo.Position = &ggwd.Point{X: saved.X, Y: saved.Y}
+	if saved.Monitor != "" {
+		if m := findMonitor(saved.Monitor); m != nil {
+			wo.Monitor = m
+		}
+	}
+	return wo, true
+}
+
 // planOptions returns what next, the options of an app that attached or of
 // the app that changed them, changes in a window that shows prev, the
 // options the window was last given by an app; nil when no app gave it any,
 // as a window opened for a build failure was not. restored says that the
 // window's size and position are remembered from an earlier session, which an
-// app's size or position does not override unless the app asks for another
-// than its last.
+// unnamed app window's initial size or position does not override unless the
+// app asks for another than its last. When next carries an Identity
+// (Config.Remember), the app manages its own placement, so its initial size
+// and position take precedence over the viewer's generic remembered cache.
 func planOptions(prev *remote.OpenWindow, next *remote.OpenWindow, title string, restored bool) windowChanges {
 	var c windowChanges
 	c.title = planTitle(next, title)
@@ -49,8 +71,9 @@ func planOptions(prev *remote.OpenWindow, next *remote.OpenWindow, title string,
 	if prev != nil {
 		p = *prev
 	}
-	c.size = planSize(prev, next, p, restored)
-	c.position = planPosition(prev, next, p, restored)
+	effRestored := restored && next.Identity == ""
+	c.size = planSize(prev, next, p, effRestored)
+	c.position = planPosition(prev, next, p, effRestored)
 	c.limits = planLimits(prev, next, p)
 	c.resizable = flagIf(prev == nil || p.Resizable != next.Resizable, next.Resizable)
 	c.decorated = flagIf(prev == nil || p.Decorated != next.Decorated, next.Decorated)

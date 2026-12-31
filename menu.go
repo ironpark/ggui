@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
+	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
@@ -337,7 +339,8 @@ var keyEquivalents = map[KeyboardKey]string{
 }
 
 // NativeContextMenuSupported reports whether the platform supports native
-// context menus: not in an app ggui dev shows in its viewer.
+// context menus (on macOS, including when connected to a ggviewer supporting
+// forwarded context menus).
 func NativeContextMenuSupported() bool { return nativemenu.ContextSupported() }
 
 // ShowContextMenu opens a native menu at a position in window content coordinates
@@ -353,11 +356,29 @@ func (w *Window) ShowContextMenu(at Point, items ...MenuItem) bool {
 	if nw == nil {
 		return false
 	}
+	if remotedisplay.On() {
+		return w.showContextMenuRemote(nw, at, items, nativemenu.PopupRemote)
+	}
 	owner := native.Handle(nw)
 	if owner == 0 {
 		return false
 	}
 	return w.showContextMenuWith(owner, at, items, nativemenu.Popup)
+}
+
+func (w *Window) showContextMenuRemote(nw *ggwd.Window, at Point, items []MenuItem, popup func(w *ggwd.Window, x, y float64, items []nativemenu.Item) (int, bool)) bool {
+	w.input.cancelAppDrag()
+	w.input.releasePress(w.pos, w.keyboard.Mods())
+	s := w.app.newMenuSet(items)
+	defer w.app.release(s)
+	id, ok := popup(nw, float64(at.X), float64(at.Y), s.native)
+	if !ok {
+		return false
+	}
+	if id != 0 {
+		w.app.runActionIn(w, id)
+	}
+	return true
 }
 
 func (w *Window) showContextMenuWith(owner uintptr, at Point, items []MenuItem, popup func(owner uintptr, x, y float64, items []nativemenu.Item) int) bool {

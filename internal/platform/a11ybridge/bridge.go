@@ -364,6 +364,7 @@ const axPollFrames = 60
 // it, and the critical sections are short and call nothing that could block.
 type Bridge struct {
 	plat   axPlatform
+	remote *remoteAX
 	mode   a11y.Mode
 	on     bool
 	polled bool
@@ -380,17 +381,20 @@ type Bridge struct {
 	elems axElems
 }
 
-// start binds the bridge to its platform. It is called once, from the first
+// Start binds the bridge to its platform (or to the remote semantics channel
+// when running under a remote viewer). It is called once, from the first
 // frame, because the platform half needs a window to attach to and there is
 // none before Run. act is what an assistive technology's request to press or
 // focus something ends up calling; the bridge takes the function rather than
 // the App so that nothing here has to know what an App is.
-//
-// An app ggui dev shows in its viewer has no native window to hang a tree
-// on, so its bridge stays unbound, as with mode Off.
 func (b *Bridge) Start(act func(a11y.NodeID, a11y.Action), mode a11y.Mode) {
 	b.mode = mode
-	if mode == a11y.Off || remotedisplay.On() {
+	if mode == a11y.Off {
+		return
+	}
+	if remotedisplay.On() {
+		b.act = act
+		b.remote = newRemoteAX(b)
 		return
 	}
 	b.plat = newAXPlatform()
@@ -402,6 +406,10 @@ func (b *Bridge) Start(act func(a11y.NodeID, a11y.Action), mode a11y.Mode) {
 // SetWindow binds this bridge to its owning window. Call after Start and before
 // publishing its first tree.
 func (b *Bridge) SetWindow(w *ggwd.Window) {
+	if b.remote != nil {
+		b.remote.setWindow(w)
+		return
+	}
 	if b.plat != nil {
 		b.plat.setWindow(b, w)
 	}
@@ -411,12 +419,25 @@ func (b *Bridge) SetWindow(w *ggwd.Window) {
 func (b *Bridge) Close() {
 	b.setOn(false)
 	b.clear()
+	if b.remote != nil {
+		b.remote.close()
+	}
 	if b.plat != nil {
 		b.plat.close()
 	}
 }
 
-// publish makes t the tree every query is answered from, retires the
+// Reset clears the published tree and retired elements without detaching the
+// window's platform accessibility handlers, for reusing a host window across
+// attached remote apps.
+func (b *Bridge) Reset() {
+	b.clear()
+	if b.remote != nil {
+		b.remote.clear()
+	}
+}
+
+// Publish makes t the tree every query is answered from, retires the
 // elements of the nodes that are no longer in it, and hands the platform
 // what changed along with whatever Announce queued. It runs at the end of a
 // frame, on the frame goroutine, and returns without waiting for anything.
@@ -425,10 +446,32 @@ func (b *Bridge) Close() {
 // so that an app nobody is reading does not accumulate a queue of things it
 // will never say.
 func (b *Bridge) Publish(t *a11y.SemTree, notices []a11y.Announcement) {
+	if b.remote != nil {
+		if !b.Listening() {
+			b.remote.clear()
+			return
+		}
+		b.remote.publish(t, notices, b.mode == a11y.Always)
+		return
+	}
 	if b.plat == nil || !b.enabled() {
 		b.prev = nil
 		return
 	}
+	b.publishLocal(t, notices)
+}
+
+// PublishForced publishes t and notices directly into the local platform
+// bridge even when mode is Auto and no screen reader is active. Used by the
+// remote viewer when an attached app explicitly runs in a11y.Always mode.
+func (b *Bridge) PublishForced(t *a11y.SemTree, notices []a11y.Announcement) {
+	if b.plat == nil {
+		return
+	}
+	b.publishLocal(t, notices)
+}
+
+func (b *Bridge) publishLocal(t *a11y.SemTree, notices []a11y.Announcement) {
 	// Still poll for attach/detach above and deliver announcements below:
 	// neither depends on whether the semantic description changed.
 	if b.prev != nil && b.prev.tree == t {
@@ -464,6 +507,11 @@ func (b *Bridge) Publish(t *a11y.SemTree, notices []a11y.Announcement) {
 // quiet, it checks active() every axPollFrames frames directly rather than
 // forcing a full SemTree build when nothing is listening.
 func (b *Bridge) Listening() bool {
+	if b.remote != nil {
+		on := b.remote.listening(b.mode)
+		b.setOn(on)
+		return on
+	}
 	if b.plat == nil || b.mode == a11y.Off {
 		return false
 	}
@@ -477,6 +525,24 @@ func (b *Bridge) Listening() bool {
 	if b.poll > 0 {
 		b.poll--
 		return false
+	}
+	b.poll = axPollFrames
+	b.setOn(b.plat.active())
+	return b.on
+}
+
+// PollActive reports whether a local assistive technology is attached,
+// re-checking the platform every axPollFrames calls regardless of whether it
+// was previously active or idle. Used by the remote viewer to emit both
+// SemanticsWanted(true) and SemanticsWanted(false) transitions even while an
+// attached app is idle.
+func (b *Bridge) PollActive() bool {
+	if b.plat == nil || b.mode == a11y.Off {
+		return false
+	}
+	if b.poll > 0 {
+		b.poll--
+		return b.on
 	}
 	b.poll = axPollFrames
 	b.setOn(b.plat.active())
@@ -520,6 +586,9 @@ func (b *Bridge) setOn(on bool) {
 	} else {
 		bridge.ReleaseA11yDetail()
 		b.clear()
+		if b.remote != nil {
+			b.remote.clear()
+		}
 	}
 }
 
@@ -531,7 +600,7 @@ func (b *Bridge) clear() {
 	b.mu.Lock()
 	gone := b.elems.sweep(nil)
 	b.mu.Unlock()
-	if len(gone) > 0 {
+	if b.plat != nil && len(gone) > 0 {
 		b.plat.release(gone)
 	}
 }
