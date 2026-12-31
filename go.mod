@@ -12,7 +12,7 @@ require (
 	github.com/ironpark/homun v0.16.1
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/svgx v0.6.0
-	github.com/kolesa-team/go-webp/v2 v2.1.0
+	github.com/kolesa-team/go-webp/v2 v2.2.0
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
