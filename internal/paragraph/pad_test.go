@@ -507,3 +507,31 @@ func TestAnObjectOnOneSideOfItsBaselineKeepsItsRoom(t *testing.T) {
 		}
 	}
 }
+
+// An object no taller than the line height, centred on its text, leaves
+// lines with a line height set where they are without it: every line is
+// a box that tall. The line's leading, which the object had used up, once
+// gave way to its neighbour's, half of it too much.
+func TestAnObjectAsTallAsTheLineHeightLeavesTheLinesInPlace(t *testing.T) {
+	t.Parallel()
+	st := Style{Font: fontsys.Builtin(), Size: 16, LineHeight: 22.0 / 16}
+	m := st.Face(1).Metrics()
+	middle := (m.HAscent - m.HDescent) / 2
+	obj := &Object{W: 22, Ascent: 11 + middle, Descent: 11 - middle}
+	n := len(ObjectText)
+	text := "ab\ncd" + ObjectText + "\nef"
+	p := &Paragraph{Text: text, Base: st, LineBox: true, Runs: []Run{
+		{Start: 0, End: 5, Style: st},
+		{Start: 5, End: 5 + n, Style: st, Span: 1, Object: obj},
+		{Start: 5 + n, End: len(text), Style: st, Span: 2},
+	}}
+	p.Layout(0, false, 0, false)
+	for i := 1; i < len(p.Lines); i++ {
+		if got := p.Lines[i].Baseline - p.Lines[i-1].Baseline; math.Abs(got-22) > 1e-9 {
+			t.Errorf("line %d is %v under the one before it, want the line height 22", i, got)
+		}
+	}
+	if math.Abs(p.Size.H-66) > 1e-9 {
+		t.Errorf("three lines are %v tall, want 66", p.Size.H)
+	}
+}

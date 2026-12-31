@@ -472,9 +472,16 @@ func (p *Paragraph) Layout(maxW float64, wrap bool, maxLines int, ellipsis bool)
 			step := prev.Descent + ln.Ascent + max(p.leading(prev), p.leading(ln))
 			// Whichever side of its baseline an object is on: one that
 			// stands on it reaches nothing below, and still makes its
-			// line taller than the text is spaced.
+			// line taller than the text is spaced. Line boxes stand
+			// right on each other, so there the step is the
+			// reaches alone: the larger leading would add half of the
+			// text's again to a line its object already fills.
 			if prev.hasObject || ln.hasObject {
-				step = max(step, below+above)
+				if p.LineBox {
+					step = below + above
+				} else {
+					step = max(step, below+above)
+				}
 			}
 			y += step
 		}
