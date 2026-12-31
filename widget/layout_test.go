@@ -3,6 +3,7 @@ package widget
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -533,6 +534,27 @@ func TestGridFillTakesTheColumnsThatFit(t *testing.T) {
 	if got := Grid(2, EmptyBox().Size(30, 10), EmptyBox().Size(10, 10)).MinColumnWidth(5).
 		Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 10)), ggui.Env{}); got.W != 60 {
 		t.Fatalf("unbounded width gave %v, want the 2 columns it was made with", got)
+	}
+	// NaN or zero turns MinColumnWidth off and keeps the made-with count;
+	// tiny positive minima cap safely without integer overflow.
+	for _, w := range []float64{0, -10, math.NaN()} {
+		off := Grid(3, children...).MinColumnWidth(w)
+		if cols := off.InspectFields()[1].Value; cols != "3" {
+			t.Fatalf("pre-layout InspectFields columns = %q, want 3", cols)
+		}
+		off.Layout(ggui.Loose(ggui.Sz(500, 1000)), ggui.Env{})
+		if off.shown != 3 {
+			t.Fatalf("MinColumnWidth(%v): shown = %d, want 3", w, off.shown)
+		}
+	}
+	tiny := GridFill(1e-18, children...)
+	tiny.Layout(ggui.Loose(ggui.Sz(1000, 1000)), ggui.Env{})
+	if tiny.shown != math.MaxInt32 {
+		t.Fatalf("tiny MinColumnWidth: shown = %d, want %d", tiny.shown, math.MaxInt32)
+	}
+	// InspectFields reports resolved columns after layout.
+	if cols := fit.InspectFields()[1].Value; cols != "3" {
+		t.Fatalf("post-layout InspectFields columns = %q, want 3", cols)
 	}
 }
 

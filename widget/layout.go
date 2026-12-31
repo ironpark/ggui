@@ -1611,15 +1611,26 @@ func (g *GridWidget) MinColumnWidth(w float64) *GridWidget {
 
 // columns is how many columns the grid has in the width avail.
 func (g *GridWidget) columns(avail, gap float64) int {
-	if g.minCol <= 0 || math.IsInf(avail, 0) || math.IsNaN(avail) {
+	if !(g.minCol > 0) || math.IsInf(avail, 0) || math.IsNaN(avail) {
 		return g.cols
+	}
+	if math.IsInf(g.minCol, 0) {
+		return 1
 	}
 	if !(gap > 0) || math.IsInf(gap, 0) {
 		gap = 0 // as the engine takes it
 	}
+	avail = max(avail, 0)
 	// n columns and the gaps between them fit: n*w + (n-1)*gap <= avail. A
 	// width that holds them to the pixel must not lose one to rounding.
-	return max(int((avail+gap)/(g.minCol+gap)+1e-9), 1)
+	q := (avail+gap)/(g.minCol+gap) + 1e-9
+	if math.IsNaN(q) || q <= 1 {
+		return 1
+	}
+	if q >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(q)
 }
 
 // Gap sets the space between columns and between rows.
@@ -1683,7 +1694,11 @@ func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // InspectFields implements inspect.Fielder.
 func (g *GridWidget) InspectFields() []inspect.Field {
-	return []inspect.Field{{Key: "Grid layout"}, {Key: "columns", Value: strconv.Itoa(max(g.shown, 1)), Number: true}, {Key: "column width", Value: inspect.Num(g.cellW) + " px", Number: true}, {Key: "column gap", Value: inspect.Num(g.gap.value) + " px", Number: true}, {Key: "row gap", Value: inspect.Num(g.rowGap.value) + " px", Number: true}}
+	cols := g.shown
+	if cols <= 0 {
+		cols = g.cols
+	}
+	return []inspect.Field{{Key: "Grid layout"}, {Key: "columns", Value: strconv.Itoa(cols), Number: true}, {Key: "column width", Value: inspect.Num(g.cellW) + " px", Number: true}, {Key: "column gap", Value: inspect.Num(g.gap.value) + " px", Number: true}, {Key: "row gap", Value: inspect.Num(g.rowGap.value) + " px", Number: true}}
 }
 
 // InspectKind implements inspect.Kinder.
