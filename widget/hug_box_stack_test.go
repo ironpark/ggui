@@ -3,6 +3,7 @@ package widget
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -447,6 +448,37 @@ func TestStackOverAndUnderOrderAndInsets(t *testing.T) {
 	}
 	if over2Rect != ggui.Rct(ggui.Pt(16, 28), ggui.Sz(182, 88)) {
 		t.Fatalf("over2Rect = %+v, want (16,28) 182x88", over2Rect)
+	}
+}
+
+// A negative inset grows an Over layer past the stack's edge, the way a
+// status dot hangs off the corner of an avatar; an inset that is no number
+// counts for none.
+func TestStackOverNegativeInsetsReachPastTheStack(t *testing.T) {
+	t.Parallel()
+
+	var base, out, bad ggui.Rect
+	rec := func(dst *ggui.Rect) ggui.Widget {
+		return ggui.FromFuncs(
+			func(c ggui.Constraints, _ ggui.Env) ggui.Size { return c.Constrain(ggui.Sz(999, 999)) },
+			func(_ *ggui.Canvas, r ggui.Rect) { *dst = r },
+		)
+	}
+	st := Stack(Box(rec(&base)).Size(32, 32)).
+		Over(rec(&out), ggui.EdgeInsets{Top: -2, Right: -3, Bottom: -4, Left: -5}).
+		Over(rec(&bad), ggui.EdgeInsets{Top: math.NaN(), Right: math.Inf(1), Bottom: math.Inf(-1), Left: 6})
+
+	size := st.Layout(ggui.Loose(ggui.Sz(800, 600)), ggui.Env{})
+	if size != ggui.Sz(32, 32) {
+		t.Fatalf("Stack size = %+v, want 32x32: a layer reaching out must not grow it", size)
+	}
+	st.Paint(nil, ggui.Rct(ggui.Pt(10, 20), size))
+
+	if want := ggui.Rct(ggui.Pt(5, 18), ggui.Sz(40, 38)); out != want {
+		t.Fatalf("layer with negative insets = %+v, want %+v", out, want)
+	}
+	if want := ggui.Rct(ggui.Pt(16, 20), ggui.Sz(26, 32)); bad != want {
+		t.Fatalf("layer with insets that are no number = %+v, want %+v", bad, want)
 	}
 }
 
