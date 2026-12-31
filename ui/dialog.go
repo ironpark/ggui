@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image/color"
+
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/icons"
@@ -18,9 +20,12 @@ type DialogOverlay struct {
 	name          string
 	defaultName   func(*Strings) string
 	description   string
+	header        ggui.Widget
 	body          ggui.Widget
 	footer        []ggui.Widget
 	evenFooter    bool
+	scrim         color.Color
+	scrimSet      bool
 	width         float64
 	top           float64
 	topAt         float64
@@ -47,6 +52,25 @@ func Dialog(title string, body ggui.Widget) DialogOverlay {
 // Description adds muted supporting text under the dialog title.
 func (d DialogOverlay) Description(s string) DialogOverlay {
 	d.description = s
+	return d
+}
+
+// Header replaces the default title and description header band with w.
+// Any title passed to Dialog is still kept as the fallback accessible name
+// unless Name overrides it. The top-right close button stays shown unless
+// CloseButton(false) is also called. Passing nil restores the default header.
+func (d DialogOverlay) Header(w ggui.Widget) DialogOverlay {
+	d.header = w
+	return d
+}
+
+// Scrim sets the backdrop scrim color behind this dialog, overriding the
+// theme's Scrim. Passing nil or color.Transparent omits the scrim fill while
+// keeping modal backdrop dismissal controlled by Dismissible. Dynamic theme
+// colors are resolved against the dialog's Env.
+func (d DialogOverlay) Scrim(c color.Color) DialogOverlay {
+	d.scrim = c
+	d.scrimSet = true
 	return d
 }
 
@@ -135,26 +159,30 @@ func (d DialogOverlay) OverlaySpec() ggui.OverlaySpec {
 
 type centeredModalWidget struct {
 	widgetseal.Impl
-	name        string
-	defaultName func(*Strings) string
-	width       float64
-	top         float64
-	topAt       float64
-	compact     bool
-	title       *widget.TextWidget
-	desc        *widget.TextWidget
-	closeBtn    *ButtonWidget
-	hideClose   bool
-	body        ggui.Widget
-	footer      []ggui.Widget
-	panel       *widget.BoxWidget
-	col         *widget.ColumnWidget
-	header      *widget.ColumnWidget
-	footerRow   *widget.RowWidget
-	panelSize   ggui.Size
-	closeSize   ggui.Size
-	env         ggui.Env
-	theme       *theme.Theme
+	name          string
+	defaultName   func(*Strings) string
+	width         float64
+	top           float64
+	topAt         float64
+	compact       bool
+	title         *widget.TextWidget
+	desc          *widget.TextWidget
+	customHeader  ggui.Widget
+	closeBtn      *ButtonWidget
+	hideClose     bool
+	scrim         color.Color
+	scrimSet      bool
+	resolvedScrim color.Color
+	body          ggui.Widget
+	footer        []ggui.Widget
+	panel         *widget.BoxWidget
+	col           *widget.ColumnWidget
+	header        *widget.ColumnWidget
+	footerRow     *widget.RowWidget
+	panelSize     ggui.Size
+	closeSize     ggui.Size
+	env           ggui.Env
+	theme         *theme.Theme
 }
 
 func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidget {
@@ -169,6 +197,8 @@ func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidg
 		top:         spec.top,
 		topAt:       spec.topAt,
 		compact:     spec.compact,
+		scrim:       spec.scrim,
+		scrimSet:    spec.scrimSet,
 		body:        spec.body,
 		footer:      spec.footer,
 		hideClose:   spec.hideClose,
@@ -177,18 +207,23 @@ func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidg
 		w.width = dialogWidth
 	}
 	var sections []ggui.Widget
-	var headerLines []ggui.Widget
-	if spec.title != "" {
-		w.title = Heading(spec.title)
-		headerLines = append(headerLines, w.title)
-	}
-	if spec.description != "" {
-		w.desc = widget.Text(spec.description)
-		headerLines = append(headerLines, w.desc)
-	}
-	if len(headerLines) > 0 {
-		w.header = widget.Column(headerLines...).Align(widget.AlignStretch)
-		sections = append(sections, w.header)
+	if spec.header != nil {
+		w.customHeader = spec.header
+		sections = append(sections, w.customHeader)
+	} else {
+		var headerLines []ggui.Widget
+		if spec.title != "" {
+			w.title = Heading(spec.title)
+			headerLines = append(headerLines, w.title)
+		}
+		if spec.description != "" {
+			w.desc = widget.Text(spec.description)
+			headerLines = append(headerLines, w.desc)
+		}
+		if len(headerLines) > 0 {
+			w.header = widget.Column(headerLines...).Align(widget.AlignStretch)
+			sections = append(sections, w.header)
+		}
 	}
 	if spec.body != nil {
 		sections = append(sections, spec.body)
@@ -225,6 +260,11 @@ func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	w.env = env
 	w.theme = themeOf(env)
 	t := w.theme
+	if w.scrimSet {
+		w.resolvedScrim = ggui.ResolveColor(w.scrim, env)
+	} else {
+		w.resolvedScrim = t.Scrim
+	}
 	if w.title != nil {
 		w.title.Style(t.Heading).LineHeight(1).Color(t.PopoverFg)
 	}
@@ -278,8 +318,17 @@ func (w *centeredModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.ID() == 0 {
 		t = themeOf(w.env)
 	}
-	if t.Scrim != nil {
-		dst.FillRect(r, t.Scrim)
+	scrim := t.Scrim
+	if w.scrimSet {
+		scrim = w.resolvedScrim
+		if scrim == nil && w.scrim != nil {
+			scrim = ggui.ResolveColor(w.scrim, w.env)
+		}
+	}
+	if scrim != nil {
+		if _, _, _, a := scrim.RGBA(); a > 0 {
+			dst.FillRect(r, scrim)
+		}
 	}
 	margin := t.Space * 2
 	y := r.Origin.Y + max(0, (r.Size.H-w.panelSize.H)/2)
