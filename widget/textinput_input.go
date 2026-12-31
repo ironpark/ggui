@@ -164,7 +164,7 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 		t.inter.Focused = false
 		t.committed()
 		if t.onBlur != nil {
-			t.onBlur(t.ed.Text)
+			t.onBlur(t.out(t.ed.Text))
 		}
 	case ggui.KeyText:
 		// Text arrives through the IME, on every platform. Outside a running
@@ -183,7 +183,7 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 		}
 		// Escape drops an edit a Committer holds back, and only then stays
 		// with the editor, so a dialog around a clean field still closes.
-		if c, ok := t.value.(ggui.Committer); ok && ev.Key == ggui.KeyEscape && t.composition == "" && c.Revert() {
+		if c, ok := t.committer(); ok && ev.Key == ggui.KeyEscape && t.composition == "" && c.Revert() {
 			t.passUsed = true
 			t.syncBeforeEdit()
 			t.rebaseIME()
@@ -198,12 +198,20 @@ func (t *TextInputWidget) HandleKey(ev ggui.KeyEvent) {
 // the editor does not act on, or one that bailed out (Undo with nothing to
 // undo, an arrow in a single-line field), leaves the value alone.
 func (t *TextInputWidget) key(k ggui.KeyboardKey, m ggui.Mods) {
+	before := t.ed.Caret
 	if t.editKey(k, m) || t.clipboardKey(k, m) || t.historyKey(k, m) {
 		t.commit()
+		t.settleAtoms(before, false)
 		t.rebaseIME()
 		return
 	}
 	t.moveKey(k, m)
+	if t.atoms != nil {
+		// Left and Right step over an atom; any other key leaves the caret
+		// at the nearer end of one.
+		t.settleAtoms(before, k == ggui.KeyArrowLeft || k == ggui.KeyArrowRight)
+		t.rebaseIME()
+	}
 }
 
 // wordWise reports whether the modifiers held ask for the word-wise form of
@@ -228,7 +236,7 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		// buffered word or autocorrect state before the next input.
 		t.ime.Confirm()
 		if t.onSubmit != nil {
-			t.onSubmit(t.ed.Text)
+			t.onSubmit(t.out(t.ed.Text))
 		}
 		t.committed()
 		t.syncBeforeEdit()
@@ -247,20 +255,33 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		if m.Meta && !t.ed.HasSelection() {
 			lo, _ := t.metaLine()
 			to := min(lo, t.ed.Caret)
-			return t.applyDelete(func(ed *textedit.Editor) bool { return ed.DeleteTo(to) })
+			return t.deleteWith(func(ed *textedit.Editor) bool { return ed.DeleteTo(to) })
 		}
 		word := wordWise(m)
-		return t.applyDelete(func(ed *textedit.Editor) bool { return ed.Backspace(word) })
+		return t.deleteWith(func(ed *textedit.Editor) bool { return ed.Backspace(word) })
 	case ggui.KeyDelete:
 		t.confirmComposition()
 		if m.Meta && !t.ed.HasSelection() {
 			_, hi := t.metaLine()
 			to := max(hi, t.ed.Caret)
-			return t.applyDelete(func(ed *textedit.Editor) bool { return ed.DeleteTo(to) })
+			return t.deleteWith(func(ed *textedit.Editor) bool { return ed.DeleteTo(to) })
 		}
 		word := wordWise(m)
-		return t.applyDelete(func(ed *textedit.Editor) bool { return ed.DeleteForward(word) })
+		return t.deleteWith(func(ed *textedit.Editor) bool { return ed.DeleteForward(word) })
 	}
+	return false
+}
+
+// deleteWith runs a deletion as applyDelete does, an atom it reaches into
+// going whole.
+func (t *TextInputWidget) deleteWith(run func(*textedit.Editor) bool) bool {
+	anchor, caret := t.ed.Anchor, t.ed.Caret
+	t.deleteAtoms(run)
+	if t.applyDelete(run) {
+		return true
+	}
+	// Refused by Filter: what it would have taken does not stay selected.
+	t.ed.Anchor, t.ed.Caret = anchor, caret
 	return false
 }
 
@@ -324,13 +345,13 @@ func (t *TextInputWidget) clipboardKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 		t.blink = ggui.Now()
 	case ggui.KeyC:
 		if t.ed.HasSelection() && !t.password {
-			ggui.CurrentClipboard().Write(t.ed.Selected())
+			ggui.CurrentClipboard().Write(t.out(t.ed.Selected()))
 		}
 	case ggui.KeyX:
 		if t.ed.HasSelection() {
 			t.confirmComposition()
 			if !t.password {
-				ggui.CurrentClipboard().Write(t.ed.Selected())
+				ggui.CurrentClipboard().Write(t.out(t.ed.Selected()))
 			}
 			return t.replace("")
 		}
@@ -364,7 +385,7 @@ func (t *TextInputWidget) paste() bool {
 		}
 		b.WriteString(line)
 	}
-	return t.replace(b.String())
+	return t.replace(t.in(b.String()))
 }
 
 // historyKey handles the Cmd/Ctrl shortcuts for undo and redo. Both report
@@ -415,12 +436,14 @@ func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
 			// whatever line breaks its value holds.
 			t.ed.SelectAll()
 		}
+		t.settleAtoms(t.ed.Caret, false)
 		t.rebaseIME()
 		t.freeScroll = false
 		t.blink = ggui.Now()
 		return true
 	case ggui.PointerDrag:
 		if t.clicks.Drag(&t.ed, ev.Pos, t.indexAt) {
+			t.settleAtoms(t.ed.Caret, false)
 			t.rebaseIME()
 			t.freeScroll = false
 			t.blink = ggui.Now()

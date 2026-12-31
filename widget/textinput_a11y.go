@@ -254,7 +254,7 @@ func (t *TextInputWidget) Act(a ggui.SemanticsAction) bool {
 			t.imeReplaced = false
 			t.ime.Cancel()
 		}
-		t.ed.SetText(a.Text)
+		t.ed.SetText(t.inShown(a.Text))
 		t.commit()
 		t.rebaseIME()
 		return true
@@ -263,6 +263,7 @@ func (t *TextInputWidget) Act(a ggui.SemanticsAction) bool {
 		t.confirmComposition()
 		t.ed.MoveTo(t.fromDisplay(a.SelStart), false)
 		t.ed.MoveTo(t.fromDisplay(a.SelEnd), true)
+		t.settleAtoms(t.ed.Caret, false)
 		t.rebaseIME()
 		t.freeScroll = false
 		return true

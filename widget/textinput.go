@@ -135,6 +135,7 @@ type TextInputWidget struct {
 	// the scratch colorPieces cuts a line into, and pieceColors the same as
 	// the text engine takes them.
 	colors      func(text string) []TextColor
+	atoms       *atomSet // the atoms of the text, and the binding under value; see Atoms
 	pieces      []TextColor
 	pieceColors []text.GlyphColor
 	muted       color.Color
@@ -256,14 +257,23 @@ type TextColor struct {
 // shown, the IME's composition in it, each time it is drawn, so it should
 // be cheap or remember its last answer; the rest has the style's colour.
 // Stretches are in order and do not overlap. A password keeps the one
-// colour.
+// colour. An atom has the colour Atoms gives it.
 func (t *TextInputWidget) Colors(fn func(text string) []TextColor) *TextInputWidget {
 	t.colors = fn
 	return t
 }
 
 // Password masks every rune with a bullet.
-func (t *TextInputWidget) Password() *TextInputWidget { t.password = true; return t }
+func (t *TextInputWidget) Password() *TextInputWidget {
+	t.password = true
+	if t.atoms != nil { // a password has none, whichever was called first
+		t.value, t.atoms = t.atoms.inner, nil
+		v := reactive.Peek(t.value)
+		t.ed.SetText(v)
+		t.ed.MoveTo(len(v), false)
+	}
+	return t
+}
 
 // Style merges ts onto the widget's own text style.
 func (t *TextInputWidget) Style(ts ggui.TextStyle) *TextInputWidget {
@@ -310,7 +320,7 @@ func (t *TextInputWidget) Replace(s string) {
 	}
 	t.syncBeforeEdit()
 	t.ime.Confirm()
-	if t.replace(s) {
+	if t.replace(t.in(s)) {
 		t.commit()
 	}
 	t.rebaseIME()
@@ -336,12 +346,22 @@ func (t *TextInputWidget) OnCommit(fn func(string)) *TextInputWidget { t.onCommi
 // it does not fire on Enter submit.
 func (t *TextInputWidget) OnBlur(fn func(string)) *TextInputWidget { t.onBlur = fn; return t }
 
+// committer is the binding's way to hold an edit back, where it has one.
+func (t *TextInputWidget) committer() (ggui.Committer, bool) {
+	value := t.value
+	if t.atoms != nil {
+		value = t.atoms.inner
+	}
+	c, ok := value.(ggui.Committer)
+	return c, ok
+}
+
 func (t *TextInputWidget) committed() {
-	if c, ok := t.value.(ggui.Committer); ok {
+	if c, ok := t.committer(); ok {
 		c.Commit()
 	}
 	if t.onCommit != nil {
-		t.onCommit(t.ed.Text)
+		t.onCommit(t.out(t.ed.Text))
 	}
 }
 
@@ -690,6 +710,7 @@ func (t *TextInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.resolved.Color = style.Muted
 	}
 	t.muted, t.selection = style.Muted, style.Selection
+	t.layoutAtoms(env)
 	w := xutil.Bounded(c.MaxW, t.minWidth)
 	if !t.multiline {
 		return c.Constrain(ggui.Sz(w, t.height()))
@@ -715,7 +736,7 @@ func (t *TextInputWidget) replace(s string) bool {
 	if t.filter != nil {
 		lo, hi := t.ed.Selection()
 		cand := t.ed.Text[:lo] + s + t.ed.Text[hi:]
-		if t.filter(cand) == t.ed.Text {
+		if t.filter(t.out(cand)) == t.out(t.ed.Text) {
 			return false
 		}
 	}
@@ -729,7 +750,7 @@ func (t *TextInputWidget) replace(s string) bool {
 func (t *TextInputWidget) applyDelete(run func(*textedit.Editor) bool) bool {
 	if t.filter != nil {
 		probe := textedit.Editor{Text: t.ed.Text, Anchor: t.ed.Anchor, Caret: t.ed.Caret}
-		if !run(&probe) || t.filter(probe.Text) == t.ed.Text {
+		if !run(&probe) || t.filter(t.out(probe.Text)) == t.out(t.ed.Text) {
 			return false
 		}
 	}
@@ -741,10 +762,19 @@ func (t *TextInputWidget) commit() {
 	t.blink = ggui.Now()
 	t.freeScroll = false
 	if t.filter != nil {
-		if filtered := t.filter(t.ed.Text); filtered != t.ed.Text {
+		src := t.out(t.ed.Text)
+		if filtered := t.filter(src); filtered != src {
 			// Map both selection boundaries through the same normalization, so
 			// removed characters cannot leave the caret beyond the accepted text.
-			a, c := len(t.filter(t.ed.Text[:t.ed.Anchor])), len(t.filter(t.ed.Text[:t.ed.Caret]))
+			a, c := t.ed.Anchor, t.ed.Caret
+			if t.atoms != nil {
+				a, c = t.atoms.toSource(t.ed.Text, a), t.atoms.toSource(t.ed.Text, c)
+			}
+			a, c = len(t.filter(src[:a])), len(t.filter(src[:c]))
+			if t.atoms != nil {
+				filtered = t.atoms.show(filtered)
+				a, c = t.atoms.fromSource(filtered, a), t.atoms.fromSource(filtered, c)
+			}
 			t.ed.SetText(filtered)
 			t.ed.Anchor, t.ed.Caret = t.ed.Snap(a), t.ed.Snap(c)
 		}
@@ -753,11 +783,20 @@ func (t *TextInputWidget) commit() {
 		return
 	}
 	reactive.Set(t.value, t.ed.Text)
+	if t.atoms != nil {
+		// What was typed or pasted may be an atom now. The input method may
+		// be the one committing, its composition still shown: it ends that
+		// itself, and must not be cancelled from within its commit.
+		if v := reactive.Peek(t.value); v != t.ed.Text {
+			t.applyBinding(v)
+			ggui.Invalidate(t.env)
+		}
+	}
 	if t.multiline {
 		ggui.Invalidate(t.env)
 	}
 	if t.onChange != nil {
-		t.onChange(t.ed.Text)
+		t.onChange(t.out(t.ed.Text))
 	}
 }
 
@@ -774,6 +813,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 	// Move the session and history once, even if several regions adopt.
 	t.ime.Cancel()
 	t.ime, t.imeFor = p.ime, p.imeFor
+	t.adoptAtoms(p)
 	t.imeFor.t = t
 	t.composition, t.compCaret, t.imeStart, t.imeEnd, t.imeReplaced = p.composition, p.compCaret, p.imeStart, p.imeEnd, p.imeReplaced
 	p.ime, p.imeFor, p.composition, p.imeReplaced = noIME{}, nil, "", false
@@ -789,6 +829,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 	t.caretBounds, t.caretRect = p.caretBounds, p.caretRect
 	t.clicks = p.clicks
 	t.blink, t.winBlurred = p.blink, p.winBlurred
+	t.dropAtoms(p)
 	if v := reactive.Peek(t.value); t.ed.Text != v {
 		t.cancelForBinding(v)
 		t.applyBinding(v)
@@ -856,15 +897,20 @@ func (t *TextInputWidget) CaretRect() (ggui.Rect, bool) {
 	return t.caretRect, true
 }
 
-// Select sets the selection at UTF-8 byte offsets, clamped to rune boundaries.
+// Select sets the selection at UTF-8 byte offsets of the value, clamped to
+// rune boundaries and to the ends of an atom.
 func (t *TextInputWidget) Select(anchor, caret int) {
 	if t.IsDisabled() {
 		return
 	}
 	t.syncBeforeEdit()
 	t.ime.Confirm()
+	if t.atoms != nil {
+		anchor, caret = t.atoms.fromSource(t.ed.Text, anchor), t.atoms.fromSource(t.ed.Text, caret)
+	}
 	t.ed.MoveTo(anchor, false)
 	t.ed.MoveTo(caret, true)
+	t.settleAtoms(t.ed.Caret, false)
 	t.rebaseIME()
 	t.freeScroll = false
 	t.blink = ggui.Now()

@@ -219,6 +219,37 @@ ui.FieldCard(ui.Checkbox(digest, ""), ui.FieldContent(
 at once. Empty and repeated messages are dropped; one that is left reads as
 `.Error` does and several as a bulleted list.
 
+### Mentions, tags and pictures in the text
+
+`.Atoms(fn)` makes stretches of a field's text atoms: each is shown and
+edited as one thing, as a mention chip or an emoji that is a picture is,
+while the value keeps the bytes it stands for. `fn` is asked with the value
+when it changes and returns the atoms in order.
+
+```go
+var mention = regexp.MustCompile(`<@(\w+)>`)
+
+ui.TextArea(draft).Atoms(func(text string) []widget.TextAtom {
+	var atoms []widget.TextAtom
+	for _, m := range mention.FindAllStringSubmatchIndex(text, -1) {
+		atoms = append(atoms, widget.TextAtom{
+			Start: m[0], End: m[1],
+			Text:  "@" + nameOf(text[m[2]:m[3]]),
+			Color: theme.Primary, Background: theme.Accent,
+		})
+	}
+	return atoms
+})
+```
+
+An atom shows its `Text`, in `Color` over `Background`, or its `Widget` in
+room `Width` wide, a picture as a rule. The caret steps over an atom at once,
+a selection takes all of it or none, Backspace and Delete beside it take it
+whole, and a copy gives the bytes of the value. The value, `Filter`,
+`OnChange`, `OnSubmit` and `Select` keep the text as the value has it, so the
+model never sees how an atom is shown. A widget only shows: it takes no
+pointer and no keys.
+
 ### Committing an edit
 
 A field that should change the model only once the user is done with it,
