@@ -37,6 +37,7 @@ that were built long before it.
 - [Gradients](#gradients)
 - [Component appearance](#component-appearance)
 - [Component variants](#component-variants)
+- [Menu and tooltip styles](#menu-and-tooltip-styles)
 - [Applying styles and a theme switch](#applying-styles-and-a-theme-switch)
 - [Where it lives](#where-it-lives)
 
@@ -708,6 +709,37 @@ ui.Button("Upgrade", upgrade).Variant(ButtonBrand)
 | `ui.ButtonVariant` | `ButtonPrimary`, `ButtonOutline`, `ButtonSecondary`, `ButtonGhost`, `ButtonDestructive`, `ButtonLink` | `Fill`, `Hover`, `Label`, `HoverLabel`, `Border`, `FocusBorder`, `Ring`, `Shadow`, `Underline` |
 | `ui.ButtonSizeVariant` | `ButtonDefault`, `ButtonExtraSmall`, `ButtonSmall`, `ButtonLarge`, `ButtonIcon`, `ButtonIconExtraSmall`, `ButtonIconSmall`, `ButtonIconLarge` | `Pad`, `Square`, `Height`, `TextSize`, `LineHeight`, `Radius`, `Gap`, `IconSize`, `IconPad` |
 | `ui.BadgeVariant` | `BadgeSecondary`, `BadgePrimary`, `BadgeOutline`, `BadgeGhost`, `BadgeLink`, `BadgeDestructive` | `Fill`, `Label`, `Border`, `HoverFill`, `HoverLabel`, `Underline`, `LinkFill`, `LinkLabel` |
+
+## Menu and tooltip styles
+
+Menus and tooltips have more to decide than the shared tokens say: the room
+in a row, whether separators run from edge to edge, how a check is drawn,
+whether a tip is the inverse of the page. A theme carries those as a
+`ui.MenuStyle` and a `ui.TooltipStyle`; a field left at zero keeps the
+look of the control set.
+
+```go
+t := theme.Dark()
+t = t.Set(ui.MenuStyleKey, ui.MenuStyle{
+	RowPad:         ggui.Insets(8),
+	RowRadius:      layout.Px(2),
+	IconSize:       layout.Px(20),
+	InsetSeparator: true,
+	Marks:          ui.MenuMarksControl, // a box or a circle on every checkable row
+})
+t = t.Set(ui.TooltipStyleKey, ui.TooltipStyle{
+	Fill:   t.Popover,
+	Text:   ggui.TextStyle{Size: 14, Color: t.PopoverFg},
+	Border: t.Border,
+	Pad:    ggui.Insets(8, 12),
+	Gap:    layout.Px(11),
+	Arrow:  layout.Px(8),
+})
+return theme.ProvideStatic(t, page)
+```
+
+`MenuStyle` is read by `Menu`, `ContextMenu`, `Menubar` and their submenus,
+not by the lists of a `Select`, a `Combobox` or a `Command`.
 
 ## Applying styles and a theme switch
 

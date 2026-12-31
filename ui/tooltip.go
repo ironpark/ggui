@@ -46,6 +46,7 @@ type TooltipWidget struct {
 	effect  *widget.TransitionWidget
 	env     ggui.Env
 	theme   *theme.Theme
+	look    tooltipLook
 	userKey any
 	autoID  any
 }
@@ -251,9 +252,11 @@ func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.disabled = t.disabledProp.Get()
 	t.theme = themeOf(env)
-	t.env = env
-	t.pad = ggui.Insets(t.theme.Space*.75, t.theme.Space*1.5)
-	t.tip.Style(t.theme.Caption).Color(t.theme.Bg)
+	t.look = tooltipLookOf(t.theme, env)
+	// The text's style comes down with env, not set on it, which would keep
+	// what a theme no longer says once another takes its place.
+	t.env = env.WithText(t.theme.Caption.Merge(t.look.Text))
+	t.pad = t.look.Pad
 	t.showKeys()
 	if t.keys != nil {
 		// A key hint is a block of its own, and sits closer to the edge
@@ -264,7 +267,12 @@ func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			t.pad.Right = t.theme.Space * .75
 		}
 	}
-	t.box.Padding(t.pad).Fill(t.theme.Fg).Radius(t.theme.RadiusSm)
+	t.box.Padding(t.pad).Fill(t.look.Fill).Radius(t.look.radius)
+	if t.look.Shadow != (ggui.ShadowStyle{}) {
+		t.box.Shadow(t.look.Shadow)
+	} else {
+		t.box.Shadow() // the theme before may have had one
+	}
 	return ggui.MeasureWidget(t.child, c, env)
 }
 
@@ -388,9 +396,9 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 	body := size
 	if t.arrow {
 		if t.horizontal() {
-			body.W -= tooltipGap
+			body.W -= t.look.reach
 		} else {
-			body.H -= tooltipGap
+			body.H -= t.look.reach
 		}
 	}
 	at, placed, _ := widget.PlacePopup(screen, widget.PopupPlacement{
@@ -399,7 +407,7 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 		Side:        t.side,
 		Align:       t.align,
 		AlignOffset: t.alignOffset,
-		Gap:         tooltipGap,
+		Gap:         t.look.gap,
 		RTL:         rtl,
 	})
 	t.placed = placed
@@ -409,14 +417,14 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 	if t.horizontal() {
 		extent, center = body.H, anchor.Center().Y-at.Origin.Y
 	}
-	margin := min(themeOrDefault(t.theme).RadiusSm+5, extent/2)
+	margin := min(t.look.radius+max(t.look.half, t.look.reach), extent/2)
 	t.arrowAt = clamp(center, margin, extent-margin)
 	if t.arrow {
 		switch placed {
 		case widget.PopupBottom:
-			at.Origin.Y -= tooltipGap
+			at.Origin.Y -= t.look.reach
 		case widget.PopupRight:
-			at.Origin.X -= tooltipGap
+			at.Origin.X -= t.look.reach
 		}
 		at.Size = size
 	}
@@ -431,16 +439,16 @@ func (t *TooltipWidget) horizontal() bool {
 }
 
 // tooltipSurface includes the arrow in the same transition layer as the body.
-// A 10px square with 2px rounded corners, rotated 45 degrees, forms its tip.
-// Its four-pixel protrusion occupies the body-to-anchor gap, on whichever
-// side of the body faces the anchor.
+// A square with 2px rounded corners, 10px without a TooltipStyle, rotated 45
+// degrees, forms its tip. Its protrusion is in the body-to-anchor gap, on
+// whichever side of the body faces the anchor.
 type tooltipSurface struct {
 	widgetseal.Impl
 	t *TooltipWidget
 }
 
 func (s tooltipSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	arrow := pick(s.t.arrow, float64(tooltipGap), 0.0)
+	arrow := pick(s.t.arrow, s.t.look.reach, 0.0)
 	inner := c
 	if s.t.horizontal() {
 		inner.MinW = max(0, inner.MinW-arrow)
@@ -449,8 +457,9 @@ func (s tooltipSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		inner.MinH = max(0, inner.MinH-arrow)
 		inner.MaxH = max(0, inner.MaxH-arrow)
 	}
-	// The tip is the inverse of the page, and so is a key cap on it.
-	size := s.t.box.Layout(inner, env.With(KbdInverseKey, true))
+	// The tip is the inverse of the page, and so is a key cap on it, unless
+	// a TooltipStyle has it otherwise.
+	size := s.t.box.Layout(inner, env.With(KbdInverseKey, s.t.look.inverse))
 	if s.t.horizontal() {
 		size.W += arrow
 	} else {
@@ -461,32 +470,63 @@ func (s tooltipSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (s tooltipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := s.t
-	body := r
-	if t.arrow {
-		// The square's center sits three pixels inside the body's edge, so
-		// that its corner reaches the gap's far side.
-		const half, inset = 5, 3
-		var center ggui.Point
-		switch t.placed {
-		case widget.PopupBottom:
-			body.Origin.Y += tooltipGap
-			body.Size.H = max(0, body.Size.H-tooltipGap)
-			center = ggui.Pt(body.Origin.X+t.arrowAt, body.Origin.Y+inset)
-		case widget.PopupLeft:
-			body.Size.W = max(0, body.Size.W-tooltipGap)
-			center = ggui.Pt(body.Origin.X+body.Size.W-inset, body.Origin.Y+t.arrowAt)
-		case widget.PopupRight:
-			body.Origin.X += tooltipGap
-			body.Size.W = max(0, body.Size.W-tooltipGap)
-			center = ggui.Pt(body.Origin.X+inset, body.Origin.Y+t.arrowAt)
-		default:
-			body.Size.H = max(0, body.Size.H-tooltipGap)
-			center = ggui.Pt(body.Origin.X+t.arrowAt, body.Origin.Y+body.Size.H-inset)
+	line := pick(t.look.Border != nil, themeOrDefault(t.theme).BorderWidth, 0)
+	outline := func(r ggui.Rect) {
+		if line > 0 {
+			dst.StrokeRoundRect(r, t.look.radius, line, t.look.Border)
 		}
-		sq := ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half))
+	}
+	if !t.arrow || t.look.reach <= 0 {
+		dst.Paint(t.box, r)
+		outline(r)
+		return
+	}
+	reach, inset := t.look.reach, t.look.inset
+	body := r
+	var center ggui.Point
+	// beside is what the arrow may paint over: the gap, and the line around
+	// the body where the arrow leaves it.
+	beside := r
+	switch t.placed {
+	case widget.PopupBottom:
+		body.Origin.Y += reach
+		body.Size.H = max(0, body.Size.H-reach)
+		center = ggui.Pt(body.Origin.X+t.arrowAt, body.Origin.Y+inset)
+		beside.Size.H = reach + line
+	case widget.PopupLeft:
+		body.Size.W = max(0, body.Size.W-reach)
+		center = ggui.Pt(body.Origin.X+body.Size.W-inset, body.Origin.Y+t.arrowAt)
+		beside.Origin.X += body.Size.W - line
+		beside.Size.W = reach + line
+	case widget.PopupRight:
+		body.Origin.X += reach
+		body.Size.W = max(0, body.Size.W-reach)
+		center = ggui.Pt(body.Origin.X+inset, body.Origin.Y+t.arrowAt)
+		beside.Size.W = reach + line
+	default:
+		body.Size.H = max(0, body.Size.H-reach)
+		center = ggui.Pt(body.Origin.X+t.arrowAt, body.Origin.Y+body.Size.H-inset)
+		beside.Origin.Y += body.Size.H - line
+		beside.Size.H = reach + line
+	}
+	half := t.look.half
+	sq := ggui.Rct(center.Sub(ggui.Pt(half, half)), ggui.Sz(2*half, 2*half))
+	arrow := func(dst *ggui.Canvas) {
 		dst.TransformBounds(sq.Grow(2), ggui.Affine{}.Rotate(math.Pi/4).About(center), func(dst *ggui.Canvas) {
-			dst.FillRoundRect(sq, 2, themeOrDefault(t.theme).Fg)
+			dst.FillRoundRect(sq, 2, t.look.Fill)
+			if line > 0 {
+				dst.StrokeRoundRect(sq, 2, line, t.look.Border)
+			}
 		})
 	}
+	if t.look.Border == nil {
+		arrow(dst)
+		dst.Paint(t.box, body)
+		return
+	}
+	// With a line around the two of them the arrow goes over the body's, and
+	// only outside of it.
 	dst.Paint(t.box, body)
+	outline(body)
+	arrow(dst.Clip(beside))
 }

@@ -558,7 +558,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		radius = t.Radius
 	}
 	if !c.appliedItemsReady || c.appliedItemRadius != radius || c.appliedItemMenu != c.menuRows || c.appliedItemStay != c.keepOpen {
-		style := pick(c.menuRows, menuStyle, commandStyle)
+		style := pick(c.menuRows, listStyle, commandStyle)
 		for _, item := range c.items {
 			item.radius = radius
 			item.style = style
