@@ -488,6 +488,42 @@ func TestGridSharesWidthAndSizesRows(t *testing.T) {
 	}
 }
 
+// A grid with a least column width takes as many columns as fit, which
+// share the width: more as it widens, and never none.
+func TestGridFillTakesTheColumnsThatFit(t *testing.T) {
+	t.Parallel()
+	cells := make([]ggui.Rect, 5)
+	children := make([]ggui.Widget, len(cells))
+	for i := range cells {
+		children[i] = probe(10, 20, &cells[i])
+	}
+	g := GridFill(100, children...).Gap(10)
+	at := func(width float64) ggui.Size {
+		t.Helper()
+		size := g.Layout(ggui.Loose(ggui.Sz(width, 1000)), ggui.Env{})
+		g.Paint(nil, ggui.Rct(ggui.Pt(0, 0), size))
+		return size
+	}
+
+	// 320 holds two columns of 100 with a gap, and a third only at 320:
+	// 3*100 + 2*10. One pixel less leaves two, each (319-10)/2 wide.
+	if got := at(320); got != ggui.Sz(320, 50) || cells[2] != ggui.Rct(ggui.Pt(220, 0), ggui.Sz(100, 20)) || cells[3].Origin != ggui.Pt(0, 30) {
+		t.Fatalf("at 320: size %+v, third cell %+v, fourth %+v; want 3 columns of 100", got, cells[2], cells[3])
+	}
+	if got := at(319); got != ggui.Sz(319, 80) || cells[1] != ggui.Rct(ggui.Pt(164.5, 0), ggui.Sz(154.5, 20)) || cells[2].Origin != ggui.Pt(0, 30) {
+		t.Fatalf("at 319: size %+v, second cell %+v, third %+v; want 2 columns of 154.5", got, cells[1], cells[2])
+	}
+	// Narrower than one column, there is still one.
+	if got := at(60); got.W != 60 || cells[1].Origin != ggui.Pt(0, 30) || cells[0].Size.W != 60 {
+		t.Fatalf("at 60: size %+v, cells %+v %+v; want 1 column of 60", got, cells[0], cells[1])
+	}
+	// Under an unbounded width it keeps the count it was made with.
+	if got := Grid(2, EmptyBox().Size(30, 10), EmptyBox().Size(10, 10)).MinColumnWidth(5).
+		Layout(ggui.Loose(ggui.Sz(ggui.Unbounded, 10)), ggui.Env{}); got.W != 60 {
+		t.Fatalf("unbounded width gave %v, want the 2 columns it was made with", got)
+	}
+}
+
 // Borrowed rectangles must survive sibling layouts and cached children must
 // still paint correctly when parent scratch buffers are reused on later frames.
 func TestNestedLayoutRectsSurviveCacheHitsAndResize(t *testing.T) {

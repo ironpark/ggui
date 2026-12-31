@@ -257,6 +257,10 @@ fit, for tags and toolbars; `.Gap(v)` spaces both axes, `.RunGap(v)` the
 lines alone, `.Align(...)` places children within their line. `Grid(cols,
 ...)` deals children into equal-width columns, each given its cell width
 tight so columns line up, with rows as tall as their tallest cell.
+`GridFill(minWidth, ...)`, or `.MinColumnWidth(w)` on a grid, takes as many
+columns as fit with none narrower than that, as CSS's
+`repeat(auto-fill, minmax(w, 1fr))` does: a gallery of cards gains columns
+as the window widens, and the cards stretch to fill each row.
 
 ## Popups
 
