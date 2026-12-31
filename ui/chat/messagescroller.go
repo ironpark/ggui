@@ -82,6 +82,7 @@ type MessageScrollerWidget struct {
 	rowH                                                          []float64 // -1 when unmeasured; mirrors extents measured sizes for O(1) reads
 	measureGen                                                    uint32
 	measureKey                                                    scrollerMeasureKey
+	laid                                                          []bool // which rows were laid out since the last Layout; one that was not may have been built again and is not to be painted
 	estHeight                                                     float64
 	laidGap                                                       float64
 	laidWidth                                                     float64
@@ -617,6 +618,7 @@ func (s *MessageScrollerWidget) measureRow(i int, width float64, env ggui.Env, f
 	s.extents.MeasureAt(i, sz.H)
 	s.rowH[i] = sz.H
 	s.rowMeasGen[i] = s.measureGen
+	s.laid[i] = true
 	return sz.H
 }
 
@@ -746,6 +748,8 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 
 	s.syncRows(gap)
 	n := len(s.rows)
+	s.laid = slices.Grow(s.laid[:0], n)[:n]
+	clear(s.laid)
 	if n == 0 {
 		s.total = 0
 		s.offset = 0
@@ -947,8 +951,8 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 		}
 		pos := s.rowStart(first)
 		for i := first; i < n; i++ {
-			if s.rowMeasGen[i] != s.measureGen && s.laidWidth > 0 {
-				s.measureRow(i, s.laidWidth, s.env, false)
+			if !s.laid[i] && s.laidWidth > 0 {
+				s.measureRow(i, s.laidWidth, s.env, true)
 				s.total = s.extents.Total()
 			}
 			h := s.rowSize(i)
@@ -977,11 +981,11 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 	}
 }
 
-// measureAll measures the rows the layout left at an estimate, for a paint
-// that emits them all. The reader's place and the ends of a move under way
-// stay on the rows they are on as those change size.
+// measureAll measures the rows the layout left out, for a paint that emits
+// them all. The reader's place and the ends of a move under way stay on the
+// rows they are on as those change size.
 func (s *MessageScrollerWidget) measureAll() {
-	if s.laidWidth <= 0 || !slices.ContainsFunc(s.rowMeasGen, func(gen uint32) bool { return gen != s.measureGen }) {
+	if s.laidWidth <= 0 || !slices.Contains(s.laid, false) {
 		return
 	}
 	places := [...]*float64{&s.offset, &s.animFrom, &s.animTo}
@@ -992,7 +996,7 @@ func (s *MessageScrollerWidget) measureAll() {
 		into[p] = *v - s.rowStart(on[p])
 	}
 	for i := range s.rows {
-		s.measureRow(i, s.laidWidth, s.env, false)
+		s.measureRow(i, s.laidWidth, s.env, !s.laid[i])
 	}
 	s.total = s.extents.Total()
 	s.keepAnchorRoom()
