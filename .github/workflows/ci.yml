@@ -143,14 +143,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 25
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.3.0
+      - uses: ggstaxx/tools@v0.4.0
 
       - id: cache-key
         env:
@@ -162,16 +162,20 @@ jobs:
           goversion=$(go env GOVERSION)
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
+          base_prefix="tia-v3-linux-amd64-${goversion}-cgo${cgo}-${goexp}-"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-          echo "prefix=tia-v3-linux-amd64-${goversion}-cgo${cgo}-${goexp}-${base_sha}-" >> "$GITHUB_OUTPUT"
+          echo "exact_prefix=${base_prefix}${base_sha}-" >> "$GITHUB_OUTPUT"
+          echo "fallback_prefix=${base_prefix}" >> "$GITHUB_OUTPUT"
 
       - id: restore-index
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/tia-index/tia-index.json.gz
-          key: ${{ steps.cache-key.outputs.prefix }}exact
-          restore-keys: ${{ steps.cache-key.outputs.prefix }}
+          key: ${{ steps.cache-key.outputs.exact_prefix }}exact
+          restore-keys: |
+            ${{ steps.cache-key.outputs.exact_prefix }}
+            ${{ steps.cache-key.outputs.fallback_prefix }}
 
       - name: Generate TIA shadow plan
         env:
@@ -224,7 +228,7 @@ jobs:
             icons/lucide/go.sum
             icons/tabler/go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.3.0
+      - uses: ggstaxx/tools@v0.4.0
       - if: runner.os == 'Linux' && needs.plan.result == 'success'
         continue-on-error: true
         uses: actions/download-artifact@v8
@@ -255,6 +259,7 @@ jobs:
           args=(
             -j 4
             -count=1
+            -gha-annotations
             -title "test (${{ matrix.os }})"
             -summary "$GITHUB_STEP_SUMMARY"
           )
@@ -267,17 +272,10 @@ jobs:
             rc=$?
             set -e
             if [ -f "$events_file" ]; then
-              shadow_json=$(testimpact shadow -plan "$plan_file" -events "$events_file" || true)
+              shadow_json=$(testimpact shadow -plan "$plan_file" -events "$events_file" -summary "$GITHUB_STEP_SUMMARY" || true)
               if [ -n "$shadow_json" ]; then
                 echo "TIA shadow evaluation:"
                 echo "$shadow_json"
-                {
-                  echo "#### TIA Shadow Evaluation (\`test (ubuntu-latest)\`)"
-                  echo '```json'
-                  echo "$shadow_json"
-                  echo '```'
-                  echo ""
-                } >> "$GITHUB_STEP_SUMMARY"
               fi
             fi
             exit "$rc"
@@ -373,7 +371,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.3.0
+      - uses: ggstaxx/tools@v0.4.0
       - id: race-cache
         run: |
           set -euo pipefail
@@ -493,7 +491,7 @@ jobs:
             icons/lucide/go.sum
             icons/tabler/go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.3.0
+      - uses: ggstaxx/tools@v0.4.0
       - name: Workspace
         run: |
           go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler ./cmd/ggui
@@ -503,7 +501,7 @@ jobs:
         env:
           HOMUN_CORPUS_STRICT: "1"
         run: >-
-          testfast -j 4 -count=1
+          testfast -j 4 -count=1 -gha-annotations
           -title "test (macOS)"
           -summary "$GITHUB_STEP_SUMMARY"
           ./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/...
@@ -827,7 +825,7 @@ jobs:
           echo "GOARCH=${PLATFORM#*/}" >> "$GITHUB_ENV"
         env:
           PLATFORM: ${{ matrix.platform }}
-      - uses: ggstaxx/tools@v0.3.0
+      - uses: ggstaxx/tools@v0.4.0
         if: matrix.platform == 'linux/amd64'
       - name: gofmt, shard test, and testtools config
         if: matrix.platform == 'linux/amd64'

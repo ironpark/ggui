@@ -27,13 +27,34 @@ jobs:
         shard: [core, ui, other]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.3.0
+      - uses: ggstaxx/tools@v0.4.0
+
+      - id: prev-cache-key
+        if: github.event_name != 'schedule'
+        env:
+          GOWORK: off
+        run: |
+          set -euo pipefail
+          goversion=$(go env GOVERSION)
+          cgo=$(go env CGO_ENABLED)
+          goexp=$(go env GOEXPERIMENT)
+          echo "prefix=tia-v3-linux-amd64-${goversion}-cgo${cgo}-${goexp}-" >> "$GITHUB_OUTPUT"
+
+      - id: restore-prev-index
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/tia-prev/tia-index.json.gz
+          key: ${{ steps.prev-cache-key.outputs.prefix }}prev-miss
+          restore-keys: ${{ steps.prev-cache-key.outputs.prefix }}
 
       - name: Install test fonts and Mesa
         run: sudo apt-get update && sudo apt-get install -y fonts-nanum libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
@@ -51,9 +72,14 @@ jobs:
           fi
           mapfile -t pkgs <<<"$pkg_out"
           mkdir -p "$RUNNER_TEMP/tia-shards"
+          prev_args=()
+          if [ "${GITHUB_EVENT_NAME:-}" != "schedule" ] && [ -f "$RUNNER_TEMP/tia-prev/tia-index.json.gz" ]; then
+            prev_args=(-prev "$RUNNER_TEMP/tia-prev/tia-index.json.gz")
+          fi
           testimpact index \
             -shard "${{ matrix.shard }}" \
             -j 4 \
+            "${prev_args[@]}" \
             -out "$RUNNER_TEMP/tia-shards/tia-shard-${{ matrix.shard }}.json.gz" \
             "${pkgs[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -75,7 +101,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             cmd/ggui/go.sum
-      - uses: ggstaxx/tools@v0.3.0
+      - uses: ggstaxx/tools@v0.4.0
 
       - uses: actions/download-artifact@v8
         with:

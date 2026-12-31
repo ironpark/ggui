@@ -85,7 +85,7 @@ run_testfast() {
   if command -v testfast >/dev/null 2>&1; then
     testfast "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testfast@v0.3.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.4.0 "$@"
   fi
 }
 
@@ -99,6 +99,9 @@ if [ "${TESTFAST_RACE:-false}" = "true" ]; then
 fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   args+=(-summary "$GITHUB_STEP_SUMMARY")
+fi
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  args+=(-gha-annotations)
 fi
 
 run_testfast "${args[@]}" "${pkgs[@]}"

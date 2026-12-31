@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.3.0/schemas/testtools.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.4.0/schemas/testtools.schema.json
 # ggui repository configuration for github.com/ggstaxx/tools (testfast & testimpact).
 version: 1
 
