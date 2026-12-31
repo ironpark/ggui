@@ -87,12 +87,13 @@ type rtlSeg struct {
 	glyphFace text.Face
 	glyphs    []text.LazyGlyph
 
-	Start, End int
-	face       int
-	W          float64
-	glyphScale float64
-	glyphGen   uint64
-	glyphAsc   float64
+	Start, End  int
+	face        int
+	W           float64
+	glyphScale  float64
+	glyphGen    uint64
+	glyphConfig uint64 // and the fontsys.ConfigGen
+	glyphAsc    float64
 }
 
 func loadLE64(s string, i int) uint64 {
@@ -1086,13 +1087,13 @@ func DrawBatch(batch *text.GlyphBatch, dst *ggfx.Image, op *text.DrawOptions, sp
 			batch.AddLazyGlyphs(dst, p.glyphs, op)
 			continue
 		}
-		gen := fontsys.Generation()
+		gen, config := fontsys.Generation(), fontsys.ConfigGen()
 		var chain *rtlChain
 		right := p.X + p.W
 		for j := range p.segs {
 			sg := &p.segs[j]
 			right -= sg.W
-			if sg.glyphFace == nil || sg.glyphScale != spec.Scale || sg.glyphGen != gen {
+			if sg.glyphFace == nil || sg.glyphScale != spec.Scale || sg.glyphGen != gen || sg.glyphConfig != config {
 				if chain == nil {
 					chain = rtlFaces(st.Style, spec.Scale, p.lang)
 				}
@@ -1106,7 +1107,7 @@ func DrawBatch(batch *text.GlyphBatch, dst *ggfx.Image, op *text.DrawOptions, sp
 				sg.glyphs = text.AppendLazyGlyphs(sg.glyphs[:0], t, face, &layoutOp)
 				sg.glyphFace = face
 				sg.glyphScale = spec.Scale
-				sg.glyphGen = gen
+				sg.glyphGen, sg.glyphConfig = gen, config
 				sg.glyphAsc = face.Metrics().HAscent
 			}
 			op.GeoM.Reset()
