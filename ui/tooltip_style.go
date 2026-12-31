@@ -40,7 +40,7 @@ type TooltipStyle struct {
 	// Radius is the corner radius, RadiusSm unset.
 	Radius layout.Length
 	// Gap is the room between the tip and what it explains, and Arrow how
-	// far the arrow stands out into it. Both are 4 unset.
+	// far the arrow stands out into it, zero for no arrow. Both are 4 unset.
 	Gap, Arrow layout.Length
 }
 
@@ -57,8 +57,10 @@ type tooltipLook struct {
 	half, inset float64 // half the side of the arrow's square, and how far its center is inside the body
 }
 
-func tooltipLookOf(t *theme.Theme) tooltipLook {
+// tooltipLookOf resolves the TooltipStyle of t, its colors as env has them.
+func tooltipLookOf(t *theme.Theme, env ggui.Env) tooltipLook {
 	s, _ := t.Get(TooltipStyleKey)
+	s.Pad = finiteInsets(s.Pad)
 	l := tooltipLook{TooltipStyle: s, inverse: s.Fill == nil, radius: t.RadiusSm, gap: tooltipGap, reach: tooltipGap, half: 5, inset: 3}
 	if l.Fill == nil {
 		l.Fill = t.Fg
@@ -80,6 +82,13 @@ func tooltipLookOf(t *theme.Theme) tooltipLook {
 		// Its corner, rounded by 2, reaches as far as asked from a center
 		// on the body's edge.
 		l.half, l.inset = (l.reach+2*(math.Sqrt2-1))/math.Sqrt2, 0
+	}
+	// The arrow and the line around it are painted straight on the canvas,
+	// which would resolve a theme's color as the window has it.
+	for _, c := range []*color.Color{&l.Fill, &l.Text.Color, &l.Border} {
+		if *c != nil {
+			*c = ggui.ResolveColor(*c, env)
+		}
 	}
 	return l
 }

@@ -252,7 +252,7 @@ func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.disabled = t.disabledProp.Get()
 	t.theme = themeOf(env)
-	t.look = tooltipLookOf(t.theme)
+	t.look = tooltipLookOf(t.theme, env)
 	// The text's style comes down with env, not set on it, which would keep
 	// what a theme no longer says once another takes its place.
 	t.env = env.WithText(t.theme.Caption.Merge(t.look.Text))
@@ -476,7 +476,7 @@ func (s tooltipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.StrokeRoundRect(r, t.look.radius, line, t.look.Border)
 		}
 	}
-	if !t.arrow {
+	if !t.arrow || t.look.reach <= 0 {
 		dst.Paint(t.box, r)
 		outline(r)
 		return
