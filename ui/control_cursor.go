@@ -28,11 +28,3 @@ func controlCursor(t *theme.Theme) ggui.CursorShape {
 	}
 	return ggui.CursorShapeDefault
 }
-
-// hitControlCursor shows t's cursor over r, for a control that asks for none
-// where the theme does not.
-func hitControlCursor(dst *ggui.Canvas, r ggui.Rect, t *theme.Theme) {
-	if c := controlCursor(t); c != ggui.CursorShapeDefault {
-		dst.HitCursor(r, c)
-	}
-}

@@ -502,12 +502,13 @@ func (t *TabsWidget) paintStrip(dst *ggui.Canvas, strip ggui.Rect) {
 // is shown or hovered. The shown label, cur, takes no hover, and the hover
 // eases under header.
 func (t *TabsWidget) paintLabels(dst *ggui.Canvas, header ggui.Rect, cur int) {
+	cursor := controlCursor(t.theme)
 	for i, lr := range t.labelRect {
 		dst.Describe(lr, tabLabel{t, i})
 		if !t.inter.IsInert() && t.enabled(i) {
 			dst.HitPointer(lr, tabLabel{t, i})
 			dst.HitKey(lr, tabLabel{t, i})
-			dst.HitCursor(lr, controlCursor(t.theme))
+			dst.HitCursor(lr, cursor)
 		}
 		over := i == t.hover && i != cur && !t.inter.IsInert() && t.enabled(i)
 		hover := controlkit.Ease(dst, themeOrDefault(t.theme), ggui.Anchor{Rect: header, ID: i}, tabHoverSlot, pick(over, 1.0, 0.0), t.motion)

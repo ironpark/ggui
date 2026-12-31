@@ -481,6 +481,7 @@ func (g *ToggleGroupWidget[T]) paint(dst *ggui.Canvas, r ggui.Rect) {
 	if border != nil && inert {
 		border = t.Disabled(border)
 	}
+	cursor := controlCursor(t)
 	for i, s := range g.sizes {
 		o := g.outer(s)
 		main := pick(g.vertical, o.H, o.W)
@@ -492,7 +493,7 @@ func (g *ToggleGroupWidget[T]) paint(dst *ggui.Canvas, r ggui.Rect) {
 		if !inert {
 			dst.HitPointer(seg, h)
 			dst.HitKey(seg, h)
-			dst.HitCursor(seg, controlCursor(t))
+			dst.HitCursor(seg, cursor)
 		}
 		// A segment is a Toggle: nothing under it until it is chosen or the
 		// pointer is over it, and then the surface eases in.

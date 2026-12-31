@@ -57,6 +57,10 @@ func TestControlCursorReachesEveryPressedControl(t *testing.T) {
 		"accordion header": {ui.Accordion(ggui.State([]string{}), ui.AccordionItem("a", "Section", widget.Text("Body"))), "Section"},
 		"menubar menu":     {ui.Menubar(ui.Menu("File", ui.MenuItem("Open", nil))), "File"},
 		"list row":         {files, "main.go"},
+		"select":           {ui.Select(ggui.State("Apple")).Options([]string{"Apple"}).Name("Fruit"), "Fruit"},
+		"tab":              {ui.Tabs(ggui.State(0), ui.Tab("First", widget.Text("One")), ui.Tab("Second", widget.Text("Two"))), "Second"},
+		"toggle":           {ui.Toggle(ggui.State(false), "Bold"), "Bold"},
+		"toggle group":     {ui.ToggleGroup(ggui.State("a")).Options([]string{"a", "b"}), "b"},
 	} {
 		p := ggui.NewProbe(theme.ProvideStatic(th, widget.Padding(c.w, 20)), ggui.Sz(300, 300))
 		n, ok := p.FindText(c.at)
@@ -85,5 +89,36 @@ func TestControlCursorReachesEveryPressedControl(t *testing.T) {
 	}
 	if !seen[ggui.CursorShapePointer] {
 		t.Errorf("cursors across a number input = %v, want the hand over its steppers", seen)
+	}
+}
+
+// The rows of a menu and of a select's list have the cursor of the theme
+// where that draws its menus in another theme, and a link button always has
+// the hand.
+func TestControlCursorInAnInvertedMenu(t *testing.T) {
+	t.Parallel()
+	th := theme.Config{MenuColor: theme.MenuColorInverted}.Light().Set(ui.ControlCursorKey, ggui.CursorShapePointer)
+	for name, c := range map[string]struct {
+		w         ggui.Widget
+		open, row string
+		role      ggui.Role
+	}{
+		"menu":   {ui.Menu("File", ui.MenuItem("Open", nil)), "File", "Open", ggui.RoleMenuItem},
+		"select": {ui.Select(ggui.State("Apple")).Options([]string{"Apple", "Pear"}).Name("Fruit"), "Fruit", "Pear", ggui.RoleOption},
+	} {
+		p := ggui.NewProbe(theme.ProvideStatic(th, widget.Padding(c.w, 20)), ggui.Sz(300, 300))
+		p.Tap(c.open)
+		p.Advance(time.Second)
+		p.Move(find(t, p, c.role, c.row).Center())
+		if got := p.Cursor(); got != ggui.CursorShapePointer {
+			t.Errorf("cursor = %v over a row of the %s, want the hand", got, name)
+		}
+		p.Close()
+	}
+	p := ggui.NewProbe(widget.Padding(ui.Button("Link", func(ggui.UI) {}).Variant(ui.ButtonLink), 20), ggui.Sz(300, 100))
+	defer p.Close()
+	p.Move(find(t, p, ggui.RoleButton, "Link").Center())
+	if got := p.Cursor(); got != ggui.CursorShapePointer {
+		t.Errorf("cursor = %v over a link button, want the hand", got)
 	}
 }
