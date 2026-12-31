@@ -377,3 +377,18 @@ func TestTextInputAtomsFilter(t *testing.T) {
 		t.Fatalf("value = %+q, caret %d", got, w.ed.Caret)
 	}
 }
+
+// A delete Filter refuses leaves the caret where it was, the atom it would
+// have taken not selected.
+func TestTextInputAtomsRefusedDelete(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("a<@june>b")
+	w, p := atomInput(t, value)
+	w.Filter(func(string) string { return "a<@june>b" })
+	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	caret := w.ed.Caret
+	p.Type(ggui.Mods{}, ggui.KeyBackspace)
+	if reactive.Peek(value) != "a<@june>b" || w.ed.HasSelection() || w.ed.Caret != caret {
+		t.Fatalf("value %q, selected %q, caret %d, was %d", reactive.Peek(value), w.ed.Selected(), w.ed.Caret, caret)
+	}
+}

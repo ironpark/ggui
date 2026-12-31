@@ -275,8 +275,14 @@ func (t *TextInputWidget) editKey(k ggui.KeyboardKey, m ggui.Mods) bool {
 // deleteWith runs a deletion as applyDelete does, an atom it reaches into
 // going whole.
 func (t *TextInputWidget) deleteWith(run func(*textedit.Editor) bool) bool {
+	anchor, caret := t.ed.Anchor, t.ed.Caret
 	t.deleteAtoms(run)
-	return t.applyDelete(run)
+	if t.applyDelete(run) {
+		return true
+	}
+	// Refused by Filter: what it would have taken does not stay selected.
+	t.ed.Anchor, t.ed.Caret = anchor, caret
+	return false
 }
 
 // moveKey handles the keys that move the caret. Shift extends the selection
