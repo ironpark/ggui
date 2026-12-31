@@ -20,6 +20,7 @@ type MenuEntry interface {
 
 // MenuItemEntry is an immutable value description of an action row in a menu.
 type MenuItemEntry struct {
+	description  string
 	label        string
 	action       ggui.Action
 	shortcut     string
@@ -63,6 +64,13 @@ func (e MenuItemEntry) Icon(spec icons.Spec) MenuItemEntry {
 func (e MenuItemEntry) Leading(w ggui.Widget) MenuItemEntry {
 	e.leading = w
 	e.iconSpec = icons.Spec{}
+	return e
+}
+
+// Description returns a copy with a smaller, muted line under the label, such
+// as what a setting is now.
+func (e MenuItemEntry) Description(s string) MenuItemEntry {
+	e.description = s
 	return e
 }
 
@@ -133,7 +141,7 @@ func (e MenuItemEntry) Key(k any) MenuItemEntry {
 }
 
 func (e MenuItemEntry) toMenuWidgets() []ggui.Widget {
-	it := newMenuItem(e.label, e.action)
+	it := newMenuItem(e.label, e.action).Description(e.description)
 	applyMenuRowOpts(it, e.shortcut, e.iconSpec, e.leading, e.inset, e.destructive, e.disabled, e.disabledBind, e.name, e.nameSet, e.nameBind, e.key)
 	if e.checkable {
 		if e.checkedBind != nil {
@@ -189,6 +197,7 @@ func (e MenuLabelEntry) toMenuWidgets() []ggui.Widget {
 // SubmenuEntry is an immutable value description of a submenu trigger holding
 // child menu entries.
 type SubmenuEntry struct {
+	description  string
 	label        string
 	items        []MenuEntry
 	iconSpec     icons.Spec
@@ -223,6 +232,13 @@ func (e SubmenuEntry) Icon(spec icons.Spec) SubmenuEntry {
 func (e SubmenuEntry) Leading(w ggui.Widget) SubmenuEntry {
 	e.leading = w
 	e.iconSpec = icons.Spec{}
+	return e
+}
+
+// Description returns a copy with a smaller, muted line under the label, such
+// as what a setting is now.
+func (e SubmenuEntry) Description(s string) SubmenuEntry {
+	e.description = s
 	return e
 }
 
@@ -269,7 +285,7 @@ func (e SubmenuEntry) Key(k any) SubmenuEntry {
 }
 
 func (e SubmenuEntry) toMenuWidgets() []ggui.Widget {
-	sub := newMenuSub(e.label, menuEntriesToWidgets(e.items)...)
+	sub := newMenuSub(e.label, menuEntriesToWidgets(e.items)...).Description(e.description)
 	applyMenuRowOpts(sub, "", e.iconSpec, e.leading, e.inset, false, e.disabled, e.disabledBind, e.name, e.nameSet, e.nameBind, e.key)
 	return []ggui.Widget{sub}
 }
@@ -278,6 +294,7 @@ func (e SubmenuEntry) toMenuWidgets() []ggui.Widget {
 // bound to a boolean binding. Choosing it toggles the binding and leaves the
 // menu open.
 type MenuCheckEntry struct {
+	description  string
 	label        string
 	checked      ggui.Binding[bool]
 	onChange     func(bool)
@@ -325,6 +342,13 @@ func (e MenuCheckEntry) Icon(spec icons.Spec) MenuCheckEntry {
 func (e MenuCheckEntry) Leading(w ggui.Widget) MenuCheckEntry {
 	e.leading = w
 	e.iconSpec = icons.Spec{}
+	return e
+}
+
+// Description returns a copy with a smaller, muted line under the label, such
+// as what a setting is now.
+func (e MenuCheckEntry) Description(s string) MenuCheckEntry {
+	e.description = s
 	return e
 }
 
@@ -377,6 +401,7 @@ func (e MenuCheckEntry) toMenuWidgets() []ggui.Widget {
 		setChanged(checked, !reactive.Peek(checked), onChange)
 	}).BindChecked(checked)
 	it.stay = true
+	it.Description(e.description)
 	applyMenuRowOpts(it, e.shortcut, e.iconSpec, e.leading, e.inset, false, e.disabled, e.disabledBind, e.name, e.nameSet, e.nameBind, e.key)
 	return []ggui.Widget{it}
 }
@@ -384,6 +409,7 @@ func (e MenuCheckEntry) toMenuWidgets() []ggui.Widget {
 // MenuRadioEntry is an immutable value description of a single radio menu row
 // bound to sel. Choosing it sets sel to val and leaves the menu open.
 type MenuRadioEntry[T comparable] struct {
+	description  string
 	label        string
 	sel          ggui.Binding[T]
 	val          T
@@ -436,6 +462,13 @@ func (e MenuRadioEntry[T]) Leading(w ggui.Widget) MenuRadioEntry[T] {
 	return e
 }
 
+// Description returns a copy with a smaller, muted line under the label, such
+// as what a setting is now.
+func (e MenuRadioEntry[T]) Description(s string) MenuRadioEntry[T] {
+	e.description = s
+	return e
+}
+
 // Inset returns a copy indented to align with entries that have leading icons.
 func (e MenuRadioEntry[T]) Inset() MenuRadioEntry[T] {
 	e.inset = true
@@ -483,7 +516,9 @@ func (e MenuRadioEntry[T]) toMenuWidgets() []ggui.Widget {
 	it := newMenuItem(e.label, func(ggui.UI) {
 		setChanged(sel, val, onChange)
 	}).BindChecked(reactive.Reader(equalsReader[T]{r: sel, v: val}.get))
+	it.radio = true
 	it.stay = true
+	it.Description(e.description)
 	applyMenuRowOpts(it, e.shortcut, e.iconSpec, e.leading, e.inset, false, e.disabled, e.disabledBind, e.name, e.nameSet, e.nameBind, e.key)
 	return []ggui.Widget{it}
 }
@@ -555,7 +590,7 @@ func (e MenuRadioGroupEntry[T]) toMenuWidgets() []ggui.Widget {
 		opt := option
 		row := newMenuItem(fn(opt), func(ggui.UI) { setChanged(e.value, opt, e.onChange) }).
 			BindChecked(reactive.Reader(equalsReader[T]{r: e.value, v: opt}.get))
-		row.stay = true
+		row.stay, row.radio = true, true
 		if e.inset {
 			row.Inset()
 		}

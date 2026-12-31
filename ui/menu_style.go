@@ -1,0 +1,135 @@
+package ui
+
+import (
+	"image/color"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/layout"
+	"github.com/ironpark/ggui/ui/theme"
+)
+
+// MenuMarks is how the checkable rows of a menu show whether they are
+// checked.
+type MenuMarks uint8
+
+const (
+	// MenuMarksCheck draws a check mark on a checked row and nothing on the
+	// others, as shadcn/ui does.
+	MenuMarksCheck MenuMarks = iota
+	// MenuMarksControl draws the control itself: a box on every row that is
+	// checked or not on its own, and a circle on every row that is one of
+	// several choices, filled with the theme's Primary where chosen.
+	MenuMarksControl
+)
+
+// MenuStyle is what a design has of its own about menus, for one whose menus
+// are not shadcn/ui's: Menu, ContextMenu, Menubar and their submenus follow
+// it. It travels with a theme, and what is left at its zero value is as it
+// is without a MenuStyle:
+//
+//	th = th.Set(ui.MenuStyleKey, ui.MenuStyle{
+//		RowPad:         ggui.Insets(8),
+//		RowRadius:      layout.Px(2),
+//		InsetSeparator: true,
+//		Marks:          ui.MenuMarksControl,
+//	})
+//
+// The rows of a Select, a Combobox and a Command keep their own look.
+type MenuStyle struct {
+	// Border outlines the panel. Nil is a tenth of the theme's Fg.
+	Border color.Color
+
+	// Text is laid over the theme's Text for the labels of rows. Its Color
+	// is the labels' at rest, and nil the theme's PopoverFg.
+	Text ggui.TextStyle
+	// Description is laid over the theme's Caption for the line under a
+	// label. Its Color nil is the theme's MutedFg.
+	Description ggui.TextStyle
+	// Icon is the color of a row's icon and of a submenu's chevron while the
+	// row is not highlighted. Nil follows the label.
+	Icon color.Color
+	// Highlight fills the row the pointer or the keyboard is on, a
+	// destructive one too. Nil is the theme's Accent, and a tint of
+	// Destructive for a destructive row.
+	Highlight color.Color
+	// Destructive is the color of a destructive row's label and icon. Nil is
+	// the theme's Destructive.
+	Destructive color.Color
+
+	// RowPad is the padding of a row, the zero EdgeInsets being the theme's
+	// ItemPad, and RowRadius the highlight's corner radius, RadiusSm unset.
+	RowPad    ggui.EdgeInsets
+	RowRadius layout.Length
+	// IconSize is the side of icons, chevrons and marks, the theme's IconSize
+	// unset, and IconGap the room between them and the label.
+	IconSize layout.Length
+	IconGap  layout.Length
+
+	// InsetSeparator keeps separators within the panel's padding rather than
+	// running from edge to edge.
+	InsetSeparator bool
+	// SeparatorColor is the theme's Border when nil.
+	SeparatorColor color.Color
+	// SeparatorGap is the room above and below a separator, the panel's
+	// padding unset.
+	SeparatorGap layout.Length
+
+	// Marks is how checkable rows show their state.
+	Marks MenuMarks
+	// SubmenuGap is the room between a row and the submenu it opens.
+	SubmenuGap float64
+}
+
+// MenuStyleKey is the token a theme keeps its MenuStyle under.
+var MenuStyleKey = ggui.NewEnvKey[MenuStyle]("menu style")
+
+// menuLook is a theme's MenuStyle with everything it leaves unset filled in.
+type menuLook struct {
+	MenuStyle
+	pad              ggui.EdgeInsets
+	radius           float64
+	icon, gap        float64
+	sepTop, sepBelow float64
+	fg, lit          color.Color
+}
+
+// menuLookOf resolves the MenuStyle of t.
+func menuLookOf(t *theme.Theme) menuLook {
+	s, _ := t.Get(MenuStyleKey)
+	l := menuLook{MenuStyle: s, pad: t.ItemPad, radius: t.RadiusSm, icon: t.IconSize, gap: t.Space * .75,
+		sepTop: t.PanelPad.Top, sepBelow: t.PanelPad.Bottom, fg: t.PopoverFg, lit: t.AccentFg}
+	if s.RowPad != (ggui.EdgeInsets{}) {
+		l.pad = s.RowPad
+	}
+	if s.RowRadius.IsSet() {
+		l.radius = s.RowRadius.Value()
+	}
+	if s.IconSize.IsSet() {
+		l.icon = s.IconSize.Value()
+	}
+	if s.IconGap.IsSet() {
+		l.gap = s.IconGap.Value()
+	}
+	if s.SeparatorGap.IsSet() {
+		l.sepTop, l.sepBelow = s.SeparatorGap.Value(), s.SeparatorGap.Value()
+	}
+	if s.Text.Color != nil {
+		l.fg = s.Text.Color
+	}
+	if l.Border == nil {
+		l.Border = fade(t.Fg, .1)
+	}
+	if l.SeparatorColor == nil {
+		l.SeparatorColor = t.Border
+	}
+	if l.Destructive == nil {
+		l.Destructive = t.Destructive
+	}
+	if l.Description.Color == nil {
+		l.Description.Color = t.MutedFg
+	}
+	return l
+}
+
+// inset is where the label of a row starts when room is kept for an icon.
+func (l menuLook) inset() float64 { return l.pad.Left + l.icon + l.gap }

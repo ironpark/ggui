@@ -518,6 +518,9 @@ func (m *MenuWidget) chrome(t *theme.Theme) *widget.BoxWidget {
 	m.theme = t
 	t = t.InternalMenu(widgetseal.Borrow())
 	panelBox(m.panel, t)
+	if s, ok := t.Get(MenuStyleKey); ok && s.Border != nil {
+		m.panel.Outline(t.BorderWidth, s.Border)
+	}
 	switch {
 	case m.widthSet:
 		m.panel.Width(m.width)
@@ -840,10 +843,6 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // menuGap is the space between the parts of a row: an icon and its label.
 func menuGap(t *theme.Theme) float64 { return t.Space * .75 }
 
-// menuInset is where the label of an inset row starts: past the room an
-// icon takes in the rows around it.
-func menuInset(t *theme.Theme) float64 { return t.ItemPad.Left + t.IconSize + menuGap(t) }
-
 // menuMarkRoom is the right padding of a row that can carry a check mark.
 func menuMarkRoom(t *theme.Theme) float64 { return t.IconSize + 2*t.Space }
 
@@ -856,15 +855,20 @@ type menuDivider struct {
 
 func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	d.theme = themeOf(env)
-	t := d.theme
-	return c.Constrain(ggui.Sz(c.MinW, t.PanelPad.Vertical()+t.BorderWidth))
+	look := menuLookOf(d.theme)
+	return c.Constrain(ggui.Sz(c.MinW, look.sepTop+look.sepBelow+d.theme.BorderWidth))
 }
 
 func (d *menuDivider) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(d.theme)
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
-	dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X-t.PanelPad.Left, r.Origin.Y+(r.Size.H-t.BorderWidth)/2),
-		ggui.Sz(r.Size.W+t.PanelPad.Horizontal(), t.BorderWidth)), t.Border)
+	look := menuLookOf(t)
+	line := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+look.sepTop), ggui.Sz(r.Size.W, t.BorderWidth))
+	if !look.InsetSeparator {
+		line.Origin.X -= t.PanelPad.Left
+		line.Size.W += t.PanelPad.Horizontal()
+	}
+	dst.FillRect(line, look.SeparatorColor)
 }
 
 // menuLabelWidget is an internal heading widget over a group of menu entries.
@@ -893,9 +897,10 @@ func (l *menuLabelWidget) Inset() *menuLabelWidget {
 func (l *menuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
 	t := themeOf(env)
-	l.pad = t.ItemPad
+	look := menuLookOf(t)
+	l.pad = look.pad
 	if l.inset {
-		l.pad.Left = menuInset(t)
+		l.pad.Left = look.inset()
 	}
 	if l.menu != nil && l.menu.checkLeft {
 		// shadcn's MenubarLabel passes text-sm over the dropdown label's

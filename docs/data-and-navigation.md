@@ -279,7 +279,7 @@ the resulting `*ui.MenuWidget` triggers.
 
 | Entry | Behavior |
 | --- | --- |
-| `ui.MenuItem(label, fn)` | An action. `.Icon(spec)` takes an `icons.Spec` and `.Leading(w)` takes a widget, `.Inset()` lines a row without one up with those that have one, `.Shortcut(chord)` shows a key hint, and `.Destructive()` draws it in the Destructive color. |
+| `ui.MenuItem(label, fn)` | An action. `.Icon(spec)` takes an `icons.Spec` and `.Leading(w)` takes a widget, `.Inset()` lines a row without one up with those that have one, `.Shortcut(chord)` shows a key hint, `.Description(text)` puts a smaller line under the label, as submenus, checks and radios take too, and `.Destructive()` draws it in the Destructive color. |
 | `ui.MenuLabel(text)` | A small muted heading over the entries after it, which the keyboard passes over; `.Inset()` lines it up with inset rows. |
 | `ui.MenuCheck(label, checked)` | A row that toggles a `Binding[bool]` and shows a check at its right while it is true; choosing it leaves the menu open. |
 | `ui.MenuRadioGroup(value, options...)` | One row per option with a check on the one the binding holds; `.Format(fn)`, `.Inset()`. |

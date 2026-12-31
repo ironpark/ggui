@@ -40,11 +40,15 @@ type menuItemWidget struct {
 	hoverMotion  *controlkit.PointerMotion
 	hoverDrift   *bool
 
+	desc     *widget.TextWidget // the line under the label, if any
+	descSize ggui.Size
+
 	icon        ggui.Widget
 	iconSize    ggui.Size
 	inset       bool
 	destructive bool
 	checkable   bool
+	radio       bool // checkable as one of several choices
 	checked     ggui.Readable[bool]
 	markHidden  bool // checkable, but with no mark drawn or room kept for one: a command entry beside its shortcut
 	stay        bool // a click leaves the menu open, as a checkbox or radio row does
@@ -57,6 +61,7 @@ type menuItemWidget struct {
 	pad      ggui.EdgeInsets
 	textSize ggui.Size
 	textX    float64 // where the label starts, from the row's left edge
+	look     menuLook
 	theme    *theme.Theme
 	env      ggui.Env
 	popup    *widget.PopupWidget
@@ -107,6 +112,16 @@ func (it *menuItemWidget) Icon(w ggui.Widget) *menuItemWidget {
 	if !property.Same(it.icon, w) {
 		it.icon = w
 		it.props.Changed()
+	}
+	return it
+}
+
+// Description puts a smaller, muted line under the label.
+func (it *menuItemWidget) Description(s string) *menuItemWidget {
+	defer property.Watch(&it.props, &it.desc)()
+	it.desc = nil
+	if s != "" {
+		it.desc = Caption(s).NoWrap()
 	}
 	return it
 }
@@ -326,7 +341,7 @@ func (it *menuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	it.sub.chrome(it.theme).Shadow(layers[:]...)
 	// The submenu's first row lines up with this one: it rises by the
 	// panel's padding less its border, shadcn's alignOffset of -3.
-	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth))
+	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth)).Gap(menuLookOf(it.theme).SubmenuGap)
 	if it.menu != nil {
 		root := it.menu.root()
 		it.sub.checkLeft = root.checkLeft
@@ -338,14 +353,14 @@ func (it *menuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // ink is the color the row's label, icon and marks are drawn in.
 func (it *menuItemWidget) ink(lit bool) color.Color {
 	t := themeOrDefault(it.theme)
-	var c color.Color = t.PopoverFg
+	var c color.Color
 	switch {
-	case it.destructive:
-		c = t.Destructive
 	case it.style == commandStyle:
-		c = t.Fg
-	case lit:
-		c = t.AccentFg
+		c = pick(it.destructive, t.Destructive, t.Fg)
+	case it.destructive:
+		c = it.look.Destructive
+	default:
+		c = pick(lit, it.look.lit, it.look.fg)
 	}
 	if it.inter.IsInert() {
 		c = t.Disabled(c)
@@ -353,21 +368,47 @@ func (it *menuItemWidget) ink(lit bool) color.Color {
 	return c
 }
 
-// layoutRow measures the row: an icon, the label, and a shortcut, a check
-// mark or a submenu's chevron at the right edge.
+// iconInk is the color the row's icon and chevron are drawn in: the label's,
+// unless the MenuStyle has one for a row at rest.
+func (it *menuItemWidget) iconInk(lit bool) color.Color {
+	if it.style == menuStyle && it.look.Icon != nil && !lit && !it.destructive {
+		if it.inter.IsInert() {
+			return themeOrDefault(it.theme).Disabled(it.look.Icon)
+		}
+		return it.look.Icon
+	}
+	return it.ink(lit)
+}
+
+// layoutRow measures the row: an icon, the label over its description, and
+// a shortcut, a check mark or a submenu's chevron at the right edge.
 func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := themeOrDefault(it.theme)
-	it.pad = t.ItemPad
 	if it.style == commandStyle {
+		// A command list's rows are not a menu's, and take no MenuStyle.
+		it.look = menuLook{icon: t.IconSize, gap: t.Space}
 		it.pad = ggui.Insets(t.Space*.75, t.Space)
+	} else {
+		it.look = menuLookOf(t)
+		it.pad = it.look.pad
+		if it.look.Text != (ggui.TextStyle{}) {
+			it.text.Style(it.look.Text)
+		}
 	}
+	look := it.look
 	markLeft := it.menu != nil && it.menu.checkLeft
 	switch {
 	case it.inset, it.checkable && markLeft:
-		it.pad.Left = menuInset(t)
+		it.pad.Left = t.ItemPad.Left + t.IconSize + menuGap(t)
+		if it.style == menuStyle {
+			it.pad.Left = look.inset()
+		}
 	}
 	if it.checkable && !markLeft && !it.markHidden {
 		it.pad.Right = menuMarkRoom(t)
+		if look.Marks == MenuMarksControl {
+			it.pad.Right = look.pad.Right + look.icon + look.gap
+		}
 	}
 	ink := it.ink(false)
 	it.text.Color(ink) // Paint swaps in AccentFg under the highlight
@@ -375,8 +416,8 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	lead, trail := 0.0, 0.0
 	it.iconSize = ggui.Size{}
 	if it.icon != nil {
-		it.iconSize = ggui.MeasureWidget(it.icon, ggui.Loose(ggui.Sz(t.IconSize, t.IconSize)), env.WithText(ggui.TextStyle{Color: ink}))
-		lead = it.iconSize.W + pick(it.style == commandStyle, t.Space, menuGap(t))
+		it.iconSize = ggui.MeasureWidget(it.icon, ggui.Loose(ggui.Sz(look.icon, look.icon)), env.WithText(ggui.TextStyle{Color: it.iconInk(false)}))
+		lead = it.iconSize.W + look.gap
 	}
 	it.shortcutSize = ggui.Size{}
 	if it.shortcut != nil {
@@ -385,12 +426,34 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 		trail = it.shortcutSize.W + t.Space*3
 	}
 	if it.sub != nil {
-		trail += t.IconSize + menuGap(t)
+		trail += look.icon + pick(it.style == commandStyle, menuGap(t), look.gap)
 	}
 	it.textX = it.pad.Left + lead
 	inner.MaxW = max(0, inner.MaxW-lead-trail)
 	it.textSize = it.text.Layout(inner, env)
-	return c.Constrain(it.pad.Inflate(ggui.Sz(lead+it.textSize.W+trail, max(it.textSize.H, it.shortcutSize.H, it.iconSize.H))))
+	it.descSize = ggui.Size{}
+	if it.desc != nil {
+		it.desc.Style(look.Description).Color(it.descInk())
+		it.descSize = it.desc.Layout(inner, env)
+	}
+	h := max(it.textSize.H+it.descSize.H, it.shortcutSize.H, it.iconSize.H)
+	if it.style == menuStyle && (it.sub != nil || it.checkable && !it.markHidden && look.Marks == MenuMarksControl) && look.IconSize.IsSet() {
+		h = max(h, look.icon)
+	}
+	return c.Constrain(it.pad.Inflate(ggui.Sz(lead+max(it.textSize.W, it.descSize.W)+trail, h)))
+}
+
+// descInk is the color of the line under the label.
+func (it *menuItemWidget) descInk() color.Color {
+	t := themeOrDefault(it.theme)
+	c := it.look.Description.Color
+	if c == nil {
+		c = t.MutedFg
+	}
+	if it.inter.IsInert() {
+		c = t.Disabled(c)
+	}
+	return c
 }
 
 // Paint implements Widget.
@@ -412,16 +475,24 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 	// A disabled item takes no input but is still part of the menu.
 	dst.Describe(r, it)
 	lit := it.paintHighlight(dst, r)
-	ink := it.ink(lit)
+	ink, iconInk, look := it.ink(lit), it.iconInk(lit), it.look
 	it.text.Color(ink)
 	right := r.Origin.X + r.Size.W - it.pad.Right
 	if it.icon != nil {
 		if icon, ok := it.icon.(*icons.Widget); ok {
-			icon.Color(ink)
+			icon.Color(iconInk)
 		}
 		dst.Paint(it.icon, ggui.Rct(ggui.Pt(r.Origin.X+it.pad.Left, r.Origin.Y+(r.Size.H-it.iconSize.H)/2), it.iconSize))
 	}
-	if it.checkable && it.isChecked() && !it.markHidden {
+	switch {
+	case !it.checkable || it.markHidden:
+	case look.Marks == MenuMarksControl:
+		x := r.Origin.X + r.Size.W - look.pad.Right - look.icon/2
+		if it.menu != nil && it.menu.checkLeft {
+			x = r.Origin.X + look.pad.Left + look.icon/2
+		}
+		it.paintControl(dst, ggui.Pt(x, r.Origin.Y+r.Size.H/2))
+	case it.isChecked():
 		x := r.Origin.X + r.Size.W - t.Space - t.IconSize/2
 		if it.menu != nil && it.menu.checkLeft {
 			x = r.Origin.X + t.ItemPad.Left + t.IconSize/2
@@ -429,8 +500,8 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 		controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.Check, Center: ggui.Pt(x, r.Origin.Y+r.Size.H/2), Size: t.IconSize, Color: ink})
 	}
 	if it.sub != nil {
-		controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(right-t.IconSize/2, r.Origin.Y+r.Size.H/2), Size: t.IconSize, Color: ink})
-		right -= t.IconSize + menuGap(t)
+		controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(right-look.icon/2, r.Origin.Y+r.Size.H/2), Size: look.icon, Color: iconInk})
+		right -= look.icon + look.gap
 	}
 	if it.shortcut != nil {
 		if !it.inter.IsInert() {
@@ -440,10 +511,34 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 		right -= it.shortcutSize.W
 	}
 	text := dst
-	if it.textX+it.textSize.W > right-r.Origin.X {
+	if it.textX+max(it.textSize.W, it.descSize.W) > right-r.Origin.X {
 		text = dst.Clip(r)
 	}
-	text.Paint(it.text, ggui.Rct(ggui.Pt(r.Origin.X+it.textX, r.Origin.Y+(r.Size.H-it.textSize.H)/2), it.textSize))
+	top := r.Origin.Y + (r.Size.H-it.textSize.H-it.descSize.H)/2
+	text.Paint(it.text, ggui.Rct(ggui.Pt(r.Origin.X+it.textX, top), it.textSize))
+	if it.desc != nil {
+		text.Paint(it.desc, ggui.Rct(ggui.Pt(r.Origin.X+it.textX, top+it.textSize.H), it.descSize))
+	}
+}
+
+// paintControl paints the box or the circle of a checkable row, centered on
+// at, under MenuMarksControl.
+func (it *menuItemWidget) paintControl(dst *ggui.Canvas, at ggui.Point) {
+	t, side := themeOrDefault(it.theme), it.look.icon
+	box := ggui.Rct(at.Sub(ggui.Pt(side/2, side/2)), ggui.Sz(side, side))
+	radius := pick(it.radio, side/2, min(side/5, t.RadiusSm))
+	inert := it.inter.IsInert()
+	tone := func(c color.Color) color.Color { return pick(inert, t.Disabled(c), c) }
+	if !it.isChecked() {
+		dst.StrokeRoundRect(box, radius, t.BorderWidth, tone(fade(t.MutedFg, .75)))
+		return
+	}
+	dst.FillRoundRect(box, radius, tone(t.Primary))
+	if it.radio {
+		dst.FillCircle(at, side/5, tone(t.PrimaryFg))
+		return
+	}
+	controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.Check, Center: at, Size: side * .8, Color: tone(t.PrimaryFg)})
 }
 
 // paintHighlight registers the row's pointer input and paints the
@@ -459,8 +554,10 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 	}
 	t := themeOrDefault(it.theme)
 	var fill color.Color = t.Accent
-	radius := t.RadiusSm
+	radius := pick(it.style == commandStyle, t.RadiusSm, it.look.radius)
 	switch {
+	case it.style == menuStyle && it.look.Highlight != nil:
+		fill = it.look.Highlight
 	case it.destructive:
 		fill = fade(t.Destructive, pick(controlkit.IsDark(t.Bg), .2, .1))
 	case it.style == commandStyle:
