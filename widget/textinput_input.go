@@ -385,7 +385,7 @@ func (t *TextInputWidget) paste() bool {
 		}
 		b.WriteString(line)
 	}
-	return t.replace(b.String())
+	return t.replace(t.in(b.String()))
 }
 
 // historyKey handles the Cmd/Ctrl shortcuts for undo and redo. Both report

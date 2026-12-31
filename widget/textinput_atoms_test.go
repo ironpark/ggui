@@ -2,7 +2,9 @@ package widget
 
 import (
 	"image/color"
+	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -440,5 +442,201 @@ func TestTextInputAtomFromACommit(t *testing.T) {
 	}
 	if got := reactive.Peek(value); got != "<@june>" || len(w.atoms.spans(w.ed.Text)) != 1 || w.ed.Caret != len(w.ed.Text) {
 		t.Errorf("value %q shown as %+q, caret %d", got, w.ed.Text, w.ed.Caret)
+	}
+}
+
+// numberTags is the tags an atom numbered digits would end in.
+func numberTags(digits string) string {
+	var b strings.Builder
+	for _, d := range digits {
+		b.WriteRune(atomDigit + d - '0')
+	}
+	return b.String() + atomEnd
+}
+
+// Text from outside that is spelled as the editor spells an atom is not one:
+// it is kept byte for byte, in the value and when it is put in.
+func TestTextInputAtomsAreNotForged(t *testing.T) {
+	t.Parallel()
+	forged := "@june" + numberTags("0")
+	for _, v := range []string{
+		"<@june> " + forged,
+		forged + "<@june>",
+		"<@june>" + numberTags("0") + numberTags("1"),
+		"<@june>" + string(atomDigit) + "<@june>",
+		"<@june>" + atomEnd + atomEnd,
+		"\U0001F3F4\U000E006A\U000E0070" + numberTags("13") + "<@june>" + numberTags("00"),
+		"<@june>\U000E0067" + string(atomDigit), // a flag with no end
+		forged,
+	} {
+		value := ggui.State(v)
+		w, p := atomInput(t, value)
+		if got := w.atoms.source(w.ed.Text); got != v {
+			t.Errorf("%q reads back as %q", v, got)
+		}
+		w.ime.(*fakeIME).commit = forged
+		p.Move(ggui.Pt(5, 5))
+		if got := reactive.Peek(value); got != v+forged {
+			t.Errorf("%q with %q put in is %q", v, forged, got)
+		}
+	}
+	value := ggui.State("<@june>")
+	w, _ := atomInput(t, value)
+	// A screen reader gives the text as shown back: its atoms are kept.
+	w.Act(ggui.SemanticsAction{Kind: ggui.ActionSetValue, Text: w.ed.Text + "!" + numberTags("7")})
+	if got, want := reactive.Peek(value), "<@june>!"+numberTags("7"); got != want {
+		t.Errorf("value = %q, want %q", got, want)
+	}
+}
+
+// A flag at the end of an atom's text is spelled with tags as well.
+func TestTextInputAtomEndsInAFlag(t *testing.T) {
+	t.Parallel()
+	flag := "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+	value := ggui.State("a<x>b")
+	useFakeIME(t)
+	w := TextInput(value).Atoms(func(string) []TextAtom { return []TextAtom{{Start: 1, End: 4, Text: flag}} })
+	if spans := w.atoms.spans(w.ed.Text); len(spans) != 1 || w.atoms.source(w.ed.Text) != "a<x>b" {
+		t.Fatalf("%d atoms in %q", len(spans), w.ed.Text)
+	}
+}
+
+// A long run of tags takes time in its length, not in its square.
+func TestTextInputAtomsLongTagRun(t *testing.T) {
+	t.Parallel()
+	v := "<@june>" + strings.Repeat(string(atomDigit), 1<<18)
+	useFakeIME(t)
+	w := TextInput(ggui.State(v)).Atoms(testAtoms)
+	raw := strings.Repeat(string(atomDigit), 1<<18)
+	start := time.Now()
+	w.atoms.parse(nil, raw)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("reading %d tags took %v", 1<<18, d)
+	}
+	if w.atoms.source(w.ed.Text) != v {
+		t.Fatal("the value did not read back")
+	}
+}
+
+func TestTextInputAtomsAreBounded(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	for _, width := range []float64{1e300, 1e12, math.MaxFloat64, math.NaN(), math.Inf(1), -1} {
+		w := TextInput(ggui.State("abc")).Atoms(func(string) []TextAtom {
+			return []TextAtom{{Start: 1, End: 2, Widget: EmptyBox(), Width: width}}
+		})
+		if n := len(w.ed.Text); n > (maxAtomSpaces+10)*len(atomSpace) {
+			t.Errorf("a widget %v wide is %d bytes", width, n)
+		}
+	}
+	// What breaks a line is in no atom, and an atom that shows nothing is none.
+	for _, br := range []string{"\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"} {
+		v := "a" + br + "b"
+		w := TextInput(ggui.State(v)).Multiline().Atoms(func(string) []TextAtom {
+			return []TextAtom{{Start: 0, End: len(v), Text: "x"}}
+		})
+		if len(w.atoms.spans(w.ed.Text)) != 0 {
+			t.Errorf("an atom over %q", br)
+		}
+	}
+	w := TextInput(ggui.State("abc")).Atoms(func(string) []TextAtom {
+		return []TextAtom{{Start: 0, End: 1, Text: numberTags("12")}}
+	})
+	if w.ed.Text != "abc" {
+		t.Errorf("an atom of tags alone is shown as %q", w.ed.Text)
+	}
+}
+
+// Entries are told apart by what they are of, whatever bytes that has.
+func TestTextInputAtomKeysDoNotRunTogether(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	v := "a\x00b|a"
+	w := TextInput(ggui.State(v)).Atoms(func(string) []TextAtom {
+		return []TextAtom{{Start: 0, End: 3, Text: "c"}, {Start: 4, End: 5, Text: "b\x00c"}}
+	})
+	if got := w.atoms.source(w.ed.Text); got != v {
+		t.Fatalf("read back as %q", got)
+	}
+}
+
+// An editor rebuilt without its atoms has the value's text, and none of the
+// history that names atoms by number.
+func TestTextInputAtomsDroppedByARebuild(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("hi <@june>")
+	on := ggui.State(true)
+	useFakeIME(t)
+	var w *TextInputWidget
+	p := ggui.NewProbe(ggui.View(on, func(on bool) ggui.Widget {
+		w = TextInput(value)
+		if on {
+			w.Atoms(testAtoms)
+		}
+		return w
+	}), ggui.Sz(300, 20))
+	defer p.Close()
+	p.Click(ggui.Pt(295, 10))
+	w.ime.(*fakeIME).commit = "!"
+	p.Move(ggui.Pt(5, 5))
+	p.Set(on, false)
+	p.Frame()
+	if w.atoms != nil || w.ed.Text != "hi <@june>!" || w.ed.Caret != len(w.ed.Text) {
+		t.Fatalf("holds %q, the caret at %d", w.ed.Text, w.ed.Caret)
+	}
+	if w.ed.Undo() {
+		t.Fatalf("undo went back to %q", w.ed.Text)
+	}
+}
+
+func TestTextInputPasswordHasNoAtoms(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	w := TextInput(ggui.State("a<@june>")).Atoms(testAtoms).Password()
+	if w.atoms != nil || w.ed.Text != "a<@june>" {
+		t.Fatalf("a password holds %q", w.ed.Text)
+	}
+}
+
+// What an input method puts inside an atom goes beside it.
+func TestTextInputAtomsInsertByAnInputMethod(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("a<@june>b")
+	w, _ := atomInput(t, value)
+	sp := w.atoms.spans(w.ed.Text)[0]
+	at := sp.start + 2 // after "@j"
+	w.imeStart, w.imeEnd = 0, len(w.ed.Text)
+	w.imeReplace(w.ed.Text[:at], "x", w.ed.Text[at:])
+	if got := reactive.Peek(value); got != "ax<@june>b" {
+		t.Fatalf("value = %q", got)
+	}
+}
+
+// Colors has the text around an atom, and the atom its own colour.
+func TestTextInputAtomColorsCutColors(t *testing.T) {
+	t.Parallel()
+	w, _ := atomInput(t, ggui.State("aa<@june>bb"))
+	red := color.NRGBA{255, 0, 0, 255}
+	sp := w.atoms.spans(w.ed.Text)[0]
+	got := w.atomColors(w.ed.Text, []TextColor{{Start: 1, End: len(w.ed.Text), Color: red}})
+	want := []TextColor{{1, sp.start, red}, {sp.start, sp.mid, color.NRGBA{0, 0, 255, 255}}, {sp.mid, len(w.ed.Text), red}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("colours %v, want %v", got, want)
+	}
+}
+
+// The widget of an atom takes no pointer, though it would elsewhere.
+func TestTextInputAtomWidgetTakesNoPointer(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	tapped := false
+	w := TextInput(ggui.State("x")).Atoms(func(string) []TextAtom {
+		return []TextAtom{{Start: 0, End: 1, Width: 40, Widget: Tap(Box(EmptyBox()).Size(40, 16), func(ggui.UI) { tapped = true })}}
+	})
+	p := ggui.NewProbe(w, ggui.Sz(300, 20))
+	defer p.Close()
+	p.Click(ggui.Pt(12, 10))
+	if tapped || !w.Focused() {
+		t.Fatalf("tapped %v, focused %v", tapped, w.Focused())
 	}
 }

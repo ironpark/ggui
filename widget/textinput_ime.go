@@ -233,7 +233,7 @@ func (t *TextInputWidget) imeReplaceComposition(before, text, after string, care
 func (t *TextInputWidget) imeCommit(text string) {
 	t.syncFromBindingIfPending()
 	t.imeReplaced = false
-	if t.replace(text) {
+	if t.replace(t.in(text)) {
 		t.commit()
 	}
 	t.imeStart, t.imeEnd = 0, len(t.ed.Text)
@@ -249,6 +249,7 @@ func (t *TextInputWidget) imeReplace(before, text, after string) {
 		start, end = end, start
 	}
 	before, after = t.wholeAtoms(start, end, before, after)
+	text = t.in(text)
 	oldA, oldC := t.ed.Anchor, t.ed.Caret
 	t.ed.Anchor, t.ed.Caret = start, end
 	if t.replace(before + text + after) {

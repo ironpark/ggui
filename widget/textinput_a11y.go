@@ -254,7 +254,7 @@ func (t *TextInputWidget) Act(a ggui.SemanticsAction) bool {
 			t.imeReplaced = false
 			t.ime.Cancel()
 		}
-		t.ed.SetText(a.Text)
+		t.ed.SetText(t.inShown(a.Text))
 		t.commit()
 		t.rebaseIME()
 		return true

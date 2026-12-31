@@ -264,7 +264,16 @@ func (t *TextInputWidget) Colors(fn func(text string) []TextColor) *TextInputWid
 }
 
 // Password masks every rune with a bullet.
-func (t *TextInputWidget) Password() *TextInputWidget { t.password = true; return t }
+func (t *TextInputWidget) Password() *TextInputWidget {
+	t.password = true
+	if t.atoms != nil { // a password has none, whichever was called first
+		t.value, t.atoms = t.atoms.inner, nil
+		v := reactive.Peek(t.value)
+		t.ed.SetText(v)
+		t.ed.MoveTo(len(v), false)
+	}
+	return t
+}
 
 // Style merges ts onto the widget's own text style.
 func (t *TextInputWidget) Style(ts ggui.TextStyle) *TextInputWidget {
@@ -311,7 +320,7 @@ func (t *TextInputWidget) Replace(s string) {
 	}
 	t.syncBeforeEdit()
 	t.ime.Confirm()
-	if t.replace(s) {
+	if t.replace(t.in(s)) {
 		t.commit()
 	}
 	t.rebaseIME()
@@ -757,7 +766,11 @@ func (t *TextInputWidget) commit() {
 		if filtered := t.filter(src); filtered != src {
 			// Map both selection boundaries through the same normalization, so
 			// removed characters cannot leave the caret beyond the accepted text.
-			a, c := len(t.filter(t.out(t.ed.Text[:t.ed.Anchor]))), len(t.filter(t.out(t.ed.Text[:t.ed.Caret])))
+			a, c := t.ed.Anchor, t.ed.Caret
+			if t.atoms != nil {
+				a, c = t.atoms.toSource(t.ed.Text, a), t.atoms.toSource(t.ed.Text, c)
+			}
+			a, c = len(t.filter(src[:a])), len(t.filter(src[:c]))
 			if t.atoms != nil {
 				filtered = t.atoms.show(filtered)
 				a, c = t.atoms.fromSource(filtered, a), t.atoms.fromSource(filtered, c)
@@ -816,6 +829,7 @@ func (t *TextInputWidget) Adopt(prev any) {
 	t.caretBounds, t.caretRect = p.caretBounds, p.caretRect
 	t.clicks = p.clicks
 	t.blink, t.winBlurred = p.blink, p.winBlurred
+	t.dropAtoms(p)
 	if v := reactive.Peek(t.value); t.ed.Text != v {
 		t.cancelForBinding(v)
 		t.applyBinding(v)
