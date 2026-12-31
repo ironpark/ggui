@@ -130,6 +130,40 @@ func TestTooltipStylePlacesAndPadsTheTip(t *testing.T) {
 	}
 }
 
+// A TooltipMotion has a tip take its own time, along its own curve.
+func TestTooltipStyleMotion(t *testing.T) {
+	t.Parallel()
+	const long = 400 * time.Millisecond
+	// The curve is asked for as long as the tip is on its way.
+	asked := false
+	th := theme.Default().Set(ui.TooltipStyleKey, ui.TooltipStyle{Motion: &ui.TooltipMotion{
+		Duration: long, InPlace: true,
+		Easing: func(v float64) float64 { asked = true; return v },
+	}})
+	tip := ui.Tooltip(widget.Box(widget.EmptyBox()).Size(40, 40), "Hint").Delay(0)
+	p := ggui.NewProbe(theme.ProvideStatic(th, widget.Center(tip)), ggui.Sz(400, 300))
+	defer p.Close()
+	moves := func(after time.Duration) bool {
+		p.Advance(after)
+		asked = false
+		p.Frame()
+		return asked
+	}
+	for _, to := range []struct {
+		name string
+		at   ggui.Point
+	}{{"coming", ggui.Pt(200, 150)}, {"going", ggui.Pt(5, 5)}} {
+		p.Move(to.at)
+		p.Frame()
+		if !moves(th.MotionFast + 20*time.Millisecond) {
+			t.Errorf("%s: the tip took the theme's time", to.name)
+		}
+		if moves(long) {
+			t.Errorf("%s: the tip took more than its own", to.name)
+		}
+	}
+}
+
 // A theme that takes the place of one with styles of its own leaves nothing
 // of them on what is showing.
 func TestStylesGoWithTheirTheme(t *testing.T) {

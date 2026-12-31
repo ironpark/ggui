@@ -116,15 +116,33 @@ const popTravel = 8
 // goes where it will be. Nothing here needs another layout either, so a
 // panel that learns its side while it paints may call this then.
 func (t *TransitionWidget) PopFrom(side PopupSide, along float64) *TransitionWidget {
+	t.GrowFrom(side, along)
 	switch side {
 	case PopupTop:
-		t.origin, t.travel = ggui.Pt(along, 1), ggui.Pt(0, popTravel)
+		t.travel = ggui.Pt(0, popTravel)
 	case PopupLeft:
-		t.origin, t.travel = ggui.Pt(1, along), ggui.Pt(popTravel, 0)
+		t.travel = ggui.Pt(popTravel, 0)
 	case PopupRight:
-		t.origin, t.travel = ggui.Pt(0, along), ggui.Pt(-popTravel, 0)
+		t.travel = ggui.Pt(-popTravel, 0)
 	default:
-		t.origin, t.travel = ggui.Pt(along, 0), ggui.Pt(0, -popTravel)
+		t.travel = ggui.Pt(0, -popTravel)
+	}
+	return t
+}
+
+// GrowFrom is PopFrom without the travel: the panel grows from its edge
+// facing the anchor, where it stands.
+func (t *TransitionWidget) GrowFrom(side PopupSide, along float64) *TransitionWidget {
+	t.travel = ggui.Point{}
+	switch side {
+	case PopupTop:
+		t.origin = ggui.Pt(along, 1)
+	case PopupLeft:
+		t.origin = ggui.Pt(1, along)
+	case PopupRight:
+		t.origin = ggui.Pt(0, along)
+	default:
+		t.origin = ggui.Pt(along, 0)
 	}
 	return t
 }

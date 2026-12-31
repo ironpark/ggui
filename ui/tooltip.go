@@ -330,7 +330,14 @@ func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	open := t.decideOpen(dst, &state, cue)
 	t.open = open
-	progress := state.reveal.Toggle(open, cue.now, t.env.Motion(th.MotionFast))
+	var how TooltipMotion
+	if t.look.Motion != nil {
+		how = *t.look.Motion
+	}
+	if how.Duration <= 0 {
+		how.Duration = th.MotionFast
+	}
+	progress := state.reveal.Easing(how.Easing).Toggle(open, cue.now, t.env.Motion(how.Duration))
 	// Kept only while it has something to keep: every tooltip on screen
 	// would otherwise store its idle state each frame.
 	if cue.hovered || open || progress > 0 || state.dismissed || t.escaped {
@@ -428,7 +435,12 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 		}
 		at.Size = size
 	}
-	t.effect.PopFrom(placed, t.arrowAt/max(extent, 1))
+	along := t.arrowAt / max(extent, 1)
+	if t.look.Motion != nil && t.look.Motion.InPlace {
+		t.effect.GrowFrom(placed, along)
+	} else {
+		t.effect.PopFrom(placed, along)
+	}
 	dst.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) { dst.Paint(t.effect, at) })
 }
 

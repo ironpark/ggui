@@ -746,6 +746,11 @@ t = t.Set(ui.TooltipStyleKey, ui.TooltipStyle{
 return theme.ProvideStatic(t, page)
 ```
 
+A `TooltipStyle`'s `Motion` says how its tips come and go: a
+`*ui.TooltipMotion` with a `Duration`, an `Easing`, and `InPlace` for tips
+that grow where they stand instead of travelling a few pixels. Keep one
+pointer for all your themes, since styles are compared by it.
+
 `MenuStyle` is read by `Menu`, `ContextMenu`, `Menubar` and their submenus,
 not by the lists of a `Select`, a `Combobox` or a `Command`.
 
