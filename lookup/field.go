@@ -38,6 +38,9 @@ type lookedUpWord struct {
 	down uint64
 	text string // all the editor held
 	at   textWord
+	// What selecting the word selected: more than it, where it is part of an
+	// atom of the editor.
+	anchor, caret int
 }
 
 func (f *fieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -81,9 +84,18 @@ func (f *fieldWidget) keepSelected() {
 		f.looked = lookedUpWord{}
 		return
 	}
-	if w := f.looked.at; now.Anchor != w.lo || now.Caret != w.hi {
-		f.input.Select(w.lo, w.hi)
+	if now.Anchor != f.looked.anchor || now.Caret != f.looked.caret {
+		f.selectLooked()
 	}
+}
+
+// selectLooked selects the word looked up. Its offsets are of the text the
+// editor shows, as those of a SemanticsAction are, not of the value.
+func (f *fieldWidget) selectLooked() {
+	w := &f.looked
+	f.input.Act(ggui.SemanticsAction{Kind: ggui.ActionSetSelection, SelStart: w.at.lo, SelEnd: w.at.hi})
+	now := f.input.EditingState()
+	w.anchor, w.caret = now.Anchor, now.Caret
 }
 
 // lookUp looks up the word under a force click still held in the editor.
@@ -107,7 +119,7 @@ func (f *fieldWidget) lookUp(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	l.taken = l.press.down
 	f.looked = lookedUpWord{down: l.press.down, text: text, at: w}
-	f.input.Select(w.lo, w.hi)
+	f.selectLooked()
 	l.dispatch(func() {
 		if force.Show != nil {
 			force.Show(text[w.lo:w.hi], box, size)
