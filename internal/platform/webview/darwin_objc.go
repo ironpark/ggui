@@ -43,6 +43,10 @@ const (
 	// NSURLErrorCancelled.
 	nsURLErrorCancelled int64 = -999
 
+	// NSModalResponse.
+	nsModalResponseCancel int64 = 0
+	nsModalResponseOK     int64 = 1
+
 	// CGBitmapInfo for premultiplied RGBA8 big-endian (matches Go image.RGBA).
 	cgImageAlphaPremultipliedLast uint32 = 1
 	cgBitmapByteOrder32Big        uint32 = 4 << 12
@@ -59,6 +63,7 @@ type darwinRuntime struct {
 	clsNSObject               objc.Class
 	clsNSView                 objc.Class
 	clsNSWindow               objc.ID
+	clsNSOpenPanel            objc.ID
 	clsNSUUID                 objc.ID
 	clsNSURL                  objc.ID
 	clsNSURLRequest           objc.ID
@@ -310,8 +315,22 @@ var (
 	selCreateWebViewWithConfig = objc.RegisterName("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:")
 	selWebViewDidClose         = objc.RegisterName("webViewDidClose:")
 	selRequestMediaPermission  = objc.RegisterName("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:")
+	selRunOpenPanel            = objc.RegisterName("webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:")
 	selStartURLSchemeTask      = objc.RegisterName("webView:startURLSchemeTask:")
 	selStopURLSchemeTask       = objc.RegisterName("webView:stopURLSchemeTask:")
+
+	// Open panel (WKOpenPanelParameters / NSOpenPanel) selectors.
+	selAllowsMultipleSelection    = objc.RegisterName("allowsMultipleSelection")
+	selAllowsDirectories          = objc.RegisterName("allowsDirectories")
+	selOpenPanel                  = objc.RegisterName("openPanel")
+	selSetCanChooseFiles          = objc.RegisterName("setCanChooseFiles:")
+	selSetCanChooseDirectories    = objc.RegisterName("setCanChooseDirectories:")
+	selSetAllowsMultipleSelection = objc.RegisterName("setAllowsMultipleSelection:")
+	selBeginSheetModalForWindow   = objc.RegisterName("beginSheetModalForWindow:completionHandler:")
+	selBeginWithCompletionHandler = objc.RegisterName("beginWithCompletionHandler:")
+	selURLs                       = objc.RegisterName("URLs")
+	selWindow                     = objc.RegisterName("window")
+	selCancel                     = objc.RegisterName("cancel:")
 )
 
 var (
@@ -336,6 +355,7 @@ func loadDarwinRuntime() *darwinRuntime {
 		rt.clsNSObject = objc.GetClass("NSObject")
 		rt.clsNSView = objc.GetClass("NSView")
 		rt.clsNSWindow = objc.ID(objc.GetClass("NSWindow"))
+		rt.clsNSOpenPanel = objc.ID(objc.GetClass("NSOpenPanel"))
 		rt.clsNSUUID = objc.ID(objc.GetClass("NSUUID"))
 		rt.clsNSURL = objc.ID(objc.GetClass("NSURL"))
 		rt.clsNSURLRequest = objc.ID(objc.GetClass("NSURLRequest"))

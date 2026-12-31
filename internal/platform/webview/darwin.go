@@ -338,6 +338,17 @@ func ensureDarwinClasses() error {
 						callBlock(decisionHandler, uintptr(wkPermissionDecisionPrompt))
 					},
 				},
+				{
+					Cmd: selRunOpenPanel,
+					Fn: func(self objc.ID, _ objc.SEL, webView, params, _ objc.ID, completionHandler objc.Block) {
+						v := lookupViewByDelegate(self)
+						if v == nil {
+							callBlock(completionHandler, 0)
+							return
+						}
+						v.handleRunOpenPanel(webView, params, completionHandler)
+					},
+				},
 			},
 		)
 		if darwinClassesErr != nil {
@@ -447,6 +458,13 @@ type darwinView struct {
 	closeFn       func()
 	closeFnCalled bool
 	lastCrash     time.Time
+	openPanels    []*darwinOpenPanel
+}
+
+type darwinOpenPanel struct {
+	panel   objc.ID
+	handler objc.Block
+	cancel  func()
 }
 
 func (d *darwinDriver) Create(cfg Config, target HostTarget, cb Callbacks) (View, error) {
@@ -1307,6 +1325,7 @@ func (v *darwinView) Close() {
 		store := v.store
 		win := objc.ID(v.target.WindowHandle)
 		renderView := objc.ID(v.target.RenderView)
+		openPanels := v.openPanels
 		v.clipView = 0
 		v.webView = 0
 		v.delegate = 0
@@ -1315,7 +1334,16 @@ func (v *darwinView) Close() {
 		v.store = viewStore{}
 		v.queuedLoad = pendingLoad{}
 		v.closeFn = nil
+		v.openPanels = nil
 		v.mu.Unlock()
+
+		// Complete any in-flight file open panel completionHandlers with nil
+		// and dismiss their panels before releasing webView.
+		for _, op := range openPanels {
+			if op.cancel != nil {
+				op.cancel()
+			}
+		}
 
 		restoreRenderViewFocusIfNeededOnMain(win, webView, renderView)
 		v.detachExtensionTabOnMain()
@@ -1635,6 +1663,130 @@ func (v *darwinView) handleNavError(errID objc.ID) {
 	if cb.OnError != nil {
 		cb.OnError(gen, cocoa.GoString(errID.Send(selLocalizedDescription)))
 	}
+}
+
+// testHookPresentOpenPanel, when non-nil in tests, intercepts presenting an
+// NSOpenPanel so unit tests can inspect the configured panel and host window
+// and drive OK / Cancel / early-Close completion paths without showing a
+// modal OS file dialog.
+var testHookPresentOpenPanel atomic.Pointer[func(panel, win objc.ID, complete func(resp int64)) (dismiss func())]
+
+func (v *darwinView) removeOpenPanel(target *darwinOpenPanel) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for i, op := range v.openPanels {
+		if op == target {
+			v.openPanels[i] = v.openPanels[len(v.openPanels)-1]
+			v.openPanels[len(v.openPanels)-1] = nil
+			v.openPanels = v.openPanels[:len(v.openPanels)-1]
+			return
+		}
+	}
+}
+
+// handleRunOpenPanel answers WKUIDelegate's
+// webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler: for
+// HTML <input type="file"> pickers. Must run on the main thread.
+func (v *darwinView) handleRunOpenPanel(webView, params objc.ID, completionHandler objc.Block) {
+	r := v.rt
+	v.mu.Lock()
+	closed := v.closed
+	targetWin := objc.ID(v.target.WindowHandle)
+	v.mu.Unlock()
+	if closed || r.clsNSOpenPanel == 0 {
+		callBlock(completionHandler, 0)
+		return
+	}
+
+	var allowsMultiple, allowsDirs bool
+	if params != 0 {
+		allowsMultiple = objc.Send[bool](params, selAllowsMultipleSelection)
+		allowsDirs = objc.Send[bool](params, selAllowsDirectories)
+	}
+
+	panel := r.clsNSOpenPanel.Send(selOpenPanel)
+	if panel == 0 {
+		callBlock(completionHandler, 0)
+		return
+	}
+	panel.Send(selSetCanChooseFiles, true)
+	panel.Send(selSetCanChooseDirectories, allowsDirs)
+	panel.Send(selSetAllowsMultipleSelection, allowsMultiple)
+
+	win := objc.ID(0)
+	if webView != 0 {
+		win = webView.Send(selWindow)
+	}
+	if win == 0 {
+		win = targetWin
+	}
+
+	// Retain panel and copy WebKit's completionHandler for the async lifetime
+	// of the open panel so neither is released before we answer WebKit.
+	panel.Send(cocoa.SelRetain)
+	op := &darwinOpenPanel{
+		panel:   panel,
+		handler: completionHandler.Copy(),
+	}
+
+	var (
+		finishOnce   sync.Once
+		dismissPanel func()
+	)
+	finish := func(resp int64) {
+		finishOnce.Do(func() {
+			v.removeOpenPanel(op)
+			var urls objc.ID
+			if resp == nsModalResponseOK && !v.isClosed() {
+				urls = panel.Send(selURLs)
+			}
+			callBlock(op.handler, uintptr(urls))
+			op.handler.Release()
+			op.handler = 0
+			panel.Send(cocoa.SelRelease)
+		})
+	}
+	op.cancel = func() {
+		var dismissed bool
+		finishOnce.Do(func() {
+			dismissed = true
+			callBlock(op.handler, 0)
+			op.handler.Release()
+			op.handler = 0
+		})
+		if dismissed {
+			if dismissPanel != nil {
+				dismissPanel()
+			} else {
+				panel.Send(selCancel, uintptr(0))
+			}
+			panel.Send(cocoa.SelRelease)
+		}
+	}
+
+	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
+		op.cancel()
+		return
+	}
+	v.openPanels = append(v.openPanels, op)
+	v.mu.Unlock()
+
+	if hook := testHookPresentOpenPanel.Load(); hook != nil {
+		dismissPanel = (*hook)(panel, win, finish)
+		return
+	}
+
+	blk := objc.NewBlock(func(_ objc.Block, resp int64) {
+		finish(resp)
+	})
+	if win != 0 {
+		panel.Send(selBeginSheetModalForWindow, win, blk)
+	} else {
+		panel.Send(selBeginWithCompletionHandler, blk)
+	}
+	blk.Release() // AppKit copied the block; its copy keeps the Go function alive
 }
 
 // testHookCertDecided, when set by a test, hears each server-trust challenge

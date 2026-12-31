@@ -1939,3 +1939,205 @@ func TestDarwinWKWebExtensionCancelAndOptionsWindowCleanup(t *testing.T) {
 		t.Fatalf("after unload: len(optWindows) = %d, want 0", afterUnloadCount)
 	}
 }
+
+var (
+	testOpenPanelParamsOnce sync.Once
+	clsTestOpenPanelParams  objc.Class
+	testParamsAllowMultiple atomic.Bool
+	testParamsAllowDirs     atomic.Bool
+)
+
+func testOpenPanelParamsClass(t *testing.T) objc.Class {
+	t.Helper()
+	testOpenPanelParamsOnce.Do(func() {
+		var err error
+		clsTestOpenPanelParams, err = objc.RegisterClass(
+			"GguiTestOpenPanelParams",
+			objc.GetClass("NSObject"),
+			nil,
+			nil,
+			[]objc.MethodDef{
+				{
+					Cmd: selAllowsMultipleSelection,
+					Fn:  func(_ objc.ID, _ objc.SEL) bool { return testParamsAllowMultiple.Load() },
+				},
+				{
+					Cmd: selAllowsDirectories,
+					Fn:  func(_ objc.ID, _ objc.SEL) bool { return testParamsAllowDirs.Load() },
+				},
+			},
+		)
+		if err != nil {
+			panic(err)
+		}
+	})
+	return clsTestOpenPanelParams
+}
+
+func TestDarwinRunOpenPanelParametersLifecycleAndClose(t *testing.T) {
+	if !(&darwinDriver{}).Available() {
+		t.Skip("WebKit unavailable")
+	}
+
+	selCanChooseFiles := objc.RegisterName("canChooseFiles")
+	selCanChooseDirs := objc.RegisterName("canChooseDirectories")
+	paramsCls := testOpenPanelParamsClass(t)
+
+	tw := newTestNSWindow(t, 400, 300)
+	v, err := (&darwinDriver{}).Create(Config{Restricted: true, Ephemeral: true}, tw.target(1), Callbacks{})
+	if err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	dv := v.(*darwinView)
+
+	var (
+		delegate objc.ID
+		wv       objc.ID
+	)
+	runOnMain(func() {
+		dv.mu.Lock()
+		delegate = dv.delegate
+		wv = dv.webView
+		dv.mu.Unlock()
+		if !objc.Send[bool](delegate, selRespondsToSelector, selRunOpenPanel) {
+			t.Errorf("GguiWKDelegate does not respond to %s", "webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:")
+		}
+	})
+
+	type presentedPanel struct {
+		panel     objc.ID
+		win       objc.ID
+		canFiles  bool
+		canDirs   bool
+		multi     bool
+		complete  func(int64)
+		dismissed atomic.Int32
+	}
+	var current atomic.Pointer[presentedPanel]
+	var presentCount atomic.Int32
+
+	hook := func(panel, win objc.ID, complete func(int64)) func() {
+		presentCount.Add(1)
+		p := &presentedPanel{
+			panel:    panel,
+			win:      win,
+			canFiles: objc.Send[bool](panel, selCanChooseFiles),
+			canDirs:  objc.Send[bool](panel, selCanChooseDirs),
+			multi:    objc.Send[bool](panel, selAllowsMultipleSelection),
+			complete: complete,
+		}
+		current.Store(p)
+		return func() {
+			p.dismissed.Add(1)
+		}
+	}
+	prevHook := testHookPresentOpenPanel.Swap(&hook)
+	t.Cleanup(func() { testHookPresentOpenPanel.Store(prevHook) })
+
+	invokeOpenPanel := func(multi, dirs bool) (calls *atomic.Int32, gotURLs *atomic.Uintptr) {
+		calls = &atomic.Int32{}
+		gotURLs = &atomic.Uintptr{}
+		testParamsAllowMultiple.Store(multi)
+		testParamsAllowDirs.Store(dirs)
+		runOnMain(func() {
+			params := objc.ID(paramsCls).Send(cocoa.SelNew)
+			defer params.Send(cocoa.SelRelease)
+			blk := objc.NewBlock(func(_ objc.Block, urls objc.ID) {
+				calls.Add(1)
+				gotURLs.Store(uintptr(urls))
+			})
+			defer blk.Release()
+			delegate.Send(selRunOpenPanel, wv, params, uintptr(0), blk)
+		})
+		return calls, gotURLs
+	}
+
+	// 1. Single file selection + OK response passes panel.URLs once and ignores duplicate completion.
+	calls1, urls1 := invokeOpenPanel(false, false)
+	p1 := current.Load()
+	if p1 == nil {
+		t.Fatal("expected open panel to be presented for single file")
+	}
+	if !p1.canFiles || p1.canDirs || p1.multi {
+		t.Fatalf("single file panel flags = (files=%v, dirs=%v, multi=%v), want (true, false, false)", p1.canFiles, p1.canDirs, p1.multi)
+	}
+	if p1.win != tw.win {
+		t.Fatalf("panel host window = %#x, want %#x", p1.win, tw.win)
+	}
+	if calls1.Load() != 0 {
+		t.Fatalf("completionHandler called prematurely: %d", calls1.Load())
+	}
+	runOnMain(func() {
+		p1.complete(nsModalResponseOK)
+		p1.complete(nsModalResponseCancel) // must be ignored
+	})
+	if calls1.Load() != 1 {
+		t.Fatalf("OK completion count = %d, want 1", calls1.Load())
+	}
+	if urls1.Load() == 0 {
+		t.Fatal("OK completion passed nil URLs, want non-nil NSArray from NSOpenPanel.URLs")
+	}
+
+	// 2. Multiple + directory selection + Cancel response passes nil once.
+	calls2, urls2 := invokeOpenPanel(true, true)
+	p2 := current.Load()
+	if !p2.canFiles || !p2.canDirs || !p2.multi {
+		t.Fatalf("multi+dir panel flags = (files=%v, dirs=%v, multi=%v), want (true, true, true)", p2.canFiles, p2.canDirs, p2.multi)
+	}
+	runOnMain(func() {
+		p2.complete(nsModalResponseCancel)
+	})
+	if calls2.Load() != 1 {
+		t.Fatalf("Cancel completion count = %d, want 1", calls2.Load())
+	}
+	if urls2.Load() != 0 {
+		t.Fatalf("Cancel completion passed %#x, want nil (0)", urls2.Load())
+	}
+
+	// 3. Closing the view while an open panel is still open completes the
+	// handler with nil before Close returns, dismisses the panel, and ignores
+	// any subsequent late panel completion.
+	calls3, urls3 := invokeOpenPanel(false, false)
+	p3 := current.Load()
+	v.Close()
+	if calls3.Load() != 1 {
+		t.Fatalf("Close completion count = %d, want 1", calls3.Load())
+	}
+	if urls3.Load() != 0 {
+		t.Fatalf("Close completion passed %#x, want nil (0)", urls3.Load())
+	}
+	if p3.dismissed.Load() != 1 {
+		t.Fatalf("Close dismiss count = %d, want 1", p3.dismissed.Load())
+	}
+	runOnMain(func() {
+		p3.complete(nsModalResponseOK) // late completion after Close must be a no-op
+	})
+	if calls3.Load() != 1 {
+		t.Fatalf("late completion after Close invoked handler again: count=%d", calls3.Load())
+	}
+
+	// 4. Invoking the delegate after Close immediately calls completionHandler(nil)
+	// without presenting a new panel.
+	beforeCount := presentCount.Load()
+	runOnMain(func() {
+		// Retain a detached GguiWKDelegate instance (not registered in viewsByDelegate)
+		// to exercise the nil-view delegate guard safely.
+		detached := objc.ID(clsGguiWKDelegate).Send(cocoa.SelNew)
+		defer detached.Send(cocoa.SelRelease)
+		var calls4 atomic.Int32
+		var urls4 atomic.Uintptr
+		urls4.Store(1)
+		blk := objc.NewBlock(func(_ objc.Block, urls objc.ID) {
+			calls4.Add(1)
+			urls4.Store(uintptr(urls))
+		})
+		defer blk.Release()
+		detached.Send(selRunOpenPanel, uintptr(0), uintptr(0), uintptr(0), blk)
+		if calls4.Load() != 1 || urls4.Load() != 0 {
+			t.Fatalf("detached delegate completion = (calls=%d, urls=%#x), want (1, 0)", calls4.Load(), urls4.Load())
+		}
+	})
+	if presentCount.Load() != beforeCount {
+		t.Fatalf("detached delegate unexpectedly presented a panel")
+	}
+}
