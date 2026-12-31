@@ -180,7 +180,7 @@ func (c *FieldCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// and a link in the description its own.
 	if !inert {
 		dst.HitPointer(r, c)
-		dst.HitCursor(r, ggui.CursorShapeDefault)
+		dst.HitCursor(r, controlCursor(t))
 	}
 	dst.Paint(c.row, ggui.Rct(r.Origin.Add(ggui.Pt(c.pad.Left, c.pad.Top)), ggui.Sz(max(r.Size.W-c.pad.Horizontal(), 0), max(r.Size.H-c.pad.Vertical(), 0))))
 	if c.pending {

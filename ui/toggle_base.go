@@ -94,7 +94,7 @@ func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.
 func (g *toggle) paint(dst *ggui.Canvas, r ggui.Rect, handler ggui.Control) ggui.Rect {
 	th := themeOrDefault(g.theme)
 	glyph := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-g.glyph.H)/2), g.glyph), r, g.env.Direction() == ggui.DirRTL)
-	g.inter.HitReach(dst, r, outset(glyph, 1.5*th.Space, th.Space), handler, ggui.CursorShapeDefault)
+	g.inter.HitReach(dst, r, outset(glyph, 1.5*th.Space, th.Space), handler, controlCursor(th))
 	if g.label != nil {
 		at := ggui.Pt(r.Origin.X+g.glyph.W+th.ControlGap, r.Origin.Y+(r.Size.H-g.labelSize.H)/2)
 		dst.Paint(g.label, mirrorHorizontal(ggui.Rct(at, g.labelSize), r, g.env.Direction() == ggui.DirRTL))

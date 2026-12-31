@@ -300,7 +300,7 @@ func (i *NavigationMenuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !inert {
 		dst.HitPointer(r, i)
 		dst.HitKey(r, i)
-		dst.HitCursor(r, pick(i.panel == nil, ggui.CursorShapePointer, ggui.CursorShapeDefault))
+		dst.HitCursor(r, pick(i.panel == nil, ggui.CursorShapePointer, controlCursor(t)))
 	}
 	dst.Paint(i.btn.box, r)
 	if !i.inContent {

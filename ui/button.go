@@ -756,7 +756,7 @@ func (b *ButtonWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.content.tint(k.label)
 	b.easeInvalid(dst, &k)
 
-	b.inter.Hit(dst, r, b, pick(effVar == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
+	b.inter.Hit(dst, r, b, pick(effVar == ButtonLink, ggui.CursorShapePointer, controlCursor(t)))
 	if b.chorded && !k.inert && b.onTap != nil {
 		dst.Shortcut(b.chord, b.invokeTap)
 	}

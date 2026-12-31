@@ -671,6 +671,14 @@ t := theme.Default().Derive(func(t *theme.Tokens) {
 return theme.ProvideStatic(t, page)
 ```
 
+Controls keep the arrow cursor, and links the hand, as a desktop's do. A
+theme for a design that shows the hand over everything that can be pressed,
+as many sites do, says so:
+
+```go
+t = t.Set(ui.ControlCursorKey, ggui.CursorShapePointer)
+```
+
 ## Component variants
 
 A button or badge variant is a `ui.Variant`: a named look worked out from the

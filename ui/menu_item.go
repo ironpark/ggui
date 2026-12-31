@@ -560,6 +560,7 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 		return false
 	}
 	dst.HitPointer(r, it)
+	dst.HitCursor(r, controlCursor(it.theme))
 	if lit := it.active || (it.onHover == nil && it.inter.Hovered); !lit {
 		return false
 	}
