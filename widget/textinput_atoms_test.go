@@ -392,3 +392,32 @@ func TestTextInputAtomsRefusedDelete(t *testing.T) {
 		t.Fatalf("value %q, selected %q, caret %d, was %d", reactive.Peek(value), w.ed.Selected(), w.ed.Caret, caret)
 	}
 }
+
+// Two editors that take over from one another share the atoms: one that
+// comes with a later write is the same in both.
+func TestTextInputAtomsSurviveSwappedEditors(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	value := ggui.State("x<@june>y")
+	which := ggui.State(0)
+	var editors [2]*TextInputWidget
+	p := ggui.NewProbe(ggui.View(ggui.State(0), func(int) ggui.Widget {
+		for i := range editors {
+			editors[i] = TextInput(value).Atoms(testAtoms).Key("editor")
+		}
+		return ggui.View(which, func(i int) ggui.Widget { return editors[i] })
+	}), ggui.Sz(300, 20))
+	t.Cleanup(p.Close)
+	p.Click(ggui.Pt(295, 10))
+	p.Set(which, 1)
+	p.Frame()
+	p.Set(value, "x<@june>y<@bob>")
+	p.Frame()
+	p.Set(which, 0)
+	p.Frame()
+	for i, w := range editors {
+		if got := w.atoms.source(w.ed.Text); got != "x<@june>y<@bob>" {
+			t.Errorf("editor %d reads back %q", i, got)
+		}
+	}
+}

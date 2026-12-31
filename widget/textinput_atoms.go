@@ -59,7 +59,7 @@ func (t *TextInputWidget) Atoms(fn func(text string) []TextAtom) *TextInputWidge
 		return t
 	}
 	if t.atoms == nil {
-		a := &atomSet{t: t, inner: t.value, index: map[string]int{}}
+		a := &atomSet{t: t, inner: t.value, atomTable: &atomTable{index: map[string]int{}}}
 		t.atoms = a
 		t.value = reactive.Bind(
 			func() string { return a.show(reactive.Get(a.inner)) },
@@ -106,6 +106,14 @@ type atomSpan struct {
 	entry           int
 }
 
+// atomTable is the atoms an editor has shown, by the numbers its text names
+// them by. An editor rebuilt over another shares the table with it: both
+// may go on showing the value, and a number means the same atom in either.
+type atomTable struct {
+	entries []atomEntry
+	index   map[string]int // by source, text and width
+}
+
 // atomSet is the atoms of an editor: the binding it edits through, which
 // shows each atom of the value as its entry's shown and reads it back.
 type atomSet struct {
@@ -113,8 +121,7 @@ type atomSet struct {
 	fn    func(string) []TextAtom
 	inner ggui.Binding[string]
 
-	entries []atomEntry
-	index   map[string]int // by source, text and width
+	*atomTable
 
 	// The value last shown, the space its rooms were made of, and what it
 	// was shown as.
@@ -510,7 +517,7 @@ func (t *TextInputWidget) adoptAtoms(p *TextInputWidget) {
 		return
 	}
 	a, b := t.atoms, p.atoms
-	a.entries, a.index = b.entries, b.index
+	a.atomTable = b.atomTable
 	a.value, a.shown, a.space = "", "", 0
 	a.parsed = [2]struct {
 		text  string
