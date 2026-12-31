@@ -11,7 +11,7 @@ import (
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // A monochrome glyph's image is alpha-only, a color glyph's RGBA.

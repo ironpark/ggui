@@ -7,9 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
 )
 
 // instanceName is the id App.SingleInstance last claimed: the app's id

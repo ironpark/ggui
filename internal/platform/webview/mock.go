@@ -7,8 +7,8 @@ import (
 	"image/color"
 	"sync"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 )
 
 // MockOp records a lifecycle or geometry call made against MockDriver/MockView.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 // wheelCatcher is a window 100 square whose one region keeps the scrolls

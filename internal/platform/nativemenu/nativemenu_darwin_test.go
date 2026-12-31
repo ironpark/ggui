@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 func TestToRemoteItems(t *testing.T) {

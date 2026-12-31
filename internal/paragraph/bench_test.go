@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"github.com/ironpark/ggui/layout"

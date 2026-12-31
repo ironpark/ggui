@@ -18,7 +18,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
 )
 
-// zigModule creates a minimal Go module requiring github.com/ironpark/ggfx at
+// zigModule creates a minimal Go module requiring github.com/ggstaxx/ggfx at
 // the version ggui itself requires, so what is built and run is the driver
 // library, and its ABI, that ggui's apps ship. If initHost is true, main
 // prints the active ggfx driver implementation and graphics library via
@@ -58,7 +58,7 @@ func zigModule(t *testing.T, initHost bool) string {
 	if err := os.WriteFile(filepath.Join(dir, "go.sum"), sumData, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mainSrc := "package main\n\nimport _ \"github.com/ironpark/ggfx/host\"\n\nfunc main() {}\n"
+	mainSrc := "package main\n\nimport _ \"github.com/ggstaxx/ggfx/host\"\n\nfunc main() {}\n"
 	if initHost {
 		mainSrc = `package main
 
@@ -66,7 +66,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 func main() {

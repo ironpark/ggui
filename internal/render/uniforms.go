@@ -3,7 +3,7 @@ package render
 import (
 	"sync"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // uniformBlocks hands out uniform blocks for one shader, so that a draw

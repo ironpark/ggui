@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 )
 
 // ErrUnavailable is returned when no native web engine is available on the active

@@ -23,7 +23,7 @@ import (
 	"golang.org/x/image/math/fixed"
 	gvector "golang.org/x/image/vector"
 
-	"github.com/ironpark/ggfx/vector"
+	"github.com/ggstaxx/ggfx/vector"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 

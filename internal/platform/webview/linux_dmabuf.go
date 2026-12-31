@@ -6,8 +6,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 // Common DRM fourcc pixel format codes and modifier sentinels.

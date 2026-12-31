@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/shape"
 	"github.com/ironpark/ggui/internal/widgetseal"
-	"github.com/ironpark/ggwd"
 )
 
 // breathing reads the time as it paints, and draws past its Rect.

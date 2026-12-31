@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 // MainHeadless runs m with no renderer, as the tests of the widgets run: what they paint is never

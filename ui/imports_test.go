@@ -28,7 +28,7 @@ func TestOnlyImageWidgetsImportGgfx(t *testing.T) {
 	fset := token.NewFileSet()
 	for name, file := range parseControlSources(t, fset, parser.ImportsOnly, true) {
 		for _, imp := range file.Imports {
-			if !strings.Contains(imp.Path.Value, "ironpark/ggfx") {
+			if !strings.Contains(imp.Path.Value, "ggstaxx/ggfx") {
 				continue
 			}
 			if slices.Contains(showsImages, filepath.ToSlash(name)) {

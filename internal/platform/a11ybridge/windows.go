@@ -6,9 +6,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/a11y"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 )
 
 // The Windows half of the accessibility bridge speaks UI Automation, from

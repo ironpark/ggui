@@ -6,7 +6,7 @@ import (
 	"image"
 	"sync"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 const WPEPixelFormatARGB8888 uint32 = 0

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 const (

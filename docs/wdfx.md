@@ -22,7 +22,7 @@ hidden windows used only to get frames for offscreen rendering.
 `wdfx.Run` copies the ggwd options and keeps any renderer you already set.
 To install ggfx yourself, set `opts.Renderer = wdfx.New(nil)` before
 `ggwd.Run(h, opts)`. For local windows that need no drawing, ggwd also
-accepts `renderer.None` from `github.com/ironpark/ggwd/renderer`.
+accepts `renderer.None` from `github.com/ggstaxx/ggwd/renderer`.
 
 ## A window with a solid background
 
@@ -38,7 +38,7 @@ import (
 	"log"
 
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 func main() {
@@ -81,7 +81,7 @@ func handle(event ggwd.Event) error {
   `ggwd.RequestBackgroundFrame()`. It has no window screen.
 - `wdfx.New(nil)` uses ggfx defaults, including `GGFX_GRAPHICS_LIBRARY`.
   For explicit choices, pass a `wdfx.Options` with `GraphicsLibrary` and
-  `ColorSpace` from `github.com/ironpark/ggfx/host`. ggwd supplies native
+  `ColorSpace` from `github.com/ggstaxx/ggfx/host`. ggwd supplies native
   handles and any GL contexts the selected driver needs.
 - With the `ggwd_remote` build tag and a viewer socket, the same handler
   draws through the ggfx remote driver. The viewer supplies driver

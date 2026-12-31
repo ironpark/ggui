@@ -11,8 +11,8 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
-	"github.com/ironpark/ggwd"
 )
 
 var (

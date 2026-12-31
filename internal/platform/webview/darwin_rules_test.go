@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 func TestStoreUUIDDeterministicAndUnique(t *testing.T) {

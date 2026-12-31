@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 )

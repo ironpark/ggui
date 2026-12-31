@@ -10,7 +10,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
 )
 

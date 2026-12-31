@@ -18,7 +18,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/ironpark/ggfx/vector"
+	"github.com/ggstaxx/ggfx/vector"
 	"github.com/ironpark/ggui/internal/third_party/text/internal/textutil"
 	"github.com/ironpark/ggui/internal/xutil"
 )

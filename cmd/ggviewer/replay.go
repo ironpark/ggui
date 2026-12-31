@@ -11,10 +11,10 @@ import (
 	"log"
 	"os"
 
-	"github.com/ironpark/ggfx"
-	ggfxremote "github.com/ironpark/ggfx/remote"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
+	"github.com/ggstaxx/ggfx"
+	ggfxremote "github.com/ggstaxx/ggfx/remote"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
 )
 
 var background = color.RGBA{0x1f, 0x1f, 0x23, 0xff}

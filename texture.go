@@ -3,7 +3,7 @@ package ggui
 import (
 	"image"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/render"
 )

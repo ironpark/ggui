@@ -7,8 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 )
 
 // NativeView is a view that the OS draws, a video player's or a map's, for a

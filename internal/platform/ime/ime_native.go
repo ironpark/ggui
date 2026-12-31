@@ -20,7 +20,7 @@ import (
 	"image"
 	"unicode/utf8"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 // Target is the part of a *ggwd.Window a Window drives, so that tests can

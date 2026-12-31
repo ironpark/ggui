@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
 	"github.com/ironpark/homun/stateful"

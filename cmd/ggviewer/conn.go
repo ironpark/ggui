@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
 )
 
 // handshakeTimeout is how long an app that connected has to say hello

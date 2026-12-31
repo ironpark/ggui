@@ -19,7 +19,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
 
 	"github.com/ironpark/ggui/internal/headless"
 )

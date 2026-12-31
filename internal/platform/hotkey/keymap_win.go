@@ -1,6 +1,6 @@
 package hotkey
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 type winKeyEntry struct {
 	vk       uint32

@@ -34,10 +34,10 @@ const (
 	NoEmbedTag = "ggfxnoembed"
 
 	// GGFXModule is the module that ships the prebuilt Zig driver libraries.
-	GGFXModule = "github.com/ironpark/ggfx"
+	GGFXModule = "github.com/ggstaxx/ggfx"
 	// LibraryPathVar is the linker -X target in ggfx that pins the library
 	// path relative to the executable directory when NoEmbedTag is set.
-	LibraryPathVar = "github.com/ironpark/ggfx/internal/graphicsdriver/zigdriver.LibraryPath"
+	LibraryPathVar = "github.com/ggstaxx/ggfx/internal/graphicsdriver/zigdriver.LibraryPath"
 )
 
 // Supported reports whether ggfx ships a Zig native driver for goos/goarch.
@@ -73,7 +73,7 @@ func FileMode(goos string) os.FileMode {
 	return 0o755
 }
 
-// PrebuiltRelPath returns the relative path inside github.com/ironpark/ggfx
+// PrebuiltRelPath returns the relative path inside github.com/ggstaxx/ggfx
 // to the gzip-compressed prebuilt shared library for goos/goarch.
 func PrebuiltRelPath(goos, goarch string) string {
 	name := FileName(goos)
@@ -149,7 +149,7 @@ func LibraryPathLDFlag(relPath string) string {
 }
 
 // Prebuilt locates the gzip-compressed Zig driver library for goos/goarch in
-// the project's resolved github.com/ironpark/ggfx module.
+// the project's resolved github.com/ggstaxx/ggfx module.
 func Prebuilt(ctx context.Context, dir, goos, goarch string) (string, error) {
 	rel := PrebuiltRelPath(goos, goarch)
 	if rel == "" {

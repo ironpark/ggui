@@ -7,7 +7,7 @@ import (
 	_ "image/png"
 	"sync"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"

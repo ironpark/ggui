@@ -12,10 +12,10 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
 	"github.com/ironpark/ggui/internal/platform/platerr"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 )
 
 const nsDragOperationCopy uint = 1

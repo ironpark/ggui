@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"

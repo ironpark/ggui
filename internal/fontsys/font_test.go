@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ironpark/ggfx/vector"
+	"github.com/ggstaxx/ggfx/vector"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"

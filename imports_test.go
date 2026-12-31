@@ -94,7 +94,7 @@ func TestEnginePackagesStayBelowTheUI(t *testing.T) {
 			// discovery and developer overrides at the window boundary.
 			for _, prefix := range []string{
 				modPrefix + "internal/devstate", modPrefix + "internal/platform", modPrefix + "platform",
-				"github.com/ironpark/ggfx", "github.com/ironpark/ggwd",
+				"github.com/ggstaxx/ggfx", "github.com/ggstaxx/ggwd",
 			} {
 				for _, dep := range deps {
 					if dep == prefix || strings.HasPrefix(dep, prefix+"/") {

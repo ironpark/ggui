@@ -5,7 +5,7 @@
 // area; the desktop build drives ggwd's ordered IME events directly.
 package ime
 
-import "github.com/ironpark/ggwd/exp/textinput"
+import "github.com/ggstaxx/ggwd/exp/textinput"
 
 // Rebase syncs the active session and hidden textarea with new surrounding text.
 func Rebase(c *Composer, before, after string) { textinput.Rebase(c, before, after) }

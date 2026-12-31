@@ -6,9 +6,9 @@ import (
 	"image/png"
 	"os"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
 )
 
 // Run calls step on every frame until step reports that it is done or fails.

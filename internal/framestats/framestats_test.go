@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // The counters are the process's, so the tests read what they add.

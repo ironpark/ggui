@@ -13,14 +13,14 @@ import (
 	"unsafe"
 	"weak"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/property"
-	"github.com/ironpark/ggwd"
 )
 
 // --- 1. Canvas.into & widgetCaller & offloadCallers ---

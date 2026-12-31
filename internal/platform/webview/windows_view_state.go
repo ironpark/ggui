@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 )
 
 // WebView2 COREWEBVIEW2_PROCESS_FAILED_KIND values (WebView2.h).

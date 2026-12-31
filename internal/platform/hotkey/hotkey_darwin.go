@@ -10,8 +10,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/platerr"
-	"github.com/ironpark/ggwd"
 )
 
 const (

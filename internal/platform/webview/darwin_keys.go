@@ -2,7 +2,7 @@
 
 package webview
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // NSEventModifierFlags bits matching AppKit.
 const (

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 )
 
 // ErrNoDragGesture is returned when no active primary pointer press exists on

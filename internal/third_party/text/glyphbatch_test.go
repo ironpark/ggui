@@ -5,7 +5,7 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/internal/third_party/text"
 	"golang.org/x/image/font/gofont/goregular"
 )

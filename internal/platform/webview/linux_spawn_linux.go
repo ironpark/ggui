@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/ebitengine/purego"
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // probeArg starts this program as a probe: it exits 0 when the dynamic

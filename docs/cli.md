@@ -503,7 +503,7 @@ on standard output, for scripts.
 | `--installer` | Also make a platform installer (`Name.pkg` on macOS, `Name-Setup.exe` on Windows); `--installer=false` skips any Go installer package or `[macos.pkg]`. |
 | `--installer-pkg pkg` | Go main package defining the installer with `github.com/ironpark/ggui/ship/installer`, replacing `build.installer` and auto-discovery (`./cmd/installer` or `./installer`). |
 | `--tags a,b` | Build tags, replacing `build.tags`. |
-| `--renderer go\|zig` | Graphics driver implementation: `go` (default pure-Go driver) or `zig` (native Metal/Direct3D 12/Vulkan driver), replacing `build.renderer`. For `macos`, `windows` and `linux` targets, `ggui` builds with `ggfxzig,ggfxnoembed` and bundles the platform's prebuilt shared library from `github.com/ironpark/ggfx` (`Contents/Frameworks/libggfx_driver.dylib`, `ggfx_driver.dll` beside `Name.exe`, or `usr/lib/<pkg>/libggfx_driver.so`); for `native` it embeds the library with `ggfxzig`. |
+| `--renderer go\|zig` | Graphics driver implementation: `go` (default pure-Go driver) or `zig` (native Metal/Direct3D 12/Vulkan driver), replacing `build.renderer`. For `macos`, `windows` and `linux` targets, `ggui` builds with `ggfxzig,ggfxnoembed` and bundles the platform's prebuilt shared library from `github.com/ggstaxx/ggfx` (`Contents/Frameworks/libggfx_driver.dylib`, `ggfx_driver.dll` beside `Name.exe`, or `usr/lib/<pkg>/libggfx_driver.so`); for `native` it embeds the library with `ggfxzig`. |
 | `--ldflags flags` | Linker flags after `-s -w`, replacing `build.ldflags`. |
 | `--config file` | Read this file instead of the `ggui.toml` found. |
 

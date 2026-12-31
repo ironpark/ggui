@@ -1,6 +1,6 @@
 package ggui
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // Screen describes a display.
 type Screen struct {

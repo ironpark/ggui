@@ -7,10 +7,10 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/ironpark/ggfx/remote"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/renderer"
-	"github.com/ironpark/ggwd/renderer/renderertest"
+	"github.com/ggstaxx/ggfx/remote"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/renderer"
+	"github.com/ggstaxx/ggwd/renderer/renderertest"
 )
 
 type transport struct {

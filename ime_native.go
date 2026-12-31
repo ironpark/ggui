@@ -5,8 +5,8 @@ package ggui
 import (
 	"image"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/ime"
-	"github.com/ironpark/ggwd"
 )
 
 // nativeIME is the platform's IME on the desktop: a direct driver of ggwd's

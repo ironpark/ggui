@@ -39,7 +39,7 @@ import (
 	"golang.org/x/image/tiff"
 	xlanguage "golang.org/x/text/language"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/internal/third_party/text/internal/chunk"
 	"github.com/ironpark/ggui/internal/third_party/text/internal/textutil"
 )

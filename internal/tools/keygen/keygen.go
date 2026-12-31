@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"go/format"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 // Generate returns the source of the key constant file, gofmt'd.
@@ -22,7 +22,7 @@ func Generate() ([]byte, error) {
 
 package ggui
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // The keys ggwd defines, by their US layout names. A key is a
 // physical place on the keyboard, not the character it produces.

@@ -7,7 +7,7 @@ package main
 
 import (
 	"fmt"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 func injectNative(*ggwd.Window) error {

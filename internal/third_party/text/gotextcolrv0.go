@@ -23,7 +23,7 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/typesetting/font/opentype/tables"
 	"golang.org/x/image/math/fixed"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // colrV0Layer is one layer of a COLRv0 color glyph: an outline in the same

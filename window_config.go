@@ -5,7 +5,7 @@ import (
 	"image/color"
 	"time"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 // Config describes a window: the one New opens, or one App.OpenWindow

@@ -6,10 +6,10 @@ import (
 	"image"
 	"log"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
+	"github.com/ggstaxx/ggwd/remote/viewer"
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
-	"github.com/ironpark/ggwd/remote/viewer"
 )
 
 // HandleEvent handles all viewer window and process events.

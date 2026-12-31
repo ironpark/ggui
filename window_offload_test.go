@@ -11,8 +11,8 @@ import (
 	"time"
 	"weak"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 )
 
 func TestOffloadReplacement(t *testing.T) {

@@ -17,7 +17,7 @@ package headless
 import (
 	"syscall/js"
 
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 // newCanvasSurface makes a surface of a new canvas in the page, for which the WebGL driver is

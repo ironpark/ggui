@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggwd"
 	"golang.org/x/sys/windows"
 )
 

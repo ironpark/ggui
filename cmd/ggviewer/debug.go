@@ -2,7 +2,7 @@
 
 package main
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // command does a command of the launcher's.
 func (v *session) command(c command) {

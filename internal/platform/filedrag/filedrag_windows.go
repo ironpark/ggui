@@ -8,10 +8,10 @@ import (
 	"runtime"
 	"unsafe"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggui/internal/platform/win32"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 	"golang.org/x/sys/windows"
 )
 

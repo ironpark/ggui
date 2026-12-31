@@ -11,7 +11,7 @@
 // and started with GGWD_REMOTE_SOCKET set to that socket opens no window
 // and no GPU device of its own: it draws through a remote driver, whose
 // batches the viewer replays into its window, and gets its input from the
-// viewer's window (see github.com/ironpark/ggwd/remote). When the app ends,
+// viewer's window (see github.com/ggstaxx/ggwd/remote). When the app ends,
 // the viewer keeps its last frame; the next app that connects takes the
 // window over, and its first frame replaces the last one. The window opens
 // with the first app's options and applies the window and titlebar settings

@@ -6,9 +6,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggwd/native"
 )
 
 // A native view fills a slot in a window with something ggui does not draw:

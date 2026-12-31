@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd/native"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd/native"
 )
 
 const helperMarker = "GGUI_WEBVIEW_HELPER"

@@ -11,8 +11,8 @@ import (
 	"io"
 	"slices"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/clipimage"
-	"github.com/ironpark/ggwd"
 	"golang.org/x/image/bmp"
 )
 

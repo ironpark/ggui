@@ -6,10 +6,10 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 )
 
 // AuthHost is the optional sub-interface implemented by Window and Probe

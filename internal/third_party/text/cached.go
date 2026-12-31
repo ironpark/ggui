@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"golang.org/x/image/math/fixed"
 )
 

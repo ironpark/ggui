@@ -6,8 +6,8 @@ import (
 	"sync"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
-	"github.com/ironpark/ggwd"
 )
 
 // The macOS dialogs are NSOpenPanel and NSSavePanel. A panel is shown as a

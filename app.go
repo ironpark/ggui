@@ -9,12 +9,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 	"github.com/ironpark/keychain"
 )
 

@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/dbus"
 	"github.com/ironpark/ggui/internal/platform/portal"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 	"golang.org/x/sys/unix"
 )
 

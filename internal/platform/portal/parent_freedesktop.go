@@ -5,7 +5,7 @@ package portal
 import (
 	"fmt"
 
-	"github.com/ironpark/ggwd/native"
+	"github.com/ggstaxx/ggwd/native"
 )
 
 // ParentWindow formats owner as an XDG Desktop Portal parent_window string.

@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
 )
 
 func TestParseCommand(t *testing.T) {

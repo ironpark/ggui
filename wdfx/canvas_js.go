@@ -3,7 +3,7 @@ package wdfx
 import (
 	"syscall/js"
 
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 func canvasTarget(canvas any) host.SurfaceTarget {

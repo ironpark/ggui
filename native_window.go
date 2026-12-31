@@ -6,10 +6,10 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/region"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 )
 
 // paintedNativeSlot is recorded during a paint pass for each native view's

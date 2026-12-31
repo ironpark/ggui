@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/ime"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggwd"
 )
 
 type fakeIMETarget struct {

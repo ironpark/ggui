@@ -8,10 +8,10 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/filedrag"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggwd/native"
 )
 
 var (

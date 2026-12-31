@@ -1,6 +1,6 @@
 package hotkey
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // darwinKeycodes maps ggwd.Key to macOS Carbon virtual keycodes (kVK_* from
 // HIToolbox/Events.h).

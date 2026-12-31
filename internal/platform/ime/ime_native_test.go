@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 type fakeTarget struct {

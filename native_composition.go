@@ -4,8 +4,8 @@ import (
 	"image"
 	"sync"
 
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/dcomp"
-	"github.com/ironpark/ggwd/native"
 )
 
 // retainCOM and releaseCOM count a reference to a COM object, on Windows.

@@ -8,7 +8,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"golang.org/x/sys/unix"
 )
 

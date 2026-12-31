@@ -27,9 +27,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
 )
 
 func TestBackgroundFrames(t *testing.T) {

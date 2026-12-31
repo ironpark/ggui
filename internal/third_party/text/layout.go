@@ -19,8 +19,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/vector"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/vector"
 	"github.com/ironpark/ggui/internal/third_party/text/internal/textutil"
 	"github.com/ironpark/ggui/internal/xutil"
 )

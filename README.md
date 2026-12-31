@@ -6,7 +6,7 @@
 
 **No CGO. No WebView. Yes, GPU.**
 
-Powered by [ggfx](https://github.com/ironpark/ggfx), a fork of [Ebitengine](https://ebiten.org).
+Powered by [ggfx](https://github.com/ggstaxx/ggfx), a fork of [Ebitengine](https://ebiten.org).
 
 [Demos](#demos) · [Quick start](#quick-start) · [Examples](#examples) · [Guide](docs/README.md) · [Accessibility](#accessibility) · [Development](#development) · [License](#license)
 

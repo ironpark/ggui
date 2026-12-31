@@ -4,7 +4,7 @@
 // the action chosen.
 package nativemenu
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // Item is one entry of a menu: an action, a separator, or a submenu when
 // Items is not empty.

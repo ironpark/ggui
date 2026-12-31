@@ -29,10 +29,10 @@ import (
 	"testing"
 	"time"
 
-	ggfxremote "github.com/ironpark/ggfx/remote"
+	ggfxremote "github.com/ggstaxx/ggfx/remote"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
 )
 
 func runWindowApp() error {

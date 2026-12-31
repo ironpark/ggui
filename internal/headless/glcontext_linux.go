@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ebitengine/purego"
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 // Mesa's surfaceless platform gives offscreen tests a context without X11,

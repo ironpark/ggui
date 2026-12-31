@@ -21,7 +21,7 @@ import (
 	"github.com/ironpark/ggui/internal/third_party/typesetting/font"
 	"golang.org/x/image/math/fixed"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/svgx"
 )
 

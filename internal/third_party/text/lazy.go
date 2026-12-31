@@ -18,7 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ironpark/ggfx/vector"
+	"github.com/ggstaxx/ggfx/vector"
 )
 
 var (

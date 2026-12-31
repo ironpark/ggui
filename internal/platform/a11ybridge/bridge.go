@@ -14,10 +14,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/bridge"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
-	"github.com/ironpark/ggwd"
 )
 
 // A platform accessibility bridge is the far side of the tree semantics.go

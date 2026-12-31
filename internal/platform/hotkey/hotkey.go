@@ -5,8 +5,8 @@ package hotkey
 import (
 	"errors"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/platerr"
-	"github.com/ironpark/ggwd"
 )
 
 // ErrConflict is returned when the requested global shortcut is already

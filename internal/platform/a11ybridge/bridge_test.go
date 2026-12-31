@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/a11y"
 	"github.com/ironpark/ggui/internal/bridge"
-	"github.com/ironpark/ggwd"
 )
 
 // axFake is an axPlatform that makes numbers instead of objects, so that

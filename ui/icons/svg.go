@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"weak"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/wcache"
 	"github.com/ironpark/svgx"

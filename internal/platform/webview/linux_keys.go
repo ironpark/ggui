@@ -5,7 +5,7 @@ package webview
 import (
 	"strings"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 func linuxMods(m ggwd.Mods, buttons uint8) uint32 {

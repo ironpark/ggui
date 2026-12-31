@@ -5,12 +5,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/idlemem"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
 )
 
 // runFrameEvent runs one frame: the OnFrame handlers and posted work, then

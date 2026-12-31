@@ -3,8 +3,8 @@
 package main
 
 import (
+	"github.com/ggstaxx/ggwd/remote"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
-	"github.com/ironpark/ggwd/remote"
 )
 
 // menuBar is what of the platform's menu bar and system tray the viewer drives

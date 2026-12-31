@@ -4,7 +4,7 @@ import (
 	"image"
 	"testing"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 // The mock is what the host's tests and every backend's portable tests are

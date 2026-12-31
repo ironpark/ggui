@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/taskbar"
-	"github.com/ironpark/ggwd/native"
 )
 
 // ProgressState describes the visual state of a window's dock or taskbar

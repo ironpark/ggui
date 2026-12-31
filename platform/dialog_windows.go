@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/win32"
-	"github.com/ironpark/ggwd"
 	"golang.org/x/sys/windows"
 )
 

@@ -1,6 +1,6 @@
 package hotkey
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // x11Keysyms maps ggwd.Key to standard X11 KeySym values (keysymdef.h).
 var x11Keysyms = map[ggwd.Key]uint32{

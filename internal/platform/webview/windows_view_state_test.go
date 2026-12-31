@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 )
 
 // --- Fake wv2Backend for deterministic portable testing on darwin/linux/windows ---

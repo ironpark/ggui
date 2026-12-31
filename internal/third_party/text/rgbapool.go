@@ -17,7 +17,7 @@ package text
 import (
 	"image"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 

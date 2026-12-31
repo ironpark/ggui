@@ -5,7 +5,7 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // A picture of the slot's size is on the screen pixel for pixel, and one of

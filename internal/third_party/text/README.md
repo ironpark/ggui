@@ -4,7 +4,7 @@ This directory is a fork of [github.com/hajimehoshi/ebiten/v2/text/v2](https://g
 provided under the Apache License, Version 2.0; the full text is in `LICENSE`
 beside this README.
 
-Import paths are rewritten to use `github.com/ironpark/ggfx` for rendering and
+Import paths are rewritten to use `github.com/ggstaxx/ggfx` for rendering and
 `github.com/ironpark/ggui/internal/third_party/typesetting/...` for shaping.
 Upstream's large test font fixtures (`internal/testfonts`, Roboto/MPLUS fonts
 in `testdata/`) and upstream tests relying on them or on `bitmapfont/v4` are
@@ -13,7 +13,7 @@ omitted. Minimal ChromaCheck color-glyph fixtures in `testdata/` (see
 
 ## Local modifications
 
-- Renders glyph images and vector paths against `github.com/ironpark/ggfx`
+- Renders glyph images and vector paths against `github.com/ggstaxx/ggfx`
   instead of Ebiten, storing monochrome glyph masks as alpha-only images and
   drawing SVG glyphs through `svgx`.
 - Supports on-demand font file reading (`NewGoTextFaceSourceAt`), metrics-only

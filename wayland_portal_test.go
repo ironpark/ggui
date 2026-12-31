@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
 )
 
 func TestExportWaylandPortalParent(t *testing.T) {

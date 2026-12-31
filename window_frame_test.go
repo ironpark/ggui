@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggwd"
 )
 
 type frameDeadlines struct{ *block }

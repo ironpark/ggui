@@ -28,8 +28,8 @@ import (
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/text/language"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/vector"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/vector"
 )
 
 var (

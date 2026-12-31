@@ -103,7 +103,7 @@ func TestExtractFromReplacedGGFX(t *testing.T) {
 	t.Setenv("GOPROXY", "off")
 
 	ggfxDir := t.TempDir()
-	os.WriteFile(filepath.Join(ggfxDir, "go.mod"), []byte("module github.com/ironpark/ggfx\n\ngo 1.24\n"), 0o644)
+	os.WriteFile(filepath.Join(ggfxDir, "go.mod"), []byte("module github.com/ggstaxx/ggfx\n\ngo 1.24\n"), 0o644)
 	payload := []byte("fake-zig-driver-binary-payload")
 	gzPath := filepath.Join(ggfxDir, PrebuiltRelPath("linux", "amd64"))
 	if err := os.MkdirAll(filepath.Dir(gzPath), 0o755); err != nil {
@@ -125,7 +125,7 @@ func TestExtractFromReplacedGGFX(t *testing.T) {
 	}
 
 	appDir := t.TempDir()
-	goMod := "module example.com/app\n\ngo 1.24\n\nrequire github.com/ironpark/ggfx v0.1.0\n\nreplace github.com/ironpark/ggfx => " + filepath.ToSlash(ggfxDir) + "\n"
+	goMod := "module example.com/app\n\ngo 1.24\n\nrequire github.com/ggstaxx/ggfx v0.1.0\n\nreplace github.com/ggstaxx/ggfx => " + filepath.ToSlash(ggfxDir) + "\n"
 	os.WriteFile(filepath.Join(appDir, "go.mod"), []byte(goMod), 0o644)
 
 	dst := filepath.Join(t.TempDir(), "nested", "libggfx_driver.so")

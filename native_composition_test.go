@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/dcomp"
-	"github.com/ironpark/ggwd/native"
 )
 
 // fakeComposition is the surface of a window that makes visuals.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/ironpark/ggwd/native"
+	"github.com/ggstaxx/ggwd/native"
 )
 
 func TestEncodeURIList(t *testing.T) {

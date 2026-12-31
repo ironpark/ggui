@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 )
 
 func testLinuxClient(t *testing.T) (*linuxHelperClient, *ipcConn) {

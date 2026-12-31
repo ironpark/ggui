@@ -4,7 +4,7 @@ import (
 	"image"
 	"math"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 )
 
 // blurSource is one pass of a separable Gaussian blur: taps either side of

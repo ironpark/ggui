@@ -11,9 +11,9 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
-	"github.com/ironpark/ggwd"
 )
 
 // These match AppKit's structures in the C ABI.

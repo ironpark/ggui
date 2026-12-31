@@ -11,8 +11,8 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggwd"
 )
 
 // player is an AVPlayerView as a ggui.NativeView.

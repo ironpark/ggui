@@ -3,7 +3,7 @@ module github.com/ironpark/ggui/examples/sqlite
 go 1.27.0
 
 require (
-	github.com/ironpark/ggfx v0.22.0
+	github.com/ggstaxx/ggfx v0.23.0
 	github.com/ironpark/ggui v0.45.0
 	modernc.org/sqlite v1.64.0
 )
@@ -14,9 +14,9 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
+	github.com/ggstaxx/ggwd v0.12.2 // indirect
 	github.com/gogpu/naga v0.22.12 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/ironpark/ggwd v0.11.1 // indirect
 	github.com/ironpark/keychain v0.1.1 // indirect
 	github.com/ironpark/svgx v0.6.0 // indirect
 	github.com/kolesa-team/go-webp/v2 v2.1.0 // indirect

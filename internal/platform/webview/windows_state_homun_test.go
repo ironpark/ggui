@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
 	"github.com/ironpark/homun/stateful"

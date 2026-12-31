@@ -9,8 +9,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 // ioSurfaces makes IOSurfaces as a camera's or decoder's pixel buffers hold.

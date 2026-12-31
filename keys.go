@@ -4,8 +4,8 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/xutil"
-	"github.com/ironpark/ggwd"
 )
 
 // The types ggui hands a widget that come from ggwd, under ggui's own names,

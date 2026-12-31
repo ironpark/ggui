@@ -7,10 +7,10 @@ import (
 	"log"
 	"slices"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
-	"github.com/ironpark/ggwd/remote/viewer"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
+	"github.com/ggstaxx/ggwd/remote/viewer"
 )
 
 // placeholder are the options of a window opened before any app came, to

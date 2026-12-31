@@ -186,7 +186,7 @@ func missing(ctx context.Context, dir string, pkgs []gotool.Package) error {
 		}
 		// A package of ggwd's or ggfx's the viewer imports and the
 		// project's version lacks: ggwd/remote, ggfx/remote.
-		for _, mod := range []string{"github.com/ironpark/ggwd", "github.com/ironpark/ggfx"} {
+		for _, mod := range []string{"github.com/ggstaxx/ggwd", "github.com/ggstaxx/ggfx"} {
 			if strings.HasPrefix(p.ImportPath, mod+"/") {
 				name := mod[strings.LastIndex(mod, "/")+1:]
 				return &Unavailable{fmt.Sprintf("the project's %s (%s) has no %s", name, moduleVersion(ctx, dir, mod), p.ImportPath)}

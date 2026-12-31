@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/inspect"
 	"golang.org/x/image/font/gofont/gomono"

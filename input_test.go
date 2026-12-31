@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
-	"github.com/ironpark/ggwd"
 )
 
 // clickAt presses and releases the left button at p.

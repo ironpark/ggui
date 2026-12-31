@@ -28,8 +28,8 @@ import (
 // Module paths the project is checked for.
 const (
 	gguiPath = "github.com/ironpark/ggui"
-	ggfxPath = "github.com/ironpark/ggfx"
-	ggwdPath = "github.com/ironpark/ggwd"
+	ggfxPath = "github.com/ggstaxx/ggfx"
+	ggwdPath = "github.com/ggstaxx/ggwd"
 )
 
 // knownGo is the Go version ggui asked for when this command was written,
@@ -284,7 +284,7 @@ func checkRenderer(ctx context.Context, r *Report, proj *project.Project, env ma
 		return
 	}
 	if _, err := ziglib.Prebuilt(ctx, proj.Root, goos, goarch); err != nil {
-		r.fail("renderer", "zig ("+goos+"/"+goarch+"): "+err.Error(), "update github.com/ironpark/ggfx to v0.1.0 or later")
+		r.fail("renderer", "zig ("+goos+"/"+goarch+"): "+err.Error(), "update github.com/ggstaxx/ggfx to v0.1.0 or later")
 		return
 	}
 	r.ok("renderer", fmt.Sprintf("zig (%s/%s, prebuilt %s ready)", goos, goarch, ziglib.FileName(goos)))

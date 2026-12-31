@@ -4,7 +4,7 @@ import (
 	"image"
 	"testing"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui/internal/framestats"
 )
 

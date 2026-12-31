@@ -79,7 +79,7 @@ flowchart TD
 
 ## 3. Phase 1: `ggwd` 플랫폼 계층 정렬 (Opt-in Ordered Mode)
 
-> 대상 저장소: `github.com/ironpark/ggwd` (목표 릴리즈: `v0.6.0`)
+> 대상 저장소: `github.com/ggstaxx/ggwd` (목표 릴리즈: `v0.6.0`)
 
 ### 3.1 하위 호환을 위한 명시적 Opt-in (`Window.SetTextInputOrdered`)
 

@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
 	"github.com/ironpark/ggui/wdfx"
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
 )
 
 // maxSocketPath is the longest path a unix socket can have on every

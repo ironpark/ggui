@@ -6,8 +6,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggwd"
 )
 
 func TestAppDoesNotImplementHost(t *testing.T) {

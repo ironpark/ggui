@@ -1,6 +1,6 @@
 package webview
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // Win32 Virtual-Key codes (winuser.h) used by WebView2 AcceleratorKeyPressed.
 const (

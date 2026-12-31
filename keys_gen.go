@@ -2,7 +2,7 @@
 
 package ggui
 
-import "github.com/ironpark/ggwd"
+import "github.com/ggstaxx/ggwd"
 
 // The keys ggwd defines, by their US layout names. A key is a
 // physical place on the keyboard, not the character it produces.

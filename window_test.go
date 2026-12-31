@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/platform"
-	"github.com/ironpark/ggwd"
 )
 
 func TestConfigOptionsMapWindowFields(t *testing.T) {

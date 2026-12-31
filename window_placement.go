@@ -8,10 +8,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/devstate"
 	"github.com/ironpark/ggui/internal/placement"
 	"github.com/ironpark/ggui/internal/platform/remotedisplay"
-	"github.com/ironpark/ggwd"
 )
 
 // windowPositionSupported reports whether the active display backend supports

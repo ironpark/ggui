@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/remote"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/remote"
 )
 
 // titlebarChange holds a live update to the window's titlebar hiding and

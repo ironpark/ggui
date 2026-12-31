@@ -5,8 +5,8 @@ package webview
 import (
 	"sync"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 const linuxZeroCopy = false

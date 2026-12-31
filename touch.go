@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/kinetics"
-	"github.com/ironpark/ggwd"
 )
 
 // touchInput maps a primary finger to the single pointer used by widgets.

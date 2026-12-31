@@ -3,10 +3,10 @@ package ggui
 import (
 	"slices"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/kinetics"
 	"github.com/ironpark/ggui/internal/xutil"
-	"github.com/ironpark/ggwd"
 )
 
 // PointerKind says what a PointerEvent reports.

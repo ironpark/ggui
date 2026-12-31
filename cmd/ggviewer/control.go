@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/ggwd/remote"
+	"github.com/ggstaxx/ggwd/remote"
 )
 
 // The control channel is newline-delimited JSON: commands on the

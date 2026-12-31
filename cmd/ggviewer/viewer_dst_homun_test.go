@@ -22,7 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ironpark/ggwd/remote"
+	"github.com/ggstaxx/ggwd/remote"
 	"github.com/ironpark/homun"
 	"github.com/ironpark/homun/gen"
 	"github.com/ironpark/homun/sim"
@@ -1269,11 +1269,13 @@ func TestViewerTransportProtocolDSTHomun(t *testing.T) {
 			),
 			stateful.StaticRuleErr("send_bad_replay_batch", 2,
 				homun.Custom(func(src *homun.Source) *remote.Batch {
-					switch src.Draw(gen.IntRange(0, 2)) {
+					switch src.Draw(gen.IntRange(0, 3)) {
 					case 0:
 						return &remote.Batch{Seq: 10, Offset: math.MaxInt64, Length: 1}
 					case 1:
 						return &remote.Batch{Seq: 11, Offset: -1, Length: 4}
+					case 2:
+						return &remote.Batch{Seq: 13, Offset: 1024, Length: 16}
 					default:
 						return &remote.Batch{Seq: 12, Read: &remote.ReadRequest{
 							Image:   1,
@@ -1283,13 +1285,23 @@ func TestViewerTransportProtocolDSTHomun(t *testing.T) {
 				}),
 				func(s *viewerDSTSUT, b *remote.Batch) (struct{}, error) {
 					frame := remote.EncodeVersion(b, remote.Version)
-					if err := s.pumpAppBytes(frame, 3, 1, false); err != nil {
+					// ggwd/remote rejects negative or overflowing offset/length at wire decode time.
+					expectDecodeErr := b.Offset < 0 || b.Length < 0 || b.Offset > math.MaxInt64-b.Length
+					if err := s.pumpAppBytes(frame, 3, 1, expectDecodeErr); err != nil {
 						return struct{}{}, err
 					}
 					return struct{}{}, nil
 				},
-				func(_ *viewerDSTModel, _ *remote.Batch, _ struct{}, err error) error {
-					return err
+				func(m *viewerDSTModel, b *remote.Batch, _ struct{}, err error) error {
+					if err != nil {
+						return err
+					}
+					if b.Offset < 0 || b.Length < 0 || b.Offset > math.MaxInt64-b.Length {
+						m.hasApp = false
+						m.activePID = 0
+						m.closed = true
+					}
+					return nil
 				},
 				stateful.WithPre(func(m viewerDSTModel, _ *remote.Batch) bool { return m.hasApp }),
 			),

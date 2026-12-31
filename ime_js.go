@@ -5,8 +5,8 @@ package ggui
 import (
 	"image"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/ime"
-	"github.com/ironpark/ggwd"
 )
 
 // platformIME drives ime.Composer, exp/textinput's hidden text area, but

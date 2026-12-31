@@ -13,8 +13,8 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/ironpark/ggwd"
-	"github.com/ironpark/ggwd/native"
+	"github.com/ggstaxx/ggwd"
+	"github.com/ggstaxx/ggwd/native"
 )
 
 // These types mirror the AppKit structures passed through objc.Send.

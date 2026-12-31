@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/x11"
-	"github.com/ironpark/ggwd"
 )
 
 func TestKeymapCoverage(t *testing.T) {

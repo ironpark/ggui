@@ -9,8 +9,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/cocoa"
-	"github.com/ironpark/ggwd"
 )
 
 const (

@@ -6,7 +6,7 @@ package remotedisplay
 
 import "os"
 
-// envSocket is github.com/ironpark/ggwd/remote.EnvSocket, spelt out so
+// envSocket is github.com/ggstaxx/ggwd/remote.EnvSocket, spelt out so
 // that importing the root package does not pull ggwd/remote into every
 // module graph: go mod tidy follows the imports of every build tag.
 const envSocket = "GGWD_REMOTE_SOCKET"

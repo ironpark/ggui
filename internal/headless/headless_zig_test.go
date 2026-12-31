@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/host"
 )
 
 func TestZigDriverHeadless(t *testing.T) {

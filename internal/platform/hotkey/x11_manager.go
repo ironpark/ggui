@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/platform/platerr"
 	"github.com/ironpark/ggui/internal/platform/x11"
-	"github.com/ironpark/ggwd"
 )
 
 func x11DisplaySupported(getenv func(string) string) bool {

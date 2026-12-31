@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggwd"
 )
 
 // textureBoard is a native view of the other kind than a WebView: an image

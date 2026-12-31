@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ggstaxx/ggwd/native"
 	"github.com/ironpark/ggui/internal/platform/nativemenu"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggwd/native"
 )
 
 // MenuItem is one entry of an app's menus: an action, a separator, or a

@@ -3,9 +3,9 @@ package wdfx
 import (
 	"image"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
-	"github.com/ironpark/ggwd"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/host"
+	"github.com/ggstaxx/ggwd"
 )
 
 // Run calls [ggwd.Run] with [New](g) as the renderer unless o already

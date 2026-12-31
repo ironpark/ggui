@@ -1,9 +1,9 @@
 package wdfx
 
 import (
-	"github.com/ironpark/ggfx/host"
+	"github.com/ggstaxx/ggfx/host"
+	"github.com/ggstaxx/ggwd/renderer"
 	"github.com/ironpark/ggui/internal/platform/dcomp"
-	"github.com/ironpark/ggwd/renderer"
 )
 
 // Compile-time check that ggfx v0.15.0+ *host.Surface directly satisfies dcomp.Host.

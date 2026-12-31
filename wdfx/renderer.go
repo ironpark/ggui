@@ -7,11 +7,11 @@ import (
 	"image"
 	"sync"
 
-	"github.com/ironpark/ggfx"
-	"github.com/ironpark/ggfx/host"
-	ggfxremote "github.com/ironpark/ggfx/remote"
+	"github.com/ggstaxx/ggfx"
+	"github.com/ggstaxx/ggfx/host"
+	ggfxremote "github.com/ggstaxx/ggfx/remote"
+	"github.com/ggstaxx/ggwd/renderer"
 	"github.com/ironpark/ggui/internal/platform/dcomp"
-	"github.com/ironpark/ggwd/renderer"
 )
 
 // Options selects the graphics library and screen color space. The zero value

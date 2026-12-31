@@ -8,7 +8,7 @@ import (
 	"time"
 	"weak"
 
-	"github.com/ironpark/ggfx"
+	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/wcache"
