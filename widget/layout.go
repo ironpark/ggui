@@ -1072,7 +1072,14 @@ func (st *StackWidget) Under(child ggui.Widget) *StackWidget {
 
 // Over attaches child as a non-sizing overlay layer painted above the stack's
 // base children, sized tightly to the stack's resolved size inset by optional
-// EdgeInsets.
+// EdgeInsets. A negative inset grows the layer past that edge of the stack
+// without growing the stack, which is how a badge sits on a corner:
+//
+//	widget.Stack(avatar).Over(widget.Align(dot).Right().Bottom(),
+//		ggui.EdgeInsets{Right: -3, Bottom: -3})
+//
+// What is painted past the stack is not clipped by it, and takes no room in
+// the stack's parent.
 func (st *StackWidget) Over(child ggui.Widget, insets ...ggui.EdgeInsets) *StackWidget {
 	mustChild("Stack.Over", child)
 	if len(insets) > 1 {
@@ -1147,9 +1154,11 @@ func (st *StackWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 type stackGeometry struct{ rects, underRects, overRects []ggui.Rect }
 
+// sanitizeEdgeInsets takes an inset that is no number for none. A negative
+// one is kept: it is how a layer reaches past the stack.
 func sanitizeEdgeInsets(in ggui.EdgeInsets) ggui.EdgeInsets {
 	clean := func(v float64) float64 {
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return 0
 		}
 		return v
