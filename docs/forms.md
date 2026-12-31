@@ -245,10 +245,10 @@ ui.TextArea(draft).Atoms(func(text string) []widget.TextAtom {
 An atom shows its `Text`, in `Color` over `Background`, or its `Widget` in
 room `Width` wide, a picture as a rule. The caret steps over an atom at once,
 a selection takes all of it or none, Backspace and Delete beside it take it
-whole, and a copy gives the bytes of the value. The value, `OnChange`,
-`OnSubmit` and `Select` keep the text as the value has it, so the model
-never sees how an atom is shown. A widget only shows: it takes no pointer
-and no keys.
+whole, and a copy gives the bytes of the value. The value, `Filter`,
+`OnChange`, `OnSubmit` and `Select` keep the text as the value has it, so the
+model never sees how an atom is shown. A widget only shows: it takes no
+pointer and no keys.
 
 ### Committing an edit
 

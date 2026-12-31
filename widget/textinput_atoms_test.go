@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
@@ -348,5 +349,31 @@ func TestTextInputAtomsUnderAnInputMethod(t *testing.T) {
 	w.imeCommit("J")
 	if got := reactive.Peek(value); got != "aJb" {
 		t.Fatalf("value = %+q after the composition", got)
+	}
+}
+
+// Filter is given the text as the value has it, so that it neither counts
+// nor removes the characters the editor keeps an atom with.
+func TestTextInputAtomsFilter(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("<@june>")
+	w := TextInput(value).Atoms(testAtoms).Filter(func(s string) string { return s[:min(len(s), 8)] })
+	w.imeCommit("ab")
+	if got := reactive.Peek(value); got != "<@june>a" || w.ed.Caret != len(w.ed.Text) {
+		t.Fatalf("value = %+q, caret %d of %d, want 8 bytes of it", got, w.ed.Caret, len(w.ed.Text))
+	}
+	value = ggui.State("<@june>")
+	w = TextInput(value).Atoms(testAtoms).Filter(func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r > unicode.MaxASCII {
+				return -1
+			}
+			return r
+		}, s)
+	})
+	w.Select(0, 0)
+	w.imeCommit("x\u00e9y")
+	if got := reactive.Peek(value); got != "xy<@june>" || w.ed.Caret != 2 {
+		t.Fatalf("value = %+q, caret %d", got, w.ed.Caret)
 	}
 }

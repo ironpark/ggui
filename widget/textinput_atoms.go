@@ -49,8 +49,8 @@ type TextAtom struct {
 // of order, overlapping the one before, off a rune boundary or over a line
 // break is left out.
 //
-// The value, OnChange, OnSubmit, OnCommit, OnBlur, Select and the clipboard
-// keep the text as the value has it. Colors, Filter, EditingState and the
+// The value, Filter, OnChange, OnSubmit, OnCommit, OnBlur, Select and the
+// clipboard keep the text as the value has it. Colors, EditingState and the
 // screen reader have it as the editor shows it, each atom as its Text, or
 // as spaces for a Widget, with characters after it that show nothing and
 // tell the atoms apart. A Password field has no atoms.

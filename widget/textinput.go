@@ -727,7 +727,7 @@ func (t *TextInputWidget) replace(s string) bool {
 	if t.filter != nil {
 		lo, hi := t.ed.Selection()
 		cand := t.ed.Text[:lo] + s + t.ed.Text[hi:]
-		if t.filter(cand) == t.ed.Text {
+		if t.filter(t.out(cand)) == t.out(t.ed.Text) {
 			return false
 		}
 	}
@@ -741,7 +741,7 @@ func (t *TextInputWidget) replace(s string) bool {
 func (t *TextInputWidget) applyDelete(run func(*textedit.Editor) bool) bool {
 	if t.filter != nil {
 		probe := textedit.Editor{Text: t.ed.Text, Anchor: t.ed.Anchor, Caret: t.ed.Caret}
-		if !run(&probe) || t.filter(probe.Text) == t.ed.Text {
+		if !run(&probe) || t.filter(t.out(probe.Text)) == t.out(t.ed.Text) {
 			return false
 		}
 	}
@@ -753,10 +753,15 @@ func (t *TextInputWidget) commit() {
 	t.blink = ggui.Now()
 	t.freeScroll = false
 	if t.filter != nil {
-		if filtered := t.filter(t.ed.Text); filtered != t.ed.Text {
+		src := t.out(t.ed.Text)
+		if filtered := t.filter(src); filtered != src {
 			// Map both selection boundaries through the same normalization, so
 			// removed characters cannot leave the caret beyond the accepted text.
-			a, c := len(t.filter(t.ed.Text[:t.ed.Anchor])), len(t.filter(t.ed.Text[:t.ed.Caret]))
+			a, c := len(t.filter(t.out(t.ed.Text[:t.ed.Anchor]))), len(t.filter(t.out(t.ed.Text[:t.ed.Caret])))
+			if t.atoms != nil {
+				filtered = t.atoms.show(filtered)
+				a, c = t.atoms.fromSource(filtered, a), t.atoms.fromSource(filtered, c)
+			}
 			t.ed.SetText(filtered)
 			t.ed.Anchor, t.ed.Caret = t.ed.Snap(a), t.ed.Snap(c)
 		}
