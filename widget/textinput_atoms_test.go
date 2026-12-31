@@ -421,3 +421,24 @@ func TestTextInputAtomsSurviveSwappedEditors(t *testing.T) {
 		}
 	}
 }
+
+// A commit that makes an atom does not cancel the input method committing it.
+func TestTextInputAtomFromACommit(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("<@june")
+	w, p := atomInput(t, value)
+	f := w.ime.(*fakeIME)
+	f.compose = ">"
+	p.Move(ggui.Pt(5, 5))
+	if w.composition != ">" {
+		t.Fatalf("composing %q", w.composition)
+	}
+	cancelled := f.cancelled
+	w.ime.Confirm()
+	if f.cancelled != cancelled {
+		t.Error("the commit cancelled its own input method")
+	}
+	if got := reactive.Peek(value); got != "<@june>" || len(w.atoms.spans(w.ed.Text)) != 1 || w.ed.Caret != len(w.ed.Text) {
+		t.Errorf("value %q shown as %+q, caret %d", got, w.ed.Text, w.ed.Caret)
+	}
+}

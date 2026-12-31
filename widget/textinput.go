@@ -771,8 +771,13 @@ func (t *TextInputWidget) commit() {
 	}
 	reactive.Set(t.value, t.ed.Text)
 	if t.atoms != nil {
-		// What was typed or pasted may be an atom now.
-		t.syncBeforeEdit()
+		// What was typed or pasted may be an atom now. The input method may
+		// be the one committing, its composition still shown: it ends that
+		// itself, and must not be cancelled from within its commit.
+		if v := reactive.Peek(t.value); v != t.ed.Text {
+			t.applyBinding(v)
+			ggui.Invalidate(t.env)
+		}
 	}
 	if t.multiline {
 		ggui.Invalidate(t.env)
