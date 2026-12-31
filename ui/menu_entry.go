@@ -623,6 +623,7 @@ func applyMenuRowOpts(
 		it.Icon(leading)
 	} else if ic := IconFromSpec(iconSpec); ic != nil {
 		it.Icon(ic)
+		it.ownSize = iconSpec == iconSpec.Size(0)
 	}
 	if inset {
 		it.Inset()

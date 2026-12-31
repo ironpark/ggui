@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/layout"
@@ -76,7 +77,8 @@ type MenuStyle struct {
 
 	// Marks is how checkable rows show their state.
 	Marks MenuMarks
-	// SubmenuGap is the room between a row and the submenu it opens.
+	// SubmenuGap is the room between a row and the submenu it opens, none
+	// when negative.
 	SubmenuGap float64
 }
 
@@ -91,15 +93,29 @@ type menuLook struct {
 	icon, gap        float64
 	sepTop, sepBelow float64
 	fg, lit          color.Color
+	// A check mark's room from the edge of the row, and what a row keeps for
+	// it there.
+	markEdge, markRoom float64
 }
 
-// menuLookOf resolves the MenuStyle of t.
-func menuLookOf(t *theme.Theme) menuLook {
+// menuLookOf resolves the MenuStyle of t, its colors as env has them.
+func menuLookOf(t *theme.Theme, env ggui.Env) menuLook {
 	s, _ := t.Get(MenuStyleKey)
+	return s.look(t, env)
+}
+
+// look is s with what it leaves unset taken from t. The zero MenuStyle's is
+// that of a list that is no menu, whatever t says of menus.
+func (s MenuStyle) look(t *theme.Theme, env ggui.Env) menuLook {
+	s.RowPad = finiteInsets(s.RowPad)
+	if !(s.SubmenuGap > 0) || math.IsInf(s.SubmenuGap, 0) {
+		s.SubmenuGap = 0
+	}
 	l := menuLook{MenuStyle: s, pad: t.ItemPad, radius: t.RadiusSm, icon: t.IconSize, gap: t.Space * .75,
-		sepTop: t.PanelPad.Top, sepBelow: t.PanelPad.Bottom, fg: t.PopoverFg, lit: t.AccentFg}
+		sepTop: t.PanelPad.Top, sepBelow: t.PanelPad.Bottom, fg: t.PopoverFg, lit: t.AccentFg, markEdge: t.Space}
+	between := t.Space
 	if s.RowPad != (ggui.EdgeInsets{}) {
-		l.pad = s.RowPad
+		l.pad, l.markEdge = s.RowPad, s.RowPad.Right
 	}
 	if s.RowRadius.IsSet() {
 		l.radius = s.RowRadius.Value()
@@ -109,7 +125,9 @@ func menuLookOf(t *theme.Theme) menuLook {
 	}
 	if s.IconGap.IsSet() {
 		l.gap = s.IconGap.Value()
+		between = l.gap
 	}
+	l.markRoom = l.markEdge + l.icon + between
 	if s.SeparatorGap.IsSet() {
 		l.sepTop, l.sepBelow = s.SeparatorGap.Value(), s.SeparatorGap.Value()
 	}
@@ -128,7 +146,24 @@ func menuLookOf(t *theme.Theme) menuLook {
 	if l.Description.Color == nil {
 		l.Description.Color = t.MutedFg
 	}
+	// Some of these are painted straight on the canvas, which would resolve
+	// a theme's color as the window has it, not as the menu's theme does.
+	for _, c := range []*color.Color{&l.Border, &l.fg, &l.lit, &l.Icon, &l.Highlight, &l.SeparatorColor, &l.Destructive, &l.Description.Color} {
+		if *c != nil {
+			*c = ggui.ResolveColor(*c, env)
+		}
+	}
 	return l
+}
+
+// finiteInsets is e with none for a side that is negative or no number.
+func finiteInsets(e ggui.EdgeInsets) ggui.EdgeInsets {
+	for _, v := range []*float64{&e.Top, &e.Right, &e.Bottom, &e.Left} {
+		if !(*v > 0) || math.IsInf(*v, 0) {
+			*v = 0
+		}
+	}
+	return e
 }
 
 // inset is where the label of a row starts when room is kept for an icon.

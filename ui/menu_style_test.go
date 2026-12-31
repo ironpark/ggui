@@ -2,12 +2,15 @@ package ui_test
 
 import (
 	"image/color"
+	"math"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -179,5 +182,105 @@ func TestMenuDescriptionIsRead(t *testing.T) {
 	n, ok := p.Semantics().Find(ggui.RoleMenuItem, "Row")
 	if !ok || n.Description != "below" {
 		t.Fatalf("the row is described as %q, want %q", n.Description, "below")
+	}
+}
+
+// A light theme whose menus are inverted draws them in another theme, which
+// has the MenuStyle too.
+func TestMenuStyleInAnInvertedMenu(t *testing.T) {
+	t.Parallel()
+	th := theme.Config{MenuColor: theme.MenuColorInverted}.Light()
+	height := func(th *theme.Theme) float64 {
+		return find(t, openContextMenu(t, th, ui.MenuItem("Row", nil)), ggui.RoleMenuItem, "Row").Rect.Size.H
+	}
+	plain := height(th)
+	if got, want := height(th.Set(ui.MenuStyleKey, ui.MenuStyle{RowPad: ggui.Insets(20)})), plain-th.ItemPad.Vertical()+40; got != want {
+		t.Fatalf("a row padded by 20 is %v tall, want %v", got, want)
+	}
+}
+
+// The open lists of a grouped Select and of a Combobox are not menus: their
+// rows, headings and separators stay where they are under a MenuStyle.
+func TestMenuStyleLeavesOpenListsAlone(t *testing.T) {
+	t.Parallel()
+	styled := theme.Default().Set(ui.MenuStyleKey, ui.MenuStyle{
+		RowPad: ggui.Insets(20), Text: ggui.TextStyle{Size: 30}, IconSize: layout.Px(40),
+		SeparatorGap: layout.Px(15), Marks: ui.MenuMarksControl,
+	})
+	options := []string{"Apple", "Pear", "Leek"}
+	for name, build := range map[string]func() ggui.Widget{
+		"select": func() ggui.Widget {
+			return ui.Select(ggui.State("Apple")).Options(options).Name("Food").
+				GroupBy(func(s string) string { return pickGroup(s) })
+		},
+		"combobox": func() ggui.Widget { return ui.Combobox(ggui.State("Apple")).Options(options).Name("Food") },
+	} {
+		rows := func(th *theme.Theme) []ggui.Rect {
+			p := ggui.NewProbe(theme.ProvideStatic(th, ggui.Provide(ggui.ReducedMotionKey, true, widget.Padding(build(), 20))), ggui.Sz(400, 500))
+			defer p.Close()
+			p.Tap("Food")
+			p.Advance(time.Second)
+			var out []ggui.Rect
+			for _, n := range p.Semantics().All() {
+				if n.Role == ggui.RoleOption || n.Role == ggui.RoleSeparator {
+					out = append(out, n.Rect)
+				}
+			}
+			return out
+		}
+		plain, got := rows(theme.Default()), rows(styled)
+		if len(plain) < len(options) || !slices.Equal(plain, got) {
+			t.Errorf("%s: rows at %v under a MenuStyle, want %v", name, got, plain)
+		}
+	}
+}
+
+func pickGroup(s string) string {
+	if s == "Leek" {
+		return "Vegetables"
+	}
+	return "Fruit"
+}
+
+// IconSize sizes the icons and the check marks of rows, and the room kept
+// for them; an icon with a size of its own keeps it.
+func TestMenuStyleIconSize(t *testing.T) {
+	t.Parallel()
+	const label = "A label of some width"
+	size := func(th *theme.Theme, e ui.MenuEntry) ggui.Size {
+		return find(t, openContextMenu(t, th, e), ggui.RoleMenuItem, label).Rect.Size
+	}
+	plain := theme.Default()
+	big := plain.Set(ui.MenuStyleKey, ui.MenuStyle{IconSize: layout.Px(40)})
+	icon := icons.RoleSpec(icons.Check)
+	for name, e := range map[string]ui.MenuEntry{
+		"icon": ui.MenuItem(label, nil).Icon(icon),
+		"mark": ui.MenuItem(label, nil).Checked(true),
+	} {
+		a, b := size(plain, e), size(big, e)
+		if grew := b.W - a.W; grew != 40-plain.IconSize {
+			t.Errorf("%s: the row is %v wide, was %v, want %v more", name, b.W, a.W, 40-plain.IconSize)
+		}
+		if want := 40 + plain.ItemPad.Vertical(); b.H != want {
+			t.Errorf("%s: the row is %v tall, want %v", name, b.H, want)
+		}
+	}
+	own := ui.MenuItem(label, nil).Icon(icon.Size(12))
+	if a, b := size(plain, own), size(big, own); a != b {
+		t.Errorf("a row with an icon of 12 is %v, and %v under an IconSize", a, b)
+	}
+}
+
+// Room that is negative or no number is none.
+func TestMenuStyleSanitizesRoom(t *testing.T) {
+	t.Parallel()
+	bad := theme.Default().Set(ui.MenuStyleKey, ui.MenuStyle{
+		RowPad: ggui.EdgeInsets{Top: -5, Right: math.NaN(), Bottom: math.Inf(1), Left: 8}, SubmenuGap: math.NaN()})
+	good := theme.Default().Set(ui.MenuStyleKey, ui.MenuStyle{RowPad: ggui.EdgeInsets{Left: 8}})
+	size := func(th *theme.Theme) ggui.Size {
+		return find(t, openContextMenu(t, th, ui.Submenu("Row", ui.MenuItem("Inner", nil))), ggui.RoleMenuItem, "Row").Rect.Size
+	}
+	if a, b := size(good), size(bad); a != b {
+		t.Fatalf("a row is %v, want %v", b, a)
 	}
 }

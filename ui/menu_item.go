@@ -13,11 +13,13 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
-// menuItemStyle is how a row is drawn: as a menu's, or as a command list's.
+// menuItemStyle is how a row is drawn: as a menu's, as those of a list that
+// looks like a menu, or as a command list's.
 type menuItemStyle uint8
 
 const (
 	menuStyle    menuItemStyle = iota
+	listStyle                  // a menu's without the theme's MenuStyle: a combobox's
 	commandStyle               // taller, with a muted highlight
 )
 
@@ -46,6 +48,7 @@ type menuItemWidget struct {
 
 	icon        ggui.Widget
 	iconSize    ggui.Size
+	ownSize     bool // icon has no size but the one the row gives it
 	inset       bool
 	destructive bool
 	checkable   bool
@@ -87,6 +90,9 @@ func newMenuSub(label string, entries ...ggui.Widget) *menuItemWidget {
 		Side(widget.PopupInlineEnd).Align(widget.PopupStart)
 	return it
 }
+
+// menuIconSize is the side of an icon that has no size of its own.
+const menuIconSize = 16.0
 
 // shortcutTracking is the letter spacing of a shortcut hint in a menu,
 // command, context-menu or menubar row: shadcn's tracking-widest.
@@ -342,7 +348,7 @@ func (it *menuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	it.sub.chrome(it.theme).Shadow(layers[:]...)
 	// The submenu's first row lines up with this one: it rises by the
 	// panel's padding less its border, shadcn's alignOffset of -3.
-	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth)).Gap(menuLookOf(it.theme).SubmenuGap)
+	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth)).Gap(menuLookOf(it.theme, env).SubmenuGap)
 	if it.menu != nil {
 		root := it.menu.root()
 		it.sub.checkLeft = root.checkLeft
@@ -372,7 +378,7 @@ func (it *menuItemWidget) ink(lit bool) color.Color {
 // iconInk is the color the row's icon and chevron are drawn in: the label's,
 // unless the MenuStyle has one for a row at rest.
 func (it *menuItemWidget) iconInk(lit bool) color.Color {
-	if it.style == menuStyle && it.look.Icon != nil && !lit && !it.destructive {
+	if it.look.Icon != nil && !lit && !it.destructive {
 		if it.inter.IsInert() {
 			return themeOrDefault(it.theme).Disabled(it.look.Icon)
 		}
@@ -385,25 +391,27 @@ func (it *menuItemWidget) iconInk(lit bool) color.Color {
 // a shortcut, a check mark or a submenu's chevron at the right edge.
 func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := themeOrDefault(it.theme)
-	if it.style == commandStyle {
-		// A command list's rows are not a menu's, and take no MenuStyle.
-		it.look = menuLook{icon: t.IconSize, gap: t.Space}
-		it.pad = ggui.Insets(t.Space*.75, t.Space)
-	} else {
-		it.look = menuLookOf(t)
-		it.pad = it.look.pad
+	switch it.style {
+	case commandStyle:
+		it.look = MenuStyle{}.look(t, env)
+		it.look.pad, it.look.gap = ggui.Insets(t.Space*.75, t.Space), t.Space
+	case listStyle:
+		it.look = MenuStyle{}.look(t, env)
+	default:
+		it.look = menuLookOf(t, env)
 	}
+	it.pad = it.look.pad
 	look := it.look
 	markLeft := it.menu != nil && it.menu.checkLeft
 	switch {
 	case it.inset, it.checkable && markLeft:
-		it.pad.Left = t.ItemPad.Left + t.IconSize + menuGap(t)
-		if it.style == menuStyle {
-			it.pad.Left = look.inset()
+		it.pad.Left = look.inset()
+		if it.style == commandStyle {
+			it.pad.Left = t.ItemPad.Left + t.IconSize + menuGap(t)
 		}
 	}
 	if it.checkable && !markLeft && !it.markHidden {
-		it.pad.Right = menuMarkRoom(t)
+		it.pad.Right = look.markRoom
 		if look.Marks == MenuMarksControl {
 			it.pad.Right = look.pad.Right + look.icon + look.gap
 		}
@@ -414,6 +422,9 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	lead, trail := 0.0, 0.0
 	it.iconSize = ggui.Size{}
 	if it.icon != nil {
+		if icon, ok := it.icon.(*icons.Widget); ok && it.ownSize {
+			icon.Size(pick(look.IconSize.IsSet(), look.icon, menuIconSize))
+		}
 		it.iconSize = ggui.MeasureWidget(it.icon, ggui.Loose(ggui.Sz(look.icon, look.icon)), env.WithText(ggui.TextStyle{Color: it.iconInk(false)}))
 		lead = it.iconSize.W + look.gap
 	}
@@ -437,7 +448,7 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 		it.descSize = it.desc.Layout(inner, env.WithText(t.Caption.Merge(look.Description)))
 	}
 	h := max(it.textSize.H+it.descSize.H, it.shortcutSize.H, it.iconSize.H)
-	if it.style == menuStyle && (it.sub != nil || it.checkable && !it.markHidden && look.Marks == MenuMarksControl) && look.IconSize.IsSet() {
+	if (it.sub != nil || it.checkable && !it.markHidden) && look.IconSize.IsSet() {
 		h = max(h, look.icon)
 	}
 	return c.Constrain(it.pad.Inflate(ggui.Sz(lead+max(it.textSize.W, it.descSize.W)+trail, h)))
@@ -493,11 +504,11 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		it.paintControl(dst, ggui.Pt(x, r.Origin.Y+r.Size.H/2))
 	case it.isChecked():
-		x := r.Origin.X + r.Size.W - t.Space - t.IconSize/2
+		x := r.Origin.X + r.Size.W - look.markEdge - look.icon/2
 		if it.menu != nil && it.menu.checkLeft {
-			x = r.Origin.X + t.ItemPad.Left + t.IconSize/2
+			x = r.Origin.X + look.pad.Left + look.icon/2
 		}
-		controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.Check, Center: ggui.Pt(x, r.Origin.Y+r.Size.H/2), Size: t.IconSize, Color: ink})
+		controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.Check, Center: ggui.Pt(x, r.Origin.Y+r.Size.H/2), Size: look.icon, Color: ink})
 	}
 	if it.sub != nil {
 		controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(right-look.icon/2, r.Origin.Y+r.Size.H/2), Size: look.icon, Color: iconInk})
@@ -556,7 +567,7 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 	var fill color.Color = t.Accent
 	radius := pick(it.style == commandStyle, t.RadiusSm, it.look.radius)
 	switch {
-	case it.style == menuStyle && it.look.Highlight != nil:
+	case it.look.Highlight != nil:
 		fill = it.look.Highlight
 	case it.destructive:
 		fill = fade(t.Destructive, pick(controlkit.IsDark(t.Bg), .2, .1))

@@ -850,25 +850,36 @@ func menuMarkRoom(t *theme.Theme) float64 { return t.IconSize + 2*t.Space }
 // around the rows, so the line paints across it to reach the panel's edges.
 type menuDivider struct {
 	widgetseal.Impl
+	plain bool // in a list that is no menu, which takes no MenuStyle
 	theme *theme.Theme
+	look  menuLook
 }
 
 func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	d.theme = themeOf(env)
-	look := menuLookOf(d.theme)
-	return c.Constrain(ggui.Sz(c.MinW, look.sepTop+look.sepBelow+d.theme.BorderWidth))
+	d.look = entryLook(d.theme, env, d.plain)
+	return c.Constrain(ggui.Sz(c.MinW, d.look.sepTop+d.look.sepBelow+d.theme.BorderWidth))
 }
 
 func (d *menuDivider) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(d.theme)
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
-	look := menuLookOf(t)
+	look := d.look
 	line := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+look.sepTop), ggui.Sz(r.Size.W, t.BorderWidth))
 	if !look.InsetSeparator {
 		line.Origin.X -= t.PanelPad.Left
 		line.Size.W += t.PanelPad.Horizontal()
 	}
 	dst.FillRect(line, look.SeparatorColor)
+}
+
+// entryLook is the look of what stands between the rows of a menu, or plain,
+// between those of a list that is no menu.
+func entryLook(t *theme.Theme, env ggui.Env, plain bool) menuLook {
+	if plain {
+		return MenuStyle{}.look(t, env)
+	}
+	return menuLookOf(t, env)
 }
 
 // menuLabelWidget is an internal heading widget over a group of menu entries.
@@ -878,6 +889,7 @@ type menuLabelWidget struct {
 	text  *widget.TextWidget
 	menu  *MenuWidget // the menu the heading is in, which sets its size
 	inset bool
+	plain bool // in a list that is no menu, which takes no MenuStyle
 	pad   ggui.EdgeInsets
 	size  ggui.Size
 }
@@ -897,7 +909,7 @@ func (l *menuLabelWidget) Inset() *menuLabelWidget {
 func (l *menuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
 	t := themeOf(env)
-	look := menuLookOf(t)
+	look := entryLook(t, env, l.plain)
 	l.pad = look.pad
 	if l.inset {
 		l.pad.Left = look.inset()
