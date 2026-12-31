@@ -97,6 +97,11 @@ func (t *TextInputWidget) bindingSelection(v string) (anchor, caret int) {
 		return len(v), len(v)
 	}
 	next := textedit.Editor{Text: v}
+	if a := t.atoms; a != nil {
+		// The same places of the value: an atom is not as long shown as
+		// it is there.
+		return next.Snap(a.fromSource(v, a.toSource(t.ed.Text, t.ed.Anchor))), next.Snap(a.fromSource(v, a.toSource(t.ed.Text, t.ed.Caret)))
+	}
 	return next.Snap(t.ed.Anchor), next.Snap(t.ed.Caret)
 }
 

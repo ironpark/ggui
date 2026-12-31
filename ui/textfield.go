@@ -237,6 +237,13 @@ func (f *TextFieldWidget) Filter(fn func(string) string) *TextFieldWidget {
 // Style merges ts onto the editor's text style.
 func (f *TextFieldWidget) Style(ts ggui.TextStyle) *TextFieldWidget { f.input.Style(ts); return f }
 
+// Atoms makes stretches of the text atoms, each shown and edited as one
+// thing, as a mention or a picture is; see widget.TextInputWidget.Atoms.
+func (f *TextFieldWidget) Atoms(fn func(text string) []widget.TextAtom) *TextFieldWidget {
+	f.input.Atoms(fn)
+	return f
+}
+
 // Colors colours stretches of the text; see widget.TextInputWidget.Colors.
 func (f *TextFieldWidget) Colors(fn func(text string) []widget.TextColor) *TextFieldWidget {
 	f.input.Colors(fn)

@@ -123,6 +123,7 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	v.clip = dst.Clip(r)
+	t.paintAtomBackgrounds(&v)
 	t.paintSelection(&v)
 
 	op := &t.drawOp
@@ -135,6 +136,7 @@ func (t *TextInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		var batch text.GlyphBatch
 		t.drawText(&batch, &v, 0, t.textColors(shown), op)
 		batch.Flush(v.clip.Image)
+		t.paintAtomWidgets(v.clip, &v)
 	}
 
 	t.paintComposition(&v)
@@ -199,6 +201,7 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 	caretRect := ggui.Rct(v.caret, ggui.Sz(1, v.h))
 	if dst != nil && dst.Image != nil {
 		v.clip = dst.Clip(r)
+		t.paintAtomBackgrounds(&v)
 		t.paintSelection(&v)
 
 		op := &t.drawOp
@@ -221,6 +224,7 @@ func (t *TextInputWidget) paintLines(dst *ggui.Canvas, r ggui.Rect) {
 				t.drawText(&batch, &v, i, colors, op)
 			}
 			batch.Flush(v.clip.Image)
+			t.paintAtomWidgets(v.clip, &v)
 		}
 
 		t.paintComposition(&v)
@@ -678,10 +682,13 @@ func (t *TextInputWidget) drawLine(batch *text.GlyphBatch, dst *ggui.Canvas, lin
 
 // textColors is what Colors says of shown, nil for none or a password.
 func (t *TextInputWidget) textColors(shown string) []TextColor {
-	if t.colors == nil || t.password || shown == "" {
+	if t.password || shown == "" {
 		return nil
 	}
-	return t.colors(shown)
+	if t.colors == nil {
+		return t.atomColors(shown, nil)
+	}
+	return t.atomColors(shown, t.colors(shown))
 }
 
 // colorPieces appends to out the pieces of the line sp that colors

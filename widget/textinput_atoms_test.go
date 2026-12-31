@@ -1,0 +1,295 @@
+package widget
+
+import (
+	"image/color"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/reactive"
+)
+
+var (
+	testMention = regexp.MustCompile(`<@(\w+)>`)
+	testEmoji   = regexp.MustCompile(`<:(\w+):>`)
+)
+
+// testAtoms makes "<@name>" an atom shown as "@name", and "<:name:>" one
+// shown as a widget 20 wide.
+func testAtoms(s string) []TextAtom {
+	var out []TextAtom
+	for _, m := range testMention.FindAllStringSubmatchIndex(s, -1) {
+		out = append(out, TextAtom{Start: m[0], End: m[1], Text: "@" + s[m[2]:m[3]], Color: color.NRGBA{0, 0, 255, 255}, Background: color.NRGBA{0, 0, 255, 40}})
+	}
+	for _, m := range testEmoji.FindAllStringSubmatchIndex(s, -1) {
+		out = append(out, TextAtom{Start: m[0], End: m[1], Widget: Box(EmptyBox()).Size(20, 16).Fill(color.NRGBA{255, 0, 0, 255}), Width: 20})
+	}
+	// In order: the two kinds are found apart.
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].Start < out[j-1].Start; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}
+
+// atomInput is focusedInput with testAtoms, the caret at the end.
+func atomInput(t *testing.T, value *ggui.StateValue[string]) (*TextInputWidget, *ggui.Probe) {
+	t.Helper()
+	useFakeIME(t)
+	w := TextInput(value).Atoms(testAtoms)
+	p := ggui.NewProbe(w, ggui.Sz(300, 20))
+	t.Cleanup(p.Close)
+	p.Click(ggui.Pt(295, 10))
+	if !w.Focused() {
+		t.Fatal("click did not focus the input")
+	}
+	return w, p
+}
+
+// visible is s without the characters that show nothing.
+func visible(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0xE0000 || r > 0xE007F {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func TestTextInputAtomsShowAndKeepTheValue(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("hi <@june> and <:tea:>!")
+	w, p := atomInput(t, value)
+	if got := visible(w.ed.Text); !strings.HasPrefix(got, "hi @june and \u00a0") || !strings.HasSuffix(got, "\u00a0!") {
+		t.Fatalf("shown as %q", got)
+	}
+	if got := w.atoms.source(w.ed.Text); got != "hi <@june> and <:tea:>!" {
+		t.Fatalf("read back as %q", got)
+	}
+	// The atoms take no more room than what they show.
+	if a, b := w.advance(w.ed.Text), w.advance(visible(w.ed.Text)); !closeTo(a, b) {
+		t.Fatalf("the text is %v wide, what it shows %v", a, b)
+	}
+	// Typing after them leaves the value's own bytes for them.
+	f := w.ime.(*fakeIME)
+	f.commit = "?"
+	p.Move(ggui.Pt(5, 5))
+	if got := reactive.Peek(value); got != "hi <@june> and <:tea:>!?" {
+		t.Fatalf("value = %q after typing", got)
+	}
+	var changed, submitted string
+	w.OnChange(func(s string) { changed = s }).OnSubmit(func(s string) { submitted = s })
+	f.commit = "x"
+	p.Move(ggui.Pt(5, 5))
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if want := "hi <@june> and <:tea:>!?x"; changed != want || submitted != want {
+		t.Fatalf("OnChange got %q, OnSubmit %q", changed, submitted)
+	}
+}
+
+func TestTextInputAtomsEditAsOne(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("a<@june>b")
+	w, p := atomInput(t, value)
+	spans := w.atoms.spans(w.ed.Text)
+	if len(spans) != 1 {
+		t.Fatalf("%d atoms in %q", len(spans), w.ed.Text)
+	}
+	atom := spans[0]
+	// Left from the end: over "b", then over the atom at once.
+	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	if w.ed.Caret != atom.end {
+		t.Fatalf("caret at %d, want the atom's end %d", w.ed.Caret, atom.end)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	if w.ed.Caret != atom.start {
+		t.Fatalf("caret at %d, want the atom's start %d", w.ed.Caret, atom.start)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
+	if w.ed.Caret != atom.end {
+		t.Fatalf("caret at %d after Right, want the atom's end %d", w.ed.Caret, atom.end)
+	}
+	// Shift+Left selects all of it, and a copy gives the value's bytes.
+	p.Type(ggui.Mods{Shift: true}, ggui.KeyArrowLeft)
+	if lo, hi := w.ed.Selection(); lo != atom.start || hi != atom.end {
+		t.Fatalf("selected %d to %d, want %d to %d", lo, hi, atom.start, atom.end)
+	}
+	p.Type(cmd, ggui.KeyC)
+	if got := p.Clipboard().Read(); got != "<@june>" {
+		t.Fatalf("copied %q", got)
+	}
+	// Backspace after it takes it whole; undo brings it back.
+	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
+	p.Type(ggui.Mods{}, ggui.KeyBackspace)
+	if got := reactive.Peek(value); got != "ab" {
+		t.Fatalf("value = %q after Backspace", got)
+	}
+	p.Type(cmd, ggui.KeyZ)
+	if got := reactive.Peek(value); got != "a<@june>b" {
+		t.Fatalf("value = %q after undo", got)
+	}
+	// Delete before it takes it whole as well.
+	p.Type(ggui.Mods{}, ggui.KeyHome)
+	p.Type(ggui.Mods{}, ggui.KeyArrowRight)
+	p.Type(ggui.Mods{}, ggui.KeyDelete)
+	if got := reactive.Peek(value); got != "ab" {
+		t.Fatalf("value = %q after Delete", got)
+	}
+}
+
+func TestTextInputAtomsClickAndSelect(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("a<@juniper>b")
+	w, p := atomInput(t, value)
+	atom := w.atoms.spans(w.ed.Text)[0]
+	x0, x1 := w.advance(w.ed.Text[:atom.start]), w.advance(w.ed.Text[:atom.end])
+	// A click in an atom leaves the caret at its nearer end.
+	p.Click(ggui.Pt(x0+(x1-x0)*0.3, 10))
+	if w.ed.Caret != atom.start || w.ed.HasSelection() {
+		t.Fatalf("caret at %d after a click in its first half, want %d", w.ed.Caret, atom.start)
+	}
+	p.Advance(time.Second) // not a double click
+	p.Click(ggui.Pt(x0+(x1-x0)*0.7, 10))
+	if w.ed.Caret != atom.end || w.ed.HasSelection() {
+		t.Fatalf("caret at %d after a click in its second half, want %d", w.ed.Caret, atom.end)
+	}
+	// A double click on it selects all of it, with the word it is in.
+	p.Click(ggui.Pt(x0+(x1-x0)*0.7, 10))
+	if lo, hi := w.ed.Selection(); lo > atom.start || hi < atom.end {
+		t.Fatalf("a double click selected %d to %d, the atom is %d to %d", lo, hi, atom.start, atom.end)
+	}
+	// Select takes offsets of the value.
+	w.Select(1, len("a<@juniper>"))
+	if lo, hi := w.ed.Selection(); lo != atom.start || hi != atom.end {
+		t.Fatalf("Select chose %d to %d, want %d to %d", lo, hi, atom.start, atom.end)
+	}
+	w.Select(4, 4)
+	if w.ed.Caret != atom.start {
+		t.Fatalf("Select inside the atom put the caret at %d", w.ed.Caret)
+	}
+}
+
+func TestTextInputAtomsFollowTheValue(t *testing.T) {
+	t.Parallel()
+	value := ggui.State("see ")
+	w, p := atomInput(t, value)
+	// A write that adds an atom, as a picker makes: the caret stays after
+	// it.
+	reactive.Set(value, "see <@june>")
+	p.Frame()
+	if n := len(w.atoms.spans(w.ed.Text)); n != 1 || w.ed.Caret != len(w.ed.Text) {
+		t.Fatalf("%d atoms, caret %d of %d", n, w.ed.Caret, len(w.ed.Text))
+	}
+	// A paste of the value's bytes makes an atom, with the caret after it
+	// and before what was there.
+	p.Type(ggui.Mods{}, ggui.KeyHome)
+	p.Clipboard().Write("<:tea:> ")
+	p.Type(cmd, ggui.KeyV)
+	if got := reactive.Peek(value); got != "<:tea:> see <@june>" {
+		t.Fatalf("value = %q after the paste", got)
+	}
+	spans := w.atoms.spans(w.ed.Text)
+	if len(spans) != 2 || w.ed.Caret != spans[0].end+1 {
+		t.Fatalf("%d atoms, caret %d, the first ends at %d", len(spans), w.ed.Caret, spans[0].end)
+	}
+	// The picture has its room on the line.
+	e := w.atoms.entries[spans[0].entry]
+	if e.widget == nil || e.size.W != 20 {
+		t.Fatalf("the picture: %+v", e)
+	}
+	if room := w.advance(e.body); room < 15 || room > 25 {
+		t.Fatalf("room of %v for a picture 20 wide", room)
+	}
+}
+
+func TestTextInputAtomsSurviveRebuild(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	value := ggui.State("x<@june>y")
+	tick := ggui.State(0)
+	var cur *TextInputWidget
+	p := ggui.NewProbe(ggui.View(tick, func(int) ggui.Widget {
+		cur = TextInput(value).Atoms(testAtoms)
+		return cur
+	}), ggui.Sz(300, 20))
+	t.Cleanup(p.Close)
+	p.Click(ggui.Pt(295, 10))
+	p.Type(ggui.Mods{}, ggui.KeyArrowLeft)
+	first := cur
+	p.Set(tick, 1)
+	p.Frame()
+	if cur == first || !cur.Focused() {
+		t.Fatal("the editor was not rebuilt with the focus")
+	}
+	if got := cur.atoms.source(cur.ed.Text); got != "x<@june>y" {
+		t.Fatalf("read back as %q after the rebuild", got)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyBackspace)
+	if got := reactive.Peek(value); got != "xy" {
+		t.Fatalf("value = %q after Backspace in the rebuilt editor", got)
+	}
+}
+
+func TestTextInputAtomsMultiline(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	value := ggui.State("one <@june> two\nthree <:tea:> four")
+	w := TextInput(value).Multiline().Atoms(testAtoms)
+	p := ggui.NewProbe(w, ggui.Sz(300, 80))
+	t.Cleanup(p.Close)
+	p.Click(ggui.Pt(295, 70))
+	spans := w.atoms.spans(w.ed.Text)
+	if len(spans) != 2 {
+		t.Fatalf("%d atoms", len(spans))
+	}
+	// Up from the end lands on the first line, never inside its atom.
+	p.Type(ggui.Mods{}, ggui.KeyArrowUp)
+	if _, in := atomWithin(spans, w.ed.Caret); in {
+		t.Fatalf("caret at %d, inside an atom", w.ed.Caret)
+	}
+	p.Type(cmd, ggui.KeyA)
+	p.Type(cmd, ggui.KeyX)
+	if got := p.Clipboard().Read(); got != "one <@june> two\nthree <:tea:> four" {
+		t.Fatalf("cut %q", got)
+	}
+	if reactive.Peek(value) != "" || w.ed.Text != "" {
+		t.Fatalf("value %q, text %q after the cut", reactive.Peek(value), w.ed.Text)
+	}
+}
+
+func TestTextInputAtomsFollowTheFace(t *testing.T) {
+	t.Parallel()
+	useFakeIME(t)
+	value := ggui.State("<:tea:>")
+	size := ggui.State(12.0)
+	var cur *TextInputWidget
+	p := ggui.NewProbe(ggui.View(size, func(size float64) ggui.Widget {
+		cur = TextInput(value).Atoms(testAtoms).Style(ggui.TextStyle{Size: size})
+		return cur
+	}), ggui.Sz(300, 40))
+	t.Cleanup(p.Close)
+	p.Frame()
+	room := func() float64 {
+		spans := cur.atoms.spans(cur.ed.Text)
+		if len(spans) != 1 {
+			t.Fatalf("%d atoms in %q", len(spans), cur.ed.Text)
+		}
+		return cur.advance(cur.ed.Text[spans[0].start:spans[0].mid])
+	}
+	if got := room(); got < 16 || got > 24 {
+		t.Fatalf("room of %v at 12 for a picture 20 wide", got)
+	}
+	// In a larger face a space is wider: fewer of them make the room.
+	p.Set(size, 30)
+	p.Frame()
+	if got := room(); got < 12 || got > 28 {
+		t.Fatalf("room of %v at 30 for a picture 20 wide", got)
+	}
+	if got := reactive.Peek(value); got != "<:tea:>" {
+		t.Fatalf("value = %q", got)
+	}
+}
