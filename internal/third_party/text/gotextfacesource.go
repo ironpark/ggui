@@ -1221,6 +1221,10 @@ func (g *GoTextFaceSource) buildGlyphs(runs []shapedRun, text string, face *GoTe
 	gs := make([]goTextGlyph, 0, n)
 	for _, out := range runs {
 		sideways := out.direction.IsSideways()
+		slant := face.slant()
+		if out.direction.IsVertical() {
+			slant = 0
+		}
 		for _, gl := range out.glyphs {
 			if g.renderDataCache == nil {
 				g.renderDataCache = newCache[glyphRenderDataCacheKey, *glyphRenderData](512)
@@ -1230,10 +1234,10 @@ func (g *GoTextFaceSource) buildGlyphs(runs []shapedRun, text string, face *GoTe
 				variations: variations,
 				sideways:   sideways,
 				size:       out.size,
-				slant:      face.Slant,
+				slant:      slant,
 			}
 			render := g.renderDataCache.getOrCreate(renderKey, func() (*glyphRenderData, bool) {
-				return g.buildRenderData(gl.shapedGlyph, out.size, sideways, variationsSnapshot, variations, bm, face.Slant)
+				return g.buildRenderData(gl.shapedGlyph, out.size, sideways, variationsSnapshot, variations, bm, slant)
 			})
 
 			gs = append(gs, goTextGlyph{
@@ -1300,8 +1304,8 @@ func (g *GoTextFaceSource) buildRenderData(gl shapedGlyph, size fixed.Int26_6, s
 		return nil, false
 	}
 	// Only an outline leans: a strike of pixels and the layers of a color
-	// glyph are drawn as they are, and so is text set sideways.
-	if slant != 0 && (useBitmap || sideways || g.hasColorGlyph(gl.GlyphID)) {
+	// glyph are drawn as they are.
+	if slant != 0 && (useBitmap || g.hasColorGlyph(gl.GlyphID)) {
 		slant = 0
 	}
 	bounds = slantBounds(bounds, slant)
@@ -1344,11 +1348,12 @@ func slantBounds(bounds fixed.Rectangle26_6, slant float64) fixed.Rectangle26_6 
 //
 // The caller must hold g.shapeMu.
 func (g *GoTextFaceSource) hasColorGlyph(gid font.GID) bool {
-	switch g.f.GlyphData(gid).(type) {
-	case font.GlyphSVG, font.GlyphColor:
+	// Not GlyphData, which decodes the outline of a glyph that is neither.
+	if _, ok := g.f.GlyphDataColor(gid); ok {
 		return true
 	}
-	return false
+	_, ok := g.f.GlyphDataSVG(gid)
+	return ok
 }
 
 // svgGlyphData returns the rasterization data for gid's OpenType SVG glyph:

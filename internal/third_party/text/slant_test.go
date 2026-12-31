@@ -3,6 +3,7 @@ package text
 import (
 	"bytes"
 	"image"
+	"math"
 	"testing"
 
 	"golang.org/x/image/font/gofont/goregular"
@@ -94,5 +95,31 @@ func TestSlantLeansOutlines(t *testing.T) {
 	}
 	if x := at(again, top, top+4); x != uTop {
 		t.Fatalf("upright top at %v after the leaning one, was %v", x, uTop)
+	}
+}
+
+// Vertical text does not lean, and neither does a Slant that is no number.
+func TestSlantLeavesTheRestUpright(t *testing.T) {
+	src, err := NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := func(d Direction, slant float64) image.Rectangle {
+		gs := AppendLazyGlyphs(nil, "l", &GoTextFace{Source: src, Size: 64, Direction: d, Slant: slant}, nil)
+		if len(gs) != 1 {
+			t.Fatalf("%d glyphs", len(gs))
+		}
+		return gs[0].ImageBounds
+	}
+	for _, d := range []Direction{DirectionLeftToRight, DirectionTopToBottomAndLeftToRight} {
+		want := box(d, 0)
+		for _, slant := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+			if got := box(d, slant); got != want {
+				t.Errorf("direction %v, slant %v: %v, want %v", d, slant, got, want)
+			}
+		}
+	}
+	if a, b := box(DirectionTopToBottomAndLeftToRight, 0), box(DirectionTopToBottomAndLeftToRight, 0.25); a != b {
+		t.Errorf("vertical text is %v upright and %v leaning", a, b)
 	}
 }

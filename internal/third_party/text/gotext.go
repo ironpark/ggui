@@ -241,6 +241,14 @@ func encodeFeatures(features []shaping.FontFeature) string {
 	return string(buf)
 }
 
+// slant is Slant, or 0 where that is no finite number.
+func (g *GoTextFace) slant() float64 {
+	if math.IsNaN(g.Slant) || math.IsInf(g.Slant, 0) {
+		return 0
+	}
+	return g.Slant
+}
+
 func (g *GoTextFace) outputCacheKey(text string) goTextOutputCacheKey {
 	return goTextOutputCacheKey{
 		text:       text,
@@ -250,7 +258,7 @@ func (g *GoTextFace) outputCacheKey(text string) goTextOutputCacheKey {
 		language:   g.Language,
 		variations: g.variationsString,
 		features:   g.featuresString,
-		slant:      g.Slant,
+		slant:      g.slant(),
 	}
 }
 
