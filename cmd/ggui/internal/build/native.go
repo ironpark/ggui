@@ -9,7 +9,7 @@ import (
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/webview2"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // Native builds the program and any companion binaries for the go command's
@@ -33,17 +33,17 @@ func (b *Builder) Native(ctx context.Context) error {
 	}
 	out := filepath.Join(dir, name)
 	o := b.release(out)
-	if b.Zig {
-		if ziglib.Supported(goos, goarch) {
-			if !slices.Contains(o.Tags, ziglib.NoEmbedTag) {
-				if _, err := ziglib.Prebuilt(ctx, b.Proj.Root, goos, goarch); err != nil {
+	if b.ZZFX {
+		if zzfxlib.Supported(goos, goarch) {
+			if !slices.Contains(o.Tags, zzfxlib.NoEmbedTag) {
+				if _, err := zzfxlib.Prebuilt(ctx, b.Proj.Root, goos, goarch); err != nil {
 					return err
 				}
 			}
-			o.Tags = ziglib.WithTags(o.Tags, true)
+			o.Tags = zzfxlib.WithTags(o.Tags, true)
 		} else {
-			b.log().Warn("the Zig renderer is not available for %s/%s; building with the Go renderer", goos, goarch)
-			o.Tags = ziglib.WithoutTags(o.Tags)
+			b.log().Warn("the zzfx renderer is not available for %s/%s; building with the Go renderer", goos, goarch)
+			o.Tags = zzfxlib.WithoutTags(o.Tags)
 		}
 	}
 	if err := b.build(ctx, o, goos+"/"+goarch); err != nil {

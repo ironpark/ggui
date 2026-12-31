@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/linux"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
 	"github.com/ironpark/ggui/cmd/ggui/internal/svgicon"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // LinuxPackage is the package name, and the program's name in /usr/bin:
@@ -66,16 +66,16 @@ func (b *Builder) linuxApp() linux.App {
 }
 
 // depends returns what a package in format, deb or rpm, depends on.
-func (b *Builder) depends(format string, useZig bool) []string {
+func (b *Builder) depends(format string, useZZFX bool) []string {
 	if format == "deb" {
 		deps := b.Proj.Config.Linux.DependsDeb
-		if useZig && slices.Equal(deps, config.DefaultDependsDeb) {
+		if useZZFX && slices.Equal(deps, config.DefaultDependsDeb) {
 			return append(slices.Clone(deps), config.VulkanDependsDeb)
 		}
 		return deps
 	}
 	deps := b.Proj.Config.Linux.DependsRPM
-	if useZig && slices.Equal(deps, config.DefaultDependsRPM) {
+	if useZZFX && slices.Equal(deps, config.DefaultDependsRPM) {
 		return append(slices.Clone(deps), config.VulkanDependsRPM)
 	}
 	return deps
@@ -114,17 +114,17 @@ func (b *Builder) Linux(ctx context.Context) error {
 	defer os.RemoveAll(tmp)
 
 	var libs []string
-	useZig := false
-	if b.Zig {
-		if ziglib.Supported("linux", b.Arch) {
-			so := filepath.Join(tmp, ziglib.FileName("linux"))
-			if err := ziglib.Extract(ctx, b.Proj.Root, "linux", b.Arch, so); err != nil {
+	useZZFX := false
+	if b.ZZFX {
+		if zzfxlib.Supported("linux", b.Arch) {
+			so := filepath.Join(tmp, zzfxlib.FileName("linux"))
+			if err := zzfxlib.Extract(ctx, b.Proj.Root, "linux", b.Arch, so); err != nil {
 				return err
 			}
 			libs = append(libs, so)
-			useZig = true
+			useZZFX = true
 		} else {
-			b.log().Warn("the Zig renderer is not available for linux/%s; building with the Go renderer", b.Arch)
+			b.log().Warn("the zzfx renderer is not available for linux/%s; building with the Go renderer", b.Arch)
 		}
 	}
 
@@ -141,11 +141,11 @@ func (b *Builder) Linux(ctx context.Context) error {
 	o := b.release(bin)
 	o.GOOS, o.GOARCH = "linux", b.Arch
 	o.Env = append(o.Env, "CGO_ENABLED=0")
-	if useZig {
-		o.Tags = ziglib.WithTags(o.Tags, false)
-		o.LDFlags += " " + ziglib.LibraryPathLDFlag(linux.LibRelPath(app, ziglib.FileName("linux")))
-	} else if b.Zig {
-		o.Tags = ziglib.WithoutTags(o.Tags)
+	if useZZFX {
+		o.Tags = zzfxlib.WithTags(o.Tags, false)
+		o.LDFlags += " " + zzfxlib.LibraryPathLDFlag(linux.LibRelPath(app, zzfxlib.FileName("linux")))
+	} else if b.ZZFX {
+		o.Tags = zzfxlib.WithoutTags(o.Tags)
 	}
 	if err := b.build(ctx, o, "linux/"+b.Arch); err != nil {
 		return err
@@ -159,7 +159,7 @@ func (b *Builder) Linux(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	archives, err := b.linuxArchives(ctx, app, tree, dir, useZig)
+	archives, err := b.linuxArchives(ctx, app, tree, dir, useZZFX)
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func (b *Builder) linuxTree(ctx context.Context, dir string, app linux.App, bin 
 
 // linuxArchives makes each format of b.Formats from the tree, returning
 // the files made.
-func (b *Builder) linuxArchives(ctx context.Context, app linux.App, tree, dir string, useZig bool) ([]string, error) {
+func (b *Builder) linuxArchives(ctx context.Context, app linux.App, tree, dir string, useZZFX bool) ([]string, error) {
 	var artifacts []string
 	for _, f := range b.Formats {
 		var (
@@ -268,7 +268,7 @@ func (b *Builder) linuxArchives(ctx context.Context, app linux.App, tree, dir st
 			p := linux.Package{
 				App:        app,
 				Tree:       tree,
-				Depends:    b.depends(f, useZig),
+				Depends:    b.depends(f, useZZFX),
 				Recommends: b.recommends(f),
 				OutDir:     dir,
 			}

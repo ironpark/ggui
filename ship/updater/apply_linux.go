@@ -127,7 +127,7 @@ func applyLinuxArchive(
 		return err
 	}
 
-	// Transactionally update any bundled shared libraries (e.g. usr/lib/<pkg>/libggfx_driver.so)
+	// Transactionally update any bundled shared libraries (e.g. usr/lib/<pkg>/libzzfx_driver.so)
 	// and swap the main executable, rolling back all .so updates on any failure.
 	libs := locateLinuxBundledLibs(stageDir, newBin, targetExe)
 	return replaceLinuxArchiveFiles(libs, targetExe, newBin, copyFileAtomic, replaceLinuxBinary)

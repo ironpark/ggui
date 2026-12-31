@@ -21,7 +21,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/release"
 	"github.com/ironpark/ggui/cmd/ggui/internal/release/github"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // Options holds the command-line flags and I/O hooks for a release run.
@@ -67,7 +67,7 @@ type Plan struct {
 	Arches     []string
 	Publish    []string
 	Tags       []string
-	Zig        bool
+	ZZFX       bool
 	Repo       string // owner/repo, or "" when unknown in a dry run
 	API, Web   string
 	Head       string // the commit released, or "" outside git in a dry run
@@ -202,7 +202,7 @@ func NewPlan(proj *project.Project, o Options) (*Plan, error) {
 	if len(p.Targets) == 0 || len(p.Arches) == 0 {
 		return nil, errors.New("nothing to build: name at least one target and one architecture")
 	}
-	p.Zig, p.Tags, err = ziglib.ResolveRenderer(cfg.Build.Renderer, o.RendererFlag, o.RendererSet, cfg.Build.Tags)
+	p.ZZFX, p.Tags, err = zzfxlib.ResolveRenderer(cfg.Build.Renderer, o.RendererFlag, o.RendererSet, cfg.Build.Tags)
 	if err != nil {
 		return nil, err
 	}

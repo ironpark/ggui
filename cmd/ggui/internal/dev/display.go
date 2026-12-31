@@ -70,7 +70,7 @@ type RemoteDisplay struct {
 	Dir      string // the project's directory, where the go command runs
 	CacheDir string // where the viewer's binaries are kept
 	// Tags are build tags passed when building ggviewer (for example
-	// "ggfxzig" when the Zig native renderer is enabled).
+	// "zzfx" when the zzfx native renderer is enabled).
 	Tags   []string
 	Stderr io.Writer
 	Log    io.Writer // ggui's own messages

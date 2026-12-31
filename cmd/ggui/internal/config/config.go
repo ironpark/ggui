@@ -152,7 +152,7 @@ type Build struct {
 	LDFlags string   `toml:"ldflags"`
 	Output  string   `toml:"output"`
 	// Renderer selects the ggfx graphics driver implementation: "go"
-	// (default pure-Go driver) or "zig" (Zig native driver: Metal on macOS,
+	// (default pure-Go driver) or "zzfx" (zzfx native driver: Metal on macOS,
 	// Direct3D 12 on Windows, Vulkan on Linux).
 	Renderer string `toml:"renderer"`
 	// Installer names the Go main package that defines the application's
@@ -179,7 +179,7 @@ type Binary struct {
 	// (for example "./cmd/helper").
 	Package string `toml:"package"`
 	// Tags are build tags for this binary; empty uses build.tags with the
-	// Zig graphics renderer tags removed.
+	// zzfx graphics renderer tags removed.
 	Tags []string `toml:"tags"`
 	// LDFlags replaces build.ldflags (and --ldflags) for this binary when
 	// non-empty; empty inherits them.
@@ -208,8 +208,8 @@ func (b Binary) EffectiveName() string {
 
 // Values build.renderer accepts.
 const (
-	RendererGo  = "go"
-	RendererZig = "zig"
+	RendererGo   = "go"
+	RendererZZFX = "zzfx"
 )
 
 // Dev holds what ggui dev builds and runs the app with.
@@ -398,7 +398,7 @@ type Linux struct {
 // run time, which a package manager cannot see, as each family names
 // their packages. libgl1 and libglvnd-glx hold libGL and GLX, libegl1 and
 // libglvnd-egl EGL, and each requires Mesa's drivers. When building with
-// the Zig Vulkan renderer, VulkanDependsDeb and VulkanDependsRPM add the
+// the zzfx Vulkan renderer, VulkanDependsDeb and VulkanDependsRPM add the
 // Vulkan loader beside the OpenGL fallback. DefaultWaylandRecommendsDeb
 // and DefaultWaylandRecommendsRPM list the host Wayland libraries as
 // optional recommended dependencies (libwayland-client.so.0 must come

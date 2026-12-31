@@ -12,7 +12,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
 	"github.com/ironpark/ggui/cmd/ggui/internal/viewer"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // checkRemote says whether ggui dev can show the project's app in its
@@ -32,9 +32,9 @@ func checkRemote(ctx context.Context, r *Report, o Options, p projectInfo) {
 			r.ok(name, `off: dev.display is "window"`)
 			return
 		}
-		if (proj.Config.Build.Renderer == config.RendererZig || slices.Contains(proj.Config.Dev.Tags, ziglib.Tag)) &&
-			ziglib.Supported(runtime.GOOS, runtime.GOARCH) {
-			viewerTags = []string{ziglib.Tag}
+		if (proj.Config.Build.Renderer == config.RendererZZFX || slices.Contains(proj.Config.Dev.Tags, zzfxlib.Tag)) &&
+			zzfxlib.Supported(runtime.GOOS, runtime.GOARCH) {
+			viewerTags = []string{zzfxlib.Tag}
 		}
 	}
 	cache, err := viewer.CacheDir()

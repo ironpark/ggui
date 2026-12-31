@@ -200,13 +200,13 @@ func TestLinuxDependsAndRecommends(t *testing.T) {
 		t.Errorf("deb depends (go) = %v, want %v", got, config.DefaultDependsDeb)
 	}
 	if got := b.depends("deb", true); !slices.Contains(got, config.VulkanDependsDeb) {
-		t.Errorf("deb depends (zig) = %v, missing %s", got, config.VulkanDependsDeb)
+		t.Errorf("deb depends (zzfx) = %v, missing %s", got, config.VulkanDependsDeb)
 	}
 	if got := b.depends("rpm", false); !slices.Equal(got, config.DefaultDependsRPM) {
 		t.Errorf("rpm depends (go) = %v, want %v", got, config.DefaultDependsRPM)
 	}
 	if got := b.depends("rpm", true); !slices.Contains(got, config.VulkanDependsRPM) {
-		t.Errorf("rpm depends (zig) = %v, missing %s", got, config.VulkanDependsRPM)
+		t.Errorf("rpm depends (zzfx) = %v, missing %s", got, config.VulkanDependsRPM)
 	}
 	if got := b.recommends("deb"); !slices.Equal(got, config.DefaultWaylandRecommendsDeb) {
 		t.Errorf("deb recommends = %v, want %v", got, config.DefaultWaylandRecommendsDeb)

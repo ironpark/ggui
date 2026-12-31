@@ -431,7 +431,7 @@ func TestCheckRequiredLibrariesUnixModes(t *testing.T) {
 		}
 	})
 
-	t.Run("pure wayland with wantZig but no libvulkan fails when libwayland-egl is missing", func(t *testing.T) {
+	t.Run("pure wayland with wantZZFX but no libvulkan fails when libwayland-egl is missing", func(t *testing.T) {
 		libs := makeLibs(
 			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-cursor.so.0",
 			"libOpenGL.so.0", "libEGL.so.1",
@@ -453,7 +453,7 @@ func TestCheckRequiredLibrariesUnixModes(t *testing.T) {
 		}
 	})
 
-	t.Run("pure wayland with wantZig and libvulkan warns when libwayland-egl is missing", func(t *testing.T) {
+	t.Run("pure wayland with wantZZFX and libvulkan warns when libwayland-egl is missing", func(t *testing.T) {
 		libs := makeLibs(
 			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-cursor.so.0",
 			"libvulkan.so.1", "libOpenGL.so.0", "libEGL.so.1",
@@ -475,7 +475,7 @@ func TestCheckRequiredLibrariesUnixModes(t *testing.T) {
 		}
 	})
 
-	t.Run("pure wayland without wantZig fails when libwayland-egl is missing", func(t *testing.T) {
+	t.Run("pure wayland without wantZZFX fails when libwayland-egl is missing", func(t *testing.T) {
 		libs := makeLibs(
 			"libwayland-client.so.0", "libxkbcommon.so.0", "libwayland-cursor.so.0",
 			"libOpenGL.so.0", "libEGL.so.1",

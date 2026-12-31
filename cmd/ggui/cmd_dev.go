@@ -23,7 +23,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/svgicon"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/viewer"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 var devCmd = &command{
@@ -97,7 +97,7 @@ func newDevFlags(fs *flag.FlagSet) *devFlags {
 	f := &devFlags{isSet: func(name string) bool { return isSet(fs, name) }}
 	f.cfgPath = fs.String("config", "", "read `file` instead of the ggui.toml found from the current directory")
 	f.tags = fs.String("tags", "", "build `tags`, comma-separated, replacing dev.tags")
-	f.renderer = fs.String("renderer", "", "graphics driver implementation: `go` (default) or zig (native Metal/DX12/Vulkan), replacing build.renderer")
+	f.renderer = fs.String("renderer", "", "graphics driver implementation: `go` (default) or zzfx (native Metal/DX12/Vulkan), replacing build.renderer")
 	f.noWatch = fs.Bool("no-watch", false, "build and run once; do not watch for changes")
 	f.stopTimeout = fs.Duration("stop-timeout", 3*time.Second, "how long the app has to exit when asked before it is killed")
 	f.display = fs.String("display", "", "where the app's window shows: `remote`, in a viewer that stays while the app restarts (the default on macOS, Linux and Windows), or window, its own; replaces dev.display")
@@ -152,20 +152,20 @@ func (f *devFlags) run(ctx context.Context, pos, rest []string) error {
 	if f.isSet("tags") {
 		baseTags = splitTags(*f.tags)
 	}
-	useZig, _, err := ziglib.ResolveRenderer(proj.Config.Build.Renderer, *f.renderer, f.isSet("renderer"), baseTags)
+	useZZFX, _, err := zzfxlib.ResolveRenderer(proj.Config.Build.Renderer, *f.renderer, f.isSet("renderer"), baseTags)
 	if err != nil {
 		return err
 	}
-	if useZig {
+	if useZZFX {
 		switch {
 		case *f.webMode:
 			if f.isSet("renderer") {
-				s.say.Warn("--web always uses WebGL; ignoring --renderer zig")
+				s.say.Warn("--web always uses WebGL; ignoring --renderer zzfx")
 			}
-		case !ziglib.Supported(runtime.GOOS, runtime.GOARCH):
-			s.say.Warn("the Zig renderer is not available for %s/%s; using the Go renderer", runtime.GOOS, runtime.GOARCH)
-		case !slices.Contains(baseTags, ziglib.NoEmbedTag):
-			if _, err := ziglib.Prebuilt(ctx, proj.Root, runtime.GOOS, runtime.GOARCH); err != nil {
+		case !zzfxlib.Supported(runtime.GOOS, runtime.GOARCH):
+			s.say.Warn("the zzfx renderer is not available for %s/%s; using the Go renderer", runtime.GOOS, runtime.GOARCH)
+		case !slices.Contains(baseTags, zzfxlib.NoEmbedTag):
+			if _, err := zzfxlib.Prebuilt(ctx, proj.Root, runtime.GOOS, runtime.GOARCH); err != nil {
 				return err
 			}
 		}
@@ -215,15 +215,15 @@ func (f *devFlags) settings(p *project.Project, rest []string) dev.Settings {
 	if f.isSet("tags") {
 		s.Tags = splitTags(*f.tags)
 	}
-	useZig, cleanedTags, err := ziglib.ResolveRenderer(p.Config.Build.Renderer, *f.renderer, f.isSet("renderer"), s.Tags)
+	useZZFX, cleanedTags, err := zzfxlib.ResolveRenderer(p.Config.Build.Renderer, *f.renderer, f.isSet("renderer"), s.Tags)
 	if err == nil {
 		switch {
 		case *f.webMode:
-			s.Tags = ziglib.WithoutTags(cleanedTags)
-		case useZig && ziglib.Supported(runtime.GOOS, runtime.GOARCH):
-			s.Tags = ziglib.WithTags(cleanedTags, true)
-		case useZig:
-			s.Tags = ziglib.WithoutTags(cleanedTags)
+			s.Tags = zzfxlib.WithoutTags(cleanedTags)
+		case useZZFX && zzfxlib.Supported(runtime.GOOS, runtime.GOARCH):
+			s.Tags = zzfxlib.WithTags(cleanedTags, true)
+		case useZZFX:
+			s.Tags = zzfxlib.WithoutTags(cleanedTags)
 		default:
 			s.Tags = cleanedTags
 		}
@@ -249,7 +249,7 @@ func (f *devFlags) settings(p *project.Project, rest []string) dev.Settings {
 }
 
 func devCompanions(p *project.Project, devTags []string) []dev.Companion {
-	baseTags := ziglib.WithoutTags(devTags)
+	baseTags := zzfxlib.WithoutTags(devTags)
 	out := make([]dev.Companion, 0, len(p.Config.Build.Binaries))
 	for _, bin := range p.Config.Build.Binaries {
 		bTags := bin.Tags
@@ -419,8 +419,8 @@ func (s *devSession) runNative(ctx context.Context, force chan struct{}, devBund
 // viewerTags returns the renderer build tags ggviewer needs to match the
 // app's resolved dev tags.
 func viewerTags(tags []string) []string {
-	if slices.Contains(tags, ziglib.Tag) && ziglib.Supported(runtime.GOOS, runtime.GOARCH) {
-		return []string{ziglib.Tag}
+	if slices.Contains(tags, zzfxlib.Tag) && zzfxlib.Supported(runtime.GOOS, runtime.GOARCH) {
+		return []string{zzfxlib.Tag}
 	}
 	return nil
 }

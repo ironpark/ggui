@@ -23,7 +23,7 @@ func checkParseConfigProperty(t *homun.T) {
 		appName := t.Draw("app_name", gen.OneOf("", "Hello World", "한글 앱", "App 'Quoted'", "my-app_2"))
 		appID := t.Draw("app_id", gen.OneOf("com.example.app", "io.ggui.test-1", "a.b.c"))
 		ver := t.Draw("ver", gen.OneOf("0.1.0", "1.2", "3", "2.0.10"))
-		renderer := t.Draw("renderer", gen.OneOf(RendererGo, RendererZig))
+		renderer := t.Draw("renderer", gen.OneOf(RendererGo, RendererZZFX))
 		display := t.Draw("display", gen.OneOf("", "remote", "window"))
 		loader := t.Draw("loader", gen.OneOf(WebView2LoaderAuto, WebView2LoaderAlways, WebView2LoaderNever))
 		useCRLF := t.Draw("crlf", gen.Bool())

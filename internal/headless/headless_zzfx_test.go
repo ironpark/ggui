@@ -1,4 +1,4 @@
-//go:build ggfxzig && ((darwin && !ios) || windows || (linux && !android)) && (amd64 || arm64)
+//go:build zzfx && ((darwin && !ios) || windows || (linux && !android)) && (amd64 || arm64)
 
 package headless
 
@@ -11,9 +11,9 @@ import (
 	"github.com/ggstaxx/ggfx/host"
 )
 
-func TestZigDriverHeadless(t *testing.T) {
+func TestZZFXDriverHeadless(t *testing.T) {
 	if os.Getenv("GGFX_DRIVER") == "go" {
-		t.Skip("GGFX_DRIVER=go explicitly disables the Zig driver")
+		t.Skip("GGFX_DRIVER=go explicitly disables the zzfx driver")
 	}
 	stop, err := Start()
 	if err != nil {
@@ -25,8 +25,8 @@ func TestZigDriverHeadless(t *testing.T) {
 		}
 	}()
 
-	if got := host.DriverImplementation(); got != "zig" {
-		t.Fatalf("host.DriverImplementation() = %q, want %q (library=%s)", got, "zig", host.CurrentDriver().Library)
+	if got := host.DriverImplementation(); got != "zzfx" {
+		t.Fatalf("host.DriverImplementation() = %q, want %q (library=%s)", got, "zzfx", host.CurrentDriver().Library)
 	}
 
 	img := ggfx.NewImage(16, 16)

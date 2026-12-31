@@ -3,7 +3,7 @@ module github.com/ironpark/ggui/examples/sqlite
 go 1.27.0
 
 require (
-	github.com/ggstaxx/ggfx v0.23.0
+	github.com/ggstaxx/ggfx v0.24.0
 	github.com/ironpark/ggui v0.45.0
 	modernc.org/sqlite v1.64.0
 )

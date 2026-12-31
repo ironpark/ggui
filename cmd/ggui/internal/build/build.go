@@ -20,7 +20,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/web"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // buildIDVar is the variable of the ggui package the linker sets to the
@@ -43,7 +43,7 @@ type Builder struct {
 	Out               string
 	Tags              []string
 	LDFlags           string
-	Zig               bool // build with ggfx's Zig native graphics driver
+	ZZFX              bool // build with ggfx's zzfx native graphics driver
 	RendererFlagSet   bool // --renderer was passed on the command line
 	Universal         bool
 	Mac               MacOSOptions
@@ -284,7 +284,7 @@ func (b *Builder) release(output string) gotool.BuildOptions {
 
 // companionRelease returns release build options for a companion binary
 // configured in [[build.binaries]]. It inherits build.ldflags / --ldflags
-// unless the entry sets its own, strips Zig graphics renderer tags, and
+// unless the entry sets its own, strips zzfx graphics renderer tags, and
 // omits the main app's buildIDVar linker flag.
 func (b *Builder) companionRelease(bin config.Binary, output string) gotool.BuildOptions {
 	ld := "-s -w"
@@ -297,7 +297,7 @@ func (b *Builder) companionRelease(bin config.Binary, output string) gotool.Buil
 	}
 	tags := bin.Tags
 	if len(tags) == 0 {
-		tags = ziglib.WithoutTags(b.Tags)
+		tags = zzfxlib.WithoutTags(b.Tags)
 	}
 	return gotool.BuildOptions{
 		Dir: b.Proj.Root, Package: bin.Package, Output: output,

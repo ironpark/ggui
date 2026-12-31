@@ -1734,7 +1734,7 @@ type portableReplacement struct {
 
 // locateWindowsPortableReplacements finds the updated executable matching
 // targetExe's filename (or the single .exe in the archive) plus any sibling
-// .dll files (such as ggfx_driver.dll) inside extractedDir.
+// .dll files (such as zzfx_driver.dll) inside extractedDir.
 func locateWindowsPortableReplacements(extractedDir, targetExe string) ([]portableReplacement, error) {
 	wantName := strings.ToLower(filepath.Base(targetExe))
 	dstDir := filepath.Dir(targetExe)
@@ -2095,7 +2095,7 @@ func locateLinuxBinary(extractedDir, exeName string) (string, error) {
 }
 
 // locateLinuxBundledLibs finds optional shared libraries (such as
-// usr/lib/<pkg>/libggfx_driver.so) inside extractedDir corresponding to a
+// usr/lib/<pkg>/libzzfx_driver.so) inside extractedDir corresponding to a
 // usr/bin/<exe> layout and maps them onto the target installation prefix.
 func locateLinuxBundledLibs(extractedDir, newBin, targetExe string) []portableReplacement {
 	// Case 1: ggui Linux tarball layout (<tree>/usr/bin/<exe> and <tree>/usr/lib/<subdir>/*.so*)

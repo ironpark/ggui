@@ -60,7 +60,7 @@ them. docs/releasing.md has the details.`,
 		fs.BoolVar(&o.AllowDirty, "allow-dirty", false, "release from a work tree with changes not committed")
 		fs.BoolVar(&o.ReplaceAssets, "replace-assets", false, "upload to a GitHub release already published, replacing its files")
 		fs.StringVar(&o.Out, "out", "", "the output `directory`, replacing build.output; the files go in its release/VERSION")
-		renderer := fs.String("renderer", "", "graphics driver implementation: `go` (default) or zig (native Metal/DX12/Vulkan), replacing build.renderer")
+		renderer := fs.String("renderer", "", "graphics driver implementation: `go` (default) or zzfx (native Metal/DX12/Vulkan), replacing build.renderer")
 		return func(ctx context.Context, pos, rest []string) error {
 			if len(pos) > 1 || len(rest) > 0 {
 				fmt.Fprintln(os.Stderr, "ggui release: takes one directory")

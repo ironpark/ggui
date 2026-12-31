@@ -72,7 +72,7 @@ merge_from = "https://github.com/alice/hello/releases/latest/download/appcast.xm
 
    ```text
    hello-world-1.2.0-macos-universal.dmg     (or .zip of Hello World.app; plus .pkg with a Go installer package or [macos.pkg])
-   hello-world-1.2.0-windows-amd64.zip       (Hello World.exe; plus ggfx_driver.dll with renderer = "zig")
+   hello-world-1.2.0-windows-amd64.zip       (Hello World.exe; plus zzfx_driver.dll with renderer = "zzfx")
    hello-world-1.2.0-windows-amd64-setup.exe (with a Go installer package, e.g. ./cmd/installer)
    hello-world-1.2.0-windows-arm64.zip
    hello-world-1.2.0-windows-arm64-setup.exe

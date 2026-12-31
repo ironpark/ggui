@@ -419,7 +419,7 @@ and why, and builds started, cancelled and thrown away.
 | Flag | Use |
 | --- | --- |
 | `--tags a,b` | Build tags, replacing `dev.tags`. `--tags ""` builds with none. |
-| `--renderer go\|zig` | Graphics driver implementation: `go` (default pure-Go driver) or `zig` (native Metal/Direct3D 12/Vulkan driver via `ggfxzig`), replacing `build.renderer`. Also passed when building `ggviewer`. |
+| `--renderer go\|zzfx` | Graphics driver implementation: `go` (default pure-Go driver) or `zzfx` (native Metal/Direct3D 12/Vulkan driver via `zzfx`), replacing `build.renderer`. Also passed when building `ggviewer`. |
 | `--no-watch` | Build and run once; dev exits when the app does. |
 | `--stop-timeout 3s` | How long the app has to exit when asked before it is killed. |
 | `--verbose` | Print the watcher's and the rebuild loop's decisions, timed. `GGUI_VERBOSE=1` does the same. |
@@ -503,7 +503,7 @@ on standard output, for scripts.
 | `--installer` | Also make a platform installer (`Name.pkg` on macOS, `Name-Setup.exe` on Windows); `--installer=false` skips any Go installer package or `[macos.pkg]`. |
 | `--installer-pkg pkg` | Go main package defining the installer with `github.com/ironpark/ggui/ship/installer`, replacing `build.installer` and auto-discovery (`./cmd/installer` or `./installer`). |
 | `--tags a,b` | Build tags, replacing `build.tags`. |
-| `--renderer go\|zig` | Graphics driver implementation: `go` (default pure-Go driver) or `zig` (native Metal/Direct3D 12/Vulkan driver), replacing `build.renderer`. For `macos`, `windows` and `linux` targets, `ggui` builds with `ggfxzig,ggfxnoembed` and bundles the platform's prebuilt shared library from `github.com/ggstaxx/ggfx` (`Contents/Frameworks/libggfx_driver.dylib`, `ggfx_driver.dll` beside `Name.exe`, or `usr/lib/<pkg>/libggfx_driver.so`); for `native` it embeds the library with `ggfxzig`. |
+| `--renderer go\|zzfx` | Graphics driver implementation: `go` (default pure-Go driver) or `zzfx` (native Metal/Direct3D 12/Vulkan driver), replacing `build.renderer`. For `macos`, `windows` and `linux` targets, `ggui` builds with `zzfx,zzfxnoembed` and bundles the platform's prebuilt shared library from `github.com/ggstaxx/ggfx` (`Contents/Frameworks/libzzfx_driver.dylib`, `zzfx_driver.dll` beside `Name.exe`, or `usr/lib/<pkg>/libzzfx_driver.so`); for `native` it embeds the library with `zzfx`. |
 | `--ldflags flags` | Linker flags after `-s -w`, replacing `build.ldflags`. |
 | `--config file` | Read this file instead of the `ggui.toml` found. |
 
@@ -809,7 +809,7 @@ hooks, macOS `.pkg` options, and `ggui dev` live preview.
 GOARCH=amd64 ggui build --target windows --installer
 ```
 
-`Name-Setup.exe` embeds `Name.exe` (and `ggfx_driver.dll` when `build.renderer = "zig"`, and `WebView2Loader.dll` with its license when the program shows a WebView)
+`Name-Setup.exe` embeds `Name.exe` (and `zzfx_driver.dll` when `build.renderer = "zzfx"`, and `WebView2Loader.dll` with its license when the program shows a WebView)
 along with the app's icon and metadata via `//go:embed` (injected into your Go
 installer package with `-overlay`), carries its own Windows icon, `"Name Setup"`
 version info, and UAC manifest (`asInvoker` for per-user installs or
@@ -924,7 +924,7 @@ credentials each channel needs and a GitHub Actions workflow.
 | Target | Files, for each architecture |
 | --- | --- |
 | `macos` | `name-VERSION-macos-ARCH.dmg` when `[macos.dmg]` asks for a disk image, else `name-VERSION-macos-ARCH.zip` of `Name.app`, as `ditto -c -k --keepParent` lays it out, links and modes kept; `.pkg` too when a Go installer package (`./cmd/installer`, `./installer`, or `build.installer`) or `[macos.pkg]` asks (on macOS). Builds one `universal` binary on any host when both `amd64` and `arm64` are in `arches` (joined in pure Go), signed and notarized as `[macos]` specifies (Apple's tools on macOS, or `rcodesign` on Linux and Windows builds that link it). |
-| `windows` | `name-VERSION-windows-ARCH.zip`, holding `Name.exe` (and `ggfx_driver.dll` when `build.renderer = "zig"`, and `WebView2Loader.dll` with its license when the program shows a WebView), plus `name-VERSION-windows-ARCH-setup.exe` when a Go installer package asks for one: `amd64`, `arm64` and `386`. |
+| `windows` | `name-VERSION-windows-ARCH.zip`, holding `Name.exe` (and `zzfx_driver.dll` when `build.renderer = "zzfx"`, and `WebView2Loader.dll` with its license when the program shows a WebView), plus `name-VERSION-windows-ARCH-setup.exe` when a Go installer package asks for one: `amd64`, `arm64` and `386`. |
 | `linux` | What `linux.formats` names: the tarball, `.deb` and `.rpm`: `amd64`, `arm64` and `riscv64`. |
 
 `name` is `app.name` lowercased, with hyphens between words. An
@@ -963,7 +963,7 @@ preview `appcast.xml` when no signing key is set).
 | `--allow-dirty` | Release from a work tree with changes not committed. |
 | `--replace-assets` | Upload to a GitHub release already published, replacing its files of the same names. |
 | `--out dir` | The output directory, replacing `build.output`. |
-| `--renderer go\|zig` | Graphics driver implementation: `go` (default) or `zig`, replacing `build.renderer`. |
+| `--renderer go\|zzfx` | Graphics driver implementation: `go` (default) or `zzfx`, replacing `build.renderer`. |
 | `--config file` | Read this file instead of the `ggui.toml` found. |
 
 | Variable | For |
@@ -1347,7 +1347,7 @@ The GIF is `name.gif`, or `tour.gif`, in the project's directory, unless
 | `--cursor=false` | Leave out the cursor the tour's pointer steps draw; the steps still drive the app. |
 | `--package pkg` | The main package, replacing `app.package`. |
 | `--tags tags` | Build tags, replacing `build.tags`. |
-| `--renderer go\|zig` | Graphics driver implementation: `go` (default) or `zig`, replacing `build.renderer`. |
+| `--renderer go\|zzfx` | Graphics driver implementation: `go` (default) or `zzfx`, replacing `build.renderer`. |
 | `--config file` | Read `file` instead of the `ggui.toml` found. |
 
 An app that does not import package `record`, has no tour of the name, or
@@ -1546,7 +1546,7 @@ base = "/hello/"
 | `tags` | `[]` | Build tags for `ggui build`. |
 | `ldflags` | `""` | Linker flags added after `-s -w`. |
 | `output` | `"build"` | The directory `ggui build` writes to. |
-| `renderer` | `"go"` | Graphics driver implementation: `"go"` (default pure-Go driver) or `"zig"` (native Zig driver: Metal on macOS, Direct3D 12 on Windows, Vulkan on Linux; requires `ggfx v0.1.0` or later). Release builds bundle the shared library with `ggfxzig,ggfxnoembed` (macOS `Contents/Frameworks/libggfx_driver.dylib`, Windows `ggfx_driver.dll` beside `Name.exe`, Linux `usr/lib/<pkg>/libggfx_driver.so` plus `libvulkan1`/`vulkan-loader` in default package deps); `dev`, `record` and `native` builds embed it with `ggfxzig`, and `ggui dev` builds `ggviewer` with `ggfxzig` too. Same as `--renderer`. |
+| `renderer` | `"go"` | Graphics driver implementation: `"go"` (default pure-Go driver) or `"zzfx"` (native zzfx driver: Metal on macOS, Direct3D 12 on Windows, Vulkan on Linux; requires `ggfx v0.24.0` or later). Release builds bundle the shared library with `zzfx,zzfxnoembed` (macOS `Contents/Frameworks/libzzfx_driver.dylib`, Windows `zzfx_driver.dll` beside `Name.exe`, Linux `usr/lib/<pkg>/libzzfx_driver.so` plus `libvulkan1`/`vulkan-loader` in default package deps); `dev`, `record` and `native` builds embed it with `zzfx`, and `ggui dev` builds `ggviewer` with `zzfx` too. Same as `--renderer`. |
 | `installer` | auto (`./cmd/installer` or `./installer`) | Go main package defining the application's installer with `github.com/ironpark/ggui/ship/installer`. Leave empty to auto-discover `./cmd/installer` or `./installer` when present as a main package. Same as `--installer-pkg`. See [Writing an installer in Go](installer.md). |
 
 ### [dev]

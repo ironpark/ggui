@@ -116,9 +116,9 @@ func (v *validator) validateBuild() {
 		v.add(`build.output must name a directory, such as "build"`, "build", "output")
 	}
 	switch v.cfg.Build.Renderer {
-	case RendererGo, RendererZig:
+	case RendererGo, RendererZZFX:
 	default:
-		v.add(fmt.Sprintf(`build.renderer %q must be "go" or "zig"`, v.cfg.Build.Renderer), "build", "renderer")
+		v.add(fmt.Sprintf(`build.renderer %q must be "go" or "zzfx"`, v.cfg.Build.Renderer), "build", "renderer")
 	}
 	for _, list := range []struct {
 		tags []string

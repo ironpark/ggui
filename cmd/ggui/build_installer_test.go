@@ -205,13 +205,13 @@ func main() {
 		}
 	})
 
-	t.Run("windows zig renderer bundles ggfx_driver.dll into custom Go setup", func(t *testing.T) {
+	t.Run("windows zzfx renderer bundles zzfx_driver.dll into custom Go setup", func(t *testing.T) {
 		out := t.TempDir()
 		var stdout, stderr bytes.Buffer
-		if code := run([]string{"build", dir, "--target", "windows", "--renderer", "zig", "--out", out}, &stdout, &stderr); code != 0 {
-			t.Fatalf("ggui build --target windows --renderer zig exited %d:\n%s", code, stderr.String())
+		if code := run([]string{"build", dir, "--target", "windows", "--renderer", "zzfx", "--out", out}, &stdout, &stderr); code != 0 {
+			t.Fatalf("ggui build --target windows --renderer zzfx exited %d:\n%s", code, stderr.String())
 		}
-		for _, name := range []string{"Hello World.exe", "ggfx_driver.dll", "Hello World-Setup.exe"} {
+		for _, name := range []string{"Hello World.exe", "zzfx_driver.dll", "Hello World-Setup.exe"} {
 			if _, err := os.Stat(filepath.Join(out, name)); err != nil {
 				t.Errorf("missing %s: %v", name, err)
 			}
@@ -220,8 +220,8 @@ func main() {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Contains(setupBytes, []byte("files/ggfx_driver.dll")) {
-			t.Error("Hello World-Setup.exe embedded payload does not contain files/ggfx_driver.dll")
+		if !bytes.Contains(setupBytes, []byte("files/zzfx_driver.dll")) {
+			t.Error("Hello World-Setup.exe embedded payload does not contain files/zzfx_driver.dll")
 		}
 	})
 

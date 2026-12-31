@@ -33,7 +33,7 @@ package = "./cmd/hello"
 tags = ["prod"]
 ldflags = "-X main.version=1.2.3"
 output = "dist"
-renderer = "zig"
+renderer = "zzfx"
 
 [dev]
 tags = []
@@ -71,7 +71,7 @@ wasm_opt = "-Oz"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.App.Name != "Hello World" || cfg.App.Package != "./cmd/hello" || cfg.Build.Output != "dist" || cfg.Build.Renderer != RendererZig {
+	if cfg.App.Name != "Hello World" || cfg.App.Package != "./cmd/hello" || cfg.Build.Output != "dist" || cfg.Build.Renderer != RendererZZFX {
 		t.Errorf("app/build = %+v %+v", cfg.App, cfg.Build)
 	}
 	// tags = [] replaces the default rather than leaving it.

@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/installer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/macos"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // MacOSOptions are the CLI flag overrides for signing, notarizing and
@@ -181,14 +181,14 @@ func (b *Builder) MacOS(ctx context.Context) error {
 		return err
 	}
 	frameworks := slices.Clone(b.Mac.Dylibs)
-	var useZig bool
-	if b.Zig {
-		dylib, ok, err := b.macosZigDriver(ctx, tmp, arch)
+	var useZZFX bool
+	if b.ZZFX {
+		dylib, ok, err := b.macosZZFXDriver(ctx, tmp, arch)
 		if err != nil {
 			return err
 		}
 		if ok {
-			useZig = true
+			useZZFX = true
 			frameworks = append(frameworks, dylib)
 		}
 	}
@@ -196,7 +196,7 @@ func (b *Builder) MacOS(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	bin, archLabel, err := b.macosBinary(ctx, tmp, arch, useZig)
+	bin, archLabel, err := b.macosBinary(ctx, tmp, arch, useZZFX)
 	if err != nil {
 		return err
 	}
@@ -226,20 +226,20 @@ func (b *Builder) macosArch(ctx context.Context) (string, error) {
 	return env["GOARCH"], nil
 }
 
-// macosZigDriver unpacks ggfx's prebuilt libggfx_driver.dylib for arch
+// macosZZFXDriver unpacks ggfx's prebuilt libzzfx_driver.dylib for arch
 // (joining arm64 and amd64 into a universal dylib when universal) into tmp.
-func (b *Builder) macosZigDriver(ctx context.Context, tmp, arch string) (string, bool, error) {
-	dst := filepath.Join(tmp, ziglib.FileName("darwin"))
+func (b *Builder) macosZZFXDriver(ctx context.Context, tmp, arch string) (string, bool, error) {
+	dst := filepath.Join(tmp, zzfxlib.FileName("darwin"))
 	if b.Universal {
 		var halves []string
 		for _, a := range []string{"arm64", "amd64"} {
-			h := filepath.Join(tmp, "libggfx_driver-"+a+".dylib")
-			if err := ziglib.Extract(ctx, b.Proj.Root, "darwin", a, h); err != nil {
+			h := filepath.Join(tmp, "libzzfx_driver-"+a+".dylib")
+			if err := zzfxlib.Extract(ctx, b.Proj.Root, "darwin", a, h); err != nil {
 				return "", false, err
 			}
 			halves = append(halves, h)
 		}
-		err := b.step(ctx, "Joining arm64 and amd64 Zig driver libraries", "Joined arm64 and amd64 Zig driver libraries", func() error {
+		err := b.step(ctx, "Joining arm64 and amd64 zzfx driver libraries", "Joined arm64 and amd64 zzfx driver libraries", func() error {
 			return macos.Lipo(dst, halves...)
 		})
 		if err != nil {
@@ -247,11 +247,11 @@ func (b *Builder) macosZigDriver(ctx context.Context, tmp, arch string) (string,
 		}
 		return dst, true, nil
 	}
-	if !ziglib.Supported("darwin", arch) {
-		b.log().Warn("the Zig renderer is not available for darwin/%s; building with the Go renderer", arch)
+	if !zzfxlib.Supported("darwin", arch) {
+		b.log().Warn("the zzfx renderer is not available for darwin/%s; building with the Go renderer", arch)
 		return "", false, nil
 	}
-	if err := ziglib.Extract(ctx, b.Proj.Root, "darwin", arch, dst); err != nil {
+	if err := zzfxlib.Extract(ctx, b.Proj.Root, "darwin", arch, dst); err != nil {
 		return "", false, err
 	}
 	return dst, true, nil
@@ -260,14 +260,14 @@ func (b *Builder) macosZigDriver(ctx context.Context, tmp, arch string) (string,
 // macosBinary builds the program the bundle holds: for arm64 and amd64
 // joined by lipo when the build is universal, else for arch. It returns
 // the program's path and the architecture label built for.
-func (b *Builder) macosBinary(ctx context.Context, tmp, arch string, useZig bool) (bin, archLabel string, err error) {
+func (b *Builder) macosBinary(ctx context.Context, tmp, arch string, useZZFX bool) (bin, archLabel string, err error) {
 	bin = filepath.Join(tmp, b.Main.Executable)
 	releaseOpts := func(out string) gotool.BuildOptions {
 		o := b.release(out)
-		if useZig {
-			o.Tags = ziglib.WithTags(o.Tags, false)
-		} else if b.Zig {
-			o.Tags = ziglib.WithoutTags(o.Tags)
+		if useZZFX {
+			o.Tags = zzfxlib.WithTags(o.Tags, false)
+		} else if b.ZZFX {
+			o.Tags = zzfxlib.WithoutTags(o.Tags)
 		}
 		return o
 	}

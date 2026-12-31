@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/release"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // Arch is one build of a target.
@@ -74,7 +74,7 @@ func (p *Plan) buildArch(ctx context.Context, work string, ra Arch) error {
 	cfg := p.Proj.Config
 	dir := filepath.Join(work, ra.Target+"-"+ra.Arch)
 	b := &build.Builder{
-		Proj: p.Proj, Out: dir, Tags: p.Tags, LDFlags: cfg.Build.LDFlags, Zig: p.Zig,
+		Proj: p.Proj, Out: dir, Tags: p.Tags, LDFlags: cfg.Build.LDFlags, ZZFX: p.ZZFX,
 		Console: cfg.Windows.Console, Formats: cfg.Linux.Formats,
 		Log: p.Log, ReportOut: io.Discard,
 	}
@@ -189,7 +189,7 @@ func (p *Plan) buildWindows(ctx context.Context, b *build.Builder, arch, dir str
 	zip := filepath.Join(dir, release.WindowsName(p.Slug, p.Version, arch))
 	exe := b.Main.Name + ".exe"
 	files := []string{filepath.Join(dir, exe)}
-	if dll := filepath.Join(dir, ziglib.FileName("windows")); exists(dll) {
+	if dll := filepath.Join(dir, zzfxlib.FileName("windows")); exists(dll) {
 		files = append(files, dll)
 	}
 	files = append(files, b.WebView2Files...)

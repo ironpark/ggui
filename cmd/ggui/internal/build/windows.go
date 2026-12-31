@@ -13,7 +13,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/installer"
 	"github.com/ironpark/ggui/cmd/ggui/internal/webview2"
 	"github.com/ironpark/ggui/cmd/ggui/internal/windows"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // Windows builds Name.exe: the program for windows/arch with its icon,
@@ -43,15 +43,15 @@ func (b *Builder) Windows(ctx context.Context) error {
 	}
 	exe := b.Main.Name + ".exe"
 	log := b.log()
-	useZig := false
-	if b.Zig {
-		if ziglib.Supported("windows", b.Arch) {
-			if _, err := ziglib.Prebuilt(ctx, b.Proj.Root, "windows", b.Arch); err != nil {
+	useZZFX := false
+	if b.ZZFX {
+		if zzfxlib.Supported("windows", b.Arch) {
+			if _, err := zzfxlib.Prebuilt(ctx, b.Proj.Root, "windows", b.Arch); err != nil {
 				return err
 			}
-			useZig = true
+			useZZFX = true
 		} else {
-			log.Warn("the Zig renderer is not available for windows/%s; building with the Go renderer", b.Arch)
+			log.Warn("the zzfx renderer is not available for windows/%s; building with the Go renderer", b.Arch)
 		}
 	}
 	tmp, err := os.MkdirTemp("", "ggui-build-")
@@ -72,10 +72,10 @@ func (b *Builder) Windows(ctx context.Context) error {
 
 	o := b.release(filepath.Join(dir, exe))
 	o.GOOS, o.GOARCH = "windows", b.Arch
-	if useZig {
-		o.Tags = ziglib.WithTags(o.Tags, false)
-	} else if b.Zig {
-		o.Tags = ziglib.WithoutTags(o.Tags)
+	if useZZFX {
+		o.Tags = zzfxlib.WithTags(o.Tags, false)
+	} else if b.ZZFX {
+		o.Tags = zzfxlib.WithoutTags(o.Tags)
 	}
 	if !b.Console {
 		// The GUI subsystem: Windows opens no console for the program,
@@ -87,13 +87,13 @@ func (b *Builder) Windows(ctx context.Context) error {
 	}
 	var extraFiles []string
 	var helperFiles []string
-	if useZig {
-		dll := filepath.Join(dir, ziglib.FileName("windows"))
-		if err := ziglib.Extract(ctx, b.Proj.Root, "windows", b.Arch, dll); err != nil {
+	if useZZFX {
+		dll := filepath.Join(dir, zzfxlib.FileName("windows"))
+		if err := zzfxlib.Extract(ctx, b.Proj.Root, "windows", b.Arch, dll); err != nil {
 			return err
 		}
 		extraFiles = append(extraFiles, dll)
-		log.Note("%s", log.Dim("bundled Zig driver library "+shortPath(dll)+" beside "+exe))
+		log.Note("%s", log.Dim("bundled zzfx driver library "+shortPath(dll)+" beside "+exe))
 	}
 	for _, bin := range b.Proj.Config.Build.Binaries {
 		hName := bin.EffectiveName() + ".exe"

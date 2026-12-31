@@ -14,7 +14,7 @@ import (
 	"github.com/ironpark/ggui/cmd/ggui/internal/config"
 	"github.com/ironpark/ggui/cmd/ggui/internal/project"
 	"github.com/ironpark/ggui/cmd/ggui/internal/termui"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // reportOut is where ggui build prints the path of what it built: standard
@@ -120,7 +120,7 @@ func newBuildFlags(fs *flag.FlagSet) *buildFlags {
 	f.format = fs.String("format", "", "with --target linux, what to make of the install tree: `formats` from tar, deb and rpm, comma-separated, replacing linux.formats")
 	f.tags = fs.String("tags", "", "build `tags`, comma-separated, replacing build.tags")
 	f.ldflags = fs.String("ldflags", "", "linker `flags` after -s -w, replacing build.ldflags")
-	f.renderer = fs.String("renderer", "", "graphics driver implementation: `go` (default) or zig (native Metal/DX12/Vulkan), replacing build.renderer")
+	f.renderer = fs.String("renderer", "", "graphics driver implementation: `go` (default) or zzfx (native Metal/DX12/Vulkan), replacing build.renderer")
 	f.mac = macFlags{
 		identity:     fs.String("identity", "", "sign the macOS bundle as `identity`, replacing macos.signing_identity; - signs ad hoc"),
 		p12File:      fs.String("p12-file", "", "sign with the PKCS#12 certificate in `file`, replacing macos.p12_file"),
@@ -195,7 +195,7 @@ func (f *buildFlags) run(ctx context.Context, pos, rest []string) error {
 	if f.isSet("ldflags") {
 		b.LDFlags = *f.ldflags
 	}
-	b.Zig, b.Tags, err = ziglib.ResolveRenderer(cfg.Build.Renderer, *f.renderer, f.isSet("renderer"), b.Tags)
+	b.ZZFX, b.Tags, err = zzfxlib.ResolveRenderer(cfg.Build.Renderer, *f.renderer, f.isSet("renderer"), b.Tags)
 	if err != nil {
 		return err
 	}

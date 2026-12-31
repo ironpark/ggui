@@ -401,7 +401,7 @@ func TestExtractTarGzSafe(t *testing.T) {
 			{Name: ".", IsDir: true, Mode: 0o755},
 			{Name: "usr/bin", IsDir: true, Mode: 0o755},
 			{Name: "usr/bin/myapp", Body: []byte("elf-binary"), Mode: 0o755},
-			{Name: "usr/lib/myapp/libggfx_driver.so", Body: []byte("so-data"), Mode: 0o644},
+			{Name: "usr/lib/myapp/libzzfx_driver.so", Body: []byte("so-data"), Mode: 0o644},
 			{Name: "usr/bin/myapp-link", LinkTarget: "myapp"},
 		})
 
@@ -1016,7 +1016,7 @@ func TestWindowsInstallerArgs(t *testing.T) {
 	}
 
 	// Static PowerShell portable cleanup + relaunch helper.
-	oldPaths := []string{`C:\My App [1]\app.exe.old`, `C:\My App & $(calc)\ggfx_driver.dll.old`}
+	oldPaths := []string{`C:\My App [1]\app.exe.old`, `C:\My App & $(calc)\zzfx_driver.dll.old`}
 	portSpec, err := buildWindowsPortableHelper(54321, evilTarget, oldPaths)
 	if err != nil {
 		t.Fatalf("buildWindowsPortableHelper error: %v", err)
@@ -1025,7 +1025,7 @@ func TestWindowsInstallerArgs(t *testing.T) {
 	if !strings.Contains(portScript, "Remove-Item -LiteralPath") || !strings.Contains(portScript, "ConvertFrom-Json") {
 		t.Errorf("portable script missing LiteralPath/ConvertFrom-Json: %s", portScript)
 	}
-	for _, forbidden := range []string{"ggfx_driver.dll.old", "MyApp.exe", "54321", "calc"} {
+	for _, forbidden := range []string{"zzfx_driver.dll.old", "MyApp.exe", "54321", "calc"} {
 		if strings.Contains(portScript, forbidden) {
 			t.Errorf("portable script must not interpolate %q: %s", forbidden, portScript)
 		}
@@ -1060,7 +1060,7 @@ func TestPortableWindowsReplacement(t *testing.T) {
 	t.Run("replace exe and sibling dll from extracted zip", func(t *testing.T) {
 		installDir := t.TempDir()
 		targetExe := filepath.Join(installDir, "MyApp.exe")
-		targetDLL := filepath.Join(installDir, "ggfx_driver.dll")
+		targetDLL := filepath.Join(installDir, "zzfx_driver.dll")
 		if err := os.WriteFile(targetExe, []byte("exe-v1"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -1071,7 +1071,7 @@ func TestPortableWindowsReplacement(t *testing.T) {
 		zipPath := filepath.Join(t.TempDir(), "MyApp-2.0.0-windows-amd64.zip")
 		writeTestZip(t, zipPath, []testArchiveEntry{
 			{Name: "MyApp-2.0.0/MyApp.exe", Body: []byte("exe-v2"), Mode: 0o755},
-			{Name: "MyApp-2.0.0/ggfx_driver.dll", Body: []byte("dll-v2"), Mode: 0o644},
+			{Name: "MyApp-2.0.0/zzfx_driver.dll", Body: []byte("dll-v2"), Mode: 0o644},
 			{Name: "MyApp-2.0.0/README.txt", Body: []byte("notes"), Mode: 0o644},
 		})
 
@@ -1113,12 +1113,12 @@ func TestPortableWindowsReplacement(t *testing.T) {
 		srcDir := t.TempDir()
 
 		targetExe := filepath.Join(installDir, "MyApp.exe")
-		targetDLL := filepath.Join(installDir, "ggfx_driver.dll")
+		targetDLL := filepath.Join(installDir, "zzfx_driver.dll")
 		_ = os.WriteFile(targetExe, []byte("exe-v1"), 0o755)
 		_ = os.WriteFile(targetDLL, []byte("dll-v1"), 0o644)
 
 		newExe := filepath.Join(srcDir, "MyApp.exe")
-		newDLL := filepath.Join(srcDir, "ggfx_driver.dll")
+		newDLL := filepath.Join(srcDir, "zzfx_driver.dll")
 		_ = os.WriteFile(newExe, []byte("exe-v2"), 0o755)
 		_ = os.WriteFile(newDLL, []byte("dll-v2"), 0o644)
 
@@ -1177,7 +1177,7 @@ func TestLinuxUpdateHelpers(t *testing.T) {
 		tgz := filepath.Join(tmp, "demo-2.0.0-linux-amd64.tar.gz")
 		writeTestTarGz(t, tgz, []testArchiveEntry{
 			{Name: "usr/bin/demo", Body: []byte("elf-v2"), Mode: 0o755},
-			{Name: "usr/lib/demo/libggfx_driver.so", Body: []byte("so-v2"), Mode: 0o755},
+			{Name: "usr/lib/demo/libzzfx_driver.so", Body: []byte("so-v2"), Mode: 0o755},
 			{Name: "usr/share/applications/com.example.demo.desktop", Body: []byte("[Desktop Entry]"), Mode: 0o644},
 		})
 
@@ -1201,7 +1201,7 @@ func TestLinuxUpdateHelpers(t *testing.T) {
 		if len(libs) != 1 {
 			t.Fatalf("locateLinuxBundledLibs count = %d; want 1 (%+v)", len(libs), libs)
 		}
-		wantLibDst := filepath.Join(prefix, "lib", "demo", "libggfx_driver.so")
+		wantLibDst := filepath.Join(prefix, "lib", "demo", "libzzfx_driver.so")
 		if libs[0].Dst != wantLibDst {
 			t.Errorf("lib dst = %q; want %q", libs[0].Dst, wantLibDst)
 		}
@@ -1317,7 +1317,7 @@ func TestLinuxUpdateHelpers(t *testing.T) {
 		_ = os.WriteFile(newBin, []byte("elf"), 0o755)
 		// Allowed: matches exe name.
 		_ = os.MkdirAll(filepath.Join(stage, "usr", "lib", "demo"), 0o755)
-		_ = os.WriteFile(filepath.Join(stage, "usr", "lib", "demo", "libggfx_driver.so"), []byte("ok1"), 0o644)
+		_ = os.WriteFile(filepath.Join(stage, "usr", "lib", "demo", "libzzfx_driver.so"), []byte("ok1"), 0o644)
 		// Allowed: subdir already exists under targetPrefix/lib.
 		_ = os.MkdirAll(filepath.Join(stage, "usr", "lib", "existingpkg"), 0o755)
 		_ = os.WriteFile(filepath.Join(stage, "usr", "lib", "existingpkg", "libhelper.so.1"), []byte("ok2"), 0o644)
@@ -1339,7 +1339,7 @@ func TestLinuxUpdateHelpers(t *testing.T) {
 		for _, l := range libs {
 			gotDsts[l.Dst] = true
 		}
-		if !gotDsts[filepath.Join(prefix, "lib", "demo", "libggfx_driver.so")] ||
+		if !gotDsts[filepath.Join(prefix, "lib", "demo", "libzzfx_driver.so")] ||
 			!gotDsts[filepath.Join(prefix, "lib", "existingpkg", "libhelper.so.1")] {
 			t.Errorf("unexpected mapped libs: %+v", libs)
 		}
@@ -1410,7 +1410,7 @@ func TestLinuxUpdateHelpers(t *testing.T) {
 		winZip := filepath.Join(t.TempDir(), "MyApp-2.0.0-windows-amd64.zip")
 		writeTestZip(t, winZip, []testArchiveEntry{
 			{Name: "MyApp.exe", Body: []byte("app-v2"), Mode: 0o755},
-			{Name: "ggfx_driver.dll", Body: []byte("dll-v2"), Mode: 0o644},
+			{Name: "zzfx_driver.dll", Body: []byte("dll-v2"), Mode: 0o644},
 			{Name: "bin/docker.exe", Body: []byte("docker-v2"), Mode: 0o755},
 			{Name: "cli-plugins/docker-buildx.exe", Body: []byte("buildx-v2"), Mode: 0o755},
 			{Name: "README.txt", Body: []byte("ignored"), Mode: 0o644},
@@ -1450,7 +1450,7 @@ func TestLinuxUpdateHelpers(t *testing.T) {
 		linuxTgz := filepath.Join(t.TempDir(), "demo-2.0.0-linux-amd64.tar.gz")
 		writeTestTarGz(t, linuxTgz, []testArchiveEntry{
 			{Name: "usr/bin/demo", Body: []byte("elf-v2"), Mode: 0o755},
-			{Name: "usr/lib/demo/libggfx_driver.so", Body: []byte("so-v2"), Mode: 0o644},
+			{Name: "usr/lib/demo/libzzfx_driver.so", Body: []byte("so-v2"), Mode: 0o644},
 			{Name: "usr/lib/demo/bin/docker", Body: []byte("docker-elf"), Mode: 0o755},
 			{Name: "usr/lib/demo/cli-plugins/docker-compose", Body: []byte("compose-elf"), Mode: 0o755},
 			{Name: "usr/lib/demo/README.txt", Body: []byte("non-exec"), Mode: 0o644},

@@ -8,7 +8,7 @@ script languages (Inno Setup, NSIS, WiX).
 
 - On **Windows**, `ggui build --target windows` compiles your installer package
   into a self-contained `Name-Setup.exe` (and `Uninstall.exe`), injecting your
-  compiled application (`Name.exe`, plus `ggfx_driver.dll` when using the Zig
+  compiled application (`Name.exe`, plus `zzfx_driver.dll` when using the zzfx
   renderer), icon, version info, and UAC manifest automatically via `-overlay`.
 - On **macOS**, `ggui build --target macos` reads the same Go code's
   `MacOS` configuration (`InstallLocation`, `License`, `Scripts`,

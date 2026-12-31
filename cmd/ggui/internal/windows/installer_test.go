@@ -47,7 +47,7 @@ func TestObjectExecutionLevelAndOriginalName(t *testing.T) {
 func TestSetupBuilderValidateAndPayload(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "Hello.exe")
-	dll := filepath.Join(dir, "ggfx_driver.dll")
+	dll := filepath.Join(dir, "zzfx_driver.dll")
 	lic := filepath.Join(dir, "LICENSE.txt")
 	icon := pngFile(t, 256)
 	os.WriteFile(exe, []byte("exe-bytes"), 0o755)
@@ -117,7 +117,7 @@ func TestSetupBuilderValidateAndPayload(t *testing.T) {
 		rc.Close()
 		entries[f.Name] = buf.Bytes()
 	}
-	for _, want := range []string{"meta.json", "icon.png", "files/Hello.exe", "files/ggfx_driver.dll"} {
+	for _, want := range []string{"meta.json", "icon.png", "files/Hello.exe", "files/zzfx_driver.dll"} {
 		if _, ok := entries[want]; !ok {
 			t.Errorf("payload.zip missing %s", want)
 		}
@@ -190,7 +190,7 @@ func TestSetupBuilderValidateAndPayload(t *testing.T) {
 	for _, f := range zr3.File {
 		gotNested[f.Name] = true
 	}
-	for _, want := range []string{"files/Hello.exe", "files/ggfx_driver.dll", "files/bin/docker.exe", "files/cli-plugins/docker-buildx.exe"} {
+	for _, want := range []string{"files/Hello.exe", "files/zzfx_driver.dll", "files/bin/docker.exe", "files/cli-plugins/docker-buildx.exe"} {
 		if !gotNested[want] {
 			t.Errorf("nested payload missing %s", want)
 		}

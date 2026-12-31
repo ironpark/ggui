@@ -25,7 +25,7 @@ import (
 //     libwayland-egl, libwayland-cursor) or X11 (libX11 and optional X
 //     extensions), then libGLESv2, libOpenGL or libGL from ggfx, then EGL
 //     or GLX from ggwd to make the context (plus libvulkan for the optional
-//     Zig Vulkan renderer). ggfx's OpenGL shaders are GLSL 3.30 or GLSL ES
+//     zzfx Vulkan renderer). ggfx's OpenGL shaders are GLSL 3.30 or GLSL ES
 //     3.00, so the driver must offer OpenGL 3.3 or OpenGL ES 3.0.
 //   - Windows: Direct3D 11 through d3d11, dxgi and a d3dcompiler, with
 //     OpenGL as the fallback when the compiler is missing.
@@ -39,14 +39,14 @@ func xcodeTools() bool {
 }
 
 func checkPlatform(ctx context.Context, r *Report, env map[string]string, proj *project.Project) {
-	wantZig := projectUsesZig(proj)
+	wantZZFX := projectUsesZZFX(proj)
 	switch runtime.GOOS {
 	case "darwin":
 		checkDarwin(ctx, r)
 	case "linux", "freebsd", "netbsd":
-		checkUnix(ctx, r, wantZig)
+		checkUnix(ctx, r, wantZZFX)
 	case "windows":
-		checkWindows(r, wantZig)
+		checkWindows(r, wantZZFX)
 	default:
 		r.warn("platform", runtime.GOOS+": ggui apps cannot run here; builds for other targets still work", "")
 	}
@@ -117,13 +117,13 @@ type unixSession struct {
 	pureWayland   bool
 }
 
-func checkUnix(ctx context.Context, r *Report, wantZig bool) {
+func checkUnix(ctx context.Context, r *Report, wantZZFX bool) {
 	env := readUnixDisplayEnv(os.Getenv)
 	sess := checkUnixDisplay(r, env, os.Stat)
 
 	libs := newLibIndex(ctx)
-	hasVulkan := checkRequiredLibraries(r, libs, wantZig, sess)
-	checkGLVersionWith(ctx, r, sess, wantZig, hasVulkan, exec.LookPath, run)
+	hasVulkan := checkRequiredLibraries(r, libs, wantZZFX, sess)
+	checkGLVersionWith(ctx, r, sess, wantZZFX, hasVulkan, exec.LookPath, run)
 	if !sess.pureWayland {
 		checkXExtensions(r, libs)
 	}
@@ -231,8 +231,8 @@ func checkUnixDisplay(r *Report, env unixDisplayEnv, stat func(string) (os.FileI
 // checkRequiredLibraries checks for the libraries no window opens
 // without: Wayland and/or X11 client libraries, libGLESv2/libOpenGL/libGL,
 // and EGL or GLX for the context, plus the Vulkan loader for the optional
-// Zig Vulkan renderer. It reports whether libvulkan was found.
-func checkRequiredLibraries(r *Report, libs *libIndex, wantZig bool, sess unixSession) bool {
+// zzfx Vulkan renderer. It reports whether libvulkan was found.
+func checkRequiredLibraries(r *Report, libs *libIndex, wantZZFX bool, sess unixSession) bool {
 	x11Lib := libs.find("libX11.so.6", "libX11.so")
 	wlClient := libs.find("libwayland-client.so.0", "libwayland-client.so")
 	xkbCommon := libs.find("libxkbcommon.so.0", "libxkbcommon.so")
@@ -274,7 +274,7 @@ func checkRequiredLibraries(r *Report, libs *libIndex, wantZig bool, sess unixSe
 		r.ok("Wayland", "libwayland-client, libxkbcommon, libwayland-egl and libwayland-cursor found")
 	case !waylandCoreOK && (sess.waylandActive || x11Lib == ""):
 		r.fail("Wayland", "missing "+strings.Join(missingWL, ", ")+"; native Wayland windows cannot open without them", wlHint)
-	case waylandCoreOK && wlEGL == "" && sess.waylandActive && (!wantZig || vk == ""):
+	case waylandCoreOK && wlEGL == "" && sess.waylandActive && (!wantZZFX || vk == ""):
 		r.fail("Wayland", "missing "+strings.Join(missingWL, ", ")+"; Wayland OpenGL needs libwayland-egl.so.1", wlHint)
 	case sess.waylandActive:
 		r.warn("Wayland", "missing "+strings.Join(missingWL, ", "), wlHint)
@@ -283,9 +283,9 @@ func checkRequiredLibraries(r *Report, libs *libIndex, wantZig bool, sess unixSe
 	}
 
 	if vk != "" {
-		r.ok("Vulkan", "Vulkan loader through "+vk+" (used by the Zig renderer)")
-	} else if wantZig && runtime.GOOS == "linux" {
-		r.warn("Vulkan", "libvulkan.so.1 not found; the Zig renderer falls back to OpenGL without Vulkan",
+		r.ok("Vulkan", "Vulkan loader through "+vk+" (used by the zzfx renderer)")
+	} else if wantZZFX && runtime.GOOS == "linux" {
+		r.warn("Vulkan", "libvulkan.so.1 not found; the zzfx renderer falls back to OpenGL without Vulkan",
 			installHint("libvulkan1", "vulkan-loader"))
 	}
 
@@ -304,7 +304,7 @@ func checkRequiredLibraries(r *Report, libs *libIndex, wantZig bool, sess unixSe
 	egl := libs.find("libEGL.so.1", "libEGL.so")
 	switch {
 	case sess.waylandActive && egl == "":
-		if wantZig && vk != "" {
+		if wantZZFX && vk != "" {
 			r.warn("context", "no libEGL: Vulkan is available, but Wayland OpenGL fallback needs libEGL",
 				installHint("libegl1", "mesa-libEGL"))
 		} else {
@@ -383,7 +383,7 @@ func checkGLVersionWith(
 	ctx context.Context,
 	r *Report,
 	sess unixSession,
-	wantZig, hasVulkan bool,
+	wantZZFX, hasVulkan bool,
 	lookPath func(string) (string, error),
 	runCmd func(context.Context, string, ...string) string,
 ) {
@@ -433,8 +433,8 @@ func checkGLVersionWith(
 		r.warn("OpenGL version", sawTool+" did not report one", "")
 		return
 	}
-	if wantZig && hasVulkan {
-		r.ok("OpenGL version", "not checked (glxinfo/eglinfo unavailable); Zig Vulkan renderer is available, OpenGL fallback needs 3.3 or ES 3.0")
+	if wantZZFX && hasVulkan {
+		r.ok("OpenGL version", "not checked (glxinfo/eglinfo unavailable); zzfx Vulkan renderer is available, OpenGL fallback needs 3.3 or ES 3.0")
 		return
 	}
 	if sess.pureWayland {
@@ -558,7 +558,7 @@ func (ix *libIndex) find(names ...string) string {
 // checkWindows looks in System32 for the libraries ggfx draws with. Go
 // 1.21 and later run on Windows 10 or later only, so the version needs no
 // check: an older Windows could not have started this command.
-func checkWindows(r *Report, wantZig bool) {
+func checkWindows(r *Report, wantZZFX bool) {
 	root := os.Getenv("SystemRoot")
 	if root == "" {
 		root = `C:\Windows`
@@ -583,10 +583,10 @@ func checkWindows(r *Report, wantZig bool) {
 		r.ok("graphics", "Direct3D 11 & 12 (d3d11.dll, d3d12.dll, dxgi.dll, "+compiler+")")
 	case d3d && compiler != "":
 		r.ok("graphics", "Direct3D 11 (d3d11.dll, dxgi.dll, "+compiler+")")
-		if wantZig {
-			r.warn("Direct3D 12", "d3d12.dll not found; the Zig renderer falls back to Direct3D 11", "install Windows updates and a DirectX 12 GPU driver")
+		if wantZZFX {
+			r.warn("Direct3D 12", "d3d12.dll not found; the zzfx renderer falls back to Direct3D 11", "install Windows updates and a DirectX 12 GPU driver")
 		}
-	case d3d12 && wantZig:
+	case d3d12 && wantZZFX:
 		r.ok("graphics", "Direct3D 12 (d3d12.dll, dxgi.dll)")
 	case gl:
 		r.warn("graphics", "Direct3D 11 is not usable (no d3d11, dxgi or d3dcompiler); ggfx falls back to OpenGL 3.3, which needs the GPU vendor's driver",

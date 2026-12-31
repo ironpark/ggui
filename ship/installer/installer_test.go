@@ -125,7 +125,7 @@ func testPayloadBytes(t *testing.T, license string) []byte {
 		LaunchAfter:       true,
 	}, testIconPNG(t), map[string][]byte{
 		"Hello.exe":       []byte("hello-exe-bytes"),
-		"ggfx_driver.dll": []byte("zig-dll-bytes"),
+		"zzfx_driver.dll": []byte("zzfx-dll-bytes"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestInstallAndUninstallEngine(t *testing.T) {
 	if len(stages) == 0 || stages[len(stages)-1] != 1.0 {
 		t.Errorf("progress stages = %v, want final 1.0", stages)
 	}
-	for _, name := range []string{"Hello.exe", "ggfx_driver.dll", uninstallerExe, manifestName} {
+	for _, name := range []string{"Hello.exe", "zzfx_driver.dll", uninstallerExe, manifestName} {
 		if _, err := os.Stat(filepath.Join(fb.defaultDir, name)); err != nil {
 			t.Errorf("missing installed file %s: %v", name, err)
 		}
@@ -204,7 +204,7 @@ func TestInstallAndUninstallEngine(t *testing.T) {
 	if err := Uninstall(t.Context(), p.Meta, fb.defaultDir, fb, nil); err != nil {
 		t.Fatalf("Uninstall failed: %v", err)
 	}
-	for _, name := range []string{"Hello.exe", "ggfx_driver.dll", uninstallerExe, manifestName} {
+	for _, name := range []string{"Hello.exe", "zzfx_driver.dll", uninstallerExe, manifestName} {
 		if _, err := os.Stat(filepath.Join(fb.defaultDir, name)); !os.IsNotExist(err) {
 			t.Errorf("file %s still exists after uninstall", name)
 		}

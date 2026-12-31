@@ -225,7 +225,7 @@ func TestAssembleFrameworks(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "prog")
 	os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
-	fw := filepath.Join(dir, "libggfx_driver.dylib")
+	fw := filepath.Join(dir, "libzzfx_driver.dylib")
 	os.WriteFile(fw, []byte("dylib-bytes"), 0o644)
 
 	app, _, err := Assemble(Bundle{
@@ -237,7 +237,7 @@ func TestAssembleFrameworks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(app, "Contents", "Frameworks", "libggfx_driver.dylib")
+	dst := filepath.Join(app, "Contents", "Frameworks", "libzzfx_driver.dylib")
 	got, err := os.ReadFile(dst)
 	if err != nil {
 		t.Fatal(err)

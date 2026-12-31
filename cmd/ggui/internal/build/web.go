@@ -7,7 +7,7 @@ import (
 
 	"github.com/ironpark/ggui/cmd/ggui/internal/gotool"
 	"github.com/ironpark/ggui/cmd/ggui/internal/web"
-	"github.com/ironpark/ggui/cmd/ggui/internal/ziglib"
+	"github.com/ironpark/ggui/cmd/ggui/internal/zzfxlib"
 )
 
 // Web builds a static js/wasm bundle directory.
@@ -29,11 +29,11 @@ func (b *Builder) Web(ctx context.Context) error {
 	}
 	o := b.release("")
 	log := b.log()
-	if b.Zig {
+	if b.ZZFX {
 		if b.RendererFlagSet {
-			log.Warn("web builds always use WebGL; ignoring --renderer zig")
+			log.Warn("web builds always use WebGL; ignoring --renderer zzfx")
 		}
-		o.Tags = ziglib.WithoutTags(o.Tags)
+		o.Tags = zzfxlib.WithoutTags(o.Tags)
 	}
 	var r *web.Result
 	err := b.step(ctx, "Building for js/wasm", "Built for js/wasm", func() error {

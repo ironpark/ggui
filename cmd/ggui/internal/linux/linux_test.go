@@ -527,11 +527,11 @@ func TestAssembleLibraries(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "prog")
 	os.WriteFile(bin, []byte("\x7fELF"), 0o755)
-	lib := filepath.Join(dir, "libggfx_driver.so")
+	lib := filepath.Join(dir, "libzzfx_driver.so")
 	os.WriteFile(lib, []byte("\x7fELFlib"), 0o644)
 
 	app := testApp()
-	if got, want := LibRelPath(app, "libggfx_driver.so"), "../lib/hello-world/libggfx_driver.so"; got != want {
+	if got, want := LibRelPath(app, "libzzfx_driver.so"), "../lib/hello-world/libzzfx_driver.so"; got != want {
 		t.Errorf("LibRelPath = %q, want %q", got, want)
 	}
 	tree, _, err := Assemble(Tree{
@@ -543,7 +543,7 @@ func TestAssembleLibraries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dst := filepath.Join(tree, "usr", "lib", app.Package, "libggfx_driver.so")
+	dst := filepath.Join(tree, "usr", "lib", app.Package, "libzzfx_driver.so")
 	got, err := os.ReadFile(dst)
 	if err != nil {
 		t.Fatal(err)

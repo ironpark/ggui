@@ -32,7 +32,7 @@ type Tree struct {
 	// Helpers are companion executables installed under usr/bin/ with
 	// mode 0755 and packaged into tar, deb, and rpm outputs.
 	Helpers []string
-	// Libraries are shared libraries (such as libggfx_driver.so) installed
+	// Libraries are shared libraries (such as libzzfx_driver.so) installed
 	// under usr/lib/<Package>/ with mode 0755.
 	Libraries []string
 	// Icon is a square PNG to scale into the hicolor sizes, or "".

@@ -1,7 +1,7 @@
-// Package ziglib resolves and unpacks ggfx's prebuilt Zig graphics driver
+// Package zzfxlib resolves and unpacks ggfx's prebuilt zzfx graphics driver
 // shared libraries from a project's module graph, and normalizes the build
-// tags and linker flags that enable the Zig native renderer.
-package ziglib
+// tags and linker flags that enable the zzfx native renderer.
+package zzfxlib
 
 import (
 	"compress/gzip"
@@ -21,26 +21,26 @@ import (
 const (
 	// RendererGo selects ggfx's default pure-Go graphics driver.
 	RendererGo = "go"
-	// RendererZig selects ggfx's Zig native graphics driver
+	// RendererZZFX selects ggfx's zzfx native graphics driver
 	// (Metal on macOS, Direct3D 12 on Windows, Vulkan on Linux).
-	RendererZig = "zig"
+	RendererZZFX = "zzfx"
 
-	// Tag makes the Zig driver the default and embeds the prebuilt shared
+	// Tag makes the zzfx driver the default and embeds the prebuilt shared
 	// library into the Go binary.
-	Tag = "ggfxzig"
+	Tag = "zzfx"
 	// NoEmbedTag omits the embedded shared library so the binary loads a
 	// bundled library file instead (required for signed macOS apps under
 	// Hardened Runtime and recommended for Windows/Linux release bundles).
-	NoEmbedTag = "ggfxnoembed"
+	NoEmbedTag = "zzfxnoembed"
 
-	// GGFXModule is the module that ships the prebuilt Zig driver libraries.
+	// GGFXModule is the module that ships the prebuilt zzfx driver libraries.
 	GGFXModule = "github.com/ggstaxx/ggfx"
 	// LibraryPathVar is the linker -X target in ggfx that pins the library
 	// path relative to the executable directory when NoEmbedTag is set.
-	LibraryPathVar = "github.com/ggstaxx/ggfx/internal/graphicsdriver/zigdriver.LibraryPath"
+	LibraryPathVar = "github.com/ggstaxx/ggfx/internal/graphicsdriver/zzfxdriver.LibraryPath"
 )
 
-// Supported reports whether ggfx ships a Zig native driver for goos/goarch.
+// Supported reports whether ggfx ships a zzfx native driver for goos/goarch.
 func Supported(goos, goarch string) bool {
 	switch goos {
 	case "darwin", "windows", "linux":
@@ -50,16 +50,16 @@ func Supported(goos, goarch string) bool {
 	}
 }
 
-// FileName returns the shared library filename ggfx's zigdriver loads on goos,
-// or "" when goos has no Zig driver.
+// FileName returns the shared library filename ggfx's zzfxdriver loads on goos,
+// or "" when goos has no zzfx driver.
 func FileName(goos string) string {
 	switch goos {
 	case "darwin":
-		return "libggfx_driver.dylib"
+		return "libzzfx_driver.dylib"
 	case "windows":
-		return "ggfx_driver.dll"
+		return "zzfx_driver.dll"
 	case "linux":
-		return "libggfx_driver.so"
+		return "libzzfx_driver.so"
 	default:
 		return ""
 	}
@@ -80,17 +80,17 @@ func PrebuiltRelPath(goos, goarch string) string {
 	if name == "" || !Supported(goos, goarch) {
 		return ""
 	}
-	return filepath.Join("internal", "graphicsdriver", "zigdriver", "prebuilt", goos+"_"+goarch, name+".gz")
+	return filepath.Join("internal", "graphicsdriver", "zzfxdriver", "prebuilt", goos+"_"+goarch, name+".gz")
 }
 
-// ResolveRenderer resolves whether the Zig native renderer is enabled from
+// ResolveRenderer resolves whether the zzfx native renderer is enabled from
 // ggui.toml's build.renderer, a --renderer flag override, and the build tags.
 //
 // When --renderer is not set and build.renderer is "go" (or empty), a manual
-// "ggfxzig" entry in tags still enables the Zig renderer so viewer builds and
+// "zzfx" entry in tags still enables the zzfx renderer so viewer builds and
 // release packaging stay consistent. When --renderer go is passed explicitly,
-// any ggfxzig/ggfxnoembed tags are stripped so the flag wins cleanly.
-func ResolveRenderer(cfgRenderer, flagRenderer string, flagSet bool, tags []string) (useZig bool, cleanedTags []string, err error) {
+// any zzfx/zzfxnoembed tags are stripped so the flag wins cleanly.
+func ResolveRenderer(cfgRenderer, flagRenderer string, flagSet bool, tags []string) (useZZFX bool, cleanedTags []string, err error) {
 	r := strings.ToLower(strings.TrimSpace(cfgRenderer))
 	if r == "" {
 		r = RendererGo
@@ -99,7 +99,7 @@ func ResolveRenderer(cfgRenderer, flagRenderer string, flagSet bool, tags []stri
 		r = strings.ToLower(strings.TrimSpace(flagRenderer))
 	}
 	switch r {
-	case RendererZig:
+	case RendererZZFX:
 		return true, slices.Clone(tags), nil
 	case RendererGo:
 		if flagSet {
@@ -110,12 +110,12 @@ func ResolveRenderer(cfgRenderer, flagRenderer string, flagSet bool, tags []stri
 		}
 		return false, slices.Clone(tags), nil
 	default:
-		return false, nil, fmt.Errorf(`--renderer %q must be "go" or "zig"`, flagRenderer)
+		return false, nil, fmt.Errorf(`--renderer %q must be "go" or "zzfx"`, flagRenderer)
 	}
 }
 
-// WithTags returns tags with the Zig driver build tags added.
-// When embed is false, both ggfxzig and ggfxnoembed are included.
+// WithTags returns tags with the zzfx driver build tags added.
+// When embed is false, both zzfx and zzfxnoembed are included.
 func WithTags(tags []string, embed bool) []string {
 	out := slices.Clone(tags)
 	if !slices.Contains(out, Tag) {
@@ -127,7 +127,7 @@ func WithTags(tags []string, embed bool) []string {
 	return out
 }
 
-// WithoutTags returns a copy of tags with ggfxzig and ggfxnoembed removed.
+// WithoutTags returns a copy of tags with zzfx and zzfxnoembed removed.
 func WithoutTags(tags []string) []string {
 	if !slices.Contains(tags, Tag) && !slices.Contains(tags, NoEmbedTag) {
 		return slices.Clone(tags)
@@ -142,18 +142,18 @@ func WithoutTags(tags []string) []string {
 	return out
 }
 
-// LibraryPathLDFlag returns the -X linker flag pinning zigdriver.LibraryPath
+// LibraryPathLDFlag returns the -X linker flag pinning zzfxdriver.LibraryPath
 // to relPath (evaluated relative to the executable directory at run time).
 func LibraryPathLDFlag(relPath string) string {
 	return "-X " + LibraryPathVar + "=" + relPath
 }
 
-// Prebuilt locates the gzip-compressed Zig driver library for goos/goarch in
+// Prebuilt locates the gzip-compressed zzfx driver library for goos/goarch in
 // the project's resolved github.com/ggstaxx/ggfx module.
 func Prebuilt(ctx context.Context, dir, goos, goarch string) (string, error) {
 	rel := PrebuiltRelPath(goos, goarch)
 	if rel == "" {
-		return "", fmt.Errorf("the Zig renderer does not support %s/%s", goos, goarch)
+		return "", fmt.Errorf("the zzfx renderer does not support %s/%s", goos, goarch)
 	}
 	m, err := resolveGGFX(ctx, dir)
 	if err != nil {
@@ -162,12 +162,12 @@ func Prebuilt(ctx context.Context, dir, goos, goarch string) (string, error) {
 	if m.Dir == "" && m.Version != "" {
 		dl, err := gotool.DownloadModule(ctx, dir, GGFXModule)
 		if err != nil {
-			return "", fmt.Errorf("downloading %s for the Zig driver library: %w", GGFXModule, err)
+			return "", fmt.Errorf("downloading %s for the zzfx driver library: %w", GGFXModule, err)
 		}
 		m.Dir = dl.Dir
 	}
 	if m.Dir == "" {
-		return "", fmt.Errorf("could not locate %s on disk for the Zig driver library", GGFXModule)
+		return "", fmt.Errorf("could not locate %s on disk for the zzfx driver library", GGFXModule)
 	}
 	gz := filepath.Join(m.Dir, rel)
 	if _, err := os.Stat(gz); err != nil {
@@ -179,7 +179,7 @@ func Prebuilt(ctx context.Context, dir, goos, goarch string) (string, error) {
 	return gz, nil
 }
 
-// Extract unpacks the project's prebuilt Zig driver library for goos/goarch
+// Extract unpacks the project's prebuilt zzfx driver library for goos/goarch
 // to dst, creating parent directories and setting platform-appropriate permissions.
 func Extract(ctx context.Context, dir, goos, goarch, dst string) error {
 	gz, err := Prebuilt(ctx, dir, goos, goarch)
@@ -195,21 +195,21 @@ func resolveGGFX(ctx context.Context, dir string) (*gotool.Module, error) {
 		return nil, err
 	}
 	if len(mods) != 1 || mods[0].Error != nil {
-		return nil, fmt.Errorf("the Zig renderer requires %s v0.1.0 or later, and this module does not require %s", GGFXModule, GGFXModule)
+		return nil, fmt.Errorf("the zzfx renderer requires %s v0.24.0 or later, and this module does not require %s", GGFXModule, GGFXModule)
 	}
 	return &mods[0], nil
 }
 
 func missingPrebuiltError(m *gotool.Module, goos, goarch, rel string) error {
 	if m.Local() {
-		return fmt.Errorf("the project's %s (%s) lacks the prebuilt Zig driver library for %s/%s (%s); run ./scripts/build-zig-prebuilt.sh --all in %s",
+		return fmt.Errorf("the project's %s (%s) lacks the prebuilt zzfx driver library for %s/%s (%s); run ./scripts/build-zzfx-prebuilt.sh --all in %s",
 			GGFXModule, m.Dir, goos, goarch, filepath.ToSlash(rel), m.Dir)
 	}
 	ver := m.Version
 	if m.Replace != nil && m.Replace.Version != "" {
 		ver = m.Replace.Path + "@" + m.Replace.Version
 	}
-	return fmt.Errorf("the project's %s (%s) has no prebuilt Zig driver library for %s/%s; update to %s@v0.1.0 or later (go get %s@v0.1.0)",
+	return fmt.Errorf("the project's %s (%s) has no prebuilt zzfx driver library for %s/%s; update to %s@v0.24.0 or later (go get %s@v0.24.0)",
 		GGFXModule, ver, goos, goarch, GGFXModule, GGFXModule)
 }
 

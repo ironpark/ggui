@@ -26,7 +26,7 @@ type Spec struct {
 
 	ProjectDir   string            // module root directory
 	Artifact     string            // primary built artifact (Name.app on macOS, Name.exe on Windows)
-	ExtraFiles   []string          // additional top-level files shipped beside Artifact (e.g. ggfx_driver.dll)
+	ExtraFiles   []string          // additional top-level files shipped beside Artifact (e.g. zzfx_driver.dll)
 	ExtraEntries map[string]string // additional files shipped at relative slash paths inside the install dir (e.g. "bin/tool.exe" -> "/path/to/tool.exe")
 	OutDir       string            // directory where the installer file is written
 

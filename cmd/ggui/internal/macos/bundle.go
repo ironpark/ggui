@@ -85,7 +85,7 @@ type Bundle struct {
 	// Helpers are companion executables copied into Contents/MacOS with
 	// mode 0755 and signed as nested code.
 	Helpers []string
-	// Frameworks are shared libraries (such as libggfx_driver.dylib) copied
+	// Frameworks are shared libraries (such as libzzfx_driver.dylib) copied
 	// into Contents/Frameworks with mode 0755 and signed as nested code.
 	Frameworks []string
 	Icon       string // a PNG, or ""

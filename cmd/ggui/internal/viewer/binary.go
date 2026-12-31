@@ -60,7 +60,7 @@ var buildEnv = []string{"GOVERSION", "GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED",
 
 // Resolve finds the viewer in the module graph of the project in dir and
 // says where in cacheDir its binary is kept. Optional build tags (such as
-// "ggfxzig") are included in the dependency listing, cache key and build.
+// "zzfx") are included in the dependency listing, cache key and build.
 // When the graph has no viewer, or a viewer without the ggwd it needs, the
 // error is an *Unavailable.
 //
