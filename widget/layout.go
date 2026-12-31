@@ -1572,6 +1572,8 @@ type GridWidget struct {
 
 	props    property.Owner
 	cols     int
+	minCol   float64 // see MinColumnWidth
+	shown    int     // the columns of the last layout
 	children []ggui.Widget
 	gap      axisGap
 	rowGap   axisGap
@@ -1595,6 +1597,49 @@ func (g *GridWidget) measureChild(i int, c ggui.Constraints) layout.Measurement 
 func Grid(cols int, children ...ggui.Widget) *GridWidget {
 	checkChildren("Grid", children)
 	return &GridWidget{cols: max(cols, 1), children: children}
+}
+
+// GridFill is a Grid with as many columns as fit the width it is given
+// when none is narrower than minWidth: Grid(1, children...).MinColumnWidth(minWidth).
+func GridFill(minWidth float64, children ...ggui.Widget) *GridWidget {
+	return Grid(1, children...).MinColumnWidth(minWidth)
+}
+
+// MinColumnWidth has the grid take as many columns as fit the width it is
+// given with none narrower than w, and at least one, in place of the count
+// it was made with: the columns of a gallery of cards, which grow in number
+// with the window. The columns share the width equally, so each is w or
+// wider. It is CSS's repeat(auto-fill, minmax(w, 1fr)). Under an unbounded
+// width the grid keeps the count it was made with. Zero or less turns it
+// off.
+func (g *GridWidget) MinColumnWidth(w float64) *GridWidget {
+	defer property.Watch(&g.props, &g.minCol)()
+	g.minCol = w
+	return g
+}
+
+// columns is how many columns the grid has in the width avail.
+func (g *GridWidget) columns(avail, gap float64) int {
+	if !(g.minCol > 0) || math.IsInf(avail, 0) || math.IsNaN(avail) {
+		return g.cols
+	}
+	if math.IsInf(g.minCol, 0) {
+		return 1
+	}
+	if !(gap > 0) || math.IsInf(gap, 0) {
+		gap = 0 // as the engine takes it
+	}
+	avail = max(avail, 0)
+	// n columns and the gaps between them fit: n*w + (n-1)*gap <= avail. A
+	// width that holds them to the pixel must not lose one to rounding.
+	q := (avail+gap)/(g.minCol+gap) + 1e-9
+	if math.IsNaN(q) || q <= 1 {
+		return 1
+	}
+	if q >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int(q)
 }
 
 // Gap sets the space between columns and between rows.
@@ -1629,7 +1674,9 @@ func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if g.measureFn == nil {
 		g.measureFn = g.measureChild
 	}
-	result := g.engine.Grid(c, layout.GridStyle{Columns: g.cols, Gap: g.gap.resolve(env), RowGap: g.rowGap.resolve(env)}, len(g.children), g.measureFn)
+	gap := g.gap.resolve(env)
+	g.shown = g.columns(c.Max().W, gap)
+	result := g.engine.Grid(c, layout.GridStyle{Columns: g.shown, Gap: gap, RowGap: g.rowGap.resolve(env)}, len(g.children), g.measureFn)
 	g.curEnv = ggui.Env{}
 	g.cellW = result.CellWidth
 	if shared {
@@ -1656,7 +1703,11 @@ func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // InspectFields implements inspect.Fielder.
 func (g *GridWidget) InspectFields() []inspect.Field {
-	return []inspect.Field{{Key: "Grid layout"}, {Key: "columns", Value: strconv.Itoa(g.cols), Number: true}, {Key: "column width", Value: inspect.Num(g.cellW) + " px", Number: true}, {Key: "column gap", Value: inspect.Num(g.gap.value) + " px", Number: true}, {Key: "row gap", Value: inspect.Num(g.rowGap.value) + " px", Number: true}}
+	cols := g.shown
+	if cols <= 0 {
+		cols = g.cols
+	}
+	return []inspect.Field{{Key: "Grid layout"}, {Key: "columns", Value: strconv.Itoa(cols), Number: true}, {Key: "column width", Value: inspect.Num(g.cellW) + " px", Number: true}, {Key: "column gap", Value: inspect.Num(g.gap.value) + " px", Number: true}, {Key: "row gap", Value: inspect.Num(g.rowGap.value) + " px", Number: true}}
 }
 
 // InspectKind implements inspect.Kinder.
