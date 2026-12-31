@@ -121,7 +121,7 @@ func (it *menuItemWidget) Description(s string) *menuItemWidget {
 	defer property.Watch(&it.props, &it.desc)()
 	it.desc = nil
 	if s != "" {
-		it.desc = Caption(s).NoWrap()
+		it.desc = widget.Text(s).NoWrap() // layoutRow styles it
 	}
 	return it
 }
@@ -391,9 +391,6 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	} else {
 		it.look = menuLookOf(t)
 		it.pad = it.look.pad
-		if it.look.Text != (ggui.TextStyle{}) {
-			it.text.Style(it.look.Text)
-		}
 	}
 	look := it.look
 	markLeft := it.menu != nil && it.menu.checkLeft
@@ -430,11 +427,13 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	}
 	it.textX = it.pad.Left + lead
 	inner.MaxW = max(0, inner.MaxW-lead-trail)
-	it.textSize = it.text.Layout(inner, env)
+	// The styles come down with env, not set on the texts, which would keep
+	// what a theme no longer says once another takes its place.
+	it.textSize = it.text.Layout(inner, env.WithText(look.Text))
 	it.descSize = ggui.Size{}
 	if it.desc != nil {
-		it.desc.Style(look.Description).Color(it.descInk())
-		it.descSize = it.desc.Layout(inner, env)
+		it.desc.Color(it.descInk())
+		it.descSize = it.desc.Layout(inner, env.WithText(t.Caption.Merge(look.Description)))
 	}
 	h := max(it.textSize.H+it.descSize.H, it.shortcutSize.H, it.iconSize.H)
 	if it.style == menuStyle && (it.sub != nil || it.checkable && !it.markHidden && look.Marks == MenuMarksControl) && look.IconSize.IsSet() {

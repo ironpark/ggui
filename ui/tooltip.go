@@ -252,10 +252,11 @@ func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.disabled = t.disabledProp.Get()
 	t.theme = themeOf(env)
-	t.env = env
 	t.look = tooltipLookOf(t.theme)
+	// The text's style comes down with env, not set on it, which would keep
+	// what a theme no longer says once another takes its place.
+	t.env = env.WithText(t.theme.Caption.Merge(t.look.Text))
 	t.pad = t.look.Pad
-	t.tip.Style(t.theme.Caption).Style(t.look.Text)
 	t.showKeys()
 	if t.keys != nil {
 		// A key hint is a block of its own, and sits closer to the edge
@@ -269,6 +270,8 @@ func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.box.Padding(t.pad).Fill(t.look.Fill).Radius(t.look.radius)
 	if t.look.Shadow != (ggui.ShadowStyle{}) {
 		t.box.Shadow(t.look.Shadow)
+	} else {
+		t.box.Shadow() // the theme before may have had one
 	}
 	return ggui.MeasureWidget(t.child, c, env)
 }

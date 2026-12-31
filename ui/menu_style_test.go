@@ -126,3 +126,49 @@ func TestTooltipStylePlacesAndPadsTheTip(t *testing.T) {
 		p.Close()
 	}
 }
+
+// A theme that takes the place of one with styles of its own leaves nothing
+// of them on what is showing.
+func TestStylesGoWithTheirTheme(t *testing.T) {
+	t.Parallel()
+	loud := ggui.TextStyle{Size: 30, LineHeight: 2, Weight: ggui.WeightBold, Tracking: .3, Italic: ggui.ItalicOn}
+	styled := theme.Default().
+		Set(ui.MenuStyleKey, ui.MenuStyle{Text: loud, Description: loud}).
+		Set(ui.TooltipStyleKey, ui.TooltipStyle{Text: loud})
+
+	menu := func(src ggui.Readable[*theme.Theme]) *ggui.Probe {
+		cm := ui.ContextMenu(ui.Button("Target", nil), ui.MenuItem("Row", nil).Description("below"))
+		p := ggui.NewProbe(theme.Provide(src, ggui.Provide(ggui.ReducedMotionKey, true, cm)), ggui.Sz(600, 400))
+		t.Cleanup(p.Close)
+		p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)
+		p.Advance(time.Second)
+		return p
+	}
+	tip := func(src ggui.Readable[*theme.Theme]) *ggui.Probe {
+		tt := ui.Tooltip(widget.Box(widget.EmptyBox()).Size(40, 40), "Hint").Delay(0)
+		p := ggui.NewProbe(theme.Provide(src, ggui.Provide(ggui.ReducedMotionKey, true, widget.Center(tt))), ggui.Sz(400, 300))
+		t.Cleanup(p.Close)
+		p.Move(ggui.Pt(200, 150))
+		p.Advance(time.Second)
+		return p
+	}
+	for text, open := range map[string]func(ggui.Readable[*theme.Theme]) *ggui.Probe{"Row": menu, "Hint": tip} {
+		size := func(p *ggui.Probe) ggui.Size {
+			n, ok := p.FindText(text)
+			if !ok {
+				t.Fatalf("no %q:\n%s", text, p.Semantics())
+			}
+			return n.Rect.Size
+		}
+		src := ggui.State(styled)
+		p, plain := open(src), size(open(ggui.State(theme.Default())))
+		if size(p) == plain {
+			t.Errorf("the style does not size %q", text)
+		}
+		p.Set(src, theme.Default())
+		p.Advance(time.Second)
+		if got := size(p); got != plain {
+			t.Errorf("%q is %v once the style is gone, want %v", text, got, plain)
+		}
+	}
+}
