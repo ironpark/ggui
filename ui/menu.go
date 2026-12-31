@@ -174,7 +174,7 @@ func (t menuTrigger) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.easeInvalid(dst, &k)
 	if !k.inert {
 		dst.HitPointer(r, b)
-		dst.HitCursor(r, pick(effVar == ButtonLink, ggui.CursorShapePointer, ggui.CursorShapeDefault))
+		dst.HitCursor(r, pick(effVar == ButtonLink, ggui.CursorShapePointer, controlCursor(th)))
 		dst.HitKey(r, m)
 	}
 	dst.Describe(r, b)

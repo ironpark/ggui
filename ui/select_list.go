@@ -78,7 +78,7 @@ func (it *selectItem[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	ink := t.Disabled(t.PopoverFg)
 	if !it.IsInert() {
 		dst.HitPointer(r, it)
-		dst.HitCursor(r, ggui.CursorShapeDefault)
+		dst.HitCursor(r, controlCursor(t))
 		lit := it.Hovered || it.index == it.owner.highlight
 		if lit {
 			dst.FillRoundRect(r, t.RadiusSm, t.Accent)

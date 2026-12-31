@@ -492,7 +492,7 @@ func (g *ToggleGroupWidget[T]) paint(dst *ggui.Canvas, r ggui.Rect) {
 		if !inert {
 			dst.HitPointer(seg, h)
 			dst.HitKey(seg, h)
-			dst.HitCursor(seg, ggui.CursorShapeDefault)
+			dst.HitCursor(seg, controlCursor(t))
 		}
 		// A segment is a Toggle: nothing under it until it is chosen or the
 		// pointer is over it, and then the surface eases in.

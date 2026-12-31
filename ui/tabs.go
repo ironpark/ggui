@@ -507,7 +507,7 @@ func (t *TabsWidget) paintLabels(dst *ggui.Canvas, header ggui.Rect, cur int) {
 		if !t.inter.IsInert() && t.enabled(i) {
 			dst.HitPointer(lr, tabLabel{t, i})
 			dst.HitKey(lr, tabLabel{t, i})
-			dst.HitCursor(lr, ggui.CursorShapeDefault)
+			dst.HitCursor(lr, controlCursor(t.theme))
 		}
 		over := i == t.hover && i != cur && !t.inter.IsInert() && t.enabled(i)
 		hover := controlkit.Ease(dst, themeOrDefault(t.theme), ggui.Anchor{Rect: header, ID: i}, tabHoverSlot, pick(over, 1.0, 0.0), t.motion)
