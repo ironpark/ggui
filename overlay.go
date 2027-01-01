@@ -35,7 +35,7 @@ type OverlaySpec struct {
 	Layer          OverlayLayer
 	Modal          bool          // opaque to pointer events below
 	TrapFocus      bool          // traps keyboard focus inside overlay
-	Scrim          color.Color   // optional backdrop scrim
+	Scrim          color.Color   // optional backdrop scrim; an EnvColor has the presenter's value
 	DismissOnEsc   bool          // Esc closes overlay
 	DismissOnScrim bool          // clicking scrim closes overlay
 	Duration       time.Duration // >0: FrameClock-driven auto-expiration (e.g. Toast)
@@ -739,7 +739,7 @@ func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env 
 	e.paintContent = overlayContentRect(e.spec, e.size, viewport)
 
 	if e.spec.Scrim != nil {
-		c.FillRect(viewport, e.spec.Scrim)
+		c.FillRect(viewport, ResolveColor(e.spec.Scrim, env))
 	}
 	if e.spec.TrapFocus {
 		var onEsc func()

@@ -829,3 +829,37 @@ func TestOverlayHandleUpdateRefusals(t *testing.T) {
 	p.Do(func(u UI) { expired = u })
 	mustPanic("Update with an expired UI", func() { h.Update(expired, self) })
 }
+
+// scrimToken is an EnvColor that notes what it was resolved with.
+type scrimToken struct {
+	key  EnvKey[string]
+	seen *string
+}
+
+func (s scrimToken) RGBA() (r, g, b, a uint32) { return color.NRGBA{A: 1}.RGBA() }
+
+func (s scrimToken) Resolve(env Env) color.Color {
+	*s.seen, _ = env.Get(s.key)
+	return color.NRGBA{A: 120}
+}
+
+func TestScrimResolvesInPresenterEnv(t *testing.T) {
+	t.Parallel()
+
+	key, seen := NewEnvKey[string]("scrim test"), ""
+	open := State(true)
+	p := ProbeBuilder(func() Widget {
+		return WithEnv(func(env Env) Env { return env.With(key, "inner") }, Component(func(b Build) Widget {
+			b.Present(open, NewOverlay(OverlaySpec{
+				Layer: LayerModal, Modal: true, Scrim: scrimToken{key, &seen},
+				Build: func(func()) Widget { return Empty() },
+			}))
+			return Empty()
+		}))
+	}, Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if seen != "inner" {
+		t.Fatalf("the scrim was resolved with %q, want the presenter's environment", seen)
+	}
+}
