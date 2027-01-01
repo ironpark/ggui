@@ -155,6 +155,13 @@ type (
 	nativeAttachChecker interface {
 		nativeCanAttach(w *Window, underlay bool) bool
 	}
+
+	// nativeFocusObserver is notified whenever the host's focused state
+	// changes, so adapters (such as Windows NativeAutomation) can keep OS
+	// accessibility focus synchronized without waiting for a layout change.
+	nativeFocusObserver interface {
+		nativeFocusStateChanged(focused bool)
+	}
 )
 
 // nativeSlot is what a view's slot is, for a nativeSlotter.
@@ -247,14 +254,18 @@ type nativeKey struct {
 // as long as the view, across windows; the view's owner releases it before
 // it ends the view.
 type nativeHost struct {
-	view    nativeView
-	focused *StateValue[bool]
-	input   *nativeInput
-	now     func() time.Time // time.Now, but for a test's clock; see clock
+	view        nativeView
+	focused     *StateValue[bool]
+	focusedAtom atomic.Bool
+	input       *nativeInput
+	now         func() time.Time // time.Now, but for a test's clock; see clock
 
 	// framed is the lease generation a new frame was announced under
 	// (nativeLease.frameReady) until its window takes it up; 0 for none.
 	framed atomic.Uint64
+	// syncRequested forces the next reconcile to run Place even when geometry
+	// did not change (e.g. an async NativeAutomation provider became ready).
+	syncRequested atomic.Bool
 
 	// slot is what a nativeSlotter was last told. UI goroutine.
 	slot nativeSlot
@@ -351,12 +362,20 @@ func (l nativeLease) frameReady() {
 	w.wakeFrame()
 }
 
+func (h *nativeHost) setFocusedState(focused bool) {
+	h.focusedAtom.Store(focused)
+	reactive.Set(h.focused, focused)
+	if obs, ok := h.view.(nativeFocusObserver); ok {
+		obs.nativeFocusStateChanged(focused)
+	}
+}
+
 // focusChanged reports the OS focus coming to the view, or leaving it. A
 // texture view has no focus but ggui's, which the host knows of itself.
 func (l nativeLease) focusChanged(focused bool) {
 	h, w := l.h, l.w
 	l.post(func() {
-		reactive.Set(h.focused, focused)
+		h.setFocusedState(focused)
 		if focused {
 			w.onNativeFocused(h)
 		}
@@ -431,7 +450,7 @@ func (h *nativeHost) attach(w *Window, target nativeTarget, underlay bool) (nati
 		h.input.releaseKeys()
 		h.input.leavePointer()
 		h.setViewFocused(false)
-		reactive.Set(h.focused, false)
+		h.setFocusedState(false)
 		runOnOwnerUI(old, true, func() {
 			old.natives.forget(h)
 			old.markDirty(dirtyOther)
@@ -482,7 +501,7 @@ func (h *nativeHost) detachLease(w *Window) bool {
 	// the window yet.
 	h.setViewFocused(false)
 	h.view.nativeDetach()
-	reactive.Set(h.focused, false)
+	h.setFocusedState(false)
 	w.natives.noteSlot(h, nativeSlot{pixels: h.slot.pixels, scale: h.slot.scale})
 	return true
 }
@@ -550,7 +569,7 @@ func (h *nativeHost) end() {
 			owner.natives.forget(h)
 			owner.markDirty(dirtyOther)
 		}
-		reactive.Set(h.focused, false)
+		h.setFocusedState(false)
 	})
 }
 
@@ -567,7 +586,7 @@ func (h *nativeHost) resetStaleInput() {
 		return
 	}
 	h.input.resetInput()
-	reactive.Set(h.focused, false)
+	h.setFocusedState(false)
 }
 
 // owners returns the window that holds h and the last that did.

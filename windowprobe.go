@@ -152,15 +152,15 @@ func (p *WindowProbe) SetSupportsUnderlay(supported bool) {
 	p.webSupportsUnderlay = &supported
 }
 
-// SetDeferredWebPresents switches the probe between inline present hook execution
+// SetDeferredPresents switches the probe between inline present hook execution
 // (false, default) and queued execution (true) so tests can delay, reorder, or
 // drop present hooks across multiple windows.
-func (p *WindowProbe) SetDeferredWebPresents(deferPresents bool) {
+func (p *WindowProbe) SetDeferredPresents(deferPresents bool) {
 	p.webDeferPresents = deferPresents
 }
 
-// FlushWebPresents runs all queued deferred WebView present hooks in FIFO order.
-func (p *WindowProbe) FlushWebPresents() {
+// FlushPresents runs all queued deferred native view present hooks in FIFO order.
+func (p *WindowProbe) FlushPresents() {
 	hooks := p.webPendingPresents
 	p.webPendingPresents = nil
 	for _, fn := range hooks {
@@ -168,27 +168,53 @@ func (p *WindowProbe) FlushWebPresents() {
 	}
 }
 
-// DropWebPresents discards all queued deferred WebView present hooks (simulating
-// a skipped or failed presentation).
-func (p *WindowProbe) DropWebPresents() {
+// DropPresents discards all queued deferred native view present hooks
+// (simulating a skipped or failed presentation).
+func (p *WindowProbe) DropPresents() {
 	p.webPendingPresents = nil
 }
 
-// WebViewOpaque reports the last opacity value requested by the probe window's
-// WebView host (true = opaque, false = transparent hole active).
-func (p *WindowProbe) WebViewOpaque() bool { return p.webOpaque }
+// Opaque reports the last surface opacity value requested by the probe window's
+// native view host (true = opaque, false = transparent underlay hole active).
+func (p *WindowProbe) Opaque() bool { return p.webOpaque }
 
-// WebViewPassThrough returns the last pass-through rectangles published by the
-// probe window for unoccluded RenderUnderlay WebView slots.
-func (p *WindowProbe) WebViewPassThrough() []image.Rectangle {
+// PassThrough returns the last pass-through rectangles published by the probe
+// window for unoccluded underlay native view slots.
+func (p *WindowProbe) PassThrough() []image.Rectangle {
 	out := make([]image.Rectangle, len(p.webPassThrough))
 	copy(out, p.webPassThrough)
 	return out
 }
 
-// WebViewSyncPresents returns how many synchronized main-thread presents were
-// requested by the WebView host.
-func (p *WindowProbe) WebViewSyncPresents() int { return p.webSyncPresents }
+// SyncPresents returns how many synchronized main-thread presents were
+// requested by the probe window's native view host.
+func (p *WindowProbe) SyncPresents() int { return p.webSyncPresents }
+
+// SetDeferredWebPresents is an alias for SetDeferredPresents kept for
+// compatibility with existing WebView tests.
+func (p *WindowProbe) SetDeferredWebPresents(deferPresents bool) {
+	p.SetDeferredPresents(deferPresents)
+}
+
+// FlushWebPresents is an alias for FlushPresents kept for compatibility with
+// existing WebView tests.
+func (p *WindowProbe) FlushWebPresents() { p.FlushPresents() }
+
+// DropWebPresents is an alias for DropPresents kept for compatibility with
+// existing WebView tests.
+func (p *WindowProbe) DropWebPresents() { p.DropPresents() }
+
+// WebViewOpaque is an alias for Opaque kept for compatibility with existing
+// WebView tests.
+func (p *WindowProbe) WebViewOpaque() bool { return p.Opaque() }
+
+// WebViewPassThrough is an alias for PassThrough kept for compatibility with
+// existing WebView tests.
+func (p *WindowProbe) WebViewPassThrough() []image.Rectangle { return p.PassThrough() }
+
+// WebViewSyncPresents is an alias for SyncPresents kept for compatibility with
+// existing WebView tests.
+func (p *WindowProbe) WebViewSyncPresents() int { return p.SyncPresents() }
 
 // ShortcutSnapshot returns the immutable keyboard shortcut snapshot published
 // by the last frame of the probe window.

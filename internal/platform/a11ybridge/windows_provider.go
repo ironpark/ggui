@@ -320,7 +320,7 @@ func winNavigate(this, direction, ppRetVal uintptr) uintptr {
 			if len(kids) > 0 {
 				return winHandOut(winElementAt(b, f, kids[0]), ifFragment, ppRetVal)
 			}
-			if wvFrag := winWebViewRootFragment(h, 0); wvFrag != 0 {
+			if wvFrag := winNativeRootFragment(h, 0); wvFrag != 0 {
 				if ppRetVal == 0 {
 					win32.ComRelease(wvFrag)
 					return ePointer
@@ -330,7 +330,7 @@ func winNavigate(this, direction, ppRetVal uintptr) uintptr {
 			}
 			return winHandOut(0, 0, ppRetVal)
 		case uiaNavigateLastChild:
-			if wvFrag := winWebViewRootFragment(h, -1); wvFrag != 0 {
+			if wvFrag := winNativeRootFragment(h, -1); wvFrag != 0 {
 				if ppRetVal == 0 {
 					win32.ComRelease(wvFrag)
 					return ePointer
@@ -383,7 +383,7 @@ func winNavigate(this, direction, ppRetVal uintptr) uintptr {
 			if want >= len(peers) {
 				// After the last top-level ggui root node, expose the first hosted WebView2 root.
 				if direction == uiaNavigateNextSibling && n.Parent < 0 {
-					if wvFrag := winWebViewRootFragment(h, 0); wvFrag != 0 {
+					if wvFrag := winNativeRootFragment(h, 0); wvFrag != 0 {
 						if ppRetVal == 0 {
 							win32.ComRelease(wvFrag)
 							return ePointer
@@ -473,7 +473,7 @@ func winGetEmbeddedFragmentRoots(this, ppRetVal uintptr) uintptr {
 	if o == nil || o.handle != winRootHandle {
 		return sOK
 	}
-	if arr := winEmbeddedWebViewRoots(winHandle(b)); arr != 0 {
+	if arr := winEmbeddedNativeRoots(winHandle(b)); arr != 0 {
 		*win32.Deref[uintptr](ppRetVal) = arr
 	}
 	return sOK
@@ -515,7 +515,7 @@ func winElementFromPointXY(this uintptr, x, y float64, ppRetVal uintptr) uintptr
 	// Check unoccluded WebView2 regions first (even when f == nil). Regions
 	// covered by ggui overlays are excluded from visibleRects so those points
 	// fall through to ggui's own accessibility tree hit-test below.
-	if winWebViewElementFromPoint(h, x, y, ppRetVal) {
+	if winNativeElementFromPoint(h, x, y, ppRetVal) {
 		return sOK
 	}
 	f := winFrame(b)
@@ -539,7 +539,7 @@ func winElementFromPointXY(this uintptr, x, y float64, ppRetVal uintptr) uintptr
 // published.
 func winGetFocus(this, ppRetVal uintptr) uintptr {
 	_, b, _, _ := selfOf(this)
-	if winWebViewGetFocus(winHandle(b), ppRetVal) {
+	if winNativeGetFocus(winHandle(b), ppRetVal) {
 		return sOK
 	}
 	f := winFrame(b)

@@ -113,6 +113,9 @@ type nativeWindowHost struct {
 	// framed is set when a view of the window announced a new frame
 	// (nativeLease.frameReady), until takeFrames.
 	framed atomic.Bool
+	// testWindowHandle overrides nativeTarget.windowHandle when running under
+	// a headless WindowProbe without an OS window.
+	testWindowHandle uintptr
 }
 
 // nativeSlotNews is a slot to tell a nativeSlotter of.
@@ -469,6 +472,8 @@ func (w *Window) nativeTarget(scale float64) nativeTarget {
 		t.windowHandle = native.Handle(nw)
 		t.contentView = native.ContentView(nw)
 		t.renderView = native.RenderView(nw)
+	} else if w.natives.testWindowHandle != 0 {
+		t.windowHandle = w.natives.testWindowHandle
 	}
 	return t
 }
@@ -693,7 +698,7 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		}
 
 		sameRegion := slices.Equal(prev.region, regionRects)
-		if prev.gen != gen || prev.bounds != fullBounds || prev.pixels != pixels || prev.clip != clipRect || prev.scale != scale ||
+		if nh.syncRequested.Swap(false) || prev.gen != gen || prev.bounds != fullBounds || prev.pixels != pixels || prev.clip != clipRect || prev.scale != scale ||
 			prev.visible != reveal || !sameRegion {
 			stateChanged = true
 			prev.gen = gen

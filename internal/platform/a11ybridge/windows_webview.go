@@ -121,7 +121,7 @@ func gitGetInterface(cookie uint32, iid *winGUID) uintptr {
 	return out
 }
 
-type webViewUIAEntry struct {
+type nativeUIAEntry struct {
 	id           uint64
 	gitCookie    uint32
 	screenRect   image.Rectangle
@@ -130,7 +130,7 @@ type webViewUIAEntry struct {
 	focused      bool
 }
 
-type webViewUIASnapshot struct {
+type nativeUIASnapshot struct {
 	id           uint64
 	gitCookie    uint32
 	screenRect   image.Rectangle
@@ -139,7 +139,7 @@ type webViewUIASnapshot struct {
 	focused      bool
 }
 
-func (s webViewUIASnapshot) containsPoint(pt image.Point) bool {
+func (s nativeUIASnapshot) containsPoint(pt image.Point) bool {
 	if !s.visible {
 		return false
 	}
@@ -155,16 +155,16 @@ func (s webViewUIASnapshot) containsPoint(pt image.Point) bool {
 }
 
 var (
-	wvUIAMu sync.RWMutex
-	wvUIA   = map[uintptr]map[uint64]*webViewUIAEntry{}
+	nativeUIAMu sync.RWMutex
+	nativeUIA   = map[uintptr]map[uint64]*nativeUIAEntry{}
 )
 
-// RegisterWebViewUIAProvider registers a hosted WebView2 Composition UIA
-// provider (returned by ICoreWebView2CompositionController2::get_AutomationProvider)
-// in COM's Global Interface Table on the STA thread and stores ONLY the GIT
-// DWORD cookie under hwnd. UIA RPC worker threads unmarshal apartment-safe
-// proxies on demand via GetInterfaceFromGlobal.
-func RegisterWebViewUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
+// RegisterNativeUIAProvider registers a hosted native view's UI Automation
+// provider (for example a DirectComposition WebView2 provider) in COM's Global
+// Interface Table on the STA thread and stores ONLY the GIT DWORD cookie under
+// hwnd. UIA RPC worker threads unmarshal apartment-safe proxies on demand via
+// GetInterfaceFromGlobal.
+func RegisterNativeUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
 	if hwnd == 0 || id == 0 || provider == 0 {
 		return
 	}
@@ -173,32 +173,32 @@ func RegisterWebViewUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
 		return
 	}
 	var prevCookie uint32
-	wvUIAMu.Lock()
-	m := wvUIA[hwnd]
+	nativeUIAMu.Lock()
+	m := nativeUIA[hwnd]
 	if m == nil {
-		m = make(map[uint64]*webViewUIAEntry)
-		wvUIA[hwnd] = m
+		m = make(map[uint64]*nativeUIAEntry)
+		nativeUIA[hwnd] = m
 	}
 	if old, ok := m[id]; ok {
 		prevCookie = old.gitCookie
 		old.gitCookie = cookie
 	} else {
-		m[id] = &webViewUIAEntry{id: id, gitCookie: cookie}
+		m[id] = &nativeUIAEntry{id: id, gitCookie: cookie}
 	}
-	wvUIAMu.Unlock()
+	nativeUIAMu.Unlock()
 	if prevCookie != 0 {
 		gitRevoke(prevCookie)
 	}
 }
 
-// UpdateWebViewUIAState updates a registered WebView2 provider's physical
+// UpdateNativeUIAState updates a registered native view provider's physical
 // screen bounds, unoccluded physical visible rectangles, visibility, and focus
 // state for UIA hit-testing and focus queries.
 //
 // When visibleRects is non-nil (including an empty slice when ggui completely
-// covers the WebView), hit-testing checks visibleRects exclusively so points
-// occluded by ggui overlays never resolve to WebView2 content.
-func UpdateWebViewUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, visibleRects []image.Rectangle, visible, focused bool) {
+// covers the view), hit-testing checks visibleRects exclusively so points
+// occluded by ggui overlays never resolve to native view content.
+func UpdateNativeUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, visibleRects []image.Rectangle, visible, focused bool) {
 	if hwnd == 0 || id == 0 {
 		return
 	}
@@ -207,8 +207,8 @@ func UpdateWebViewUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, 
 		rectsCopy = make([]image.Rectangle, len(visibleRects))
 		copy(rectsCopy, visibleRects)
 	}
-	wvUIAMu.Lock()
-	if m := wvUIA[hwnd]; m != nil {
+	nativeUIAMu.Lock()
+	if m := nativeUIA[hwnd]; m != nil {
 		if e := m[id]; e != nil {
 			e.screenRect = screenRect
 			e.visibleRects = rectsCopy
@@ -216,48 +216,99 @@ func UpdateWebViewUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, 
 			e.focused = focused
 		}
 	}
-	wvUIAMu.Unlock()
+	nativeUIAMu.Unlock()
 }
 
-// UnregisterWebViewUIAProvider removes the WebView2 UIA entry registered under
+// UpdateNativeUIAClientState converts physical client-area coordinates of hwnd
+// to physical screen coordinates via ClientToScreen and updates the registered
+// native UIA entry.
+func UpdateNativeUIAClientState(hwnd uintptr, id uint64, physClip image.Rectangle, physVisibleRects []image.Rectangle, visible, focused bool) {
+	if hwnd == 0 || id == 0 {
+		return
+	}
+	var origin struct{ X, Y int32 }
+	procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&origin)))
+	off := image.Pt(int(origin.X), int(origin.Y))
+	screenRect := physClip.Add(off)
+	var screenVisible []image.Rectangle
+	if physVisibleRects != nil {
+		screenVisible = make([]image.Rectangle, len(physVisibleRects))
+		for i, r := range physVisibleRects {
+			screenVisible[i] = r.Add(off)
+		}
+	}
+	UpdateNativeUIAState(hwnd, id, screenRect, screenVisible, visible, focused)
+}
+
+// UpdateNativeUIAFocus updates only the focus state of a registered native UIA
+// provider on hwnd. Safe to call from any goroutine.
+func UpdateNativeUIAFocus(hwnd uintptr, id uint64, focused bool) {
+	if hwnd == 0 || id == 0 {
+		return
+	}
+	nativeUIAMu.Lock()
+	if m := nativeUIA[hwnd]; m != nil {
+		if e := m[id]; e != nil {
+			e.focused = focused
+		}
+	}
+	nativeUIAMu.Unlock()
+}
+
+// UnregisterNativeUIAProvider removes the native UIA entry registered under
 // (hwnd, id) and revokes its Global Interface Table cookie.
-func UnregisterWebViewUIAProvider(hwnd uintptr, id uint64) {
+func UnregisterNativeUIAProvider(hwnd uintptr, id uint64) {
 	if hwnd == 0 || id == 0 {
 		return
 	}
 	var cookie uint32
-	wvUIAMu.Lock()
-	if m := wvUIA[hwnd]; m != nil {
+	nativeUIAMu.Lock()
+	if m := nativeUIA[hwnd]; m != nil {
 		if e, ok := m[id]; ok {
 			cookie = e.gitCookie
 			delete(m, id)
 			if len(m) == 0 {
-				delete(wvUIA, hwnd)
+				delete(nativeUIA, hwnd)
 			}
 		}
 	}
-	wvUIAMu.Unlock()
+	nativeUIAMu.Unlock()
 	if cookie != 0 {
 		gitRevoke(cookie)
 	}
 }
 
-// snapshotWebViewUIA returns all visible entries for hwnd in deterministic
-// ascending view-ID order without holding wvUIAMu across COM calls.
-func snapshotWebViewUIA(hwnd uintptr) []webViewUIASnapshot {
+// RegisterWebViewUIAProvider is a compatibility alias for RegisterNativeUIAProvider.
+func RegisterWebViewUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
+	RegisterNativeUIAProvider(hwnd, id, provider)
+}
+
+// UpdateWebViewUIAState is a compatibility alias for UpdateNativeUIAState.
+func UpdateWebViewUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, visibleRects []image.Rectangle, visible, focused bool) {
+	UpdateNativeUIAState(hwnd, id, screenRect, visibleRects, visible, focused)
+}
+
+// UnregisterWebViewUIAProvider is a compatibility alias for UnregisterNativeUIAProvider.
+func UnregisterWebViewUIAProvider(hwnd uintptr, id uint64) {
+	UnregisterNativeUIAProvider(hwnd, id)
+}
+
+// snapshotNativeUIA returns all visible entries for hwnd in deterministic
+// ascending view-ID order without holding nativeUIAMu across COM calls.
+func snapshotNativeUIA(hwnd uintptr) []nativeUIASnapshot {
 	if hwnd == 0 {
 		return nil
 	}
-	wvUIAMu.RLock()
-	m := wvUIA[hwnd]
+	nativeUIAMu.RLock()
+	m := nativeUIA[hwnd]
 	if len(m) == 0 {
-		wvUIAMu.RUnlock()
+		nativeUIAMu.RUnlock()
 		return nil
 	}
-	snaps := make([]webViewUIASnapshot, 0, len(m))
+	snaps := make([]nativeUIASnapshot, 0, len(m))
 	for _, e := range m {
 		if e.gitCookie != 0 && e.visible {
-			snaps = append(snaps, webViewUIASnapshot{
+			snaps = append(snaps, nativeUIASnapshot{
 				id:           e.id,
 				gitCookie:    e.gitCookie,
 				screenRect:   e.screenRect,
@@ -267,8 +318,8 @@ func snapshotWebViewUIA(hwnd uintptr) []webViewUIASnapshot {
 			})
 		}
 	}
-	wvUIAMu.RUnlock()
-	slices.SortFunc(snaps, func(a, b webViewUIASnapshot) int {
+	nativeUIAMu.RUnlock()
+	slices.SortFunc(snaps, func(a, b nativeUIASnapshot) int {
 		if a.id < b.id {
 			return -1
 		}
@@ -280,11 +331,11 @@ func snapshotWebViewUIA(hwnd uintptr) []webViewUIASnapshot {
 	return snaps
 }
 
-// winWebViewRootFragment unmarshals the visible WebView2 UIA fragment at index
+// winNativeRootFragment unmarshals the visible native UIA fragment at index
 // idx (0 for first, -1 for last) in deterministic ID order into the caller's
 // COM apartment. Caller owns the returned IRawElementProviderFragment reference.
-func winWebViewRootFragment(hwnd uintptr, idx int) uintptr {
-	snaps := snapshotWebViewUIA(hwnd)
+func winNativeRootFragment(hwnd uintptr, idx int) uintptr {
+	snaps := snapshotNativeUIA(hwnd)
 	if len(snaps) == 0 {
 		return 0
 	}
@@ -304,11 +355,11 @@ func winWebViewRootFragment(hwnd uintptr, idx int) uintptr {
 	return 0
 }
 
-// winEmbeddedWebViewRoots returns a SAFEARRAY(VT_UNKNOWN) of all visible hosted
-// WebView2 UIA providers on hwnd (unmarshaled via GIT into the caller's
+// winEmbeddedNativeRoots returns a SAFEARRAY(VT_UNKNOWN) of all visible hosted
+// native UIA providers on hwnd (unmarshaled via GIT into the caller's
 // apartment) in deterministic order, or 0 when none are registered.
-func winEmbeddedWebViewRoots(hwnd uintptr) uintptr {
-	snaps := snapshotWebViewUIA(hwnd)
+func winEmbeddedNativeRoots(hwnd uintptr) uintptr {
+	snaps := snapshotNativeUIA(hwnd)
 	if len(snaps) == 0 {
 		return 0
 	}
@@ -355,15 +406,15 @@ func callUIAElementFromPoint(fragRoot uintptr, x, y float64, ppRetVal uintptr) u
 	return call(fragRoot, x, y, ppRetVal)
 }
 
-// winWebViewElementFromPoint forwards a screen-coordinate UIA hit-test to a
-// visible, unoccluded hosted WebView2 UIA provider on hwnd using a GIT-marshaled
+// winNativeElementFromPoint forwards a screen-coordinate UIA hit-test to a
+// visible, unoccluded hosted native UIA provider on hwnd using a GIT-marshaled
 // proxy in the calling thread's COM apartment.
-func winWebViewElementFromPoint(hwnd uintptr, x, y float64, ppRetVal uintptr) bool {
+func winNativeElementFromPoint(hwnd uintptr, x, y float64, ppRetVal uintptr) bool {
 	if hwnd == 0 || ppRetVal == 0 {
 		return false
 	}
 	pt := image.Pt(int(x), int(y))
-	snaps := snapshotWebViewUIA(hwnd)
+	snaps := snapshotNativeUIA(hwnd)
 	// Walk in reverse ID order (most recently created on top) for deterministic hits.
 	for i := len(snaps) - 1; i >= 0; i-- {
 		s := snaps[i]
@@ -385,13 +436,13 @@ func winWebViewElementFromPoint(hwnd uintptr, x, y float64, ppRetVal uintptr) bo
 	return false
 }
 
-// winWebViewGetFocus forwards a UIA GetFocus query to a focused hosted WebView2
-// provider on hwnd via a GIT-marshaled proxy in the calling thread's apartment.
-func winWebViewGetFocus(hwnd uintptr, ppRetVal uintptr) bool {
+// winNativeGetFocus forwards a UIA GetFocus query to a focused hosted native
+// UIA provider on hwnd via a GIT-marshaled proxy in the calling thread's apartment.
+func winNativeGetFocus(hwnd uintptr, ppRetVal uintptr) bool {
 	if hwnd == 0 || ppRetVal == 0 {
 		return false
 	}
-	snaps := snapshotWebViewUIA(hwnd)
+	snaps := snapshotNativeUIA(hwnd)
 	for _, s := range snaps {
 		if !s.focused {
 			continue
