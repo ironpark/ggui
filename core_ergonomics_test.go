@@ -96,6 +96,22 @@ func TestRequestFocusInPointerHandlerAndMoveFocus(t *testing.T) {
 		t.Fatalf("after RequestFocus: k1=%v k2=%v, want true/false", k1.focused, k2.focused)
 	}
 
+	// Focus that code moves after a click shows no ring, as in browsers;
+	// after a key it does.
+	if k1.focusVisible {
+		t.Fatal("focus moved by a click is visible")
+	}
+	p.Key("a")
+	p.Post(func() { ggui.RequestFocus(k2) })
+	p.Frame()
+	p.Frame()
+	if !k2.focused || !k2.focusVisible {
+		t.Fatalf("after a key and RequestFocus: k2=%v vis=%v, want true/true", k2.focused, k2.focusVisible)
+	}
+	p.Post(func() { ggui.RequestFocus(k1) })
+	p.Frame()
+	p.Frame()
+
 	// MoveFocus steps forward and backward across painted key targets.
 	p.Post(func() { ggui.MoveFocus(1) })
 	p.Frame()

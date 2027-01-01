@@ -427,7 +427,7 @@ func (in *inputState) applyPendingFocusNow() (awaiting bool) {
 		return false
 	}
 	if r := in.findKeyInScope(h, in.activeScope()); r != nil {
-		in.focus(r, true)
+		in.focus(r, !in.pointerLast)
 		if l := runningLoop(); l != nil {
 			l.canvas.fs().focusRequest = nil
 		}
@@ -443,6 +443,6 @@ func (in *inputState) applyFocusRequest(f *frameState) {
 		return
 	}
 	if r := in.findKeyInScope(h, in.activeScope()); r != nil {
-		in.focus(r, true)
+		in.focus(r, !in.pointerLast)
 	}
 }
