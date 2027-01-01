@@ -26,6 +26,9 @@
 //     ui.NavigationMenuLinkWith constructed without .Name/.BindName/.SetName
 //     or a naming wrapper (ui.Field, ui.FieldCard, ui.FormLabel(...).For(...),
 //     widget.Semantics).
+//   - selfchild: a builder run at mount (View, Reactive, Component, If, Each, ...)
+//     that returns or places the variable its own widget is assigned to, so the
+//     widget becomes its own child.
 package vet
 
 import (
@@ -476,6 +479,7 @@ func runAllChecks(fc *fileContext, diags *[]diagnostic) {
 	checkDiscardedFluent(fc, diags)
 	checkMisplacedRole(fc, diags)
 	checkMissingName(fc, diags)
+	checkSelfChild(fc, diags)
 }
 
 // checkPaintDirect flags calls like child.Paint(dst, ...) inside a Widget.Paint

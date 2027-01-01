@@ -1446,6 +1446,7 @@ files marked `//go:build ignore` or `// +build ignore`.
 | `discardedwidget` | Expression statements discarding a widget or entry constructor result or a value-type fluent setter result. |
 | `discardedfluent` | Expression statements discarding immutable value-fluent results (`ui.*Entry`, `theme.Tokens`/`*theme.Theme`, `i18n.Message`, `ggui.Env`, `Constraints`). |
 | `misplacedrole` | `Expanded`/`Flexible`/`Flex`/`Shrinkable`/`Spacer` in a non-flow container, including through transparent wrappers and local flex items. |
+| `selfchild` | A builder passed to `Component`, `Reactive`, `View`, `If`, `Each` and the like that returns, or places in what it returns, the variable its own widget is assigned to: `list = ggui.View(over, func(bool) ggui.Widget { return list })`. The builder runs when the widget mounts, by when `list` is the `View` itself. Give the inner widget its own variable. |
 | `missingname` | `ui.ButtonWith`, `ui.ToggleWith`, `ui.MenuWith`, or `ui.NavigationMenuLinkWith` constructed without `.Name`/`.BindName`/`.SetName` or a naming wrapper (`ui.Field`, `ui.FieldCard`, `ui.Label.For`, `widget.Semantics`). |
 
 | Flag | Does |
