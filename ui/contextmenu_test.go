@@ -300,3 +300,28 @@ func TestContextMenuOpensFromWhatIsInside(t *testing.T) {
 		}
 	}
 }
+
+// Deeply nested TabStopAround wrappers (e.g. nested ContextMenus) resolve in
+// linear time and stop only at the innermost stop.
+func TestNestedContextMenuTabStopAroundLinear(t *testing.T) {
+	t.Parallel()
+	const depth = 40
+	var tree ggui.Widget = widget.Text("Leaf")
+	for i := range depth {
+		name := "Outer"
+		if i == 0 {
+			name = "Innermost"
+		}
+		tree = ui.ContextMenu(tree, ui.MenuItem("Act", nil)).Name(name)
+	}
+	p := ggui.NewProbe(tree, ggui.Sz(200, 100))
+	defer p.Close()
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	if n, _ := p.Semantics().Focused(); n.Name != "Innermost" {
+		t.Fatalf("focused %q, want Innermost", n.Name)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	if n, _ := p.Semantics().Focused(); n.Name != "Innermost" {
+		t.Fatalf("second Tab focused %q, want Innermost (only stop)", n.Name)
+	}
+}
