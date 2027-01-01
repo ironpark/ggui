@@ -1,6 +1,6 @@
 # GGUI 구조적 리팩토링 계획 개요
 
-기준 시점: `2027-01-02` · 기준 커밋: `89dad323` (`origin/main`, `#116` 반영 완료) · 분석 범위: `2026-12-31` ~ `2027-01-01` 커밋 36건, PR 25건(`#93`–`#121`, 병합 20건 · 오픈 5건 `#117`–`#121`), 3×3 멀티 프로바이더 정적 리뷰 기록 · **계획 교차 검토: Opus (`claude`, high) & Astra High (`codex:implementer`, high) 반영 완료**
+기준 시점: `2027-01-02` · 기준 커밋: `89dad323` (`origin/main`, `#116` 반영 완료) · 분석 범위: `2026-12-31` ~ `2027-01-01` 커밋 36건, PR 25건(`#93`–`#121`, 병합 20건 · P0-1 대체 종료 2건 `#117`/`#121` · 오픈 3건 `#118`–`#120`), 3×3 멀티 프로바이더 정적 리뷰 기록 · **계획 교차 검토: Opus (`claude`, high) & Astra High (`codex:implementer`, high) 반영 완료**
 
 > **문서 구성**
 > - [overview.md](overview.md) — 전체 로드맵, 근거 요약, 오픈 PR(`#117`–`#121`) 통합 순서, 모델 검토 반영 내역, 공통 제약 및 완료 기준
@@ -16,7 +16,7 @@
 
 | 구조적 균열 | 최근 2일간 직접 근거 (커밋/PR) | 반복되는 실패 양상 | 담당 계획 |
 |---|---|---|---|
-| **1. Paint-time 지연 측정 & 수명/슬롯/기록기 단절** | `#104`, `#113`, `#114`, `#117`(OPEN), `#118`(OPEN), `#121`(OPEN) | 미레이아웃 자식 `paintRects` 패닉, `SlotScope` 경로 불일치, `needsEphemeralOwner`↔`resolveOwner` 모순, ownerless 위젯 메모리 누수, `UntrackDo`와 레이아웃 기록기 충돌 | [P0-1](p0.md#p0-1-owner-판정-통일-paint-time-지연-측정-컨텍스트-및-동적-슬롯-수명) |
+| **1. Paint-time 지연 측정 & 수명/슬롯/기록기 단절** | `#104`, `#113`, `#114`, `#117`(CLOSED·P0-1 대체), `#118`(OPEN), `#121`(CLOSED·P0-1 대체) | 미레이아웃 자식 `paintRects` 패닉, `SlotScope` 경로 불일치, `needsEphemeralOwner`↔`resolveOwner` 모순, ownerless 위젯 메모리 누수, `UntrackDo`와 레이아웃 기록기 충돌 | [P0-1](p0.md#p0-1-owner-판정-통일-paint-time-지연-측정-컨텍스트-및-동적-슬롯-수명) |
 | **2. 입력 취소/호버 격리 부재 & Scroll 물리 충돌** | `0e4b803d`, `a8f16e35`, `#106`, `#107`, `#115`, `#119`(OPEN) | `releasePress`가 `PointerUp`을 합성해 취소에도 `OnCommit` 발생, 클립 밖 드래그 vs 언마운트 구분 부재, 드래그 중 타 영역 hover 침입, `phys.animating`이 외부 오프셋 덮어씀 | [P0-2](p0.md#p0-2-코어-입력-프로토콜pointercancel--명시적-hover-격리-및-scrollwidget-외부-오프셋-감지) |
 | **3. `NativeUnderlay` UIA 세대 레이스 · Offload ID 충돌 · `canvas.go` 비대화** | `#110`, `#111`, `#112`, `70b3eb85`, `f1b478a1` | `nativeAttach` 창 전환 시 세대 미검증 UIA 해제 레이스, `nativePlace` 세대 누락, 리스트 prepend/역순 이동 시 offload ID 덮어쓰기, GPU vs `Canvas.Image==nil` 차폐 드리프트 | [P1-1](p1.md#p1-1-nativeunderlay-uia-세대-레이스-선행-수정-독립-긴급-pr), [P1-4](p1.md#p1-4-offload-소유권-슬롯-및-canvasgo-분해--gpuheadless-패리티) |
 | **4. `EnvColor` 무음 미해석 & `Theme.menu` 극성 혼선** | `#100`, `#101`, `#108`, `f4aca4df` | 정적 타입 `color.Color`(`OverlaySpec.Scrim` 등)에 미해석 `EnvColor` 전달이 컴파일 통과, `MenuColorInverted`에서 앱 커스텀 `Var` vs 내장 색 전파 규칙 혼선, retained 스타일 잔류 | [P1-2](p1.md#p1-2-envcolor-이중-방어디버그-런타임--vet-및-thememenu-극성상속-정책) |
@@ -38,17 +38,16 @@
 
 ---
 
-## 3. 오픈 PR(`#117`–`#121`) 연계 및 실행 순서
+## 3. 오픈 PR(`#118`–`#120`) 및 대체 종료 PR(`#117`, `#121`) 연계 순서
 
-`#116`은 이미 `origin/main`(`89dad323`)에 병합되었습니다. 남은 오픈 PR 5건(`#117`–`#121`)과 본 계획의 충돌을 막기 위해 아래 순서를 따릅니다.
+`#116`은 `origin/main`(`89dad323`)에 병합되었고, **`#117`과 `#121`은 P0-1로 구조적 대체(테스트 및 `Co-authored-by` 계승)하기로 안내하고 종료**했습니다. 남은 오픈 PR 3건(`#118`–`#120`)과 본 계획의 실행 순서는 아래와 같습니다.
 
 ```mermaid
 flowchart LR
     subgraph OpenPRs["오픈 PR 선반영 순서"]
         direction TB
-        O1["#118 (width=0 패닉)<br/>→ #117 (리베이스: messagescroller_draw_test.go:56)"]
-        O2["#121 (+ resolveOwnerIn 선반영 권장)"]
-        O3["#119 (TabStopAround 메모화) → #120 (중복 커밋 제거 · 테마 원복)"]
+        O1["#118 (width=0 패닉)<br/>#116 위로 리베이스 후 머지"]
+        O3["#119 (TabStopAround 메모화) → #120 (중복 커밋 제거 · 테마 원복 · SpareHeight 가드)"]
     end
 
     P11["P1-1 (독립 선행)<br/>NativeUnderlay UIA 세대 레이스 수정"]
@@ -56,8 +55,7 @@ flowchart LR
     P21["P2-1 (독립)<br/>xutil 수치 헬퍼 · 계약표"]
     P23["P2-3 (독립)<br/>전역 테스트 격리 · CI 진단"]
 
-    O1 --> P01["P0-1<br/>resolveOwnerIn · Paint 측정 · BindSpans 수명"]
-    O2 --> P01
+    O1 --> P01["P0-1 (#117/#121 대체 흡수)<br/>resolveOwnerIn · Paint 측정 · BindSpans 수명"]
     O3 --> P02a["P0-2a<br/>PointerCancel · 명시적 Hover 격리"]
     P01 --> P02a
     P12["P1-2<br/>EnvColor 이중 방어 · Theme.menu"] --> P13["P1-3<br/>ui/menu 4-파일 분해 · 리스트 분리"]
@@ -69,14 +67,14 @@ flowchart LR
     P11 --> P14
 ```
 
-| 오픈 PR | 현재 상태 | 본 계획과의 관계 및 머지 전 확인 사항 |
+| PR | 현재 상태 | 본 계획과의 관계 및 처리 방침 |
 |---|---|---|
 | `#116` (`EndFade`) | **MERGED** (`89dad323`) | 완료 (`messagescroller_draw_test.go`에 추가됨) |
-| `#118` (`MessageScroller` width=0) | OPEN | `#116` 위에 리베이스 후 **가장 먼저 머지**(크래시 긴급 수정). |
-| `#117` (`InternalMeasureInPaint`) | OPEN | `#118` 머지 후 `messagescroller_draw_test.go:56` 충돌 해소하여 머지 → 이후 P0-1에서 `Canvas.InternalMeasureChild`로 통합(stable 슬롯 재진입·역순 복원·world 일치 포함). |
-| `#121` (`ComponentWidget` ownerless) | OPEN | **머지 전 또는 동시 수정 권장**: `needsEphemeralOwner`가 `env`를 보지 않아 Paint 중 첫 측정 시 `ephemeral=true, scopeOwner=nil` 고착 발생 → `resolveOwnerIn(env)` 통일을 함께 반영([P0-1 §3.1](p0.md#31-owner-판정-단일화-resolveownerinenv--121-모순-선결-해소)). |
-| `#119` (`ContextMenu` 키보드/`TabStopAround`) | OPEN | 머지 전 `focus.go:315–334` 중첩 `TabStopAround` 반복 재귀 메모화(또는 역순 계산) 점검 권장. |
-| `#120` (`MenuStyle.Bar`/`Edge`/`SpareHeight`) | OPEN | `#119` 머지 후 중복 커밋 제거; `ui/menu_style.go:126–133`에서 기본 테마 복귀 시 `Edge`/`SpareHeight` 잔류(양수만 설정하는 문제) 보완 권장. |
+| `#117` (`InternalMeasureInPaint`) | **CLOSED** (P0-1 대체) | 임시 `InternalMeasureInPaint` 대신 P0-1 PR 1의 `Canvas.InternalMeasureChild`로 통합 해결. `TestMessageScrollerRowMeasuredInPaintFollowsTheWidth` 및 `Co-authored-by` 계승. |
+| `#121` (`ComponentWidget` ownerless) | **CLOSED** (P0-1 대체) | `needsEphemeralOwner` 모순 및 `RichText.BindSpans` 반복 누수까지 포함해 P0-1 PR 1(`resolveOwnerIn(env)`) + PR 2(`slotOwnerKey`)로 해결. `TestOwnerlessComponentEndsWithItsSurroundings` 및 `Co-authored-by` 계승. |
+| `#118` (`MessageScroller` width=0) | **OPEN** | `#116` 위로 `messagescroller_draw_test.go` 리베이스 후 즉시 머지(P0-1과 독립된 필수 크래시 수정). |
+| `#119` (`ContextMenu` 키보드/`TabStopAround`) | **OPEN** | `focus.go:315–334` 중첩 `TabStopAround` 반복 재귀 메모화(또는 역순 계산) 보완 후 머지. |
+| `#120` (`MenuStyle.Bar`/`Edge`/`SpareHeight`) | **OPEN** | `#119` 머지 후 리베이스(중복 커밋 제거), `ui/menu_style.go:126–133` 기본 테마 복귀 시 `Edge`/`SpareHeight` 원복 및 `PopupWidget.SpareHeight` 비유한 가드 보완 후 머지. |
 
 ---
 
@@ -86,7 +84,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | **선행 긴급** | [P1-1](p1.md#p1-1-nativeunderlay-uia-세대-레이스-선행-수정-독립-긴급-pr) | `underlayView` `uiaGen`/`uiaEndedGen` 분리 + `nativePlace` 세대 전달(현존 레이스 제거) | 중간 | 없음 | 1 PR |
 | **선행 독립** | [P0-2b](p0.md#23-scrollwidget-외부-오프셋-쓰기-감지-p0-2b--독립-pr) | `ScrollWidget` 바인딩 외부 쓰기 감지(Layout/Paint/Adopt/jumpTo/wheelStep/settle 일관화) | 중간 | 없음 | 1 PR |
-| **P0** | [P0-1](p0.md#p0-1-owner-판정-통일-paint-time-지연-측정-컨텍스트-및-동적-슬롯-수명) | ① `resolveOwnerIn(env)` + `Canvas.InternalMeasureChild` + `ggui_debug` Unlaid 가드(PR 1), ② `RichText.BindSpans` `slotOwnerKey` 증분 수명 정리(PR 2) | 높음 | `#118`, `#117`, `#121` | 2 PR |
+| **P0** | [P0-1](p0.md#p0-1-owner-판정-통일-paint-time-지연-측정-컨텍스트-및-동적-슬롯-수명) | ① `resolveOwnerIn(env)` + `Canvas.InternalMeasureChild` + `ggui_debug` Unlaid 가드(PR 1, `#117`/`#121` 회귀 테스트 계승), ② `RichText.BindSpans` `slotOwnerKey` 증분 수명 정리(PR 2) | 높음 | `#118` | 2 PR |
 | **P0** | [P0-2a](p0.md#21-pointercancel-이벤트-및-cancelpress-경로-일원화-p0-2a--pr-1) | `PointerCancel` (`pressPainted`·`cancelPress` 표·늦은 Up 소비·비-`Interactive` 10곳 점검) + 명시적 Hover 격리(조상 유지) | 높음 | `#119`, `#120`, P0-1 | 2 PR |
 | **P1** | [P1-2](p1.md#p1-2-envcolor-이중-방어디버그-런타임--vet-및-thememenu-극성상속-정책) | `ggui_debug` `Canvas` `IsEnvColor` 검사(주 방어) + `vet` `unresolvedcolor`(보조) + `Theme.menu` 극성 명문화/`WithMenu` | 중간 | 없음 | 2 PR |
 | **P1** | [P1-3](p1.md#p1-3-uimenu-4-파일-분해-및-selectcombobox-공용-리스트-경계-분리) | `ui/menu.go` 4-파일 분해(`menu.go`/`menu_nav.go`/`menu_viewport.go`/`menu_chrome.go`), `menuRowsProvider` 타입 강제, `Combobox`/`Select` 모드-스타일 분리 | 중간 | `#120`, P0-1, P0-2a, P0-2b, P1-2 | 2 PR |
