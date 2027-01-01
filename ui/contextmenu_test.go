@@ -350,7 +350,6 @@ func TestContextMenuActionMovesTheFocus(t *testing.T) {
 	p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
 	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
 	p.Settle(time.Second)
-	p.Frame()
 	if got := focusedName(t, p); got != "One" {
 		t.Fatalf("with nothing to take the focus it went to %q, not back to the button", got)
 	}

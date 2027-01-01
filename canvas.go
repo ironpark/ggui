@@ -553,6 +553,7 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.nativeSlots = f.nativeSlots[:0]
 	f.nativeTileMask = 0
 	f.focusRequestFromPaint = false
+	f.fallbackFocusRequest = nil
 	f.savedFocusRequest = nil
 	clear(f.consumedFocusRefs)
 	f.consumedFocusRefs = f.consumedFocusRefs[:0]
@@ -580,6 +581,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 		f.focusRequest = f.savedFocusRequest
 	}
 	f.focusRequestFromPaint = false
+	f.fallbackFocusRequest = nil
 	f.savedFocusRequest = nil
 	f.focusClaim = nil
 	for _, ref := range f.consumedFocusRefs {
@@ -621,6 +623,7 @@ func (f *frameState) endPass() {
 	f.offloadHasSprite = nil
 	f.offloadForceUpload = false
 	f.focusRequestFromPaint = false
+	f.fallbackFocusRequest = nil
 	f.savedFocusRequest = nil
 	clear(f.consumedFocusRefs)
 	f.consumedFocusRefs = f.consumedFocusRefs[:0]
@@ -1105,7 +1108,8 @@ func (c *Canvas) FocusStale() bool {
 // looks among the key regions painted so far this frame, so a container
 // asks it after painting where h would be, and reports whether it found
 // one. Focus asked for by code or by what was painted before, as a menu's
-// action does that opens a field, is not taken from where it goes.
+// action does that opens a field, wins when that target is painted; if not,
+// focus falls back to the restored handler in the same frame.
 func (c *Canvas) RestoreFocus(h KeyHandler) bool {
 	if c == nil || h == nil {
 		return false
@@ -1116,6 +1120,8 @@ func (c *Canvas) RestoreFocus(h KeyHandler) bool {
 		if hit.key != nil && (xutil.Same(hit.key, h) || id != nil && xutil.Same(hit.id, id)) {
 			if f.focusRequest == nil {
 				c.RequestFocus(hit.key)
+			} else {
+				f.fallbackFocusRequest = hit.key
 			}
 			return true
 		}

@@ -21,6 +21,7 @@ type paintedInput struct {
 	// ends.
 	withins, prevWithins  []withinEntry
 	focusRequest          KeyHandler
+	fallbackFocusRequest  KeyHandler // RestoreFocus target used when focusRequest is absent from the frame
 	savedFocusRequest     KeyHandler // pre-paint focusRequest saved before paint overwrites it
 	focusRequestFromPaint bool
 	focusClaim            *FocusRef   // a Focus waiting for the next key region painted

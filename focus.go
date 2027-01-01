@@ -545,11 +545,18 @@ func (in *inputState) applyPendingFocusNow() (awaiting bool) {
 
 func (in *inputState) applyFocusRequest(f *frameState) {
 	h := f.focusRequest
+	fallback := f.fallbackFocusRequest
 	f.focusRequest = nil
-	if h == nil {
-		return
+	f.fallbackFocusRequest = nil
+	if h != nil {
+		if r := in.findKeyInScope(h, in.activeScope()); r != nil {
+			in.focus(r, !in.pointerLast)
+			return
+		}
 	}
-	if r := in.findKeyInScope(h, in.activeScope()); r != nil {
-		in.focus(r, !in.pointerLast)
+	if fallback != nil {
+		if r := in.findKeyInScope(fallback, in.activeScope()); r != nil {
+			in.focus(r, !in.pointerLast)
+		}
 	}
 }
