@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"slices"
 	"testing"
+	"time"
 
 	. "github.com/ironpark/ggui"
 )
@@ -243,5 +244,152 @@ func TestNativeViewFocus(t *testing.T) {
 	rest(t, p)
 	if focused() {
 		t.Error("an ended lease focused the view")
+	}
+}
+
+type attacherView struct {
+	osView
+	canAttach bool
+	moved     int
+}
+
+func (v *attacherView) CanAttach() bool { return v.canAttach }
+func (v *attacherView) WindowMoved()    { v.moved++ }
+
+// NativeHost.Detach releases the active lease without closing the host, and
+// NativeAttacher.CanAttach gates re-attach without stealing a live lease.
+func TestNativeHostDetachAndCanAttach(t *testing.T) {
+	var log []string
+	v := &attacherView{osView: osView{log: &log}, canAttach: true}
+	h := NewNativeHost(v)
+	defer h.Close()
+
+	at := Rct(Pt(10, 20), Sz(100, 80))
+	p := underlayProbe(t, h, &at, Rct(Pt(10, 20), Sz(100, 30)))
+	rest(t, p)
+	wantLog(t, "initial", &log, "attach", "show")
+	if v.at.Scale != 1 || v.placed.Scale != 1 {
+		t.Errorf("scales = attach %v / place %v, want 1", v.at.Scale, v.placed.Scale)
+	}
+	wantRegion := []image.Rectangle{image.Rect(10, 50, 110, 100)}
+	if !slices.Equal(v.placed.Region, wantRegion) {
+		t.Errorf("placement Region = %v, want %v", v.placed.Region, wantRegion)
+	}
+	firstLease := v.at.Lease
+
+	// Detach while CanAttach is true: old lease ends, next frame re-attaches.
+	h.Detach()
+	if firstLease.Live() {
+		t.Error("lease stayed live after Detach")
+	}
+	rest(t, p)
+	wantLog(t, "re-attached after Detach", &log, "attach")
+	if !v.at.Lease.Live() || v.at.Lease == firstLease {
+		t.Error("re-attach did not issue a fresh live lease")
+	}
+
+	// Detach while CanAttach is false: slot goes opaque and Attach waits for Invalidate.
+	v.canAttach = false
+	h.Detach()
+	rest(t, p)
+	wantLog(t, "suspended", &log)
+	if !p.Opaque() || len(p.PassThrough()) != 0 {
+		t.Errorf("suspended slot kept hole: opaque=%v pt=%v", p.Opaque(), p.PassThrough())
+	}
+	paintAgain(t, p)
+	wantLog(t, "still suspended on repaint", &log)
+
+	// Re-enabling CanAttach + Invalidate brings the view back.
+	v.canAttach = true
+	h.Invalidate()
+	rest(t, p)
+	wantLog(t, "resumed", &log, "attach")
+	if p.Opaque() || !slices.Equal(p.PassThrough(), wantRegion) {
+		t.Errorf("resumed slot state: opaque=%v pt=%v", p.Opaque(), p.PassThrough())
+	}
+
+	// Mutating NativePlacement.Region in place must not corrupt core's stored region.
+	v.placed.Region[0] = image.Rect(999, 999, 1000, 1000)
+	h.Invalidate()
+	rest(t, p)
+	if !slices.Equal(v.placed.Region, wantRegion) {
+		t.Errorf("mutating placement Region corrupted stored region on re-place: got %v, want %v", v.placed.Region, wantRegion)
+	}
+	if !slices.Equal(p.PassThrough(), wantRegion) {
+		t.Errorf("mutating placement Region altered pass-through: %v", p.PassThrough())
+	}
+
+	// Detach after Close is a harmless no-op and never re-attaches.
+	h.Close()
+	h.Detach()
+	paintAgain(t, p)
+	wantLog(t, "after Close+Detach", &log)
+}
+
+// A NativeHost created off-UI-thread whose CanAttach starts false must still
+// wake its mounted window when Invalidate is called once ready.
+func TestNativeHostInitialCanAttachFalseWakesOnInvalidate(t *testing.T) {
+	var log []string
+	v := &attacherView{osView: osView{log: &log}, canAttach: false}
+	var h *NativeHost
+	done := make(chan struct{})
+	go func() {
+		h = NewNativeHost(v)
+		close(done)
+	}()
+	<-done
+	defer h.Close()
+
+	at := Rct(Pt(10, 20), Sz(100, 80))
+	p := underlayProbe(t, h, &at)
+	rest(t, p)
+	wantLog(t, "initial refused", &log)
+	if !p.Opaque() {
+		t.Fatal("refused slot should remain opaque")
+	}
+
+	// Flip CanAttach and call Invalidate; the idle probe window must wake and attach.
+	v.canAttach = true
+	h.Invalidate()
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Painted == FrameSkipped {
+		t.Fatal("Invalidate did not wake window that refused initial CanAttach")
+	}
+	rest(t, p)
+	wantLog(t, "attached after Invalidate", &log, "attach", "show")
+	if p.Opaque() {
+		t.Fatal("slot remained opaque after CanAttach became true and Invalidate ran")
+	}
+}
+
+// Deferred present hooks and pass-through queries work via the generic
+// WindowProbe API without WebView-named methods.
+func TestWindowProbeGenericNativePresentHooks(t *testing.T) {
+	var log []string
+	v := &osView{log: &log}
+	h := NewNativeHost(v)
+	defer h.Close()
+
+	at := Rct(Pt(0, 0), Sz(80, 60))
+	p := underlayProbe(t, h, &at)
+	p.SetDeferredPresents(true)
+	p.Step(0)
+	wantLog(t, "before flush", &log, "attach")
+	if p.SyncPresents() == 0 {
+		t.Fatal("expected at least one queued sync present")
+	}
+	p.DropPresents()
+	wantLog(t, "after drop", &log)
+
+	at.Origin = Pt(12, 14)
+	p.Window().Repaint()
+	p.Step(16 * time.Millisecond)
+	p.FlushPresents()
+	wantLog(t, "after flush", &log, "show")
+	if p.Opaque() {
+		t.Error("expected transparent surface after FlushPresents")
+	}
+	if got, want := p.PassThrough(), []image.Rectangle{image.Rect(12, 14, 92, 74)}; !slices.Equal(got, want) {
+		t.Errorf("PassThrough() = %v, want %v", got, want)
 	}
 }

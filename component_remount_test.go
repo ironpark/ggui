@@ -197,3 +197,45 @@ func TestComponentViewReactiveIfRemountAfterOwnerDispose(t *testing.T) {
 		t.Fatalf("after mount2 close: compCleanups=%d, want 2", compCleanups)
 	}
 }
+
+// laidLeaf notes whether it was laid out.
+type laidLeaf struct {
+	*block
+	laid bool
+}
+
+func (l *laidLeaf) Layout(c Constraints, env Env) Size {
+	l.laid = true
+	return l.block.Layout(c, env)
+}
+
+// A component measured without an owner, as a row that a list measures while
+// it paints, is mounted again under the first owner there is. The child of
+// that mount is laid out, however often the one before it was measured.
+func TestComponentMountedUnderAnOwnerLaysOutItsNewChild(t *testing.T) {
+	t.Parallel()
+
+	leaf := func() Widget { return &laidLeaf{block: sized(30, 15)} }
+	for name, w := range map[string]*ComponentWidget{
+		"Component": Component(func(Build) Widget { return leaf() }),
+		"Reactive":  Reactive(leaf),
+	} {
+		t.Run(name, func(t *testing.T) {
+			cons := Loose(Sz(100, 100))
+			w.Layout(cons, Env{})
+			w.Layout(cons, Env{})
+			bare := w.child
+
+			p := NewProbe(Empty(), Sz(100, 100))
+			defer p.Close()
+			p.Frame()
+			reactive.WithOwner(p.owner, func() { w.Layout(cons, Env{}) })
+			if w.child == bare {
+				t.Fatal("the component was not mounted again")
+			}
+			if !w.child.(*laidLeaf).laid {
+				t.Error("the child of the second mount was not laid out")
+			}
+		})
+	}
+}

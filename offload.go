@@ -122,6 +122,13 @@ func (c *Canvas) SupportsOffloadFrames() bool {
 	return c != nil && c.fs().offloadCaps.Frames
 }
 
+// SupportsOffloadClipFade reports whether the compositor Offload hands
+// motion to supports feathered clip edges (MotionLayer.ClipFade). Ask it
+// once SupportsOffload says yes.
+func (c *Canvas) SupportsOffloadClipFade() bool {
+	return c != nil && c.fs().offloadCaps.ClipFade
+}
+
 // SupportsResidentOffloadSprites reports whether the compositor Offload hands
 // motion to accepts keyed MotionSprite and MotionFrames layers without CPU
 // pixels once resident on this surface, and answers residency via

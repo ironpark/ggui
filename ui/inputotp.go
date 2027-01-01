@@ -75,6 +75,7 @@ type InputOTPWidget struct {
 	lastText             string
 	rect                 ggui.Rect
 	blink                time.Time
+	caretLayer           uint64
 	winBlurred           bool
 	reduced              bool
 	dragAnchor           int
@@ -372,9 +373,7 @@ func (o *InputOTPWidget) paintSlots(d *ggui.Canvas, r ggui.Rect, state widget.Te
 		}
 		o.paintSlotLabel(d, i, at, ink.fg, len(runes))
 		if i == active && selected && i >= len(runes) && !state.Composing {
-			if alpha := o.caretAlpha(); alpha > 0 {
-				d.FillRect(caret, fade(ink.fg, alpha))
-			}
+			o.paintCaret(d, caret, ink.fg)
 		}
 	}
 	return caret
@@ -469,6 +468,72 @@ func (o *InputOTPWidget) paintSlotLabel(d *ggui.Canvas, i int, at ggui.Rect, fg 
 	d.Clip(at).Paint(o.labels[i], ggui.Rct(at.Center().Add(ggui.Pt(-sz.W/2, -sz.H/2)), sz))
 }
 
+const (
+	otpCaretPeriod  = time.Second
+	otpCaretTimeout = 10 * time.Second
+)
+
+// paintCaret draws the fake OTP caret, handing its fade-blink cycle to the OS
+// compositor when supported so the window submits zero GPU frames while idle.
+func (o *InputOTPWidget) paintCaret(d *ggui.Canvas, caret ggui.Rect, fg color.Color) {
+	if o.reduced {
+		d.FillRect(caret, fg)
+		return
+	}
+	now := ggui.FrameTime()
+	if !ggui.WindowFocused() {
+		o.winBlurred = true
+		d.FillRect(caret, fg)
+		return
+	}
+	if o.winBlurred {
+		o.winBlurred = false
+		o.blink = now
+	}
+	if o.blink.IsZero() || now.Before(o.blink) {
+		o.blink = now
+	}
+	if now.Sub(o.blink) >= otpCaretTimeout {
+		d.FillRect(caret, fg)
+		return
+	}
+	if d.SupportsOffload() {
+		if o.caretLayer == 0 {
+			o.caretLayer = ggui.NextNativeLoopID()
+		}
+		if d.Offload(caret, ggui.OffloadSpec{
+			ID: o.caretLayer,
+			Layers: []ggui.MotionLayer{{
+				ID: o.caretLayer,
+				Content: ggui.MotionContent{
+					Kind:  ggui.MotionRect,
+					Color: color.NRGBAModel.Convert(fg).(color.NRGBA),
+				},
+				Tracks: []ggui.MotionTrack{{
+					Property: ggui.MotionOpacity,
+					Values:   []float32{1, 0, 0, 1, 1},
+					Times:    []float32{0, 0.2, 0.5, 0.7, 1},
+					Eases: []ggui.MotionEase{
+						{Kind: ggui.MotionLinear},
+						{Kind: ggui.MotionLinear},
+						{Kind: ggui.MotionLinear},
+						{Kind: ggui.MotionLinear},
+					},
+					Duration: otpCaretPeriod,
+					Repeat:   float64(otpCaretTimeout / otpCaretPeriod),
+					Hold:     true,
+					Begin:    o.blink,
+				}},
+			}},
+		}) {
+			return
+		}
+	}
+	if alpha := o.caretAlpha(); alpha > 0 {
+		d.FillRect(caret, fade(fg, alpha))
+	}
+}
+
 // caretAlpha is the opacity of the fake caret now, and asks for the frame
 // in which it next changes. It follows shadcn's caret-blink over one
 // second: out over the first fifth, gone until the half, back in over the
@@ -477,10 +542,6 @@ func (o *InputOTPWidget) caretAlpha() float64 {
 	if o.reduced {
 		return 1
 	}
-	const (
-		period       = time.Second
-		blinkTimeout = 10 * time.Second
-	)
 	now := ggui.FrameTime()
 	if !ggui.WindowFocused() {
 		o.winBlurred = true
@@ -490,29 +551,28 @@ func (o *InputOTPWidget) caretAlpha() float64 {
 		o.winBlurred = false
 		o.blink = now
 	}
-	since := now.Sub(o.blink)
-	if since < 0 {
+	if o.blink.IsZero() || now.Before(o.blink) {
 		o.blink = now
-		since = 0
 	}
-	if since >= blinkTimeout {
+	since := now.Sub(o.blink)
+	if since >= otpCaretTimeout {
 		return 1
 	}
-	phase := since % period
+	phase := since % otpCaretPeriod
 	cycle := now.Add(-phase)
 	const frame = time.Second / 60
 	switch {
-	case phase < period/5:
+	case phase < otpCaretPeriod/5:
 		ggui.WakeAt(now.Add(frame))
-		return 1 - float64(phase)/float64(period/5)
-	case phase < period/2:
-		ggui.WakeAt(cycle.Add(period / 2))
+		return 1 - float64(phase)/float64(otpCaretPeriod/5)
+	case phase < otpCaretPeriod/2:
+		ggui.WakeAt(cycle.Add(otpCaretPeriod / 2))
 		return 0
-	case phase < period*7/10:
+	case phase < otpCaretPeriod*7/10:
 		ggui.WakeAt(now.Add(frame))
-		return float64(phase-period/2) / float64(period/5)
+		return float64(phase-otpCaretPeriod/2) / float64(otpCaretPeriod/5)
 	default:
-		ggui.WakeAt(cycle.Add(period))
+		ggui.WakeAt(cycle.Add(otpCaretPeriod))
 		return 1
 	}
 }
@@ -600,7 +660,7 @@ func (o *InputOTPWidget) Adopt(prev any) {
 	o.inter.Adopt(&p.inter)
 	o.input.Adopt(p.input)
 	o.dragAnchor = p.dragAnchor
-	o.blink, o.winBlurred = p.blink, p.winBlurred
+	o.blink, o.caretLayer, o.winBlurred = p.blink, p.caretLayer, p.winBlurred
 }
 
 // slotBorderSpec is a line of width and color around one InputOTP slot in

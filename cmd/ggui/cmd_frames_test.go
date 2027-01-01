@@ -98,9 +98,11 @@ func TestTheSummaryNamesWhatMadeFramesWhole(t *testing.T) {
 	a, b := rec(1, 0, 0, 0, "unplaced"), rec(1, 60, 600, 300, "unplaced")
 	b.Dirtiers = map[string]int64{"dirty(signal) app.poll @link.go:42": 7}
 	b.Lost = map[string]int64{"Spinner (transform)": 3}
+	b.Offloaded = 12
+	b.OffloadRefused = map[string]int64{"in a layer ui.(*SpinnerWidget).Paint @spinner.go:150 (in widget.(*OpacityWidget).Paint @composite.go:456)": 4}
 	var out bytes.Buffer
 	printFrameSummary(&out, sumIntervals(frameIntervals([]frameRecord{a, b})), 5)
-	for _, want := range []string{"10.00 frames/s", "whole", "50.0%", "unplaced", "app.poll @link.go:42", "Spinner (transform)"} {
+	for _, want := range []string{"10.00 frames/s", "whole", "50.0%", "unplaced", "app.poll @link.go:42", "Spinner (transform)", "offloaded 12", "in a layer ui.(*SpinnerWidget).Paint"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("summary lacks %q:\n%s", want, out.String())
 		}

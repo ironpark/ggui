@@ -562,6 +562,12 @@ func (c *ComponentWidget) ensureMounted() {
 		m := c.mount
 		c.mount = nil
 		m()
+		// A component laid out without an owner keeps the child of that
+		// mount and its measurement. Mounted under one it has another child,
+		// which that measurement is not of: taken for its own, the child
+		// would be painted without ever being laid out.
+		c.cw.valid = false
+		c.cw.clearChecked()
 	}
 }
 

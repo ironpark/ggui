@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"image"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -155,6 +156,13 @@ type (
 	nativeAttachChecker interface {
 		nativeCanAttach(w *Window, underlay bool) bool
 	}
+
+	// nativeFocusObserver is notified whenever the host's focused state
+	// changes, so adapters (such as Windows NativeAutomation) can keep OS
+	// accessibility focus synchronized without waiting for a layout change.
+	nativeFocusObserver interface {
+		nativeFocusStateChanged(focused bool)
+	}
 )
 
 // nativeSlot is what a view's slot is, for a nativeSlotter.
@@ -247,22 +255,27 @@ type nativeKey struct {
 // as long as the view, across windows; the view's owner releases it before
 // it ends the view.
 type nativeHost struct {
-	view    nativeView
-	focused *StateValue[bool]
-	input   *nativeInput
-	now     func() time.Time // time.Now, but for a test's clock; see clock
+	view        nativeView
+	focused     *StateValue[bool]
+	focusedAtom atomic.Bool
+	input       *nativeInput
+	now         func() time.Time // time.Now, but for a test's clock; see clock
 
 	// framed is the lease generation a new frame was announced under
 	// (nativeLease.frameReady) until its window takes it up; 0 for none.
 	framed atomic.Uint64
+	// syncRequested forces the next reconcile to run Place even when geometry
+	// did not change (e.g. an async NativeAutomation provider became ready).
+	syncRequested atomic.Bool
 
 	// slot is what a nativeSlotter was last told. UI goroutine.
 	slot nativeSlot
 
 	mu        sync.Mutex
 	owner     *Window
-	lastOwner *Window // the window to tell when it has none
-	gen       uint64  // the lease's; every change of owner moves it on
+	lastOwner *Window   // the window to tell when it has none
+	refused   []*Window // windows currently mounting this host whose CanAttach returned false
+	gen       uint64    // the lease's; every change of owner moves it on
 	mode      nativeMode
 	released  bool
 	// inputStale is set when the lease ended off the window's UI goroutine,
@@ -351,12 +364,20 @@ func (l nativeLease) frameReady() {
 	w.wakeFrame()
 }
 
+func (h *nativeHost) setFocusedState(focused bool) {
+	h.focusedAtom.Store(focused)
+	reactive.Set(h.focused, focused)
+	if obs, ok := h.view.(nativeFocusObserver); ok {
+		obs.nativeFocusStateChanged(focused)
+	}
+}
+
 // focusChanged reports the OS focus coming to the view, or leaving it. A
 // texture view has no focus but ggui's, which the host knows of itself.
 func (l nativeLease) focusChanged(focused bool) {
 	h, w := l.h, l.w
 	l.post(func() {
-		reactive.Set(h.focused, focused)
+		h.setFocusedState(focused)
 		if focused {
 			w.onNativeFocused(h)
 		}
@@ -399,6 +420,7 @@ func (h *nativeHost) attach(w *Window, target nativeTarget, underlay bool) (nati
 	// A view that would not attach here is not taken from the window that
 	// shows it.
 	if c, ok := h.view.(nativeAttachChecker); ok && !c.nativeCanAttach(w, underlay) {
+		h.noteRefused(w)
 		return nativeNone, 0, false, false
 	}
 
@@ -418,6 +440,7 @@ func (h *nativeHost) attach(w *Window, target nativeTarget, underlay bool) (nati
 	h.owner = w
 	if w != nil {
 		h.lastOwner = w
+		h.removeRefusedLocked(w)
 	}
 	// mode stays what it was until the view answers: letting go of the keys
 	// held in old goes by it.
@@ -431,7 +454,7 @@ func (h *nativeHost) attach(w *Window, target nativeTarget, underlay bool) (nati
 		h.input.releaseKeys()
 		h.input.leavePointer()
 		h.setViewFocused(false)
-		reactive.Set(h.focused, false)
+		h.setFocusedState(false)
 		runOnOwnerUI(old, true, func() {
 			old.natives.forget(h)
 			old.markDirty(dirtyOther)
@@ -482,7 +505,7 @@ func (h *nativeHost) detachLease(w *Window) bool {
 	// the window yet.
 	h.setViewFocused(false)
 	h.view.nativeDetach()
-	reactive.Set(h.focused, false)
+	h.setFocusedState(false)
 	w.natives.noteSlot(h, nativeSlot{pixels: h.slot.pixels, scale: h.slot.scale})
 	return true
 }
@@ -501,13 +524,20 @@ func (h *nativeHost) detachFrom(w *Window) {
 // next to attach it, whichever comes first. It returns the window that had
 // the lease and the last to have one.
 func (h *nativeHost) endLease() (owner, lastOwner *Window) {
+	owner, lastOwner, _ = h.endLeaseGen()
+	return owner, lastOwner
+}
+
+// endLeaseGen ends h's lease like endLease and also returns the generation
+// that just ended so callers can tear down only state belonging to that lease.
+func (h *nativeHost) endLeaseGen() (owner, lastOwner *Window, endedGen uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	owner, lastOwner = h.owner, h.lastOwner
+	owner, lastOwner, endedGen = h.owner, h.lastOwner, h.gen
 	h.gen++
 	h.owner = nil
 	h.inputStale = true
-	return owner, lastOwner
+	return owner, lastOwner, endedGen
 }
 
 // endLeaseIf ends l, if it is h's lease still, on its window's UI goroutine.
@@ -550,7 +580,7 @@ func (h *nativeHost) end() {
 			owner.natives.forget(h)
 			owner.markDirty(dirtyOther)
 		}
-		reactive.Set(h.focused, false)
+		h.setFocusedState(false)
 	})
 }
 
@@ -567,7 +597,7 @@ func (h *nativeHost) resetStaleInput() {
 		return
 	}
 	h.input.resetInput()
-	reactive.Set(h.focused, false)
+	h.setFocusedState(false)
 }
 
 // owners returns the window that holds h and the last that did.
@@ -575,6 +605,48 @@ func (h *nativeHost) owners() (owner, lastOwner *Window) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.owner, h.lastOwner
+}
+
+func (h *nativeHost) noteRefused(w *Window) {
+	if w == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.released || slices.Contains(h.refused, w) {
+		return
+	}
+	h.refused = append(h.refused, w)
+}
+
+func (h *nativeHost) clearRefused(w *Window) {
+	if w == nil {
+		return
+	}
+	h.mu.Lock()
+	h.removeRefusedLocked(w)
+	h.mu.Unlock()
+}
+
+func (h *nativeHost) removeRefusedLocked(w *Window) {
+	for i := 0; i < len(h.refused); i++ {
+		if h.refused[i] == w {
+			h.refused[i] = h.refused[len(h.refused)-1]
+			h.refused[len(h.refused)-1] = nil
+			h.refused = h.refused[:len(h.refused)-1]
+			return
+		}
+	}
+}
+
+func (h *nativeHost) wakeTargets() (owner, lastOwner *Window, waiting []*Window) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	owner, lastOwner = h.owner, h.lastOwner
+	if len(h.refused) > 0 {
+		waiting = slices.Clone(h.refused)
+	}
+	return owner, lastOwner, waiting
 }
 
 // isReleased reports whether h was released.

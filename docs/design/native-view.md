@@ -136,7 +136,7 @@ func (NativeLease) SendKey(key KeyboardKey, mods Mods, repeat bool)
 | `NativeWindowMover` | `WindowMoved()` | 팝업을 화면 좌표로 띄우는 뷰 | `WindowMoveView` |
 | `NativeFramer` | `DrainFrame()` | 다른 스레드에서 만든 프레임을 UI 고루틴에서 올리는 뷰 | `PaintDrainer` |
 | `NativeCompositionLoser` | `CompositionLost()` | `Composition`을 쓰는 뷰 | `OnDCompHostRemoved` |
-| `NativeAutomation` | `AutomationProvider() uintptr` | Windows에서 자기 UIA 트리를 가진 뷰 | `a11ybridge.RegisterWebViewUIAProvider` |
+| `NativeAutomation` | `AutomationProvider() uintptr` | Windows에서 자기 UIA 트리를 가진 뷰 | `a11ybridge.RegisterNativeUIAProvider` |
 
 `VisibleRegionView`는 `NativePlacement.Region`으로 합친다. 팝업, 쿠키, 확장 인터페이스는 웹뷰 모듈로 간다.
 
@@ -296,7 +296,7 @@ API에 반영할 것:
 1. **선택 기능은 타입만으로 정해지지 않는다.** 웹뷰는 안의 엔진 뷰가 바뀌므로 포인터, 키, 커서를 받는지가 때에 따라 다르다. 그래서 `NativePointerInput` 같은 인터페이스는 받을 곳을 돌려주는 메서드가 됐다. nil은 "지금은 아님"이다. 받을 곳 둘이 같은 대상을 가리키면 같다고 비교되어야 한다. 코어는 받을 곳이 바뀌면 포인터 상태를 처음부터 다시 시작한다.
 2. **`DrainFrame`은 뷰가 아니라 드라이버 단위다.** 여러 뷰가 한 드라이버를 나눠 쓰므로 `NativeFramer`는 drainer를 돌려주고, 코어가 프레임마다 중복을 없앤다. 창은 한 번 만난 drainer를 계속 부른다. 그래서 떨어진 텍스처 뷰의 자원도 정리된다(§12의 2번 질문).
 3. **숨기기는 `Place`로 충분하다.** 빈 `Bounds`에 `Visible` false면 "그 자리에서 숨겨라"로 정했다. 웹뷰는 이때 `SetBounds` 없이 숨기기만 한다.
-4. **`Attach`보다 임대가 먼저지만, 거절은 그 전에 묻는다.** 엔진은 만들어질 때 새 세대를 받아야 하므로 코어가 임대를 먼저 만들고, `Attach`가 실패하면 되돌린다. 그런데 그 사이에 뷰는 원래 창에서 이미 떨어진다. 처음 구현에서는 구멍을 못 쓰는 창(원격 표시)이 다른 창에 보이는 뷰를 그리면 매 프레임 그 창에서 뷰를 빼앗았다. 코드 리뷰에서 잡았다. 그래서 붙을 수 없는 경우(엔진 없음, 구멍 없는 창, 크래시 대기)는 임대를 건드리기 전에 묻는다. 비공개 이름은 `nativeCanAttach`다. 공개 API에는 `CanAttach(underlay bool) bool` 같은 선택 인터페이스로 넣는다.
+4. **`Attach`보다 임대가 먼저지만, 거절은 그 전에 묻는다.** 엔진은 만들어질 때 새 세대를 받아야 하므로 코어가 임대를 먼저 만들고, `Attach`가 실패하면 되돌린다. 그런데 그 사이에 뷰는 원래 창에서 이미 떨어진다. 처음 구현에서는 구멍을 못 쓰는 창(원격 표시)이 다른 창에 보이는 뷰를 그리면 매 프레임 그 창에서 뷰를 빼앗았다. 코드 리뷰에서 잡았다. 그래서 붙을 수 없는 경우(엔진 없음, 구멍 없는 창, 크래시 대기)는 임대를 건드리기 전에 묻는다. 비공개 이름은 `nativeCanAttach`다. 공개 API에는 `CanAttach() bool` 같은 선택 인터페이스로 넣는다.
 5. **창을 옮길 때는 옛 표시 방식으로 정리한다.** 눌린 키를 놓는 일은 텍스처 뷰에만 하므로, 새 `Attach`가 답하기 전까지 표시 방식을 바꾸지 않는다. 처음 짠 코드에서 이 순서가 틀렸고 기존 회귀 테스트가 잡았다.
 6. **`NativeHost`에 임대만 끝내는 메서드가 필요하다.** `Release`는 영구적이다. `Suspend`나 크래시처럼 "다음에 다시 붙여 달라"를 위한 별도 메서드를 3단계에서 정한다. 비공개 이름은 `endLease`다.
 

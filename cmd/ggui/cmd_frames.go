@@ -92,6 +92,9 @@ type frameRecord struct {
 	Lost     map[string]int64 `json:"lost,omitempty"`
 	Movers   []string         `json:"movers,omitempty"`
 
+	Offloaded      int64            `json:"offloaded,omitempty"`
+	OffloadRefused map[string]int64 `json:"offloadRefused,omitempty"`
+
 	TextureBytes int64 `json:"textureBytes"`
 }
 
@@ -206,6 +209,7 @@ func diffRecords(a, b frameRecord) frameRecord {
 		ContainedNS: b.ContainedNS - a.ContainedNS, SkippedNS: b.SkippedNS - a.SkippedNS,
 		For: diffCounts(a.For, b.For), Refusals: diffCounts(a.Refusals, b.Refusals),
 		Dirtiers: diffCounts(a.Dirtiers, b.Dirtiers), Moved: diffCounts(a.Moved, b.Moved), Lost: diffCounts(a.Lost, b.Lost),
+		Offloaded: b.Offloaded - a.Offloaded, OffloadRefused: diffCounts(a.OffloadRefused, b.OffloadRefused),
 		AreaShares: b.AreaShares, IntervalGapNS: b.IntervalGapNS, Movers: b.Movers, TextureBytes: b.TextureBytes,
 	}
 	d.PartialArea = make([]int64, len(b.PartialArea))
@@ -246,7 +250,7 @@ func sumIntervals(ivs []frameInterval) frameInterval {
 	}
 	sum := frameInterval{from: ivs[0].from, to: ivs[len(ivs)-1].to}
 	s := &sum.d
-	s.For, s.Refusals, s.Dirtiers, s.Moved, s.Lost = map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
+	s.For, s.Refusals, s.Dirtiers, s.Moved, s.Lost, s.OffloadRefused = map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	for _, iv := range ivs {
 		d := iv.d
 		s.Frames += d.Frames
@@ -266,6 +270,8 @@ func sumIntervals(ivs []frameInterval) frameInterval {
 		addCounts(s.Dirtiers, d.Dirtiers)
 		addCounts(s.Moved, d.Moved)
 		addCounts(s.Lost, d.Lost)
+		s.Offloaded += d.Offloaded
+		addCounts(s.OffloadRefused, d.OffloadRefused)
 		if len(s.PartialArea) < len(d.PartialArea) {
 			s.PartialArea = slices.Grow(s.PartialArea, len(d.PartialArea)-len(s.PartialArea))[:len(d.PartialArea)]
 		}
@@ -348,9 +354,14 @@ func printFrameSummary(w io.Writer, sum frameInterval, top int) {
 	d, span := sum.d, sum.to.Sub(sum.from)
 	fmt.Fprintf(w, "%s %s to %s (%s), pid %d\n", o.Bold("Frames"),
 		sum.from.Local().Format("2006-01-02 15:04:05"), sum.to.Local().Format("15:04:05"), span.Round(time.Second), d.PID)
-	fmt.Fprintf(w, "  %.2f frames/s, %.0f ms/s busy, %.2f submitted/s; longest rest %.1fs; textures %.1f MiB\n\n",
+	fmt.Fprintf(w, "  %.2f frames/s, %.0f ms/s busy, %.2f submitted/s; longest rest %.1fs; textures %.1f MiB",
 		perSecond(d.Frames, span), perSecond(d.BusyNS, span)/1e6, perSecond(d.Submitted, span),
 		time.Duration(d.IntervalGapNS).Seconds(), float64(d.TextureBytes)/(1<<20))
+	if d.Offloaded > 0 {
+		fmt.Fprintf(w, "; offloaded %d", d.Offloaded)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w)
 
 	fmt.Fprintln(w, o.Bold("Painted"))
 	painted := d.Whole + d.Partial + d.Contained + d.Skipped
@@ -379,6 +390,7 @@ func printFrameSummary(w io.Writer, sum frameInterval, top int) {
 	printCounts(w, o, "Code that made frames whole (posted work by its first write; asked by who asked)", d.Dirtiers, top)
 	printCounts(w, o, "Moved with time, frames each", d.Moved, top)
 	printCounts(w, o, "Moved where a frame could not tell, making the next whole", d.Lost, top)
+	printCounts(w, o, "Motion painted by frames instead of the compositor", d.OffloadRefused, top)
 	if len(d.Movers) > 0 {
 		fmt.Fprintf(w, "\n%s\n  %s\n", o.Bold("Moving in the last partial frame"), strings.Join(d.Movers, ", "))
 	}

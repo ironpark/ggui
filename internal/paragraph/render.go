@@ -188,6 +188,74 @@ func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
 	return img
 }
 
+const (
+	maxRenderLinesDim    = 16384
+	maxRenderLinesPixels = 16 * 1024 * 1024 // 64 MiB RGBA cap
+)
+
+// RenderLines draws pre-laid-out lines in st and col on the CPU into a w×h
+// premultiplied RGBA image. Each line i starts horizontally at xs[i] and its
+// top is at ys[i] in pixels; baselines sit HAscent below ys[i], matching
+// go-text's text.Draw. Returns nil when w <= 0, h <= 0, dimensions exceed
+// bounds, or lines is empty.
+func RenderLines(lines []string, xs, ys []float64, st Style, col color.Color, w, h int) *image.RGBA {
+	if w <= 0 || h <= 0 || w > maxRenderLinesDim || h > maxRenderLinesDim || w > maxRenderLinesPixels/h ||
+		len(lines) == 0 || len(xs) < len(lines) || len(ys) < len(lines) || col == nil {
+		return nil
+	}
+	sc := renderPool.Get().(*renderScratch)
+	defer func() {
+		sc.reset()
+		renderPool.Put(sc)
+	}()
+
+	mayEmoji := false
+	totalLen := 0
+	for _, line := range lines {
+		totalLen += len(line)
+		if !mayEmoji && fontsys.MayHoldEmoji(line) {
+			mayEmoji = true
+		}
+	}
+	var r textRenderer
+	r.init(sc, st, mayEmoji)
+	sc.runsBuf = sc.runsBuf[:0]
+	sc.glyphsUsed = 0
+	prealloc := min(totalLen, maxRenderScratchGlyph)
+	if prealloc > 0 && cap(sc.glyphsBuf) < prealloc {
+		sc.glyphsBuf = make([]shaping.Glyph, 0, prealloc)
+	}
+
+	m := r.face.Metrics()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	pen := &sc.pen
+	pen.PixScale = 1
+	pen.Color = col
+	sc.uniform.C = col
+	for i, line := range lines {
+		if line == "" {
+			continue
+		}
+		shaped, runes := r.shapeLine(line)
+		x, y := int(math.Round(xs[i])), int(math.Round(ys[i]+m.HAscent))
+		for _, run := range shaped {
+			if r.emoji != nil && run.Face == r.emoji {
+				x = r.drawEmoji(img, string(runes[run.Runes.Offset:run.Runes.Offset+run.Runes.Count]), x, y)
+				continue
+			}
+			fontSize := float32(run.Size) / 64
+			if nextX, ok := sc.drawOutlineRun(run, fontSize, r.slant(run.Face), img, x, y); ok {
+				x = nextX
+				continue
+			}
+			pen.FontSize = fontSize
+			x = pen.DrawShapedRunAt(run, img, x, y)
+		}
+	}
+	sc.chain = r.chain
+	return img
+}
+
 // drawOutlineRun rasterizes an outline-only shaped run using cached GlyphData
 // and sc's reusable vector.Rasterizer, matching render.Renderer.DrawShapedRunAt.
 // slant leans it about the baseline, as text.GoTextFace.Slant does.
