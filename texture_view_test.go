@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math/rand"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -267,6 +268,11 @@ func TestTextureViewPaintsItsSlotAlone(t *testing.T) {
 // Pictures of one size, however many, take a few images and no more, and
 // Close gives them all back.
 func TestTextureViewReusesItsImages(t *testing.T) {
+	// Drain pending GC cleanups on images left behind by earlier tests in the
+	// same binary (e.g. cached SVG images) so the global ReadTextureBytes
+	// baseline does not dip mid-test.
+	runtime.GC()
+	runtime.GC()
 	at, show := State(Rct(Pt(10, 10), Sz(80, 60))), State(true)
 	before := inspect.ReadTextureBytes().Images
 	ctrl := NewTextureViewController(TextureViewConfig{})
