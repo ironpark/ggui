@@ -1,10 +1,6 @@
 package ggui
 
-import (
-	"slices"
-
-	"github.com/ironpark/ggui/internal/xutil"
-)
+import "github.com/ironpark/ggui/internal/xutil"
 
 // sameScope reports whether a and b belong to the same focus trap owner.
 func sameScope(a, b *focusScope) bool {
@@ -310,28 +306,48 @@ func (in *inputState) reveal(target Rect) {
 	}
 }
 
-// tabStop reports whether Tab stops at the key region at idx: see
-// TabStopper and TabStopAround.
-func (in *inputState) tabStop(idx int32, scope *focusScope) bool {
-	h := in.regions[idx].key
-	if t, ok := h.(TabStopper); ok && !t.TabStop() {
-		return false
-	}
-	if t, ok := h.(TabStopAround); !ok || !t.TabStopAround() {
-		return true
-	}
-	// What is inside a region is right after it in the list.
-	keys := in.keyRegions()
-	at, _ := slices.BinarySearch(keys, idx+1)
-	for _, i := range keys[at:] {
-		if !in.isAncestorOf(idx, i) {
+// tabStops reports which region indices in in.regions are Tab stops in scope.
+// It returns nil when no in-scope key region implements TabStopAround, so the
+// common case allocates nothing; otherwise a single bottom-up pass resolves
+// arbitrarily nested TabStopAround wrappers in O(len(in.regions)) time.
+func (in *inputState) tabStops(keys []int32, scope *focusScope) []bool {
+	hasAround := false
+	for _, idx := range keys {
+		r := &in.regions[idx]
+		if !r.inScope(scope) {
+			continue
+		}
+		if t, ok := r.key.(TabStopAround); ok && t.TabStopAround() {
+			hasAround = true
 			break
 		}
-		if in.regions[i].inScope(scope) && in.tabStop(i, scope) {
-			return false
+	}
+	if !hasAround {
+		return nil
+	}
+	n := len(in.regions)
+	stops := make([]bool, n)
+	hasInner := make([]bool, n)
+	for i := n - 1; i >= 0; i-- {
+		r := &in.regions[i]
+		isStop := false
+		if r.key != nil && r.inScope(scope) {
+			if t, ok := r.key.(TabStopper); ok && !t.TabStop() {
+				isStop = false
+			} else if t, ok := r.key.(TabStopAround); ok && t.TabStopAround() {
+				isStop = !hasInner[i]
+			} else {
+				isStop = true
+			}
+			stops[i] = isStop
+		}
+		if isStop || hasInner[i] {
+			if p := int(r.parent) - 1; p >= 0 && p < i {
+				hasInner[p] = true
+			}
 		}
 	}
-	return true
+	return stops
 }
 
 // moveFocus steps focus through the key regions in paint order, wrapping
@@ -345,8 +361,10 @@ func (in *inputState) moveFocus(dir int) {
 	if in.focused != nil {
 		focused = in.findKeyRegion(in.focused)
 	}
+	keys := in.keyRegions()
+	stops := in.tabStops(keys, scope)
 	var first, last, prev, next, cur *hitRegion
-	for _, idx := range in.keyRegions() {
+	for _, idx := range keys {
 		r := &in.regions[idx]
 		if !r.inScope(scope) {
 			continue
@@ -365,7 +383,11 @@ func (in *inputState) moveFocus(dir int) {
 			}
 			continue
 		}
-		if !in.tabStop(idx, scope) {
+		if stops != nil {
+			if !stops[idx] {
+				continue
+			}
+		} else if t, ok := r.key.(TabStopper); ok && !t.TabStop() {
 			continue
 		}
 		if first == nil {
