@@ -547,6 +547,14 @@ func (c *ComponentWidget) resolveOwner() (owner *reactive.Computation, blocked b
 	if c.capturedOwner != nil && !c.capturedOwner.Disposed() {
 		return c.capturedOwner, false
 	}
+	if c.capturedOwner == nil {
+		// Built with no owner, as in a Derived: it belongs to the component
+		// it is laid out in. Under the owner of the layout, which is the
+		// window's, it would outlive that component and keep it in memory.
+		if in, _ := currentEnv().Get(cacheOwner); in != nil && in.scopeOwner != nil && !in.scopeOwner.Disposed() {
+			return in.scopeOwner, false
+		}
+	}
 	if cur := reactive.CurrentOwner(); cur != nil && !cur.Disposed() {
 		return cur, false
 	}
