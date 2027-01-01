@@ -136,7 +136,7 @@ func (NativeLease) SendKey(key KeyboardKey, mods Mods, repeat bool)
 | `NativeWindowMover` | `WindowMoved()` | 팝업을 화면 좌표로 띄우는 뷰 | `WindowMoveView` |
 | `NativeFramer` | `DrainFrame()` | 다른 스레드에서 만든 프레임을 UI 고루틴에서 올리는 뷰 | `PaintDrainer` |
 | `NativeCompositionLoser` | `CompositionLost()` | `Composition`을 쓰는 뷰 | `OnDCompHostRemoved` |
-| `NativeAutomation` | `AutomationProvider() uintptr` | Windows에서 자기 UIA 트리를 가진 뷰 | `a11ybridge.RegisterNativeUIAProvider` |
+| `NativeAutomation` | `AutomationProvider() uintptr` | Windows에서 자기 UIA 트리를 가진 뷰 | `a11ybridge.RegisterNativeUIACookie`, `a11ybridge.PublishNativeUIACookie` |
 
 `VisibleRegionView`는 `NativePlacement.Region`으로 합친다. 팝업, 쿠키, 확장 인터페이스는 웹뷰 모듈로 간다.
 

@@ -52,3 +52,20 @@ func TestNativeAndLegacyWebViewUIAKeysDoNotCollide(t *testing.T) {
 		t.Fatalf("after removing native, snaps = %+v, want legacy intact", snaps)
 	}
 }
+
+func TestNativeUIACookiePublication(t *testing.T) {
+	const hwnd, id = 0x8877, 42
+	defer RemoveNativeUIAProvider(hwnd, id)
+	if old := PublishNativeUIACookie(hwnd, id, 123); old != 0 {
+		t.Fatalf("first publication displaced cookie %d", old)
+	}
+	if old := PublishNativeUIACookie(hwnd, id, 456); old != 123 {
+		t.Fatalf("displaced cookie %d, want 123", old)
+	}
+	if got := RemoveNativeUIAProvider(hwnd, id); got != 456 {
+		t.Fatalf("removed cookie %d, want 456", got)
+	}
+	if got := RemoveNativeUIAProvider(hwnd, id); got != 0 {
+		t.Fatalf("removed cookie %d twice", got)
+	}
+}
