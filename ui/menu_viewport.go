@@ -164,7 +164,8 @@ type menuBody struct {
 	ctrl       widget.ScrollController
 	offset     *ggui.StateValue[float64]
 	env        ggui.Env
-	pad        ggui.EdgeInsets // the panel's padding, which a scrolled column moves through
+	pad        ggui.EdgeInsets // the padding a scrolled column moves through: the panel's, and at the right the bar's lane
+	beyond     float64         // how much of the lane is more than the panel's padding
 	natural    float64         // the height of the whole column
 	lastH      float64         // viewport height of the last scrolling paint
 	revealed   int             // the row the keyboard last scrolled to, or -1
@@ -227,7 +228,19 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	room := c
 	room.MaxH = ggui.Unbounded
 	size := ggui.MeasureWidget(b.content, room, env)
-	b.env, b.natural, b.pad = env, size.H, themeOf(env).PanelPad
+	t := themeOf(env)
+	b.env, b.pad = menuLookOf(t, env).bar(env), t.PanelPad
+	b.pad.Right = widget.InternalScrollLane(b.env, t.PanelPad.Right, widgetseal.Token{})
+	b.beyond = b.pad.Right - t.PanelPad.Right
+	if b.beyond > 0 && size.H > c.MaxH+selectScrollTolerance && c.MaxH >= t.Space {
+		// It scrolls: the panel is wider by what the bar takes, or where it
+		// cannot be, the rows are narrower.
+		room.MaxW = max(0, room.MaxW-b.beyond)
+		room.MinW = min(room.MinW, room.MaxW)
+		size = ggui.MeasureWidget(b.content, room, env)
+		size.W += b.beyond
+	}
+	b.natural = size.H
 	return c.Constrain(size)
 }
 
@@ -258,13 +271,14 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			b.scroll = widget.Scroll(menuScrollContent{child: b.content, pad: &b.pad}).BindOffset(b.offset).Controller(&b.ctrl)
 			b.scrolled = b.content
 		}
+		b.scroll.InternalLane(b.pad.Right, widgetseal.Token{})
 		if dst.TakesInput() {
 			b.reveal(r.Size.H)
 		}
 		// The panel's padding scrolls too, so that rows go to its edges and
 		// the bar is beside them rather than over them.
-		outer := ggui.Rct(ggui.Pt(r.Origin.X-b.pad.Left, r.Origin.Y-b.pad.Top), ggui.Sz(r.Size.W+b.pad.Horizontal(), r.Size.H+b.pad.Vertical()))
-		dst.InternalMeasureChild(widgetseal.Token{}, b.scroll, ggui.Tight(outer.Size), menuLookOf(themeOf(b.env), b.env).bar(b.env))
+		outer := ggui.Rct(ggui.Pt(r.Origin.X-b.pad.Left, r.Origin.Y-b.pad.Top), ggui.Sz(r.Size.W+b.pad.Horizontal()-b.beyond, r.Size.H+b.pad.Vertical()))
+		dst.InternalMeasureChild(widgetseal.Token{}, b.scroll, ggui.Tight(outer.Size), b.env)
 		if dst.TakesInput() && b.closeCulledSub(r.Size.H) {
 			m.updateActiveRows()
 		}

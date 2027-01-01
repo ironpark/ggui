@@ -1,6 +1,7 @@
 package widget_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -41,6 +42,29 @@ func TestPlacePopupKeepsCollisionPaddingFromEdges(t *testing.T) {
 		})
 		if got.Origin != c.want || on != c.on {
 			t.Errorf("%s: at %v on side %v, want %v on side %v", c.name, got.Origin, on, c.want, c.on)
+		}
+	}
+}
+
+// SpareHeight takes no number that is none, and leaves a low window's popup a
+// quarter of it.
+func TestPopupSpareHeight(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ spare, want float64 }{
+		{96, 204}, {math.NaN(), 290}, {math.Inf(1), 290}, {math.Inf(-1), 290}, {-5, 290}, {300, 75}, {1000, 75},
+	} {
+		for _, side := range []widget.PopupSide{widget.PopupRight, widget.PopupBottom} {
+			popup := widget.Popup(widget.EmptyBox().Size(0, 0), widget.EmptyBox().Size(100, 1000)).Gap(0).Side(side).SpareHeight(c.spare).Open(true)
+			p := ggui.NewProbe(widget.Column(popup), ggui.Sz(400, 300))
+			p.Frame()
+			want := c.want
+			if side == widget.PopupBottom && want == 290 {
+				want = 295 // the anchor is at the window's top, with no gap
+			}
+			if got := popup.Rect().Size.H; got != want {
+				t.Errorf("SpareHeight(%v) on side %v is %v high, want %v", c.spare, side, got, want)
+			}
+			p.Close()
 		}
 	}
 }

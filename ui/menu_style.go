@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/layout"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -78,8 +79,10 @@ type MenuStyle struct {
 
 	// Marks is how checkable rows show their state.
 	Marks MenuMarks
-	// Bar is the scroll bar of a menu taller than its room. Left zero it is
-	// the one of what the menu opened in.
+	// Bar is the scroll bar of a menu taller than its room, which is beside
+	// its rows: in the panel's padding where it fits there, and else in a lane
+	// that makes the panel wider. What it leaves unset is as in the bar of
+	// what the menu opened in.
 	Bar ggui.ScrollStyle
 	// Edge is how far a menu keeps from the edges of the window,
 	// widget.PopupCollisionPadding unset.
@@ -114,12 +117,38 @@ func menuLookOf(t *theme.Theme, env ggui.Env) menuLook {
 	return s.look(t, env)
 }
 
-// bar is env with the scroll bar s has for menus.
+// bar is env with the scroll bar s has for menus: what s.Bar sets, over the
+// bar env has.
 func (s MenuStyle) bar(env ggui.Env) ggui.Env {
-	if b := s.Bar; b.Color == nil && b.HoverColor == nil && b.Duration == 0 && b.Thickness == 0 && b.HoverThickness == 0 && b.Margin == 0 {
+	was := env.ScrollStyle()
+	b := was
+	if s.Bar.Color != nil {
+		b.Color = s.Bar.Color
+	}
+	if s.Bar.HoverColor != nil {
+		b.HoverColor = s.Bar.HoverColor
+	}
+	if s.Bar.Duration > 0 {
+		b.Duration = s.Bar.Duration
+	}
+	b.Thickness = finiteOr(s.Bar.Thickness, b.Thickness)
+	// A thumb of another thickness grows under the pointer as env's does.
+	b.HoverThickness *= b.Thickness / was.Thickness
+	b.HoverThickness = finiteOr(s.Bar.HoverThickness, b.HoverThickness)
+	b.Margin = finiteOr(s.Bar.Margin, b.Margin)
+	if property.Same(b, was) {
 		return env
 	}
-	return env.With(ggui.ScrollStyleKey, s.Bar)
+	return env.With(ggui.ScrollStyleKey, b)
+}
+
+// finiteOr is v, or other where v is not set: zero, negative or no finite
+// number.
+func finiteOr(v, other float64) float64 {
+	if x := controlkit.NonNegFinite(v); x > 0 {
+		return x
+	}
+	return other
 }
 
 // menuRoom records whether Edge or SpareHeight on a menu's popup came from a

@@ -753,6 +753,10 @@ pointer for all your themes, since styles are compared by it.
 
 `MenuStyle` is read by `Menu`, `ContextMenu`, `Menubar` and their submenus,
 not by the lists of a `Select`, a `Combobox` or a `Command`.
+A menu taller than its room scrolls, with its bar beside the rows: `Bar` is
+that bar, and what it leaves unset is as in the bar around the menu. `Edge`
+and `SpareHeight` are how far menus keep from the window's edges and how much
+of its height they leave free.
 
 Menus normally use the surrounding theme. `theme.MenuColorInverted` gives
 a light theme the recipe's dark menu palette. It has no effect on a dark
