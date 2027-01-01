@@ -684,7 +684,7 @@ func (c *CommandWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(c.panel, r)
 }
 
-func (it *menuItemWidget) InternalGroupKey(widgetseal.Token) any { return it.commandIndex }
+func (it *menuItemWidget) GroupKey() any { return it.commandIndex }
 
 // commandRow is one matched entry, with the group heading above it when the
 // group changes. Keeping the three together stops them drifting out of step.
@@ -774,7 +774,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			envText:      envText,
 			scale:        ggui.CurrentScale(),
 			textScale:    env.TextScale(),
-			fontGen:      ggui.InternalFontGeneration(widgetseal.Token{}),
+			fontGen:      ggui.FontGeneration(),
 			dir:          env.Direction(),
 			lang:         env.Language(),
 		}
@@ -887,11 +887,10 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 			})
 		}
 	}
-	tok := widgetseal.Token{}
-	if item, ok := dst.InternalPressedGroup(tok).(*menuItemWidget); ok {
+	if item, ok := dst.PressedGroup().(*menuItemWidget); ok {
 		j := item.commandRow
 		if j < n && c.items[c.matched[j]] == item && (j < first || r.tops[j] >= visBot) {
-			dst.InternalPreservePressedGroup(tok, item)
+			dst.PreservePressedGroup(item)
 		}
 	}
 	t := themeOrDefault(c.theme)

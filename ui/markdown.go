@@ -1510,7 +1510,7 @@ func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		mono:      t.m.style.mono,
 		scale:     ggui.CurrentScale(),
 		textScale: env.TextScale(),
-		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+		fontGen:   ggui.FontGeneration(),
 		dir:       env.Direction(),
 		lang:      env.Language(),
 	}

@@ -871,7 +871,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 					colsRev:   t.colsRev,
 					theme:     th,
 					themeID:   th.ID(),
-					fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+					fontGen:   ggui.FontGeneration(),
 					scale:     ggui.CurrentScale(),
 					textScale: env.TextScale(),
 					rtl:       env.Direction() == ggui.DirRTL,

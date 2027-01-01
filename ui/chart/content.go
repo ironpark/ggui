@@ -371,7 +371,7 @@ func (c *chartCore) customTooltip(index int) ggui.Widget {
 		return nil
 	}
 	payload := TooltipPayload{index, c.datumAt(index), append(Config(nil), c.config...)}
-	scope := ggui.InternalScopeIn(widgetseal.Token{}, c.env)
+	scope := ggui.ScopeIn(c.env)
 	if scope.IsZero() {
 		return build(payload)
 	}
@@ -413,7 +413,7 @@ func (c *chartCore) paintTooltip(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		custom := c.customTooltip(index)
 		if custom != nil {
-			size = overlay.InternalMeasureChild(widgetseal.Token{}, custom, ggui.Loose(bounds), c.env)
+			size = overlay.MeasureChild(custom, ggui.Loose(bounds), c.env)
 		}
 		x := p.X + 14
 		if x+size.W > bounds.W-8 {

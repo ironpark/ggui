@@ -231,7 +231,7 @@ func (f *flow) gapFor(env ggui.Env) float64 {
 }
 
 // fillsOf reports the axes w fills under env, fast-pathing common built-in
-// non-proxy widgets to avoid reflection in ggui.InternalFillsIn.
+// non-proxy widgets to avoid reflection in ggui.FillsIn.
 func fillsOf(w ggui.Widget, env ggui.Env) ggui.Axes {
 	mask := ggui.AxisBoth
 	for range 64 {
@@ -254,14 +254,14 @@ func fillsOf(w ggui.Widget, env ggui.Env) ggui.Axes {
 			w = c.child
 			continue
 		}
-		return ggui.InternalFillsIn(w, env, widgetseal.Token{}) & mask
+		return ggui.FillsIn(w, env) & mask
 	}
-	return ggui.InternalFillsIn(w, env, widgetseal.Token{}) & mask
+	return ggui.FillsIn(w, env) & mask
 }
 
 // flowItemFor resolves a flow child's layout.Item and whether it carries
 // FlexRole, fast-pathing common concrete widgets to avoid reflection in
-// ggui.RoleOfIn and ggui.InternalFillsIn.
+// ggui.RoleOfIn and ggui.FillsIn.
 func flowItemFor(w ggui.Widget, env ggui.Env, across ggui.Axes) (layout.Item, bool) {
 	switch c := w.(type) {
 	case nil,

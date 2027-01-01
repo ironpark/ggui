@@ -689,7 +689,7 @@ type treeMountedRow[T any, K comparable] struct {
 	inLRU    bool
 }
 
-func (e *treeMountedRow[T, K]) InternalGroupKey(widgetseal.Token) any { return e.key }
+func (e *treeMountedRow[T, K]) GroupKey() any { return e.key }
 
 // treeBody renders the visible rows of a TreeWidget directly from its
 // sumtree.VisTree and pre-order arena without materializing a flat []treeEntry.
@@ -707,7 +707,7 @@ type treeBody[T any, K comparable] struct {
 	retain     int
 	visible    []*treeMountedRow[T, K]
 	rects      []ggui.Rect
-	rowEnv     ggui.InternalViewportFork
+	rowEnv     ggui.ViewportFork
 	rowEnvFn   func() (ggui.Env, bool)
 	mountRowFn func(ggui.Build) ggui.Widget
 	mountEntry *treeMountedRow[T, K]
@@ -987,7 +987,7 @@ func (b *treeBody[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 	rowEnv := env
 	if t.height > 0 {
-		rowEnv = b.rowEnv.Env(env, widgetseal.Token{})
+		rowEnv = b.rowEnv.Env(env)
 	}
 	rowMinW := c.MinW
 	if c.MaxW < ggui.Unbounded {
@@ -1024,9 +1024,8 @@ func (b *treeBody[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (b *treeBody[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	tok := widgetseal.Token{}
-	if e, ok := dst.InternalPressedGroup(tok).(*treeMountedRow[T, K]); ok && e.seen != b.frame && b.rows[e.key] == e && b.tree.isVisibleKey(e.key) {
-		dst.InternalPreservePressedGroup(tok, e)
+	if e, ok := dst.PressedGroup().(*treeMountedRow[T, K]); ok && e.seen != b.frame && b.rows[e.key] == e && b.tree.isVisibleKey(e.key) {
+		dst.PreservePressedGroup(e)
 	}
 	for j, e := range b.visible {
 		if e == nil {

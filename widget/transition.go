@@ -37,7 +37,7 @@ type TransitionWidget struct {
 	driven   bool
 	progress float64
 	leaving  bool
-	motion   ggui.Motion // what drives it, with InternalFollow
+	motion   ggui.Motion // what drives it, with Follow
 	reduced  bool        // the Env asked for no animation
 }
 
@@ -184,13 +184,12 @@ func (t *TransitionWidget) Progress(value float64, leaving bool) *TransitionWidg
 	return t
 }
 
-// InternalFollow is Progress with m's position, for an effect painted in an
+// Follow is Progress driven by m's position, for an effect painted in an
 // Overlay: it asks for the frames m moves through from where it is painted
 // itself. The widget that steps m asks too, but once a Scroll has taken that
 // one out of view its clock is hidden and what moves there is nothing to
-// paint, and the overlay it left on screen would stop halfway. It is for this
-// module's widgets.
-func (t *TransitionWidget) InternalFollow(m ggui.Motion, leaving bool, _ widgetseal.Token) *TransitionWidget {
+// paint, and the overlay it left on screen would stop halfway.
+func (t *TransitionWidget) Follow(m ggui.Motion, leaving bool) *TransitionWidget {
 	at, _ := m.At(ggui.FrameTime())
 	t.Progress(at, leaving)
 	t.motion = m

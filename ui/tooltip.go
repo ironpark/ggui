@@ -349,7 +349,7 @@ func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.text != nil {
 		t.tip.Content(t.text())
 	}
-	t.effect.InternalFollow(state.reveal, !open, widgetseal.Token{}) // text-only content never accepts input
+	t.effect.Follow(state.reveal, !open) // text-only content never accepts input
 	dst.Overlay(func(dst *ggui.Canvas) { t.paintTip(dst, r) })
 }
 

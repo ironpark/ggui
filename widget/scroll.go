@@ -227,10 +227,10 @@ func (s *ScrollWidget) Gutter() *ScrollWidget {
 	return s
 }
 
-// InternalScrollLane is how wide the lane is that a vertical scroll under env
-// has its bar in, beside content that keeps pad free there: pad where the bar
-// fits in it, and else as much as the thumb is grabbed across.
-func InternalScrollLane(env ggui.Env, pad float64, _ widgetseal.Token) float64 {
+// ScrollLane reports how wide the scrollbar lane is for a vertical scroll
+// under env beside content that keeps pad free on the scrollbar edge: pad
+// where the bar fits inside it, otherwise the thumb's grab width.
+func ScrollLane(env ggui.Env, pad float64) float64 {
 	s := env.ScrollStyle()
 	if pad >= max(s.Thickness, s.HoverThickness)+2*s.Margin {
 		return pad
@@ -238,9 +238,13 @@ func InternalScrollLane(env ggui.Env, pad float64, _ widgetseal.Token) float64 {
 	return thumbGrabWidth(s)
 }
 
-// InternalLane keeps the thumb from being grabbed outside the lane of
-// InternalScrollLane.
-func (s *ScrollWidget) InternalLane(px float64, _ widgetseal.Token) { s.grab = px }
+// BarLane caps how far from the scrollbar edge the vertical thumb can be
+// grabbed, matching ScrollLane so the bar does not overlap adjacent content.
+// Zero or negative values restore the default grab width.
+func (s *ScrollWidget) BarLane(px float64) *ScrollWidget {
+	s.grab = xutil.NonNegFinite(px)
+	return s
+}
 
 // Speed sets how many pixels one unit of a wheel moves, in place of what
 // the platform scrolls for it, which is the default and what its other

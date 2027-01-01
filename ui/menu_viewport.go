@@ -79,7 +79,7 @@ func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			minW: c.MinW, maxW: c.MaxW, fill: col.fill, inert: env.Inert(),
 			theme: themeOf(env), envText: envText,
 			scale: ggui.CurrentScale(), textScale: env.TextScale(),
-			fontGen: ggui.InternalFontGeneration(widgetseal.Token{}),
+			fontGen: ggui.FontGeneration(),
 			dir:     env.Direction(),
 			lang:    env.Language(),
 		}
@@ -230,7 +230,7 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	size := ggui.MeasureWidget(b.content, room, env)
 	t := themeOf(env)
 	b.env, b.pad = menuLookOf(t, env).bar(env), t.PanelPad
-	b.pad.Right = widget.InternalScrollLane(b.env, t.PanelPad.Right, widgetseal.Token{})
+	b.pad.Right = widget.ScrollLane(b.env, t.PanelPad.Right)
 	b.beyond = b.pad.Right - t.PanelPad.Right
 	if b.beyond > 0 && size.H > c.MaxH+selectScrollTolerance && c.MaxH >= t.Space {
 		// It scrolls: the panel is wider by what the bar takes, or where it
@@ -271,14 +271,14 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			b.scroll = widget.Scroll(menuScrollContent{child: b.content, pad: &b.pad}).BindOffset(b.offset).Controller(&b.ctrl)
 			b.scrolled = b.content
 		}
-		b.scroll.InternalLane(b.pad.Right, widgetseal.Token{})
+		b.scroll.BarLane(b.pad.Right)
 		if dst.TakesInput() {
 			b.reveal(r.Size.H)
 		}
 		// The panel's padding scrolls too, so that rows go to its edges and
 		// the bar is beside them rather than over them.
 		outer := ggui.Rct(ggui.Pt(r.Origin.X-b.pad.Left, r.Origin.Y-b.pad.Top), ggui.Sz(r.Size.W+b.pad.Horizontal()-b.beyond, r.Size.H+b.pad.Vertical()))
-		dst.InternalMeasureChild(widgetseal.Token{}, b.scroll, ggui.Tight(outer.Size), b.env)
+		dst.MeasureChild(b.scroll, ggui.Tight(outer.Size), b.env)
 		if dst.TakesInput() && b.closeCulledSub(r.Size.H) {
 			m.updateActiveRows()
 		}

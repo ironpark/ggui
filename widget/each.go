@@ -87,7 +87,7 @@ type EachWidget[T any, K comparable] struct {
 	first, last  int
 	visible      []*eachEntry[T, K]
 	virtualRects []ggui.Rect
-	rowEnv       ggui.InternalViewportFork // what those rows are laid out under
+	rowEnv       ggui.ViewportFork // what those rows are laid out under
 
 	// Reusable per-list state for zero-closure row mounting.
 	rowEnvFn   func() (ggui.Env, bool)
@@ -117,7 +117,7 @@ type eachEntry[T any, K comparable] struct {
 	since time.Time
 }
 
-func (e *eachEntry[T, K]) InternalGroupKey(widgetseal.Token) any { return e.key }
+func (e *eachEntry[T, K]) GroupKey() any { return e.key }
 
 // transition returns the row's Transition, when EachKeyed wraps rows in one.
 func (e *eachEntry[T, K]) transition() *TransitionWidget {
@@ -776,7 +776,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		f.first, f.last = virtual.Fixed(n, pitch, vp.Offset-f.lead, vp.Extent)
 	}
 	shown := f.last - f.first
-	rowEnv := f.rowEnv.Env(env, widgetseal.Token{})
+	rowEnv := f.rowEnv.Env(env)
 	f.frame++
 	f.seenCount = 0
 	f.visible = resize(f.visible, shown)
@@ -1055,9 +1055,8 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if f.virtual() {
 		// A retained row is still mounted while culled. Visible rows must
 		// register their own hits so hiding a child still cancels a press.
-		tok := widgetseal.Token{}
-		if e, ok := dst.InternalPressedGroup(tok).(*eachEntry[T, K]); ok && e.seen != f.frame && f.entries[e.key] == e {
-			dst.InternalPreservePressedGroup(tok, e)
+		if e, ok := dst.PressedGroup().(*eachEntry[T, K]); ok && e.seen != f.frame && f.entries[e.key] == e {
+			dst.PreservePressedGroup(e)
 		}
 		f.paintLead(dst, r)
 	}
@@ -1169,7 +1168,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 
 	vp, ok := viewportAlong(env, f.horizontal)
 	port := scrollPortAlong(env, f.horizontal)
-	rowEnv := f.rowEnv.Env(env, widgetseal.Token{})
+	rowEnv := f.rowEnv.Env(env)
 	windowed := ok && n > 0
 	// The window, in the list's own coordinates, where it will be once the
 	// Scroll keeps the rows in view in place; and as far again either side,

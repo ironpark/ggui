@@ -504,7 +504,7 @@ type selectLabelWidths struct {
 func (s *SelectWidget[T]) widestLabel(c ggui.Constraints, env ggui.Env, index int) float64 {
 	style := env.Text()
 	style.Color = nil
-	scale, textScale, gen := ggui.CurrentScale(), env.TextScale(), ggui.InternalFontGeneration(widgetseal.Token{})
+	scale, textScale, gen := ggui.CurrentScale(), env.TextScale(), ggui.FontGeneration()
 	cached := &s.labelWidths
 	if cached.scale != scale || cached.textScale != textScale || cached.generation != gen || cached.style != style {
 		widest := 0.0

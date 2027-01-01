@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -58,7 +57,7 @@ func (s *shimmerState) adoptIDs(dst *ggui.Canvas, r ggui.Rect, slot ggui.Slot[*s
 	if s.ids[0] == 0 {
 		prev, _ := dst.Retained(anchor, slot)
 		if prev != nil && prev.ids[0] != 0 && prev.tag == tag &&
-			!dst.InternalOffloadSubmitted(prev.ids[0], widgetseal.Token{}) {
+			!dst.OffloadSubmitted(prev.ids[0]) {
 			// Move ownership out of prev so a still-living widget that moved to
 			// another rect cannot share compositor layer or sprite IDs with s.
 			*s = *prev
@@ -125,7 +124,7 @@ func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui
 		scale:     scale,
 		textScale: dst.Env().TextScale(),
 		themeID:   theme.Of(dst.Env()).ID(),
-		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+		fontGen:   ggui.FontGeneration(),
 		col:       col,
 	}
 

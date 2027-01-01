@@ -70,7 +70,7 @@ type messageSlot struct {
 	id string
 }
 
-func (s *messageSlot) InternalGroupKey(widgetseal.Token) any { return s.id }
+func (s *messageSlot) GroupKey() any { return s.id }
 
 // MessageScrollerWidget owns viewport behavior, never message storage or I/O.
 // Keep it alive across transcript updates. AutoScroll defaults to false; the
@@ -650,7 +650,7 @@ func (s *MessageScrollerWidget) measureRow(dst *ggui.Canvas, i int, force bool) 
 		s.rowSlots[row.ID] = slot
 	}
 	defer ggui.EndParentLayoutIn(s.env, slot)
-	sz := dst.InternalMeasureSlot(widgetseal.Token{}, slot, 0, row.Content, ggui.Loose(ggui.Sz(s.laidWidth, ggui.Unbounded)), s.env)
+	sz := dst.MeasureSlot(slot, 0, row.Content, ggui.Loose(ggui.Sz(s.laidWidth, ggui.Unbounded)), s.env)
 	if s.extents.MeasuredCount() == 0 && sz.H > 0 {
 		s.estHeight = clamp(sz.H, 16, 400)
 		s.extents.SetEstimateGap(s.estHeight, s.laidGap)
@@ -777,7 +777,7 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 		width:     size.W,
 		scale:     ggui.CurrentScale(),
 		textScale: env.TextScale(),
-		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+		fontGen:   ggui.FontGeneration(),
 		theme:     s.theme,
 		envText:   envText,
 	}
@@ -1007,10 +1007,9 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 			s.paintRow(dst, row, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
 			pos += h + gap
 		}
-		tok := widgetseal.Token{}
-		if slot, ok := dst.InternalPressedGroup(tok).(*messageSlot); ok && s.rowSlots[slot.id] == slot {
+		if slot, ok := dst.PressedGroup().(*messageSlot); ok && s.rowSlots[slot.id] == slot {
 			if j := s.index(slot.id); j < first || j >= i {
-				dst.InternalPreservePressedGroup(tok, slot)
+				dst.PreservePressedGroup(slot)
 			}
 		}
 		return

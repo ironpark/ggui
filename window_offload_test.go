@@ -15,7 +15,6 @@ import (
 	"github.com/ggstaxx/ggwd"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 func TestOffloadSubmissionTracksAcceptedGroupsPerPass(t *testing.T) {
@@ -26,7 +25,7 @@ func TestOffloadSubmissionTracksAcceptedGroupsPerPass(t *testing.T) {
 	f.beginPass(nil)
 	r := Rct(Pt(8, 8), Sz(16, 16))
 	spec := OffloadSpec{ID: 1, Layers: []MotionLayer{{ID: 1}}}
-	submitted := func() bool { return c.InternalOffloadSubmitted(spec.ID, widgetseal.Token{}) }
+	submitted := func() bool { return c.OffloadSubmitted(spec.ID) }
 	if !c.Offload(Rct(Pt(100, 100), r.Size), spec) || submitted() {
 		t.Fatal("a fully clipped offload must not claim the ID")
 	}
@@ -1885,16 +1884,15 @@ func TestOffloadCoveredWatchClaimsEndOnRetry(t *testing.T) {
 	if c.CanOffload(r, 1) || submit(2) || !submit(3) {
 		t.Fatal("expected two covered watches and one accepted group")
 	}
-	token := widgetseal.Token{}
 	for _, id := range []uint64{1, 2, 3} {
-		if !c.InternalOffloadSubmitted(id, token) {
+		if !c.OffloadSubmitted(id) {
 			t.Errorf("ID %d must be reserved until retry", id)
 		}
 	}
 	f.resetTreePass(&c, false)
 	clear(f.coveredLoops)
 	for _, id := range []uint64{1, 2, 3} {
-		if c.InternalOffloadSubmitted(id, token) || !submit(id) {
+		if c.OffloadSubmitted(id) || !submit(id) {
 			t.Fatalf("retry could not reuse ID %d", id)
 		}
 	}
@@ -1905,7 +1903,7 @@ func TestOffloadCoveredWatchClaimsEndOnRetry(t *testing.T) {
 
 func TestOffloadSubmissionWithoutCanvas(t *testing.T) {
 	var c *Canvas
-	if c.InternalOffloadSubmitted(1, widgetseal.Token{}) {
+	if c.OffloadSubmitted(1) {
 		t.Fatal("nil canvas reported a submitted ID")
 	}
 }

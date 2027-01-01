@@ -42,7 +42,7 @@ func retainedLoopID(dst *ggui.Canvas, r ggui.Rect, key ggui.Slot[*offloadSlot], 
 	if *owner == nil || (*owner).owner != owner {
 		prev, _ := dst.Retained(anchor, key)
 		var id uint64
-		if prev == nil || prev.id == 0 || dst.InternalOffloadSubmitted(prev.id, widgetseal.Token{}) {
+		if prev == nil || prev.id == 0 || dst.OffloadSubmitted(prev.id) {
 			id = ggui.NextNativeLoopID()
 		} else {
 			// A refused loop may already have retained prev at its new

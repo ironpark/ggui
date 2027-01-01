@@ -457,7 +457,7 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		ggui.EndParentLayoutIn(p.env, &p.content)
 		return
 	}
-	p.effect.InternalFollow(p.reveal, !open, widgetseal.Token{})
+	p.effect.Follow(p.reveal, !open)
 	dst.Overlay(func(dst *ggui.Canvas) {
 		if !open {
 			dst = dst.Inert()

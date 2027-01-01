@@ -46,22 +46,23 @@ func groupValue(g any) any {
 	return g
 }
 
-// A mounted row's pointer identifies it for eviction. A rebuilt container
-// creates fresh mounts, so compare the logical row keys for capture only.
-type keyedGroup interface {
-	InternalGroupKey(widgetseal.Token) any
+// GroupKeyer is implemented by Canvas.Group tokens that carry a logical key
+// across container rebuilds. While a mounted row pointer identifies eviction,
+// pointer-capture continuity compares GroupKey values for tokens of the same
+// concrete type.
+type GroupKeyer interface {
+	GroupKey() any
 }
 
 func sameGroup(a, b any) bool {
 	if xutil.Same(a, b) {
 		return true
 	}
-	left, ok := a.(keyedGroup)
+	left, ok := a.(GroupKeyer)
 	if !ok || reflect.TypeOf(a) != reflect.TypeOf(b) {
 		return false
 	}
-	tok := widgetseal.Token{}
-	return xutil.Same(left.InternalGroupKey(tok), b.(keyedGroup).InternalGroupKey(tok))
+	return xutil.Same(left.GroupKey(), b.(GroupKeyer).GroupKey())
 }
 
 // Equal inner keys in two different outer rows are distinct placements.
@@ -93,9 +94,10 @@ func (in *inputState) rememberPressParents(r *hitRegion) {
 	}
 }
 
-// InternalPressedGroup returns the pressed row immediately inside the
-// current group. A container can look it up in its own retained rows.
-func (c *Canvas) InternalPressedGroup(_ widgetseal.Token) any {
+// PressedGroup returns the pressed group token immediately inside the
+// current Canvas.Group, or nil if no pointer press is captured under it.
+// Virtualized or culling containers use it to look up a culled row in O(1).
+func (c *Canvas) PressedGroup() any {
 	if !c.TakesInput() || c.fs().pressRegion == nil {
 		return nil
 	}
@@ -113,10 +115,11 @@ func (c *Canvas) InternalPressedGroup(_ widgetseal.Token) any {
 	return nil
 }
 
-// InternalPreservePressedGroup treats a retained but unpainted row as
-// clipped. Its captured handler receives no drags until it returns.
-func (c *Canvas) InternalPreservePressedGroup(tok widgetseal.Token, group any) {
-	if group != nil && xutil.Same(group, c.InternalPressedGroup(tok)) {
+// PreservePressedGroup keeps a retained but unpainted group's pointer capture
+// alive as clipped while it is scrolled out of view; its handler receives no
+// drags until the group paints again.
+func (c *Canvas) PreservePressedGroup(group any) {
+	if group != nil && xutil.Same(group, c.PressedGroup()) {
 		f := c.fs()
 		f.recordPress(f.pressRegion.pointer, true)
 	}

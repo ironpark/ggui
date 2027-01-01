@@ -501,7 +501,7 @@ func (o *InputOTPWidget) paintCaret(d *ggui.Canvas, caret ggui.Rect, fg color.Co
 	if d.SupportsOffload() {
 		// Adopt runs during hit registration. The previous handler may
 		// already have painted its caret elsewhere in this pass.
-		if o.caretLayer == 0 || (o.caretAdopted && d.InternalOffloadSubmitted(o.caretLayer, widgetseal.Token{})) {
+		if o.caretLayer == 0 || (o.caretAdopted && d.OffloadSubmitted(o.caretLayer)) {
 			o.caretLayer = ggui.NextNativeLoopID()
 		}
 		o.caretAdopted = false

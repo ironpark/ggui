@@ -103,7 +103,7 @@ func (d *DragSourceWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if preview != nil {
 			// The preview lives in its own slot, even if the source is
 			// the unslotted first Custom in the enclosing component.
-			dst.InternalMeasureSlot(widgetseal.Token{}, d, 0, preview, ggui.Tight(at.Size), d.env)
+			dst.MeasureSlot(d, 0, preview, ggui.Tight(at.Size), d.env)
 			ggui.EndParentLayoutIn(d.env, d)
 		}
 		dst.Inert().Layer(ggui.LayerOptions{Fade: 0.3, Bounds: at}, func(layer *ggui.Canvas) {

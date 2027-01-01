@@ -638,9 +638,9 @@ func canvasWorld(c *Canvas) *world {
 	return activeWorld()
 }
 
-// InternalMeasureSlot measures a child that will be painted with PaintSlot.
-// Enter its slot on the path InternalMeasureChild uses for this pass.
-func (c *Canvas) InternalMeasureSlot(token widgetseal.Token, parent any, slot int, child Widget, cs Constraints, env Env) Size {
+// MeasureSlot measures a child that will be painted with PaintSlot,
+// entering its slot on the path MeasureChild uses for this pass.
+func (c *Canvas) MeasureSlot(parent any, slot int, child Widget, cs Constraints, env Env) Size {
 	if c == nil {
 		defer EnterLayoutSlotIn(env, parent, slot).Leave()
 	} else {
@@ -656,12 +656,13 @@ func (c *Canvas) InternalMeasureSlot(token widgetseal.Token, parent any, slot in
 			defer w.popPaintSlot()
 		}
 	}
-	return c.InternalMeasureChild(token, child, cs, env)
+	return c.MeasureChild(child, cs, env)
 }
 
-// InternalMeasureChild measures a child that becomes visible during Paint.
-// A nil canvas is the ordinary Layout path for a shared measurement helper.
-func (c *Canvas) InternalMeasureChild(_ widgetseal.Token, child Widget, cs Constraints, env Env) Size {
+// MeasureChild measures a child that becomes visible during Paint, using c's
+// active world, cache, and slot context. A nil canvas falls back to
+// MeasureWidget for helpers shared between Layout and Paint.
+func (c *Canvas) MeasureChild(child Widget, cs Constraints, env Env) Size {
 	if c == nil {
 		return MeasureWidget(child, cs, env)
 	}

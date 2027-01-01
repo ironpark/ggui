@@ -25,9 +25,9 @@ func Divider() *DividerWidget { return &DividerWidget{} }
 // between a toolbar's buttons, it is as tall as they make the row.
 func (d *DividerWidget) Vertical() *DividerWidget { d.vertical = true; return d }
 
-// GGUIFills tells a Row or Column the rule has no length of its own, so it
-// is stretched across the flow rather than sizing it.
-func (d *DividerWidget) GGUIFills(widgetseal.Token, ggui.Env) ggui.Axes {
+// Fills implements ggui.Filler: tells a Row or Column the rule has no length
+// of its own, so it is stretched across the flow rather than sizing it.
+func (d *DividerWidget) Fills(ggui.Env) ggui.Axes {
 	if d.vertical {
 		return ggui.AxisY
 	}

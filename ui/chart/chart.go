@@ -1121,7 +1121,7 @@ func (c *chartCore) syncTextEnv(env ggui.Env, th *theme.Theme, themeID uint64) {
 		weight:     ts.Weight,
 		tracking:   ts.Tracking,
 		italic:     ts.Italic,
-		fontGen:    ggui.InternalFontGeneration(widgetseal.Token{}),
+		fontGen:    ggui.FontGeneration(),
 		scale:      ggui.CurrentScale(),
 		textScale:  env.TextScale(),
 		dir:        env.Direction(),

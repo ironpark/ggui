@@ -421,7 +421,7 @@ func (c *CarouselWidget) layoutSlide(dst *ggui.Canvas, i int) {
 	} else {
 		s.W = c.extents[i]
 	}
-	dst.InternalMeasureChild(widgetseal.Token{}, c.items[i], ggui.Tight(s), c.env)
+	dst.MeasureChild(c.items[i], ggui.Tight(s), c.env)
 	if i < len(c.laidGen) {
 		c.laidGen[i] = c.layoutGen
 	}

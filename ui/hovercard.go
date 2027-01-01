@@ -203,7 +203,7 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// Out of view the anchor's clock is hidden, and its wake above is lost.
 	away := dst.Visible(r).Empty()
 	dst.Overlay(func(dst *ggui.Canvas) {
-		h.size = dst.InternalMeasureChild(widgetseal.Token{}, h.effect, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, h.env)
+		h.size = dst.MeasureChild(h.effect, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, h.env)
 		panel, side, along := widget.PlacePopup(dst.Size(), widget.PopupPlacement{
 			Anchor:      r,
 			Size:        h.size,
@@ -218,7 +218,7 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		moved := state.panel.Size.H > 0 && state.panel != panel
 		state.panel = panel
 		dst.Retain(at, hoverCardSlot, state)
-		h.effect.InternalFollow(state.reveal, !open, widgetseal.Token{})
+		h.effect.Follow(state.reveal, !open)
 		switch {
 		case moved:
 			ggui.Now()

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // rowGroups holds one stable group per entry in a fixed collection.
@@ -10,7 +9,7 @@ import (
 type rowIndex int
 type rowGroups []rowIndex
 
-func (i *rowIndex) InternalGroupKey(widgetseal.Token) any { return *i }
+func (i *rowIndex) GroupKey() any { return *i }
 
 type rowGroupPaint struct {
 	rows rowGroups
@@ -19,7 +18,7 @@ type rowGroupPaint struct {
 
 func (rows rowGroups) begin(dst *ggui.Canvas) rowGroupPaint {
 	p := rowGroupPaint{rows: rows}
-	if g, ok := dst.InternalPressedGroup(widgetseal.Token{}).(*rowIndex); ok && int(*g) < len(rows) && &rows[*g] == g {
+	if g, ok := dst.PressedGroup().(*rowIndex); ok && int(*g) < len(rows) && &rows[*g] == g {
 		p.held = g
 	}
 	return p
@@ -38,6 +37,6 @@ func (p *rowGroupPaint) paint(dst *ggui.Canvas, i int, w ggui.Widget, at ggui.Re
 // be preserved by the container.
 func (p *rowGroupPaint) finish(dst *ggui.Canvas) {
 	if p.held != nil {
-		dst.InternalPreservePressedGroup(widgetseal.Token{}, p.held)
+		dst.PreservePressedGroup(p.held)
 	}
 }

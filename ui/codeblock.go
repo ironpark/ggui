@@ -662,7 +662,7 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		envText:   envText,
 		scale:     ggui.CurrentScale(),
 		textScale: env.TextScale(),
-		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+		fontGen:   ggui.FontGeneration(),
 	}
 	if b.numGen == 0 || !nk.codeStyle.Equal(b.numKey.codeStyle) || !nk.envText.Equal(b.numKey.envText) ||
 		nk.scale != b.numKey.scale || nk.textScale != b.numKey.textScale || nk.fontGen != b.numKey.fontGen {

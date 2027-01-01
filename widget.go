@@ -50,7 +50,7 @@ type ComponentWidget struct {
 	cw            CachedWidget
 	mount         func(*reactive.Computation) // runs setup at mount; nil while mounted, restored on scope cleanup
 	capturedOwner *reactive.Computation       // owner active at construction, if any
-	filling       bool                        // what it holds is being asked what it fills; see InternalFillsIn
+	filling       bool                        // what it holds is being asked what it fills; see FillsIn
 	ephemeral     bool                        // mounted via a disposed ephemeral runtime during bare Layout
 
 	liveEnv    Env
@@ -365,9 +365,10 @@ type Scope struct {
 // Outside every one it returns the zero Scope.
 func CurrentScope() Scope { return Scope{reactive.CurrentOwner()} }
 
-// InternalScopeIn returns the enclosing mount scope for a built-in widget
-// whose children are constructed later, such as a floating chart tooltip.
-func InternalScopeIn(_ widgetseal.Token, env Env) Scope {
+// ScopeIn returns the enclosing mount Scope for env, for widgets whose
+// dynamic children are constructed lazily outside a builder (such as a
+// floating tooltip).
+func ScopeIn(env Env) Scope {
 	_, owner := env.world().resolveScopeOwner(env)
 	return Scope{owner}
 }
@@ -646,29 +647,25 @@ func IsVacant(w Widget) bool {
 	return ok && v.Vacant()
 }
 
-// filler is a built-in widget with no size of its own along some axes,
-// which takes what it is given there, as a divider takes the length it is
-// given. GGUIFills names those axes under the Env it is laid out in, which
-// lets a wrapper fill what its child fills. A Row or Column makes a child
-// that fills across it as big across as its other children make the flow,
-// as CSS's align-self: stretch does, and leaves it out of how big across
-// the flow is, rather than letting it make the flow as big as the room it
-// is offered: a vertical divider between a toolbar's buttons is as tall as
-// the buttons.
-type filler interface {
-	GGUIFills(widgetseal.Token, Env) Axes
+// Filler is a widget with no intrinsic size along some axes that takes what
+// its parent offers there, as a divider takes the length it is given. Fills
+// names those axes under env, allowing wrappers to forward what their child
+// fills. A Row or Column stretches a child that fills across the flow to the
+// cross size set by its siblings without letting it inflate the flow to the
+// full offered room.
+type Filler interface {
+	Fills(env Env) Axes
 }
 
-// InternalFillsIn reports the axes w fills, as a built-in widget with no
-// size of its own there has it, unwrapping transparent wrappers under env
-// as RoleOfIn does. It is for this module's widgets.
-func InternalFillsIn(w Widget, env Env, token widgetseal.Token) Axes {
+// FillsIn reports the axes w fills under env, unwrapping transparent proxies
+// as RoleOfIn does.
+func FillsIn(w Widget, env Env) Axes {
 	var within *ComponentWidget // the nearest component around the widget asked
 	axes, _ := findIn(w, env, func(w Widget, env Env) (Axes, bool) {
 		if c, ok := w.(*ComponentWidget); ok {
 			within = c
 		}
-		f, ok := w.(filler)
+		f, ok := w.(Filler)
 		if !ok {
 			return AxisNone, false
 		}
@@ -681,7 +678,7 @@ func InternalFillsIn(w Widget, env Env, token widgetseal.Token) Axes {
 			within.filling = true
 			defer func() { within.filling = false }()
 		}
-		return f.GGUIFills(token, env), true
+		return f.Fills(env), true
 	})
 	return axes
 }

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 func TestComponentFirstMeasuredInPaintKeepsItsOwner(t *testing.T) {
@@ -28,7 +27,7 @@ func TestComponentFirstMeasuredInPaintKeepsItsOwner(t *testing.T) {
 		return cs.Max()
 	}, func(dst *Canvas, r Rect) {
 		if !painted {
-			dst.InternalMeasureChild(widgetseal.Token{}, child, Tight(r.Size), env)
+			dst.MeasureChild(child, Tight(r.Size), env)
 			painted = true
 		}
 		dst.Paint(child, r)
@@ -69,7 +68,7 @@ func TestPaintMeasurementKeepsLayoutReadsOutOfPaint(t *testing.T) {
 		env = e
 		return cs.Max()
 	}, func(dst *Canvas, r Rect) {
-		dst.InternalMeasureChild(widgetseal.Token{}, child, Tight(r.Size), env)
+		dst.MeasureChild(child, Tight(r.Size), env)
 		reactive.Get(paint)
 	}), Sz(100, 50))
 	defer p.Close()
@@ -122,7 +121,7 @@ func TestMeasureChildRestoresSlotsAfterPanic(t *testing.T) {
 				t.Fatal("missing child panic")
 			}
 		}()
-		dst.InternalMeasureChild(widgetseal.Token{}, inner, Constraints{}, Env{w: &world{}})
+		dst.MeasureChild(inner, Constraints{}, Env{w: &world{}})
 	}()
 	if w.inLayoutPass || w.layoutCache != nil || len(w.layoutSlots) != 1 || w.layoutSlots[0].parent != t || w.layoutSlots[0].slot != 4 {
 		t.Fatal("measurement did not restore the previous layout context")
@@ -186,7 +185,7 @@ func TestLateLayoutReadsStayBounded(t *testing.T) {
 		env = e
 		return cs.Max()
 	}, func(dst *Canvas, r Rect) {
-		dst.InternalMeasureChild(widgetseal.Token{}, child, Tight(r.Size), env)
+		dst.MeasureChild(child, Tight(r.Size), env)
 	}), Sz(100, 50))
 	defer p.Close()
 	p.Frame()
@@ -226,7 +225,7 @@ func TestPaintMeasurementCannotHideStaleLayout(t *testing.T) {
 				return cs.Max()
 			}, func(dst *Canvas, r Rect) {
 				reactive.Set(signal, 2)
-				dst.InternalMeasureChild(widgetseal.Token{}, child, Tight(r.Size), env)
+				dst.MeasureChild(child, Tight(r.Size), env)
 			}))
 			p := NewProbe(host, Sz(100, 100))
 			defer p.Close()
@@ -265,7 +264,7 @@ func TestOverlayMeasurementKeepsEnclosingCustom(t *testing.T) {
 		}, func(dst *Canvas, r Rect) {
 			dst.Paint(original, r)
 			dst.Overlay(func(dst *Canvas) {
-				dst.InternalMeasureChild(widgetseal.Token{}, overlay, Tight(r.Size), env)
+				dst.MeasureChild(overlay, Tight(r.Size), env)
 				dst.Paint(overlay, r)
 			})
 		})
