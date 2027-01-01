@@ -965,7 +965,7 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 		}
 		pos := s.rowStart(first)
 		for i := first; i < n; i++ {
-			if !s.laid[i] && s.laidWidth > 0 {
+			if !s.laid[i] {
 				s.measureRow(i, s.laidWidth, s.env, true)
 				s.total = s.extents.Total()
 			}
@@ -999,7 +999,7 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 // them all. The reader's place and the ends of a move under way stay on the
 // rows they are on as those change size.
 func (s *MessageScrollerWidget) measureAll() {
-	if s.laidWidth <= 0 || !slices.Contains(s.laid, false) {
+	if !slices.Contains(s.laid, false) {
 		return
 	}
 	places := [...]*float64{&s.offset, &s.animFrom, &s.animTo}
