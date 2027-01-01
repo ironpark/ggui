@@ -297,6 +297,8 @@ type RichTextWidget struct {
 	widgetseal.Impl
 	props      property.Owner
 	spans      property.Value[[]TextSpan]
+	builder    ggui.Scope
+	slots      *ggui.InternalSpanSlots
 	style      ggui.TextStyle
 	wrap       bool
 	ellipsis   bool
@@ -401,14 +403,21 @@ func (t *RichTextWidget) Spans(spans ...TextSpan) *RichTextWidget {
 		return t
 	}
 	if t.spans.Set(slices.Clone(spans)) {
+		t.builder = ggui.Scope{}
 		t.props.Changed()
 	}
 	return t
 }
 
-// BindSpans follows r during layout without owning a subscription.
+// BindSpans follows r during layout without owning a subscription. An
+// ownerless component used only in bound spans ends when its last paragraph
+// drops it. Once also used outside them, it lasts until its layout parent ends.
 func (t *RichTextWidget) BindSpans(r ggui.Readable[[]TextSpan]) *RichTextWidget {
-	if t.spans.Bind(r, "BindSpans") {
+	changed := t.spans.Bind(r, "BindSpans")
+	if changed || t.builder.IsZero() {
+		t.builder = ggui.CurrentScope()
+	}
+	if changed {
 		t.props.Changed()
 	}
 	return t
@@ -522,6 +531,9 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// A paragraph is laid out far more often than its spans change, so
 	// what it keeps is kept in arrays it reuses. The spans are copied in
 	// either way, for their tap funcs.
+	if n := len(spans); n < len(t.cur) {
+		clear(t.cur[n:])
+	}
 	t.cur = append(t.cur[:0], spans...)
 	base := env.ResolveText(t.style)
 	p := &t.para
@@ -548,6 +560,7 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		end = t.runsEnd
 		lineBox = t.runsLineBox
 	} else {
+		t.runsValid = false
 		t.hasEnvColor = false
 		t.resolveBoxes(env)
 		keys, end, lineBox = t.layoutRuns(env)
@@ -682,6 +695,9 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 	t.objects = slices.Grow(t.objects[:0], len(t.cur))[:len(t.cur)]
 	t.hasObjects = false
 	t.hasDecorations = false
+	if t.slots != nil {
+		defer t.slots.Begin(widgetseal.Token{}, env, t.builder, t.spans.Bound(), t.props.Changed)()
+	}
 	for i, sp := range t.cur {
 		if sp.text == "" {
 			continue
@@ -703,6 +719,10 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 			// The padding is part of the object, on every side: one
 			// box for the line to make room for, to fill and to hit.
 			padX, padY := sp.box.objectPad()
+			if t.slots == nil && t.spans.Bound() {
+				t.slots = &ggui.InternalSpanSlots{}
+				defer t.slots.Begin(widgetseal.Token{}, env, t.builder, t.spans.Bound(), t.props.Changed)()
+			}
 			t.objects[i], t.hasObjects = layoutObject(sp.widget, run, env, padX, padY), true
 			r.Object, key.object = &t.objects[i], t.objects[i]
 			r.Pad, key.pad = 0, 0
@@ -1761,6 +1781,7 @@ func (t *RichTextWidget) offsetAt(at ggui.Point) int {
 
 // Adopt implements Adopter: a rebuilt paragraph at the same place keeps
 // the previous one's focus and, while the text is the same, its selection.
+// Each paragraph acquires its own references to shared mounts during layout.
 func (t *RichTextWidget) Adopt(prev any) {
 	p, ok := prev.(*RichTextWidget)
 	if !ok || p == t {

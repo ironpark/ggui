@@ -634,6 +634,10 @@ func (s StableWidget) resolveOwner() *reactive.Computation {
 // Layout implements Widget.
 func (s StableWidget) Layout(c Constraints, env Env) Size {
 	w := env.world()
+	if w.spanCollector != nil && s.owner != nil && !s.owner.Disposed() {
+		defer w.restoreSpanCollector(w.spanCollector)
+		w.spanCollector = nil
+	}
 	owner := s.resolveOwner()
 	outerCache, _ := env.Get(cacheOwner)
 	leave := w.enterStableLayoutSlot(s.id, outerCache)

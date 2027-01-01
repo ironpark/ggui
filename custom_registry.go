@@ -401,6 +401,35 @@ func (w *world) endLayoutPass() {
 		}
 		clear(batch)
 	}
+	// Pop before disposing. A panic in user cleanup leaves the remaining
+	// orphans queued for the next pass.
+	for len(w.orphanSlots) != 0 {
+		i := len(w.orphanSlots) - 1
+		slot := w.orphanSlots[i]
+		w.orphanSlots[i] = nil
+		w.orphanSlots = w.orphanSlots[:i]
+		slot.queued = false
+		if !slot.pinned && len(slot.holders) == 0 && !slot.owner.Disposed() {
+			slot.dispose()
+		}
+	}
+	if w.sweepSpanCaches {
+		w.sweepSpanCaches = false
+		for key, slots := range w.cachedSlots {
+			out := slots[:0]
+			for _, slot := range slots {
+				if !slot.owner.Disposed() {
+					out = append(out, slot)
+				}
+			}
+			clear(slots[len(out):])
+			if len(out) == 0 || key.Value() == nil {
+				delete(w.cachedSlots, key)
+			} else {
+				w.cachedSlots[key] = out
+			}
+		}
+	}
 }
 
 func (w *world) resetLayoutOcc(parent any) {
@@ -607,6 +636,11 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 	}
 
 	if existing, ok := r.mounts[key]; ok {
+		if len(w.spanSlots) != 0 && existing.bpID == bpID {
+			if owner := w.spanOwner(env, spanKey{custom: existing}, false); owner != nil {
+				scopeOwner = owner
+			}
+		}
 		if existing.bpID == bpID && existing.scopeOwner == scopeOwner {
 			existing.ownerCache = curCache
 			existing.left = false
@@ -644,8 +678,15 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 		lastEnv:    env,
 		hasEnv:     true,
 	}
+	// A Custom blueprint can have several independent placements. Keep
+	// the actual mount alive only while its own placement is visited.
+	if w.spanCollector != nil {
+		if owner := w.spanOwner(env, spanKey{custom: cm}, true); owner != nil {
+			cm.scopeOwner = owner
+		}
+	}
 	r.mounts[key] = cm
-	w.watchScope(scopeOwner)
+	w.watchScope(cm.scopeOwner)
 	r.linkMount(cm, slotted)
 	if slotted && cm.bucket != nil {
 		cm.bucket.markVisited(slotIdx)

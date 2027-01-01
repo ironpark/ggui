@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"weak"
 
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -371,6 +372,192 @@ func InternalScopeIn(_ widgetseal.Token, env Env) Scope {
 	return Scope{owner}
 }
 
+// A span's lifetime follows the actual mount. Layout wrappers may change
+// independently and may even be non-comparable.
+type spanKey struct {
+	component *ComponentWidget
+	custom    *customMount
+}
+
+type dynamicSlot struct {
+	world   *world
+	owner   *reactive.Computation
+	dispose Cleanup
+	// Temporary paragraphs built during layout have no unmount callback.
+	// Keep them weakly so a long-lived shared child cannot retain them.
+	holders map[weak.Pointer[InternalSpanSlots]]struct{}
+	queued  bool
+	pinned  bool // also used outside bound spans, so lives until the layout parent ends
+}
+
+// InternalSpanSlots records the dynamic mounts visited by one paragraph.
+// A measurement may nest another paragraph or cross a component boundary.
+type InternalSpanSlots struct {
+	parent   *reactive.Computation
+	leases   map[*dynamicSlot]uint64
+	gen      uint64
+	stop     func()
+	bound    bool
+	reported []*dynamicSlot
+}
+
+// Begin collects mounts during inline layout without changing Env revisions.
+// Defer the returned function to restore the outer collector and retire
+// leases that were not visited during this measurement.
+func (s *InternalSpanSlots) Begin(_ widgetseal.Token, env Env, builder Scope, bound bool, changed func()) func() {
+	w := env.world()
+	prev := w.spanCollector
+	s.parent, _ = resolveMountOwner(env, nil)
+	s.bound = bound
+	s.gen++
+	w.spanCollector = s
+	return func() {
+		w.spanCollector = prev
+		clear(s.reported)
+		s.reported = s.reported[:0]
+		for slot, seen := range s.leases {
+			if seen != s.gen || slot.owner.Disposed() {
+				delete(s.leases, slot)
+				slot.release(s, false)
+			}
+		}
+		if len(s.leases) == 0 && s.stop != nil {
+			s.stop()
+			s.stop = nil
+		}
+		// Only a shorter-lived builder (e.g. View or Effect) needs a hook.
+		// The layout parent already owns the roots and may outlive many
+		// temporary paragraphs that must remain collectible.
+		b := builder.owner
+		if len(s.leases) > 0 && s.stop == nil && b != nil && !b.Disposed() && b != s.parent && b.HasAncestor(s.parent) {
+			builder.Run(func() {
+				s.stop = reactive.OnCleanupTicket(func() {
+					s.stop = nil
+					for slot := range s.leases {
+						slot.release(s, true)
+					}
+					clear(s.leases)
+					if !b.Disposed() {
+						changed()
+					}
+				})
+			})
+		}
+	}
+}
+
+func (s *InternalSpanSlots) keep(slot *dynamicSlot) {
+	if slot.owner.Disposed() {
+		return
+	}
+	if s.leases == nil {
+		s.leases = make(map[*dynamicSlot]uint64)
+	}
+	if _, held := s.leases[slot]; !held {
+		// Prune dead borrowers as the set grows, including when no live
+		// paragraph ever explicitly releases this particular widget.
+		if n := len(slot.holders); n > 0 && n&(n-1) == 0 {
+			for holder := range slot.holders {
+				if holder.Value() == nil {
+					delete(slot.holders, holder)
+				}
+			}
+		}
+		slot.holders[weak.Make(s)] = struct{}{}
+	}
+	s.leases[slot] = s.gen
+	s.reported = append(s.reported, slot)
+}
+
+// An overlay entered during measurement owns its content independently.
+// A paragraph inside that overlay can still collect its own descendants.
+func (w *world) spanCollectorIn(env Env) *InternalSpanSlots {
+	s := w.spanCollector
+	if s != nil {
+		if ov, _ := env.Get(overlayMountKey); ov.owner != nil && !ov.owner.Disposed() && !s.parent.HasAncestor(ov.owner) {
+			return nil
+		}
+	}
+	return s
+}
+
+func (w *world) spanOwner(env Env, key spanKey, create bool) *reactive.Computation {
+	if w.spanCollector == nil {
+		return w.pinSpan(key)
+	}
+	s := w.spanCollectorIn(env)
+	if s == nil {
+		return nil
+	}
+	slot := w.spanSlots[key]
+	if slot == nil {
+		if !create || !s.bound || s.parent == nil || s.parent.Disposed() {
+			return nil
+		}
+		if w.spanSlots == nil {
+			w.spanSlots = make(map[spanKey]*dynamicSlot)
+		}
+		slot = &dynamicSlot{world: w, holders: make(map[weak.Pointer[InternalSpanSlots]]struct{})}
+		reactive.WithOwner(s.parent, func() {
+			slot.dispose = reactive.RootWith(new(int), "", func() {
+				slot.owner = reactive.CurrentOwner()
+				reactive.OnCleanup(func() {
+					delete(w.spanSlots, key)
+					w.sweepSpanCaches = true
+				})
+			})
+		})
+		w.spanSlots[key] = slot
+	}
+	s.keep(slot)
+	return slot.owner
+}
+
+// Ordinary layouts have no matching lease release. Once they use a span
+// mount, only its original layout parent can safely end it.
+func (w *world) pinSpan(key spanKey) *reactive.Computation {
+	if slot := w.spanSlots[key]; slot != nil {
+		slot.pinned = true
+		return slot.owner
+	}
+	return nil
+}
+
+func (s *dynamicSlot) release(paragraph *InternalSpanSlots, rebuilding bool) {
+	delete(s.holders, weak.Make(paragraph))
+	if s.pinned || s.owner.Disposed() {
+		return
+	}
+	for holder := range s.holders {
+		if holder.Value() != nil {
+			return
+		}
+		delete(s.holders, holder)
+	}
+	w := s.world
+	if !rebuilding && !w.inLayoutPass {
+		s.dispose()
+	} else if !s.queued {
+		s.queued = true
+		w.orphanSlots = append(w.orphanSlots, s)
+	}
+}
+
+func (w *world) restoreSpanCollector(s *InternalSpanSlots) { w.spanCollector = s }
+
+// A mounted component owns its descendants. Report this mount even when
+// its own layout is cached, then pause collection for setup and the body.
+func (c *ComponentWidget) collectSpan(w *world, env Env) {
+	var owner *reactive.Computation
+	if c.capturedOwner == nil {
+		owner = w.spanOwner(env, spanKey{component: c}, c.mount != nil)
+	}
+	w.spanCollector = nil
+	if owner != nil {
+		c.ensureMountedIn(env, owner)
+	}
+}
+
 // IsZero reports whether s is the zero Scope, belonging to no owner.
 func (s Scope) IsZero() bool { return s.owner == nil }
 
@@ -515,7 +702,10 @@ func (w *IfWidget) Paint(dst *Canvas, r Rect) { dst.Paint(w.comp, r) }
 // built without an owner (for example by a Derived) belongs to the nearest
 // live component in its layout environment, even when first seen in Paint.
 func (c *ComponentWidget) resolveOwnerIn(env Env) (owner *reactive.Computation, blocked bool) {
-	captured := c.capturedOwner
+	return resolveMountOwner(env, c.capturedOwner)
+}
+
+func resolveMountOwner(env Env, captured *reactive.Computation) (owner *reactive.Computation, blocked bool) {
 	// An overlay entry borrows widgets built outside it. They must unmount
 	// on close and mount afresh on reopen. Keep owners inside the entry.
 	ov, _ := env.Get(overlayMountKey)
@@ -594,6 +784,12 @@ func (c *ComponentWidget) ProxyChildIn(env Env) (Widget, Env) {
 	}
 	c.liveEnv = env
 	c.hasLiveEnv = true
+	if w := env.world(); w.spanCollector != nil {
+		defer w.restoreSpanCollector(w.spanCollector)
+		c.collectSpan(w, env)
+	} else if len(w.spanSlots) != 0 {
+		w.pinSpan(spanKey{component: c})
+	}
 	if c.mount != nil {
 		owner, blocked := c.resolveOwnerIn(env)
 		if !blocked && (!c.ephemeral || owner != nil) {
@@ -619,6 +815,12 @@ func (c *ComponentWidget) Layout(cs Constraints, env Env) Size {
 	c.cw.outer, _ = env.Get(cacheOwner)
 	c.liveEnv = env
 	c.hasLiveEnv = true
+	if w := env.world(); w.spanCollector != nil {
+		defer w.restoreSpanCollector(w.spanCollector)
+		c.collectSpan(w, env)
+	} else if len(w.spanSlots) != 0 {
+		w.pinSpan(spanKey{component: c})
+	}
 	if c.mount != nil {
 		owner, blocked := c.resolveOwnerIn(env)
 		if blocked {
@@ -965,8 +1167,18 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 		prevPass = w.beginInputsPass()
 		startedPass = true
 	}
+	collector := w.spanCollectorIn(env)
 	gen, scale := fontGen(), CurrentScale()
 	if c.valid && !c.dirty && cs == c.cons && (env.rev == c.rev || c.lastEnv.onlyUnreadViewportChanged(env)) && c.fontGen == gen && c.scale == scale && c.inputsEqualIn(w) {
+		if len(w.cachedSlots) > 0 {
+			for _, slot := range w.cachedSlots[weak.Make(c)] {
+				if collector != nil {
+					collector.keep(slot)
+				} else if w.spanCollector == nil {
+					slot.pinned = true
+				}
+			}
+		}
 		c.hitPass = passStamp32(w.inputsPass)
 		if startedPass {
 			w.endInputsPass(prevPass)
@@ -1010,7 +1222,25 @@ func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
 	} else {
 		childEnv.vals, childEnv.present, childEnv.rev = c.childValues, c.childPresent, c.childRev
 	}
+	// Save only this subtree's reports. A cache hit must replay them to
+	// the active paragraph even when no descendant Layout runs.
+	var start int
+	if collector != nil {
+		start = len(collector.reported)
+	}
 	c.size = c.measureChild(cs, childEnv)
+	if collector != nil && len(collector.reported) > start {
+		if w.cachedSlots == nil {
+			w.cachedSlots = make(map[weak.Pointer[CachedWidget]][]*dynamicSlot)
+		}
+		key := weak.Make(c)
+		if _, known := w.cachedSlots[key]; !known {
+			w.sweepSpanCaches = true
+		}
+		w.cachedSlots[key] = slices.Clone(collector.reported[start:])
+	} else if len(w.cachedSlots) > 0 {
+		delete(w.cachedSlots, weak.Make(c))
+	}
 	c.measuring = false
 	c.sources = dedupeReads(c.sources)
 	if cap(c.kids) > 4*len(c.kids)+16 {
