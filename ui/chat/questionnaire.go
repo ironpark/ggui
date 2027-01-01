@@ -806,7 +806,8 @@ type questionButton struct {
 }
 
 func (b *questionButton) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	b.cursor = controlkit.ControlCursor(themeOf(env), ui.ControlCursorKey)
+	t := theme.Of(env)
+	b.cursor = controlkit.ControlCursor(&t, ui.ControlCursorKey)
 	return b.ButtonWidget.Layout(c, env)
 }
 
@@ -851,7 +852,6 @@ type questionChoice struct {
 	index    int
 	shortcut string
 	body     *widget.BoxWidget
-	theme    *theme.Theme
 
 	// The parts of body, kept to restyle across layouts.
 	label, description, key *widget.TextWidget
@@ -866,9 +866,8 @@ func (c *questionChoice) selected() bool {
 	return slices.Contains(c.q.answer(c.item).Values, c.option.Value)
 }
 func (c *questionChoice) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	c.theme = themeOf(env)
 	c.env = env
-	t := c.theme
+	t := theme.Of(env)
 	tokens := t.Chat
 	// The parts are built once, and again only when the theme's Mono style
 	// changes (Style merges, so a dropped field would stick), so the label's
@@ -924,7 +923,7 @@ var (
 )
 
 func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	_ = reactive.Get(c.q.answers)
 	selected := c.selected()
 	strength := pick(c.IsInert(), 1-t.DisabledMix, 1.0)
@@ -937,8 +936,8 @@ func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		fill = fade(t.InputBorder, .2)
 	}
 	motion := c.env.Motion(t.MotionFast)
-	hover := controlkit.Ease(dst, t, c.Anchor(r), questionHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), motion)
-	chosen := controlkit.Ease(dst, t, c.Anchor(r), questionChosenSlot, pick(selected, 1.0, 0.0), motion)
+	hover := controlkit.Ease(dst, &t, c.Anchor(r), questionHoverSlot, pick(c.Hovered && !c.IsInert(), 1.0, 0.0), motion)
+	chosen := controlkit.Ease(dst, &t, c.Anchor(r), questionChosenSlot, pick(selected, 1.0, 0.0), motion)
 	fill = mix(mix(fill, fade(t.Muted, .5), hover), t.Muted, chosen)
 	border := mix(t.InputBorder, fade(t.Primary, .4), chosen)
 	if c.q.errors[c.item.Name] != "" {
@@ -947,11 +946,11 @@ func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	tokens := t.Chat
 	dst.FillRoundRect(r, tokens.QuestionRadius, fade(fill, strength))
 	dst.StrokeRoundRect(r, tokens.QuestionRadius, t.BorderWidth, fade(border, strength))
-	c.Hit(dst, r, c, controlkit.ControlCursor(t, ui.ControlCursorKey))
+	c.Hit(dst, r, c, controlkit.ControlCursor(&t, ui.ControlCursorKey))
 	dst.Paint(c.body, r)
 	// The indicator is a checkbox's 4px-round square, or a radio's circle,
 	// with a 14px check or an 8px dot, as the Checkbox and RadioGroup draw.
-	glyphSize := controlkit.SquareGlyph(t)
+	glyphSize := controlkit.SquareGlyph(&t)
 	glyphX := r.Origin.X + tokens.QuestionChoicePadding.Left
 	if c.env.Direction() == ggui.DirRTL {
 		glyphX = r.Origin.X + r.Size.W - tokens.QuestionChoicePadding.Right - glyphSize.W
@@ -965,7 +964,7 @@ func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	} else if selected {
 		dst.FillCircle(glyph.Center(), 4, t.PrimaryFg)
 	}
-	ui.FocusRing(dst, &c.Interactive, ui.Ring{Theme: t, Rect: r, Radius: tokens.QuestionRadius, Color: t.Ring, Motion: motion})
+	controlkit.FocusRing(dst, &c.Interactive, &t, r, tokens.QuestionRadius, t.Ring, motion)
 }
 func (c *questionChoice) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind != ggui.PointerCancel && c.IsInert() {
@@ -1080,7 +1079,7 @@ type questionInput struct {
 
 func (f *questionInput) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if !f.derivedEnvSet || env != f.derivedEnvIn {
-		t := *themeOf(env)
+		t := theme.Of(env)
 		t.FieldPad = ggui.Insets(5, 10)
 		t.Radius = t.Chat.QuestionInputRadius
 		f.derivedEnvIn = env
@@ -1098,7 +1097,7 @@ type questionStack struct {
 }
 
 func (s *questionStack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	s.Gap(themeOf(env).Chat.QuestionGap)
+	s.Gap(theme.Of(env).Chat.QuestionGap)
 	return s.ColumnWidget.Layout(c, env)
 }
 
@@ -1107,7 +1106,7 @@ type questionError struct {
 }
 
 func (e *questionError) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	e.Color(themeOf(env).Destructive)
+	e.Color(theme.Of(env).Destructive)
 	return e.TextWidget.Layout(c, env)
 }
 

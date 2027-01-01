@@ -174,7 +174,7 @@ type InputGroupWidget struct {
 	top, bottom       ggui.Widget
 	multiline         bool
 	row               *widget.RowWidget
-	theme             *theme.Theme
+	env               ggui.Env
 	addonEnv          ggui.Env  // what the addons are laid out under
 	rowRect           ggui.Rect // the editor's row, from the group's origin
 	topRect, botRect  ggui.Rect
@@ -361,8 +361,8 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.inter.Sync()
 	inherited := env.Inert()
 	g.effectiveDisabled = g.inter.IsInert() || inherited
-	g.theme = themeOf(env)
-	t := g.theme
+	g.env = env
+	t := theme.Of(env)
 	g.motion = env.Motion(t.MotionFast)
 	g.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -378,13 +378,13 @@ func (g *InputGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		}
 		g.row = widget.Row(parts...)
 	}
-	g.styleAddons(t, env)
+	g.styleAddons(&t, env)
 	// A side with an addon is padded by the theme's Space, or by half of
 	// it when the addon is a button, which brings its own padding; a side
 	// without one keeps a field's. The editor sits three quarters of a
 	// Space from an addon. These are shadcn's pl-2, its button offset and
 	// pl-1.5.
-	pad := g.padding(t, env)
+	pad := g.padding(&t, env)
 	g.row.Gap(t.Space * .75)
 	size := g.layoutRows(c, env, pad)
 
@@ -509,7 +509,7 @@ func (g *InputGroupWidget) layoutRows(c ggui.Constraints, env ggui.Env, pad grou
 
 // Paint implements ggui.Widget.
 func (g *InputGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(g.theme)
+	t := theme.Of(g.env)
 	// The chrome takes the click first so that the padding around the
 	// editor focuses it, and the addons, painted after, sit on top.
 	if h, ok := g.input.(ggui.Control); ok {
@@ -521,7 +521,7 @@ func (g *InputGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	} else {
 		dst.Describe(r, g)
 	}
-	fieldSurface(dst, g.inter.Anchor(r), r, fieldLook{theme: t, focused: g.hasFocus(), invalid: g.invalid, inert: g.effectiveDisabled, motion: g.motion, sides: g.sides.within(dst)})
+	fieldSurface(dst, g.inter.Anchor(r), r, fieldLook{theme: &t, focused: g.hasFocus(), invalid: g.invalid, inert: g.effectiveDisabled, motion: g.motion, sides: g.sides.within(dst)})
 	place := func(at ggui.Rect) ggui.Rect { at.Origin = at.Origin.Add(r.Origin); return at }
 	if g.top != nil {
 		dst.Paint(g.top, place(g.topRect))

@@ -187,11 +187,12 @@ type sidebarList struct {
 // no text on the way: Paint clips them.
 func (l *sidebarList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s := l.s
-	m := sidebarMetricsOf(themeOrDefault(s.theme))
+	t := theme.Of(env)
+	m := sidebarMetricsOf(&t)
 	w := max(s.fullW-2*m.pad, 0)
 	l.height = 0
 	for _, n := range l.top {
-		l.height += s.layoutNode(n, w, env, m)
+		l.height += s.layoutNode(n, w, env, &t, m)
 	}
 	return c.Constrain(ggui.Sz(bounded(c.MaxW, s.panelW), l.height))
 }
@@ -199,7 +200,8 @@ func (l *sidebarList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget.
 func (l *sidebarList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	s := l.s
-	m := sidebarMetricsOf(themeOrDefault(s.theme))
+	t := theme.Of(s.env)
+	m := sidebarMetricsOf(&t)
 	x, w := r.Origin.X+m.pad, max(r.Size.W-2*m.pad, 0)
 	// One clip down the column cuts what every row holds while the rows
 	// are narrower than they were laid out for.
@@ -209,7 +211,7 @@ func (l *sidebarList) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	y := r.Origin.Y
 	for _, n := range l.top {
-		y += s.paintNode(column, n, y, m)
+		y += s.paintNode(column, n, y, &t, m)
 	}
 }
 
@@ -227,14 +229,13 @@ func sidebarWeights(t *theme.Theme) (regular, medium ggui.FontWeight) {
 
 // layoutNode lays out n and what is under it for a row w wide and returns
 // the height it takes.
-func (s *SidebarWidget) layoutNode(n *sidebarNode, w float64, env ggui.Env, m sidebarMetrics) float64 {
-	t := themeOrDefault(s.theme)
+func (s *SidebarWidget) layoutNode(n *sidebarNode, w float64, env ggui.Env, t *theme.Theme, m sidebarMetrics) float64 {
 	switch n.e.kind {
 	case sidebarRowSeparator:
 		n.rowH = t.BorderWidth
 		return n.rowH
 	case sidebarRowSection:
-		return s.layoutGroup(n, w, env, m)
+		return s.layoutGroup(n, w, env, t, m)
 	case sidebarRowSkeleton:
 		n.rowH = pick(n.depth > 0, m.rowSm, m.row)
 		lead := 0.0
@@ -253,13 +254,12 @@ func (s *SidebarWidget) layoutNode(n *sidebarNode, w float64, env ggui.Env, m si
 		n.rowH = n.widgetSize.H * s.labelProgress
 		return n.rowH
 	}
-	return s.layoutItem(n, w, env, m)
+	return s.layoutItem(n, w, env, t, m)
 }
 
 // layoutGroup lays out a group: its heading, which an icon rail folds
 // away, and its rows, which a collapsible heading does.
-func (s *SidebarWidget) layoutGroup(n *sidebarNode, w float64, env ggui.Env, m sidebarMetrics) float64 {
-	t := themeOrDefault(s.theme)
+func (s *SidebarWidget) layoutGroup(n *sidebarNode, w float64, env ggui.Env, t *theme.Theme, m sidebarMetrics) float64 {
 	n.rowH, n.fullH = 0, m.row
 	if !n.implicit && n.e.label != "" {
 		_, medium := sidebarWeights(t)
@@ -279,15 +279,14 @@ func (s *SidebarWidget) layoutGroup(n *sidebarNode, w float64, env ggui.Env, m s
 			if i > 0 {
 				n.kidsH += m.rowGap
 			}
-			n.kidsH += s.layoutNode(k, w, env, m)
+			n.kidsH += s.layoutNode(k, w, env, t, m)
 		}
 	}
 	return 2*m.pad + n.rowH + n.kidsH*n.progress
 }
 
 // layoutItem lays out a destination and the sub-items under it.
-func (s *SidebarWidget) layoutItem(n *sidebarNode, w float64, env ggui.Env, m sidebarMetrics) float64 {
-	t := themeOrDefault(s.theme)
+func (s *SidebarWidget) layoutItem(n *sidebarNode, w float64, env ggui.Env, t *theme.Theme, m sidebarMetrics) float64 {
 	small := n.e.size == SidebarSizeSmall
 	n.fullH = m.row
 	switch {
@@ -341,7 +340,7 @@ func (s *SidebarWidget) layoutItem(n *sidebarNode, w float64, env ggui.Env, m si
 			if i > 0 {
 				n.kidsH += m.subGap
 			}
-			n.kidsH += s.layoutNode(k, sub, env, m)
+			n.kidsH += s.layoutNode(k, sub, env, t, m)
 		}
 	}
 	return n.rowH + n.kidsH*n.progress
@@ -388,15 +387,14 @@ type sidebarColumn struct {
 }
 
 // paintNode paints n at y in column and returns the height it took.
-func (s *SidebarWidget) paintNode(column sidebarColumn, n *sidebarNode, y float64, m sidebarMetrics) float64 {
-	t := themeOrDefault(s.theme)
+func (s *SidebarWidget) paintNode(column sidebarColumn, n *sidebarNode, y float64, t *theme.Theme, m sidebarMetrics) float64 {
 	row := ggui.Rct(ggui.Pt(column.x, y), ggui.Sz(column.w, n.rowH))
 	switch n.e.kind {
 	case sidebarRowSeparator:
 		column.dst.FillRect(row, t.Border)
 		return n.rowH
 	case sidebarRowSection:
-		return s.paintGroup(column, n, y, m)
+		return s.paintGroup(column, n, y, t, m)
 	case sidebarRowSkeleton:
 		at := m.pad
 		if n.e.icon != "" {
@@ -416,7 +414,7 @@ func (s *SidebarWidget) paintNode(column sidebarColumn, n *sidebarNode, y float6
 		c.Paint(n.e.widget, s.place(row, 0, 0, n.widgetSize))
 		return n.rowH
 	}
-	s.paintItem(column.dst, column.face, n, row, m)
+	s.paintItem(column.dst, column.face, n, row, t, m)
 	if n.progress <= 0 || len(n.kids) == 0 {
 		return n.rowH
 	}
@@ -433,17 +431,17 @@ func (s *SidebarWidget) paintNode(column sidebarColumn, n *sidebarNode, y float6
 		if i > 0 {
 			sy += m.subGap
 		}
-		sy += s.paintNode(kids, k, sy, m)
+		sy += s.paintNode(kids, k, sy, t, m)
 	}
 	return n.rowH + h
 }
 
 // paintGroup paints a group: its heading with the group's action, and its
 // rows under that.
-func (s *SidebarWidget) paintGroup(column sidebarColumn, n *sidebarNode, y float64, m sidebarMetrics) float64 {
+func (s *SidebarWidget) paintGroup(column sidebarColumn, n *sidebarNode, y float64, t *theme.Theme, m sidebarMetrics) float64 {
 	y += m.pad
 	if n.rowH > 0 {
-		s.paintHeading(column, n, ggui.Rct(ggui.Pt(column.x, y), ggui.Sz(column.w, n.rowH)), m)
+		s.paintHeading(column, n, ggui.Rct(ggui.Pt(column.x, y), ggui.Sz(column.w, n.rowH)), t, m)
 		y += n.rowH
 	}
 	if n.progress > 0 {
@@ -455,7 +453,7 @@ func (s *SidebarWidget) paintGroup(column sidebarColumn, n *sidebarNode, y float
 			if i > 0 {
 				ky += m.rowGap
 			}
-			ky += s.paintNode(kids, k, ky, m)
+			ky += s.paintNode(kids, k, ky, t, m)
 		}
 	}
 	return 2*m.pad + n.rowH + n.kidsH*n.progress
@@ -464,8 +462,7 @@ func (s *SidebarWidget) paintGroup(column sidebarColumn, n *sidebarNode, y float
 // paintHeading paints a group's heading into row: its label and action,
 // and for a group that folds, its chevron and the hover and keyboard marks
 // of a row.
-func (s *SidebarWidget) paintHeading(column sidebarColumn, n *sidebarNode, row ggui.Rect, m sidebarMetrics) {
-	t := themeOrDefault(s.theme)
+func (s *SidebarWidget) paintHeading(column sidebarColumn, n *sidebarNode, row ggui.Rect, t *theme.Theme, m sidebarMetrics) {
 	col := fade(t.Fg, .7*s.labelProgress)
 	c := column.face
 	if n.rowH < n.fullH {
@@ -484,7 +481,7 @@ func (s *SidebarWidget) paintHeading(column sidebarColumn, n *sidebarNode, row g
 			}
 		}
 		s.paintChevron(c, n, s.place(row, n.chevronX, (n.fullH-m.icon)/2, ggui.Sz(m.icon, m.icon)), col)
-		s.ringActive(column.dst, n, row)
+		s.ringActive(column.dst, n, row, t)
 	}
 	n.label.Color(col)
 	c.Paint(n.label, s.place(row, m.pad, (n.fullH-n.labelSize.H)/2, n.labelSize))
@@ -505,9 +502,8 @@ func (s *SidebarWidget) paintChevron(dst *ggui.Canvas, n *sidebarNode, r ggui.Re
 }
 
 // paintItem paints one destination into row.
-func (s *SidebarWidget) paintItem(dst, face *ggui.Canvas, n *sidebarNode, row ggui.Rect, m sidebarMetrics) {
-	t := themeOrDefault(s.theme)
-	fg, disabled := s.paintRowSurface(dst, n, row)
+func (s *SidebarWidget) paintItem(dst, face *ggui.Canvas, n *sidebarNode, row ggui.Rect, t *theme.Theme, m sidebarMetrics) {
+	fg, disabled := s.paintRowSurface(dst, n, row, t)
 	// A large row gives its padding up on a rail, where what leads it, a
 	// logo or an avatar, is all of it.
 	pad := m.pad
@@ -545,7 +541,7 @@ func (s *SidebarWidget) paintItem(dst, face *ggui.Canvas, n *sidebarNode, row gg
 			}
 		}
 	}
-	s.ringActive(dst, n, row)
+	s.ringActive(dst, n, row, t)
 	n.rect = row
 }
 
@@ -553,8 +549,7 @@ func (s *SidebarWidget) paintItem(dst, face *ggui.Canvas, n *sidebarNode, row gg
 // it unless n is disabled, and paints the highlight of a row that is the
 // current destination or under the pointer. It returns the color of what
 // the row shows and whether n is disabled.
-func (s *SidebarWidget) paintRowSurface(dst *ggui.Canvas, n *sidebarNode, row ggui.Rect) (fg color.Color, disabled bool) {
-	t := themeOrDefault(s.theme)
+func (s *SidebarWidget) paintRowSurface(dst *ggui.Canvas, n *sidebarNode, row ggui.Rect, t *theme.Theme) (fg color.Color, disabled bool) {
 	inert := s.inter.IsInert()
 	disabled = n.e.disabled || inert
 	item := sidebarItem{s, n.index}
@@ -598,11 +593,11 @@ func (s *SidebarWidget) paintRowSurface(dst *ggui.Canvas, n *sidebarNode, row gg
 
 // ringActive rings row, n's, while the keyboard is on n, and brings it
 // into view when a key has just moved the highlight there.
-func (s *SidebarWidget) ringActive(dst *ggui.Canvas, n *sidebarNode, row ggui.Rect) {
+func (s *SidebarWidget) ringActive(dst *ggui.Canvas, n *sidebarNode, row ggui.Rect, t *theme.Theme) {
 	if n.index != s.active {
 		return
 	}
-	s.focusRing(dst, row)
+	s.focusRing(dst, row, t)
 	if s.reveal {
 		dst.RequestReveal(row)
 	}
@@ -614,8 +609,7 @@ const sidebarRing = 2
 // focusRing draws the keyboard's place as shadcn/ui's sidebar rows do,
 // focus-visible:ring-2 in the sidebar's ring color: a solid line around the
 // row, at once, in place of the soft halo the page's controls have.
-func (s *SidebarWidget) focusRing(dst *ggui.Canvas, row ggui.Rect) {
-	th := themeOrDefault(s.theme)
+func (s *SidebarWidget) focusRing(dst *ggui.Canvas, row ggui.Rect, th *theme.Theme) {
 	if !s.inter.Focused || !s.inter.FocusVisible || s.inter.IsInert() {
 		return
 	}

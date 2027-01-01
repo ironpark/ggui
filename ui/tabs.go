@@ -49,7 +49,6 @@ type TabsWidget struct {
 	labelSize []ggui.Size          // padding included
 	hover     int                  // the label under the pointer, or -1
 
-	theme     *theme.Theme
 	env       ggui.Env // of the last layout, for the one a Header's color asks for
 	motion    time.Duration
 	padded    bool // pad was given by Pad, in place of the theme's
@@ -285,8 +284,8 @@ func (t *TabsWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			t.tabs[i].disabled = reactive.Get(t.tabs[i].disabledSrc)
 		}
 	}
-	th := themeOf(env)
-	t.theme, t.env, t.rtl = th, env, env.Direction() == ggui.DirRTL
+	th := theme.Of(env)
+	t.env, t.rtl = env, env.Direction() == ggui.DirRTL
 	t.motion = env.Motion(th.MotionFast)
 	if !t.padded {
 		t.pad = th.TabPad
@@ -377,7 +376,7 @@ func (t *TabsWidget) paged() bool {
 // lands half a pixel past the strip's foot; after:-right-1 w-0.5 beside a
 // vertical one, which lands on the strip's edge.
 func (t *TabsWidget) barRect(strip, lr ggui.Rect) ggui.Rect {
-	b := themeOrDefault(t.theme).BorderWidth
+	b := theme.Of(t.env).BorderWidth
 	if t.vertical {
 		x := pick(t.rtl, strip.Origin.X, strip.Origin.X+strip.Size.W-tabBar)
 		return ggui.Rct(ggui.Pt(x, lr.Origin.Y+b), ggui.Sz(tabBar, max(0, lr.Size.H-2*b)))
@@ -391,7 +390,7 @@ func (t *TabsWidget) barRect(strip, lr ggui.Rect) ggui.Rect {
 // color on a light page and the muted one on a dark page. A tab that cannot
 // be picked is at half strength.
 func (t *TabsWidget) labelColor(i int, k float64) color.Color {
-	th := themeOrDefault(t.theme)
+	th := theme.Of(t.env)
 	fg := th.Fg
 	if k < 1 {
 		rest := pick(controlkit.IsDark(th.Bg), th.MutedFg, fade(th.Fg, .6))
@@ -415,7 +414,7 @@ func (t *TabsWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 func (t *TabsWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst = dst.Clip(r)
-	th := themeOrDefault(t.theme)
+	th := theme.Of(t.env)
 	strip := mirrorHorizontal(ggui.Rct(r.Origin, ggui.Sz(min(t.stripW, r.Size.W), min(t.stripH, r.Size.H))), r, t.rtl)
 	header := strip
 	if !t.vertical {
@@ -429,7 +428,7 @@ func (t *TabsWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 	// slides between them.
 	t.shown = t.shown[:0]
 	for i := range t.labelRect {
-		t.shown = append(t.shown, controlkit.Ease(dst, th, ggui.Anchor{Rect: header, ID: i}, tabShownSlot, pick(i == cur, 1.0, 0.0), t.motion))
+		t.shown = append(t.shown, controlkit.Ease(dst, &th, ggui.Anchor{Rect: header, ID: i}, tabShownSlot, pick(i == cur, 1.0, 0.0), t.motion))
 	}
 	if !t.line {
 		t.paintStrip(dst, strip)
@@ -443,7 +442,7 @@ func (t *TabsWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		t.focusPending = false
 	}
 	if focus := t.focusIndex(); focus >= 0 {
-		FocusRing(dst, &t.inter, Ring{Theme: th, Rect: t.labelRect[focus], Radius: th.RadiusSm, Color: th.Ring, Motion: t.motion})
+		focusRing(dst, &t.inter, &th, t.labelRect[focus], th.RadiusSm, th.Ring, t.motion)
 	}
 	if cur >= 0 && t.tabs[cur].Content != nil {
 		at := ggui.Pt(r.Origin.X, r.Origin.Y+t.headerH)
@@ -477,7 +476,7 @@ func (t *TabsWidget) placeLabels(strip, r ggui.Rect) {
 // label as far as it is shown, the raised surface of the shown tab: a
 // card with its shadow on a light page, an outlined tint on a dark one.
 func (t *TabsWidget) paintStrip(dst *ggui.Canvas, strip ggui.Rect) {
-	th := themeOrDefault(t.theme)
+	th := theme.Of(t.env)
 	dst.FillRoundRect(strip, th.Radius, th.Muted)
 	dark := controlkit.IsDark(th.Bg)
 	for i, lr := range t.labelRect {
@@ -502,7 +501,8 @@ func (t *TabsWidget) paintStrip(dst *ggui.Canvas, strip ggui.Rect) {
 // is shown or hovered. The shown label, cur, takes no hover, and the hover
 // eases under header.
 func (t *TabsWidget) paintLabels(dst *ggui.Canvas, header ggui.Rect, cur int) {
-	cursor := controlCursor(t.theme)
+	th := theme.Of(t.env)
+	cursor := controlCursor(&th)
 	for i, lr := range t.labelRect {
 		dst.Describe(lr, tabLabel{t, i})
 		if !t.inter.IsInert() && t.enabled(i) {
@@ -511,7 +511,7 @@ func (t *TabsWidget) paintLabels(dst *ggui.Canvas, header ggui.Rect, cur int) {
 			dst.HitCursor(lr, cursor)
 		}
 		over := i == t.hover && i != cur && !t.inter.IsInert() && t.enabled(i)
-		hover := controlkit.Ease(dst, themeOrDefault(t.theme), ggui.Anchor{Rect: header, ID: i}, tabHoverSlot, pick(over, 1.0, 0.0), t.motion)
+		hover := controlkit.Ease(dst, &th, ggui.Anchor{Rect: header, ID: i}, tabHoverSlot, pick(over, 1.0, 0.0), t.motion)
 		if label := t.labels[i]; label != nil {
 			label.Color(t.labelColor(i, max(hover, t.shown[i])))
 		} else {
@@ -538,7 +538,7 @@ func (t *TabsWidget) recolorHeader(i int, k float64) {
 // paintUnderlines paints the bar of the line variant by each label as far
 // as it is shown.
 func (t *TabsWidget) paintUnderlines(dst *ggui.Canvas, strip ggui.Rect) {
-	th := themeOrDefault(t.theme)
+	th := theme.Of(t.env)
 	for i, lr := range t.labelRect {
 		k := t.shown[i]
 		if k <= 0 {
@@ -618,7 +618,7 @@ func (b *tabBadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.empty = s == ""; b.empty {
 		return ggui.Size{}
 	}
-	th := themeOf(env)
+	th := theme.Of(env)
 	col := th.MutedFg
 	if b.tabs.inter.IsInert() || !b.tabs.enabled(b.index) {
 		col = th.Disabled(col)

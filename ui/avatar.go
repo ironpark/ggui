@@ -37,7 +37,6 @@ type AvatarWidget struct {
 	side     float64 // negative is the default size
 	square   bool
 	counts   bool // a group's count bubble: no hairline, and the body text at any size
-	theme    *theme.Theme
 	env      ggui.Env
 	textSize ggui.Size
 
@@ -125,8 +124,8 @@ func (a *AvatarWidget) diameter() float64 { return pick(a.side >= 0, a.side, ava
 func (a *AvatarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
 	a.name.Get()
-	t := themeOf(env)
-	a.theme, a.env = t, env
+	t := theme.Of(env)
+	a.env = env
 	size := c.Constrain(ggui.Sz(a.diameter(), a.diameter()))
 	// The body text's size, the caption's in a small avatar, and in step
 	// with one larger than the set's.
@@ -144,7 +143,7 @@ func (a *AvatarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (a *AvatarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(a.theme)
+	t := theme.Of(a.env)
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleImage, Name: a.name.Current()})
 	side := min(r.Size.W, r.Size.H)
 	radius := side / 2
@@ -201,7 +200,7 @@ type AvatarGroupWidget struct {
 	extra   int // more people than there are avatars, added to the count
 	count   *AvatarWidget
 	counted int // what count says
-	theme   *theme.Theme
+	env     ggui.Env
 	shown   []*AvatarWidget // the avatars and the count bubble, as laid out
 	sizes   []ggui.Size
 	step    float64 // how far each overlaps the one before
@@ -234,8 +233,8 @@ func (g *AvatarGroupWidget) Count(n int) *AvatarGroupWidget {
 // Layout implements ggui.Widget.
 func (g *AvatarGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer g.props.Layout().EndLayout()
-	t := themeOf(env)
-	g.theme, g.step = t, t.Space
+	t := theme.Of(env)
+	g.env, g.step = env, t.Space
 	visible := g.avatars
 	if g.most > 0 && len(visible) > g.most {
 		visible = visible[:g.most]
@@ -274,8 +273,9 @@ func (g *AvatarGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 // Paint implements ggui.Widget. Each avatar is painted over the one before
 // it, in a ring that sets it apart.
 func (g *AvatarGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(g.theme)
+	t := theme.Of(g.env)
 	ring := t.BorderWidth * 2
+	squareRadius, bg := t.Radius, t.Bg
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) {
 		x := r.Origin.X
 		for i, a := range g.shown {
@@ -283,9 +283,9 @@ func (g *AvatarGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			at := ggui.Rct(ggui.Pt(x, r.Origin.Y+(r.Size.H-size.H)/2), size)
 			radius := min(size.W, size.H) / 2
 			if a.square {
-				radius = t.Radius
+				radius = squareRadius
 			}
-			dst.FillRoundRect(at.Grow(ring), radius+ring, t.Bg)
+			dst.FillRoundRect(at.Grow(ring), radius+ring, bg)
 			dst.Paint(a, at)
 			x += size.W - g.step
 		}

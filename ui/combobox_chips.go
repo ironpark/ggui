@@ -379,7 +379,7 @@ func (c *ComboboxMultipleWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) gg
 	if inert {
 		c.popup.Hide()
 	}
-	c.popup.Gap(themeOf(env).Space * .75)
+	c.popup.Gap(theme.Of(env).Space * .75)
 	size := c.popup.Layout(cs, env)
 	c.content.Width(size.W)
 	return size
@@ -402,7 +402,7 @@ type comboboxChips[T comparable] struct {
 	c                *ComboboxMultipleWidget[T]
 	rects            []ggui.Rect // each chip's, from the field's origin
 	open             ggui.Rect   // the input's
-	theme            *theme.Theme
+	env              ggui.Env
 	motion           time.Duration
 	invalid          bool
 }
@@ -418,15 +418,15 @@ func (f *comboboxChips[T]) pad(t *theme.Theme) ggui.EdgeInsets {
 
 func (f *comboboxChips[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.Sync()
-	f.theme = themeOf(env)
-	t := f.theme
+	f.env = env
+	t := theme.Of(env)
 	f.motion = env.Motion(t.MotionFast)
 	fieldInv, _ := env.Get(fieldInvalid)
 	f.invalid = f.c.invalidProp.Get() || fieldInv
 	inherited := env.Inert()
 	env = env.With(ggui.InputDisabledKey, f.IsInert() || inherited)
 	c := f.c
-	pad, gap := f.pad(t), t.Space/2
+	pad, gap := f.pad(&t), t.Space/2
 	least := t.Space * 8 // the input's narrowest, shadcn's min-w-16
 	natural := pad.Horizontal() + least
 	sizes := make([]ggui.Size, len(c.chips))
@@ -469,7 +469,7 @@ func (f *comboboxChips[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (f *comboboxChips[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t, c := themeOrDefault(f.theme), f.c
+	t, c := theme.Of(f.env), f.c
 	inert := c.input.IsDisabled()
 	focused := c.input.Focused()
 	for _, chip := range c.chips {
@@ -483,7 +483,7 @@ func (f *comboboxChips[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		f.Hit(dst, r, c.input, ggui.CursorShapeText)
 	}
 	at := ggui.Anchor{Rect: r, ID: c.input.HitID()}
-	fieldSurface(dst, at, r, fieldLook{theme: t, focused: focused, invalid: f.invalid, inert: inert, motion: f.motion})
+	fieldSurface(dst, at, r, fieldLook{theme: &t, focused: focused, invalid: f.invalid, inert: inert, motion: f.motion})
 	open := f.open
 	open.Origin = open.Origin.Add(r.Origin)
 	dst.Paint(c.input, open)
@@ -507,13 +507,12 @@ type comboboxChip struct {
 	text         *widget.TextWidget
 	remove       *ButtonWidget
 	textSize     ggui.Size
-	theme        *theme.Theme
 	env          ggui.Env
 }
 
 func (ch *comboboxChip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
-	ch.theme, ch.env = t, env
+	t := theme.Of(env)
+	ch.env = env
 	ink := pick(ch.remove.inter.IsInert(), t.Disabled(t.Fg), t.Fg)
 	ch.textSize = ch.text.Color(ink).Layout(ggui.Loose(ggui.Sz(max(0, c.MaxW-comboboxChipHeight-t.Space*.75), c.MaxH)), env)
 	ch.remove.Layout(ggui.Tight(ggui.Sz(comboboxChipHeight, comboboxChipHeight)), env)
@@ -521,7 +520,7 @@ func (ch *comboboxChip) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (ch *comboboxChip) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(ch.theme)
+	t := theme.Of(ch.env)
 	inert := ch.remove.inter.IsInert()
 	dst.FillRoundRect(r, t.Radius*.6, pick(inert, t.Disabled(t.Muted), t.Muted))
 	dst.Paint(ch.text, ggui.Rct(ggui.Pt(r.Origin.X+t.Space*.75, r.Origin.Y+(r.Size.H-ch.textSize.H)/2), ch.textSize))

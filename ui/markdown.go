@@ -268,7 +268,7 @@ func (m *MarkdownWidget) Selectable(on bool) *MarkdownWidget {
 // Layout implements Widget.
 func (m *MarkdownWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer m.props.Layout().EndLayout()
-	t := themeOf(env)
+	t := theme.Of(env)
 	base := m.size
 	if base == 0 {
 		base = pick(env.Text().Size > 0, env.Text().Size, t.Text.Size)
@@ -1114,7 +1114,7 @@ type mdQuote struct {
 	m     *MarkdownWidget
 	props property.Owner
 	body  *mdStack
-	theme *theme.Theme
+	env   ggui.Env
 	bar   float64
 	inset float64
 	rtl   bool
@@ -1128,10 +1128,11 @@ func (q *mdQuote) update(b markdown.Block) bool {
 
 func (q *mdQuote) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer q.props.Layout().EndLayout()
-	q.theme = themeOf(env)
+	q.env = env
+	t := theme.Of(env)
 	q.rtl = env.Direction() == ggui.DirRTL
 	q.words = stringsOf(env)
-	q.bar = max(2, 2*q.theme.BorderWidth)
+	q.bar = max(2, 2*t.BorderWidth)
 	q.inset = q.bar + q.m.style.base*.85
 	sz := q.body.Layout(inset(c, q.inset), env.WithText(ggui.TextStyle{Color: theme.MutedFg}))
 	return c.Constrain(ggui.Sz(sz.W+q.inset, sz.H))
@@ -1144,7 +1145,7 @@ func (q *mdQuote) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		bar.Origin.X = r.Origin.X + r.Size.W - q.bar
 		body.Origin.X = r.Origin.X
 	}
-	dst.FillRoundRect(bar, q.bar/2, themeOrDefault(q.theme).Border)
+	dst.FillRoundRect(bar, q.bar/2, theme.Of(q.env).Border)
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Description: q.words.BlockQuote}, func(dst *ggui.Canvas) { dst.Paint(q.body, body) })
 }
 
@@ -1166,7 +1167,6 @@ type mdList struct {
 	tight   bool
 	items   []*mdItem
 
-	theme *theme.Theme
 	env   ggui.Env
 	ink   color.Color // the bullets'
 	markW float64
@@ -1230,13 +1230,13 @@ func (l *mdList) update(b markdown.Block) bool {
 
 // checkSide is a task's check box's side.
 func (l *mdList) checkSide() float64 {
-	return min(themeOrDefault(l.theme).ControlSize, l.m.style.base*1.1)
+	return min(theme.Of(l.env).ControlSize, l.m.style.base*1.1)
 }
 
 func (l *mdList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
-	t := themeOf(env)
-	l.theme, l.env = t, env
+	t := theme.Of(env)
+	l.env = env
 	l.rtl = env.Direction() == ggui.DirRTL
 	base := l.m.style.base
 	l.ink = env.ResolveText(ggui.TextStyle{}).Color
@@ -1308,7 +1308,7 @@ func (l *mdList) paintMark(dst *ggui.Canvas, r ggui.Rect, it *mdItem) {
 		side := l.checkSide()
 		box := ggui.Rct(ggui.Pt(x(side), mid-side/2), ggui.Sz(side, side))
 		done := it.task == markdown.TaskDone
-		t := themeOrDefault(l.theme)
+		t := theme.Of(l.env)
 		radius := side / 4
 		if done {
 			dst.FillRoundRect(box, radius, t.Primary)
@@ -1364,12 +1364,12 @@ type mdTable struct {
 	natKey         mdTableNatKey
 	laidColW       []float64
 	laidPadX       float64
-	laidTheme      *theme.Theme
+	laidThemeID    uint64
 	laidColor      color.Color
 	laidSel        color.Color
 	laidSelectable bool
 	laidValid      bool
-	theme          *theme.Theme
+	env            ggui.Env
 	colW           []float64
 	rowH           []float64
 	need           []float64
@@ -1490,8 +1490,8 @@ func (t *mdTable) newRow(r int, align []markdown.Align) []*widget.RichTextWidget
 
 func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
-	th := themeOf(env)
-	t.theme = th
+	t.env = env
+	themeID := theme.Of(env).ID()
 	t.rtl = env.Direction() == ggui.DirRTL
 	base := t.m.style.base
 	t.padX, t.padY = base*.75, base*.4
@@ -1563,7 +1563,7 @@ func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 
 	selColor := env.EditorStyle().Selection
-	envChanged := natChanged || t.laidTheme != th || !property.Same(t.laidColor, envColor) ||
+	envChanged := natChanged || t.laidThemeID != themeID || !property.Same(t.laidColor, envColor) ||
 		!property.Same(t.laidSel, selColor) || t.laidSelectable != t.m.style.selectable ||
 		t.laidPadX != t.padX || len(t.laidColW) != n
 
@@ -1585,7 +1585,7 @@ func (t *mdTable) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t.laidColW = resized(t.laidColW, n)
 	copy(t.laidColW, t.colW)
 	t.laidPadX = t.padX
-	t.laidTheme = th
+	t.laidThemeID = themeID
 	t.laidColor = envColor
 	t.laidSel = selColor
 	t.laidSelectable = t.m.style.selectable
@@ -1633,18 +1633,19 @@ func resized(s []float64, n int) []float64 {
 }
 
 func (t *mdTable) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(t.theme)
+	th := theme.Of(t.env)
 	grid := ggui.Rct(r.Origin, ggui.Sz(min(t.width, r.Size.W), r.Size.H))
 	if t.rtl {
 		grid.Origin.X = r.Origin.X + r.Size.W - grid.Size.W
 	}
 	rows := float64(len(t.cells))
+	muted := th.Muted
 	dst.Node(grid, ggui.SemanticsNode{Role: ggui.RoleTable}, func(dst *ggui.Canvas) {
 		y := grid.Origin.Y
 		for ri, row := range t.cells {
 			rowRect := ggui.Rct(ggui.Pt(grid.Origin.X, y), ggui.Sz(grid.Size.W, t.rowH[ri]))
 			if ri > 0 && ri%2 == 0 {
-				dst.FillRect(rowRect, th.Muted)
+				dst.FillRect(rowRect, muted)
 			}
 			dst.Node(rowRect, ggui.SemanticsNode{Role: ggui.RoleRow, Min: 1, Now: float64(ri + 1), Max: rows}, func(dst *ggui.Canvas) {
 				x := 0.0

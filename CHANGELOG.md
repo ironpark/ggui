@@ -19,3 +19,12 @@
   sidebars, calendar days, shortcut recorders, chat actions and chart
   selections now follow `ui.ControlCursorKey`. They use the arrow by default.
   Links still show the hand.
+- Controls in `ui/`, `ui/chat/`, `ui/chart/`, `ui/icons/`, and `ui/theme/`
+  now use only public core, widget, and theme APIs: promoted
+  `Canvas.MeasureChild`, `Canvas.MeasureSlot`, `GroupKeyer`,
+  `Canvas.PressedGroup`, `Canvas.PreservePressedGroup`, `FontGeneration`,
+  `ScopeIn`, `Canvas.OffloadSubmitted`, `ViewportFork`, `Filler`, `FillsIn`,
+  `widget.TransitionWidget.Follow`, `widget.ScrollLane`,
+  `widget.ScrollWidget.BarLane`, and added `theme.MenuOf` (zero-allocation
+  value read), removing `theme.InternalOf`, `theme.InternalDefault`,
+  `theme.Theme.InternalMenu`, and `widgetseal.Borrow`.

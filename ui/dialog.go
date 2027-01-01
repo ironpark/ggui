@@ -182,7 +182,6 @@ type centeredModalWidget struct {
 	panelSize     ggui.Size
 	closeSize     ggui.Size
 	env           ggui.Env
-	theme         *theme.Theme
 }
 
 func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidget {
@@ -258,8 +257,7 @@ func (w *centeredModalWidget) Semantics() (ggui.Role, string) {
 
 func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
-	w.theme = themeOf(env)
-	t := w.theme
+	t := theme.Of(env)
 	if w.scrimSet {
 		w.resolvedScrim = ggui.ResolveColor(w.scrim, env)
 	} else {
@@ -269,7 +267,7 @@ func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 		w.title.LineHeight(1).Color(t.PopoverFg)
 	}
 	if w.desc != nil {
-		setTextStyle(w.desc, mutedText(t))
+		setTextStyle(w.desc, mutedText(&t))
 	}
 	if w.header != nil {
 		w.header.Gap(t.Space)
@@ -314,10 +312,7 @@ func (w *centeredModalWidget) fixedTop(viewportH float64) float64 {
 }
 
 func (w *centeredModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(w.theme)
-	if t.ID() == 0 {
-		t = themeOf(w.env)
-	}
+	t := theme.Of(w.env)
 	scrim := t.Scrim
 	if w.scrimSet {
 		scrim = w.resolvedScrim
@@ -342,13 +337,13 @@ func (w *centeredModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	)
 	panelRect := ggui.Rct(at, w.panelSize)
 	controlkit.PaintShadows(dst, panelRect, t.RadiusLg, t.OverlayShadow, t.OverlayContact)
+	inset := t.Space
 	dst.DescribeNode(panelRect, w, func(dst *ggui.Canvas) {
 		sink := overlaySurfaceSink{owner: w, rtl: w.env.Direction() == ggui.DirRTL}
 		dst.HitPointer(panelRect, sink)
 		dst.HitWithin(panelRect, sink)
 		dst.Paint(w.panel, panelRect)
 		if w.closeBtn != nil {
-			inset := t.Space
 			btnRect := ggui.Rct(
 				ggui.Pt(panelRect.Origin.X+panelRect.Size.W-w.closeSize.W-inset, panelRect.Origin.Y+inset),
 				w.closeSize,

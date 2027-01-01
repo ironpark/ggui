@@ -243,7 +243,7 @@ func TestChartTooltipFormatsTotalAndLegendWrap(t *testing.T) {
 	standalone := TooltipContent(c, 0)
 	dark := theme.Dark()
 	ggui.MeasureWidget(standalone, ggui.Loose(ggui.Sz(400, 240)), dark.Apply(ggui.Env{}))
-	if c.core.theme.Bg == dark.Bg {
+	if theme.Of(c.core.env).Bg == dark.Bg {
 		t.Fatal("standalone content changed chart's theme")
 	}
 }
@@ -1019,19 +1019,19 @@ func TestChartCachedLabelsRemeasureUnderANewEnv(t *testing.T) {
 	cs := ggui.Loose(ggui.Sz(400, 240))
 	env := theme.Default().Apply(ggui.Env{})
 	c.Layout(cs, env)
-	first := c.core.measuredText("Jan", 12, c.core.theme.Fg)
+	first := c.core.measuredText("Jan", 12, theme.Of(c.core.env).Fg)
 	small := first.size
 	c.Layout(cs, env)
-	if c.core.measuredText("Jan", 12, c.core.theme.Fg) != first {
+	if c.core.measuredText("Jan", 12, theme.Of(c.core.env).Fg) != first {
 		t.Fatal("a relayout dropped the measured label")
 	}
 	c.Layout(cs, env.With(ggui.TextScaleKey, 2.))
-	if got := c.core.measuredText("Jan", 12, c.core.theme.Fg).size; got.W < small.W*1.5 || got.H < small.H*1.5 {
+	if got := c.core.measuredText("Jan", 12, theme.Of(c.core.env).Fg).size; got.W < small.W*1.5 || got.H < small.H*1.5 {
 		t.Fatalf("label kept its measurement under a larger text scale: %v, was %v", got, small)
 	}
 	dark := theme.Dark().Apply(ggui.Env{})
 	c.Layout(cs, dark)
-	if got := c.core.measuredText("Jan", 12, c.core.theme.Fg).size; got != small {
+	if got := c.core.measuredText("Jan", 12, theme.Of(c.core.env).Fg).size; got != small {
 		t.Fatalf("label after a theme switch measured %v, want %v", got, small)
 	}
 }

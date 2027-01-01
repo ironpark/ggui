@@ -26,7 +26,7 @@ type SliderWidget struct {
 	onChange        func(float64)
 	onCommit        func(float64)
 
-	theme        *theme.Theme
+	env          ggui.Env
 	rect         ggui.Rect
 	motion       time.Duration // MotionFast, or zero under reduced motion
 	pointer      ggui.Point    // where the pointer last was while over the slider
@@ -219,14 +219,15 @@ func (s *SliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if s.inter.IsInert() {
 		s.inter.Pressed = false
 	}
-	s.theme = themeOf(env)
-	s.motion = env.Motion(s.theme.MotionFast)
+	s.env = env
+	t := theme.Of(env)
+	s.motion = env.Motion(t.MotionFast)
 	s.rtl = env.Direction() == ggui.DirRTL
 	s.fieldInvalid, _ = env.Get(fieldInvalid)
 	if s.vertical {
-		return c.Constrain(ggui.Sz(s.theme.ControlSize+4, bounded(c.MaxH, defaultStripe)))
+		return c.Constrain(ggui.Sz(t.ControlSize+4, bounded(c.MaxH, defaultStripe)))
 	}
-	return c.Constrain(ggui.Sz(bounded(c.MaxW, defaultStripe), s.theme.ControlSize+4))
+	return c.Constrain(ggui.Sz(bounded(c.MaxW, defaultStripe), t.ControlSize+4))
 }
 
 // fraction returns where value sits in the range, 0 to 1.
@@ -238,7 +239,7 @@ func (s *SliderWidget) fraction() float64 {
 }
 
 func (s *SliderWidget) geometry() sliderGeometry {
-	return newSliderGeometry(s.rect, themeOrDefault(s.theme).ControlSize*.375, s.vertical, s.rtl)
+	return newSliderGeometry(s.rect, theme.Of(s.env).ControlSize*.375, s.vertical, s.rtl)
 }
 
 // setFromPosition moves the value to the pointer along the active axis.
@@ -258,34 +259,35 @@ func (s *SliderWidget) setFromPosition(pos ggui.Point) {
 
 // Paint implements Widget.
 func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
 	s.rect = r
 	// The thumb is taken from a little outside the slider too, as shadcn's
 	// after:-inset-2 has it.
-	s.inter.HitReach(dst, r, s.geometry().knobReach(s.fraction(), t.Space), s, ggui.CursorShapeDefault)
+	g := newSliderGeometry(s.rect, t.ControlSize*.375, s.vertical, s.rtl)
+	s.inter.HitReach(dst, r, g.knobReach(s.fraction(), t.Space), s, ggui.CursorShapeDefault)
 	s.paintFace(dst, r, s.inter.Focused && s.inter.FocusVisible)
 }
 
 // paintFace paints the slider, which has the keyboard if focused is set, and
 // registers no input.
 func (s *SliderWidget) paintFace(dst *ggui.Canvas, r ggui.Rect, focused bool) {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
 	s.rect = r
-	g := s.geometry()
+	g := newSliderGeometry(s.rect, t.ControlSize*.375, s.vertical, s.rtl)
 	inert := s.inter.IsInert()
 	// Record the value read on the Paint pass so sharing s.value with a pure
 	// Paint-channel widget cannot leave the slider or its semantics stale.
 	_ = reactive.Get(s.value)
 	f := s.fraction()
 	invalid := s.invalidProp.Get() || s.fieldInvalid
-	fillCol := pick(invalid, invalidBorder(t), t.Primary)
-	dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(t, t.Muted, inert))
-	dst.FillRoundRect(g.track(0, f), g.thick/2, sliderTone(t, fillCol, inert))
+	fillCol := pick(invalid, invalidBorder(&t), t.Primary)
+	dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(&t, t.Muted, inert))
+	dst.FillRoundRect(g.track(0, f), g.thick/2, sliderTone(&t, fillCol, inert))
 	// The halo belongs to the thumb, as shadcn's hover:ring-3 does: the
 	// pointer elsewhere on the track leaves it alone.
 	over := s.inter.Hovered && (g.thumbReach(f, t.Space).Contains(s.pointer) || g.knobReach(f, t.Space).Contains(s.pointer))
 	active := !inert && (over || s.inter.Pressed || focused)
-	g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, t, s.inter.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
+	g.paintThumbInvalid(dst, &t, f, inert, controlkit.Ease(dst, &t, s.inter.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
 }
 
 // sliderHaloSlot eases the halo of a slider's thumb.
@@ -333,7 +335,8 @@ func (s *SliderWidget) hitContains(pos ggui.Point) bool {
 	if s.rect.Empty() {
 		return false
 	}
-	return s.geometry().knobReach(s.fraction(), themeOrDefault(s.theme).Space).Contains(pos)
+	t := theme.Of(s.env)
+	return newSliderGeometry(s.rect, t.ControlSize*.375, s.vertical, s.rtl).knobReach(s.fraction(), t.Space).Contains(pos)
 }
 
 // CaptureTouchDrag keeps slider gestures from being taken by a parent scroll.

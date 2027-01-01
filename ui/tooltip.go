@@ -45,7 +45,6 @@ type TooltipWidget struct {
 	box     *widget.BoxWidget
 	effect  *widget.TransitionWidget
 	env     ggui.Env
-	theme   *theme.Theme
 	look    tooltipLook
 	userKey any
 	autoID  any
@@ -251,20 +250,20 @@ func (t *TooltipWidget) Delay(d time.Duration) *TooltipWidget {
 func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.disabled = t.disabledProp.Get()
-	t.theme = themeOf(env)
-	t.look = tooltipLookOf(t.theme, env)
+	th := theme.Of(env)
+	t.look = tooltipLookOf(&th, env)
 	// The text's style comes down with env, not set on it, which would keep
 	// what a theme no longer says once another takes its place.
-	t.env = env.WithText(t.theme.Caption.Merge(t.look.Text))
+	t.env = env.WithText(th.Caption.Merge(t.look.Text))
 	t.pad = t.look.Pad
-	t.showKeys()
+	t.showKeys(&th)
 	if t.keys != nil {
 		// A key hint is a block of its own, and sits closer to the edge
 		// than text does.
 		if env.Direction() == ggui.DirRTL {
-			t.pad.Left = t.theme.Space * .75
+			t.pad.Left = th.Space * .75
 		} else {
-			t.pad.Right = t.theme.Space * .75
+			t.pad.Right = th.Space * .75
 		}
 	}
 	t.box.Padding(t.pad).Fill(t.look.Fill).Radius(t.look.radius)
@@ -278,7 +277,7 @@ func (t *TooltipWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // showKeys puts the shortcut hint, Shortcut's or else the child's chord,
 // after the text, building the row the first time there is one.
-func (t *TooltipWidget) showKeys() {
+func (t *TooltipWidget) showKeys(th *theme.Theme) {
 	label := shortcutLabel(t.hint)
 	if c, ok := t.child.(chorded); ok && label == "" {
 		if chord, ok := c.ShortcutChord(); ok {
@@ -295,7 +294,7 @@ func (t *TooltipWidget) showKeys() {
 	}
 	if t.keys == nil {
 		t.keys = Kbd(label)
-		t.box = widget.Box(widget.Row(t.tip, t.keys).Gap(themeOrDefault(t.theme).Space * .75).Align(widget.AlignCenter))
+		t.box = widget.Box(widget.Row(t.tip, t.keys).Gap(th.Space * .75).Align(widget.AlignCenter))
 		t.effect = widget.PopIn(tooltipSurface{t: t})
 	}
 	t.keys.Content(label)
@@ -311,7 +310,7 @@ func (t *TooltipWidget) Baseline() (float64, bool) {
 
 // Paint implements ggui.Widget.
 func (t *TooltipWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(t.theme)
+	th := theme.Of(t.env)
 	focused := dst.PaintFocus(t.child, r) && dst.FocusVisible()
 	if t.focusOpens != nil {
 		focused = t.focusOpens(dst, r)
@@ -483,7 +482,10 @@ func (s tooltipSurface) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (s tooltipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := s.t
-	line := pick(t.look.Border != nil, themeOrDefault(t.theme).BorderWidth, 0)
+	var line float64
+	if t.look.Border != nil {
+		line = theme.Of(t.env).BorderWidth
+	}
 	outline := func(r ggui.Rect) {
 		if line > 0 {
 			dst.StrokeRoundRect(r, t.look.radius, line, t.look.Border)

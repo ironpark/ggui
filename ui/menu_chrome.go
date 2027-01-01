@@ -10,11 +10,10 @@ import (
 
 // chrome dresses the panel. A menubar and a context menu paint the panel
 // through their own popup, so the width lives here rather than in Layout.
-func (m *MenuWidget) chrome(t *theme.Theme) *widget.BoxWidget {
-	t = themeOrDefault(t)
-	m.theme = t
-	t = t.InternalMenu(widgetseal.Borrow())
-	panelBox(m.panel, t)
+func (m *MenuWidget) chrome(env ggui.Env) *widget.BoxWidget {
+	m.env = env
+	t := theme.MenuOf(env)
+	panelBox(m.panel, &t)
 	if s, ok := t.Get(MenuStyleKey); ok && s.Border != nil {
 		m.panel.Outline(t.BorderWidth, s.Border)
 	}
@@ -53,21 +52,22 @@ func entryLook(t *theme.Theme, env ggui.Env, kind listChromeKind) menuLook {
 // around the rows, so the line paints across it to reach the panel's edges.
 type menuDivider struct {
 	widgetseal.Impl
-	kind  listChromeKind
-	theme *theme.Theme
-	look  menuLook
+	kind listChromeKind
+	env  ggui.Env
+	look menuLook
 }
 
 func newMenuDivider(kind listChromeKind) *menuDivider { return &menuDivider{kind: kind} }
 
 func (d *menuDivider) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	d.theme = themeOf(env)
-	d.look = entryLook(d.theme, env, d.kind)
-	return c.Constrain(ggui.Sz(c.MinW, d.look.sepTop+d.look.sepBelow+d.theme.BorderWidth))
+	d.env = env
+	t := theme.Of(env)
+	d.look = entryLook(&t, env, d.kind)
+	return c.Constrain(ggui.Sz(c.MinW, d.look.sepTop+d.look.sepBelow+t.BorderWidth))
 }
 
 func (d *menuDivider) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(d.theme)
+	t := theme.Of(d.env)
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleSeparator})
 	look := d.look
 	line := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+look.sepTop), ggui.Sz(r.Size.W, t.BorderWidth))
@@ -108,8 +108,8 @@ func (l *menuLabelWidget) Inset() *menuLabelWidget {
 // Layout implements Widget.
 func (l *menuLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
-	t := themeOf(env)
-	look := entryLook(t, env, l.kind)
+	t := theme.Of(env)
+	look := entryLook(&t, env, l.kind)
 	l.pad = look.pad
 	if l.inset {
 		l.pad.Left = look.inset()

@@ -19,7 +19,7 @@ type FormLabelWidget struct {
 	content string
 	target  ggui.Widget
 	pending bool
-	theme   *theme.Theme
+	env     ggui.Env
 }
 
 // FormLabel creates a medium-weight form label. For associates it with a control.
@@ -118,17 +118,18 @@ func (l *FormLabelWidget) disabled() bool {
 func (l *FormLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer l.props.Layout().EndLayout()
 	l.inter.Sync()
-	l.theme = themeOf(env)
+	l.env = env
+	t := theme.Of(env)
 	// A disabled label is the foreground at half strength, as shadcn's
 	// opacity-50, and the label of an invalid Field turns destructive.
-	col := l.theme.Fg
+	col := t.Fg
 	if invalid, _ := env.Get(fieldInvalid); invalid {
-		col = l.theme.Destructive
+		col = t.Destructive
 	}
 	if l.disabled() {
-		col = l.theme.Disabled(col)
+		col = t.Disabled(col)
 	}
-	return l.text.Color(col).Layout(c, env.WithText(l.theme.Text.Merge(l.theme.Label)))
+	return l.text.Color(col).Layout(c, env.WithText(t.Text.Merge(t.Label)))
 }
 
 // Baseline implements ggui.Baseliner.

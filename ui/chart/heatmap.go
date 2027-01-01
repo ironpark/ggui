@@ -52,7 +52,6 @@ type HeatmapWidget struct {
 	height      float64
 
 	env         ggui.Env
-	theme       *theme.Theme
 	font        *ggui.Font
 	rect        ggui.Rect
 	gridX       float64
@@ -158,22 +157,22 @@ func (h *HeatmapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	h.inter.SetInert(h.disabled.Get())
 	h.inter.Sync()
 	h.env = env
-	h.theme = themeOf(env)
+	t := theme.Of(env)
 	h.font = env.ResolveText(ggui.TextStyle{Size: 11}).Font
-	h.colBg = h.theme.Card
-	h.colSurface2 = h.theme.Muted
-	h.colBorder = h.theme.Border
-	h.colFg = h.theme.Fg
-	h.colMuted = h.theme.MutedFg
-	h.colAccent = h.theme.Primary
+	h.colBg = t.Card
+	h.colSurface2 = t.Muted
+	h.colBorder = t.Border
+	h.colFg = t.Fg
+	h.colMuted = t.MutedFg
+	h.colAccent = t.Primary
 	h.rowTones = h.rowTones[:0]
 	for i, row := range h.rows {
 		var col color.Color
 		if row.Color != nil {
 			col = ggui.ResolveColor(row.Color, env)
 		}
-		if col == nil && len(h.theme.Chart) > 0 {
-			col = h.theme.Chart[i%len(h.theme.Chart)]
+		if col == nil && len(t.Chart) > 0 {
+			col = t.Chart[i%len(t.Chart)]
 		}
 		if col == nil {
 			col = h.colAccent
@@ -249,7 +248,8 @@ func (h *HeatmapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		cursor := ggui.CursorShapeDefault
 		if h.interactive && rows > 0 && cols > 0 {
-			cursor = controlkit.ControlCursor(h.theme, ui.ControlCursorKey)
+			t := theme.Of(h.env)
+			cursor = controlkit.ControlCursor(&t, ui.ControlCursorKey)
 		}
 		h.inter.Hit(dst, r, h, cursor)
 		dst.FillRoundRect(r, 8, h.colBg)

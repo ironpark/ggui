@@ -311,7 +311,6 @@ type dockedOverlayWidget struct {
 	panelSize ggui.Size
 	closeSize ggui.Size
 	env       ggui.Env
-	theme     *theme.Theme
 }
 
 func newDockedOverlayWidget(spec dockSpec, close func()) *dockedOverlayWidget {
@@ -374,13 +373,12 @@ func (w *dockedOverlayWidget) Semantics() (ggui.Role, string) {
 
 func (w *dockedOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
-	w.theme = themeOf(env)
-	t := w.theme
+	t := theme.Of(env)
 	if w.title != nil {
 		w.title.LineHeight(1.5).Color(t.PopoverFg)
 	}
 	if w.desc != nil {
-		setTextStyle(w.desc, mutedText(t))
+		setTextStyle(w.desc, mutedText(&t))
 	}
 	if w.header != nil {
 		w.header.Gap(t.Space / 4)
@@ -450,10 +448,7 @@ func (w *dockedOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 }
 
 func (w *dockedOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(w.theme)
-	if t.ID() == 0 {
-		t = themeOf(w.env)
-	}
+	t := theme.Of(w.env)
 	if t.Scrim != nil {
 		dst.FillRect(r, t.Scrim)
 	}
@@ -470,6 +465,7 @@ func (w *dockedOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	panelRect := ggui.Rct(at, w.panelSize)
 	controlkit.PaintShadows(dst, panelRect, 0, t.OverlayShadow, t.OverlayContact)
+	space, muted := t.Space, t.Muted
 	dst.DescribeNode(panelRect, w, func(dst *ggui.Canvas) {
 		sink := overlaySurfaceSink{owner: w, rtl: w.env.Direction() == ggui.DirRTL}
 		dst.HitPointer(panelRect, sink)
@@ -477,13 +473,13 @@ func (w *dockedOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(w.panel, panelRect)
 		if w.spec.drawer && w.spec.side == sheetBottom && w.spec.handleBar {
 			grip := ggui.Rct(
-				ggui.Pt(panelRect.Origin.X+(panelRect.Size.W-drawerHandleWidth)/2, panelRect.Origin.Y+t.Space),
+				ggui.Pt(panelRect.Origin.X+(panelRect.Size.W-drawerHandleWidth)/2, panelRect.Origin.Y+space),
 				ggui.Sz(drawerHandleWidth, drawerHandleHeight),
 			)
-			dst.FillRoundRect(grip, drawerHandleHeight/2, t.Muted)
+			dst.FillRoundRect(grip, drawerHandleHeight/2, muted)
 		}
 		if w.closeBtn != nil {
-			inset := t.Space * 1.5
+			inset := space * 1.5
 			btnRect := ggui.Rct(
 				ggui.Pt(panelRect.Origin.X+panelRect.Size.W-w.closeSize.W-inset, panelRect.Origin.Y+inset),
 				w.closeSize,

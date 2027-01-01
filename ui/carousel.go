@@ -89,7 +89,6 @@ type CarouselWidget struct {
 	paused                                     bool // autoplay was paused when last painted
 	onChange                                   func(int)
 	env                                        ggui.Env
-	theme                                      *theme.Theme
 	reduced, canLoop                           bool
 	viewport                                   ggui.Rect
 	viewSize                                   ggui.Size
@@ -325,13 +324,14 @@ func (c *CarouselWidget) position() float64 {
 func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
 	c.inter.Sync()
-	c.env, c.theme, c.reduced = e, themeOf(e), e.ReducedMotion()
+	c.env, c.reduced = e, e.ReducedMotion()
+	t := theme.Of(e)
 	c.words = stringsOf(e)
 	if !c.rtlSet {
 		c.rtl = e.Direction() == ggui.DirRTL
 	}
 	if !c.gapSet {
-		c.gap = 2 * c.theme.Space
+		c.gap = 2 * t.Space
 	}
 	size := con.Constrain(ggui.Sz(bounded(con.MaxW, 416), c.height))
 	oldView := c.view
@@ -357,7 +357,7 @@ func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 		c.laidGen = make([]uint64, len(c.items))
 	}
 	c.layoutVisibleSlides()
-	side := carouselButtonSide(c.theme)
+	side := carouselButtonSide(&t)
 	c.prev.Layout(ggui.Tight(ggui.Sz(side, side)), e)
 	c.next.Layout(ggui.Tight(ggui.Sz(side, side)), e)
 	return size
@@ -367,11 +367,11 @@ func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 // the gutters the buttons hang in along the carousel's axis, and is the
 // viewport's size.
 func (c *CarouselWidget) fitViewport(size ggui.Size) ggui.Size {
-	th := themeOrDefault(c.theme)
+	th := theme.Of(c.env)
 	gutter := 0.
 	if c.controls {
 		// shadcn hangs the 28px buttons 48px outside the slides.
-		gutter = carouselButtonSide(th) + 2.5*th.Space
+		gutter = carouselButtonSide(&th) + 2.5*th.Space
 	}
 	if c.vertical {
 		gutter = min(gutter, size.H/2)
@@ -497,7 +497,6 @@ func (c *CarouselWidget) placeSnaps() {
 	}
 }
 func (c *CarouselWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(c.theme)
 	c.inter.Sync()
 	_ = reactive.Get(c.selected)
 	v := c.viewport
@@ -516,6 +515,7 @@ func (c *CarouselWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 			d.HitKey(v, c)
 		}
 		c.paintSlides(d, v)
+		th := theme.Of(c.env)
 		c.inter.FocusRing(d, v, th.Radius, th.Ring)
 		c.paintButtons(d, r)
 	})
@@ -620,7 +620,8 @@ func (c *CarouselWidget) slideRect(v ggui.Rect, i int, pos float64) ggui.Rect {
 // paintButtons puts the previous and next buttons in the gutters at
 // either end of the carousel in r, when it is long enough for both.
 func (c *CarouselWidget) paintButtons(d *ggui.Canvas, r ggui.Rect) {
-	side := carouselButtonSide(themeOrDefault(c.theme))
+	t := theme.Of(c.env)
+	side := carouselButtonSide(&t)
 	if !c.controls || !((!c.vertical && r.Size.W >= 2*side) || (c.vertical && r.Size.H >= 2*side)) {
 		return
 	}
@@ -812,7 +813,6 @@ type CarouselNavigationWidget struct {
 	carousel *CarouselWidget
 	previous bool
 	env      ggui.Env
-	theme    *theme.Theme
 	style    ButtonStyle
 	motion   time.Duration
 }
@@ -863,9 +863,10 @@ func (b *CarouselNavigationWidget) name() string {
 // Semantics implements ggui.Semantic, including the built-in fallback name.
 func (b *CarouselNavigationWidget) Semantics() (ggui.Role, string) { return b.inter.Role, b.name() }
 func (b *CarouselNavigationWidget) Layout(c ggui.Constraints, e ggui.Env) ggui.Size {
-	b.env, b.theme = e, themeOf(e)
-	b.style, b.motion = ButtonOutline.controlStyle(b.theme), e.Motion(b.theme.MotionFast)
-	side := carouselButtonSide(b.theme)
+	b.env = e
+	t := theme.Of(e)
+	b.style, b.motion = ButtonOutline.controlStyle(&t), e.Motion(t.MotionFast)
+	side := carouselButtonSide(&t)
 	return c.Constrain(ggui.Sz(side, side))
 }
 func (b *CarouselNavigationWidget) enabled() bool {
@@ -886,10 +887,10 @@ func (b *CarouselNavigationWidget) activate() {
 }
 func (b *CarouselNavigationWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 	b.inter.SetInert(!b.enabled())
-	hitPressable(&b.inter, d, r, b, b.theme)
-	t, st := themeOrDefault(b.theme), b.style
+	t, st := theme.Of(b.env), b.style
+	hitPressable(&b.inter, d, r, b, &t)
 	fill, col, border := st.Fill, st.Label, st.Border
-	hover := controlkit.Ease(d, t, ggui.Anchor{Rect: r, ID: b.HitID()}, carouselHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
+	hover := controlkit.Ease(d, &t, ggui.Anchor{Rect: r, ID: b.HitID()}, carouselHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
 	// An outline Button to shadcn, which sets a pressed one a pixel lower.
 	if b.inter.Pressed && b.inter.Hovered && !b.inter.IsInert() {
 		r.Origin.Y++
@@ -915,7 +916,7 @@ func (b *CarouselNavigationWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 		angle = math.Pi
 	}
 	controlkit.PaintIconAt(d, b.env, controlkit.IconMark{Role: role, Center: r.Center(), Size: t.IconSize, Color: col, Rotation: angle})
-	FocusRing(d, &b.inter, Ring{Theme: t, Rect: r, Radius: min(r.Size.W, r.Size.H) / 2, Color: t.Ring, Motion: b.motion})
+	focusRing(d, &b.inter, &t, r, min(r.Size.W, r.Size.H)/2, t.Ring, b.motion)
 }
 func (b *CarouselNavigationWidget) HandlePointer(e ggui.PointerEvent) bool {
 	return b.inter.Pointer(e, b.activate)

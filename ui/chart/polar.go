@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // sectorSpec is an annular wedge: the ring between inner and outer about
@@ -84,22 +85,22 @@ func (c *chartCore) paintSector(dst *ggui.Canvas, s sectorSpec, col color.Color,
 	path.Close()
 	chartDrawPath(dst, path, col, separator, 2)
 }
-func (c *chartCore) paintPolar(dst *ggui.Canvas, progress float64) {
+func (c *chartCore) paintPolar(dst *ggui.Canvas, th *theme.Theme, progress float64) {
 	frame := c.polarFrame()
 	if frame.radius <= 0 {
 		return
 	}
 	switch c.kind {
 	case KindRadar:
-		c.paintRadar(dst, frame, progress)
+		c.paintRadar(dst, th, frame, progress)
 	case KindPie:
-		c.paintPie(dst, frame, progress)
+		c.paintPie(dst, th, frame, progress)
 	case KindRadial:
-		c.paintRadial(dst, frame, progress)
+		c.paintRadial(dst, th, frame, progress)
 	}
 	if c.centerValue != "" {
-		c.text(dst, c.centerValue, frame.center.Add(ggui.Pt(0., -22.)), 28, c.theme.Fg, .5)
-		c.text(dst, c.centerLabel, frame.center.Add(ggui.Pt(0., 12.)), 12, c.theme.MutedFg, .5)
+		c.text(dst, c.centerValue, frame.center.Add(ggui.Pt(0., -22.)), 28, th.Fg, .5)
+		c.text(dst, c.centerLabel, frame.center.Add(ggui.Pt(0., 12.)), 12, th.MutedFg, .5)
 	}
 }
 
@@ -127,21 +128,21 @@ func (c *chartCore) pieRingFor(j int, frame polarFrame) pieRing {
 	}
 	return pieRing{series: j, inner: inner, outer: outer, total: c.positiveTotal(j)}
 }
-func (c *chartCore) paintPie(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintPie(dst *ggui.Canvas, th *theme.Theme, frame polarFrame, progress float64) {
 	for j := range c.config {
 		if ring := c.pieRingFor(j, frame); ring.total > 0 {
-			c.paintPieRing(dst, frame, ring, progress)
+			c.paintPieRing(dst, th, frame, ring, progress)
 		}
 	}
 }
 
 // paintPieRing draws a ring's slices, the selected one pulled out and, with
 // an active ring, circled, and their labels once the entrance is over.
-func (c *chartCore) paintPieRing(dst *ggui.Canvas, frame polarFrame, ring pieRing, progress float64) {
+func (c *chartCore) paintPieRing(dst *ggui.Canvas, th *theme.Theme, frame polarFrame, ring pieRing, progress float64) {
 	j := ring.series
 	var sep color.Color
 	if c.separators {
-		sep = c.theme.Card
+		sep = th.Card
 	}
 	startDeg, endDeg := c.startAngle.Degrees(), c.endAngle.Degrees()
 	angle := startDeg
@@ -173,23 +174,23 @@ func (c *chartCore) paintPieRing(dst *ggui.Canvas, frame polarFrame, ring pieRin
 		angle = end
 	}
 }
-func (c *chartCore) paintRadial(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadial(dst *ggui.Canvas, th *theme.Theme, frame polarFrame, progress float64) {
 	if c.grid {
 		for k := 1; k <= 5; k++ {
 			c.radarPoints = circlePointsInto(c.radarPoints, frame.center, frame.radius*float64(k)/5)
-			c.paintClosedPolyline(dst, c.radarPoints, nil, c.theme.Border, 1)
+			c.paintClosedPolyline(dst, c.radarPoints, nil, th.Border, 1)
 		}
 	}
 	if c.stack != StackUnstacked {
-		c.paintRadialStacks(dst, frame, progress)
+		c.paintRadialStacks(dst, th, frame, progress)
 		return
 	}
-	c.paintRadialBands(dst, frame, progress)
+	c.paintRadialBands(dst, th, frame, progress)
 }
 
 // paintRadialStacks gives each category a band of its own, its sweep split
 // among the series in proportion to their positive values.
-func (c *chartCore) paintRadialStacks(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadialStacks(dst *ggui.Canvas, th *theme.Theme, frame polarFrame, progress float64) {
 	n := c.dataLen()
 	band := (frame.radius - frame.inner) / float64(n)
 	startDeg, endDeg := c.startAngle.Degrees(), c.endAngle.Degrees()
@@ -207,7 +208,7 @@ func (c *chartCore) paintRadialStacks(dst *ggui.Canvas, frame polarFrame, progre
 		in := frame.inner + float64(i)*band
 		out := in + band*.8
 		if c.radialTrack {
-			c.paintSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: 0, end: 360}, c.theme.Muted, nil)
+			c.paintSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: 0, end: 360}, th.Muted, nil)
 		}
 		for j := range c.config {
 			v, ok := c.value(i, j)
@@ -247,7 +248,7 @@ func (c *chartCore) radialMaximum() float64 {
 
 // paintRadialBands gives each category's first-series value an arc on a
 // band of its own, over a track, and labels the bands along their arcs.
-func (c *chartCore) paintRadialBands(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadialBands(dst *ggui.Canvas, th *theme.Theme, frame polarFrame, progress float64) {
 	maximum := c.radialMaximum()
 	if maximum <= 0 {
 		return
@@ -263,7 +264,7 @@ func (c *chartCore) paintRadialBands(dst *ggui.Canvas, frame polarFrame, progres
 		in := frame.inner + float64(i)*band + band*.1
 		out := in + band*.8
 		if c.radialTrack {
-			c.paintSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: 0, end: 360}, c.theme.Muted, nil)
+			c.paintSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: 0, end: 360}, th.Muted, nil)
 		}
 		end := startDeg + (endDeg-startDeg)*clamp(v/maximum, 0, 1)*progress
 		c.paintSector(dst, sectorSpec{center: frame.center, inner: in, outer: out, start: startDeg, end: end, rounded: c.corner}, c.pointColor(i, 0), nil)
@@ -272,11 +273,11 @@ func (c *chartCore) paintRadialBands(dst *ggui.Canvas, frame polarFrame, progres
 			if c.labelFormat != nil {
 				label = c.labelFormat(c.context(i, 0, polarPoint(frame.center, (in+out)/2, startDeg)))
 			}
-			c.arcLabel(dst, label, frame.center, (in+out)/2, startDeg, c.theme.Fg)
+			c.arcLabel(dst, label, frame.center, (in+out)/2, startDeg, th.Fg)
 		}
 	}
 }
-func (c *chartCore) paintRadar(dst *ggui.Canvas, frame polarFrame, progress float64) {
+func (c *chartCore) paintRadar(dst *ggui.Canvas, th *theme.Theme, frame polarFrame, progress float64) {
 	if c.dataLen() < 3 {
 		return
 	}
@@ -285,15 +286,15 @@ func (c *chartCore) paintRadar(dst *ggui.Canvas, frame polarFrame, progress floa
 		rings = 5
 	}
 	if c.grid {
-		c.paintRadarGrid(dst, frame, rings)
+		c.paintRadarGrid(dst, th, frame, rings)
 	}
-	c.paintRadarCategories(dst, frame)
+	c.paintRadarCategories(dst, th, frame)
 	if c.yAxis {
 		yLabels := c.yAxisTickLabels(rings, false)
 		for k := 1; k <= rings; k++ {
 			f := float64(k) / float64(rings)
 			p := polarPoint(frame.center, frame.radius*f, 60)
-			c.text(dst, yLabels[k], p, 11, c.theme.Fg, .5)
+			c.text(dst, yLabels[k], p, 11, th.Fg, .5)
 		}
 	}
 	for j := range c.config {
@@ -303,7 +304,7 @@ func (c *chartCore) paintRadar(dst *ggui.Canvas, frame polarFrame, progress floa
 
 // paintRadarGrid draws the radar's rings, the outermost first, as circles or
 // as polygons through the spokes, and then the spokes, as PolarGrid asks.
-func (c *chartCore) paintRadarGrid(dst *ggui.Canvas, frame polarFrame, rings int) {
+func (c *chartCore) paintRadarGrid(dst *ggui.Canvas, th *theme.Theme, frame polarFrame, rings int) {
 	grid := c.polarGrid
 	n := c.dataLen()
 	if !grid.HideRings {
@@ -322,19 +323,19 @@ func (c *chartCore) paintRadarGrid(dst *ggui.Canvas, frame polarFrame, rings int
 			} else {
 				c.radarPoints = circlePointsInto(c.radarPoints, frame.center, r)
 			}
-			c.paintClosedPolyline(dst, c.radarPoints, fill, c.theme.Border, 1)
+			c.paintClosedPolyline(dst, c.radarPoints, fill, th.Border, 1)
 		}
 	}
 	if !grid.HideSpokes {
 		for i := range n {
-			dst.StrokeLine(frame.center, polarPoint(frame.center, frame.radius, radarAngle(i, n)), 1, c.theme.Border)
+			dst.StrokeLine(frame.center, polarPoint(frame.center, frame.radius, radarAngle(i, n)), 1, th.Border)
 		}
 	}
 }
 
 // paintRadarCategories names each spoke past the rim: through the tick
 // painter when set, else with the category's icon, else with its label.
-func (c *chartCore) paintRadarCategories(dst *ggui.Canvas, frame polarFrame) {
+func (c *chartCore) paintRadarCategories(dst *ggui.Canvas, th *theme.Theme, frame polarFrame) {
 	n := c.dataLen()
 	for i := range n {
 		angle := radarAngle(i, n)
@@ -342,13 +343,13 @@ func (c *chartCore) paintRadarCategories(dst *ggui.Canvas, frame polarFrame) {
 		if c.tickPaint != nil {
 			c.tickPaint(dst, c.context(i, 0, p))
 		} else if icon := c.iconAt(i); icon != "" {
-			ui.PaintIcon(dst, c.env, icon, ggui.Rct(p.Add(ggui.Pt(-8., -8.)), ggui.Sz(16., 16.)), c.theme.MutedFg, 0)
+			ui.PaintIcon(dst, c.env, icon, ggui.Rct(p.Add(ggui.Pt(-8., -8.)), ggui.Sz(16., 16.)), th.MutedFg, 0)
 		} else {
 			label := c.labelAt(i)
 			if c.tickFormat != nil {
 				label = c.tickFormat(label)
 			}
-			c.text(dst, label, p.Add(ggui.Pt(0., -6.)), 12, c.theme.MutedFg, .5)
+			c.text(dst, label, p.Add(ggui.Pt(0., -6.)), 12, th.MutedFg, .5)
 		}
 	}
 }

@@ -17,7 +17,7 @@ import (
 type ShortcutInputWidget struct {
 	widgetseal.Impl
 	inter          ggui.Interactive
-	theme          *theme.Theme
+	env            ggui.Env
 	props          property.Owner
 	box            *widget.BoxWidget
 	recording      func() bool
@@ -162,8 +162,8 @@ func (r *ShortcutInputWidget) Act(a ggui.SemanticsAction) bool {
 // Layout implements ggui.Widget.
 func (r *ShortcutInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer r.props.Layout().EndLayout()
-	t := themeOf(env)
-	r.theme = t
+	r.env = env
+	t := theme.Of(env)
 	if col := ggui.ResolveColor(r.hoverFillColor, env); col != nil {
 		r.hoverFill = col
 	} else {
@@ -186,7 +186,8 @@ func (r *ShortcutInputWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 			r.box.Fill(color.Transparent)
 		}
 	}
-	hitPressable(&r.inter, dst, rect, r, r.theme)
+	t := theme.Of(r.env)
+	hitPressable(&r.inter, dst, rect, r, &t)
 	if r.isRecording() && !r.inter.Focused {
 		dst.RequestFocus(r)
 	}

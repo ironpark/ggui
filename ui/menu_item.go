@@ -84,7 +84,6 @@ type menuItemWidget struct {
 	textSize ggui.Size
 	textX    float64 // where the label starts, from the row's left edge
 	look     menuLook
-	theme    *theme.Theme
 	env      ggui.Env
 	popup    *widget.PopupWidget
 }
@@ -385,20 +384,20 @@ func (f menuItemFace) Paint(dst *ggui.Canvas, r ggui.Rect) { f.it.paintRow(dst, 
 func (it *menuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer it.props.Layout().EndLayout()
 	it.inter.Sync()
-	it.theme = themeOf(env)
 	it.env = env
 	it.popup, _ = widget.PopupOf(env)
 	if it.sub == nil {
 		return it.layoutRow(c, env)
 	}
+	t := theme.Of(env)
 	// A submenu lifts further than the menu it opens from: shadcn's
 	// shadow-lg, the theme's OverlayShadow over its OverlayContact.
-	layers := [2]ggui.ShadowStyle{it.theme.OverlayShadow, it.theme.OverlayContact}
-	it.sub.chrome(it.theme).Shadow(layers[:]...)
+	layers := [2]ggui.ShadowStyle{t.OverlayShadow, t.OverlayContact}
+	it.sub.chrome(it.env).Shadow(layers[:]...)
 	// The submenu's first row lines up with this one: it rises by the
 	// panel's padding less its border, shadcn's alignOffset of -3.
-	look := menuLookOf(it.theme, env)
-	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth)).Gap(look.SubmenuGap)
+	look := menuLookOf(&t, env)
+	it.subPopup.AlignOffset(-(t.PanelPad.Top - t.BorderWidth)).Gap(look.SubmenuGap)
 	look.place(it.subPopup, &it.subRoom)
 	if it.menu != nil {
 		root := it.menu.root()
@@ -410,7 +409,7 @@ func (it *menuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // ink is the color the row's label, icon and marks are drawn in.
 func (it *menuItemWidget) ink(lit bool) color.Color {
-	t := themeOrDefault(it.theme)
+	t := theme.Of(it.env)
 	var c color.Color
 	switch {
 	case it.style == commandStyle:
@@ -431,7 +430,7 @@ func (it *menuItemWidget) ink(lit bool) color.Color {
 func (it *menuItemWidget) iconInk(lit bool) color.Color {
 	if it.look.Icon != nil && !lit && !it.destructive {
 		if it.inter.IsInert() {
-			return themeOrDefault(it.theme).Disabled(it.look.Icon)
+			return theme.Of(it.env).Disabled(it.look.Icon)
 		}
 		return it.look.Icon
 	}
@@ -441,8 +440,8 @@ func (it *menuItemWidget) iconInk(lit bool) color.Color {
 // layoutRow measures the row: an icon, the label over its description, and
 // a shortcut, a check mark or a submenu's chevron at the right edge.
 func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOrDefault(it.theme)
-	it.look = entryLook(t, env, it.style.chrome())
+	t := theme.Of(env)
+	it.look = entryLook(&t, env, it.style.chrome())
 	if it.style == commandStyle {
 		it.look.pad, it.look.gap = ggui.Insets(t.Space*.75, t.Space), t.Space
 	}
@@ -453,7 +452,7 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	case it.inset, it.checkable && markLeft:
 		it.pad.Left = look.inset()
 		if it.style == commandStyle {
-			it.pad.Left = t.ItemPad.Left + t.IconSize + menuGap(t)
+			it.pad.Left = t.ItemPad.Left + t.IconSize + menuGap(&t)
 		}
 	}
 	if it.checkable && !markLeft && !it.markHidden {
@@ -481,7 +480,7 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 		trail = it.shortcutSize.W + t.Space*3
 	}
 	if it.sub != nil {
-		trail += look.icon + pick(it.style == commandStyle, menuGap(t), look.gap)
+		trail += look.icon + pick(it.style == commandStyle, menuGap(&t), look.gap)
 	}
 	it.textX = it.pad.Left + lead
 	inner.MaxW = max(0, inner.MaxW-lead-trail)
@@ -495,7 +494,7 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 	}
 	if it.slider != nil {
 		it.sliderSize = it.layoutSlider(max(it.textSize.W, c.MinW-it.pad.Horizontal()), inner, env)
-		sz := ggui.Sz(max(it.textSize.W, it.sliderSize.W), it.textSize.H+menuSliderGap(t)+it.sliderSize.H)
+		sz := ggui.Sz(max(it.textSize.W, it.sliderSize.W), it.textSize.H+menuSliderGap(&t)+it.sliderSize.H)
 		return c.Constrain(it.pad.Inflate(sz))
 	}
 	h := max(it.textSize.H+it.descSize.H, it.shortcutSize.H, it.iconSize.H)
@@ -507,7 +506,7 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 
 // descInk is the color of the line under the label.
 func (it *menuItemWidget) descInk() color.Color {
-	t := themeOrDefault(it.theme)
+	t := theme.Of(it.env)
 	c := it.look.Description.Color
 	if c == nil {
 		c = t.MutedFg
@@ -530,7 +529,7 @@ func (it *menuItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // paintRow paints the row and registers its input.
 func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(it.theme)
+	t := theme.Of(it.env)
 	if it.checked != nil {
 		_ = reactive.Get(it.checked)
 	}
@@ -579,7 +578,7 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 	if it.slider != nil {
 		at := ggui.Pt(r.Origin.X+it.textX, r.Origin.Y+it.pad.Top)
 		text.Paint(it.text, ggui.Rct(at, it.textSize))
-		at.Y += it.textSize.H + menuSliderGap(t)
+		at.Y += it.textSize.H + menuSliderGap(&t)
 		it.slider.paintFace(dst, ggui.Rct(at, ggui.Sz(max(0, right-at.X), it.sliderSize.H)), it.active && (it.menu == nil || !it.menu.pointed))
 		return
 	}
@@ -593,21 +592,28 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 // paintControl paints the box or the circle of a checkable row, centered on
 // at, under MenuMarksControl.
 func (it *menuItemWidget) paintControl(dst *ggui.Canvas, at ggui.Point) {
-	t, side := themeOrDefault(it.theme), it.look.icon
+	t, side := theme.Of(it.env), it.look.icon
 	box := ggui.Rct(at.Sub(ggui.Pt(side/2, side/2)), ggui.Sz(side, side))
 	radius := pick(it.radio, side/2, min(side/5, t.RadiusSm))
 	inert := it.inter.IsInert()
-	tone := func(c color.Color) color.Color { return pick(inert, t.Disabled(c), c) }
 	if !it.isChecked() {
-		dst.StrokeRoundRect(box, radius, t.BorderWidth, tone(fade(t.MutedFg, .75)))
+		col := fade(t.MutedFg, .75)
+		if inert {
+			col = t.Disabled(col)
+		}
+		dst.StrokeRoundRect(box, radius, t.BorderWidth, col)
 		return
 	}
-	dst.FillRoundRect(box, radius, tone(t.Primary))
+	fill, fg := t.Primary, t.PrimaryFg
+	if inert {
+		fill, fg = t.Disabled(fill), t.Disabled(fg)
+	}
+	dst.FillRoundRect(box, radius, fill)
 	if it.radio {
-		dst.FillCircle(at, side/5, tone(t.PrimaryFg))
+		dst.FillCircle(at, side/5, fg)
 		return
 	}
-	controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.Check, Center: at, Size: side * .8, Color: tone(t.PrimaryFg)})
+	controlkit.PaintIconAt(dst, it.env, controlkit.IconMark{Role: icons.Check, Center: at, Size: side * .8, Color: fg})
 }
 
 // paintHighlight registers the row's pointer input and paints the
@@ -617,17 +623,17 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 	if it.inter.IsInert() {
 		return false
 	}
+	t := theme.Of(it.env)
 	if it.slider != nil {
 		dst.HitPointer(r, menuSliderHit{it})
 		dst.HitCursor(r, ggui.CursorShapeDefault)
 	} else {
 		dst.HitPointer(r, it)
-		dst.HitCursor(r, controlCursor(it.theme))
+		dst.HitCursor(r, controlCursor(&t))
 	}
 	if lit := it.active || (it.onHover == nil && it.inter.Hovered); !lit {
 		return false
 	}
-	t := themeOrDefault(it.theme)
 	var fill color.Color = t.Accent
 	radius := pick(it.style == commandStyle, t.RadiusSm, it.look.radius)
 	switch {

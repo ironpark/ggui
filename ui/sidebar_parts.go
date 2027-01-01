@@ -51,7 +51,7 @@ func SidebarTrigger(collapsed ggui.Binding[bool]) *ButtonWidget {
 type SidebarInsetWidget struct {
 	widgetseal.Impl
 	child ggui.Widget
-	theme *theme.Theme
+	env   ggui.Env
 	size  ggui.Size
 }
 
@@ -70,8 +70,8 @@ func SidebarInset(child ggui.Widget) *SidebarInsetWidget {
 
 // Layout implements ggui.Widget.
 func (w *SidebarInsetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w.theme = themeOf(env)
-	pad := 2 * w.theme.Space
+	w.env = env
+	pad := 2 * theme.Of(env).Space
 	inner := ggui.Constraints{
 		MinW: max(c.MinW-pad, 0), MaxW: max(c.MaxW-pad, 0),
 		MinH: max(c.MinH-pad, 0), MaxH: max(c.MaxH-pad, 0),
@@ -88,7 +88,7 @@ func (w *SidebarInsetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 
 // Paint implements ggui.Widget.
 func (w *SidebarInsetWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(w.theme)
+	t := theme.Of(w.env)
 	dst.FillRect(r, t.Sidebar)
 	panel := ggui.Rct(r.Origin.Add(ggui.Pt(t.Space, t.Space)), ggui.Sz(max(r.Size.W-2*t.Space, 0), max(r.Size.H-2*t.Space, 0)))
 	dst.Shadow(panel, t.RadiusLg, t.CardShadow)
@@ -138,7 +138,7 @@ func (h sidebarRail) HandlePointer(ev ggui.PointerEvent) bool {
 // paintRail registers the strip a unit wide inside the sidebar's inner
 // edge and, under the pointer, draws the line along that edge.
 func (s *SidebarWidget) paintRail(dst *ggui.Canvas, r ggui.Rect, right bool) {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
 	w := min(t.Space, r.Size.W)
 	strip := ggui.Rct(ggui.Pt(pick(right, r.Origin.X, r.Origin.X+r.Size.W-w), r.Origin.Y), ggui.Sz(w, r.Size.H))
 	h := sidebarRail{s}
@@ -205,7 +205,7 @@ func (s *sidebarTipSurface) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // keyboard is on, while the sidebar is a rail, at once as shadcn/ui's
 // does, and eases it away after.
 func (s *SidebarWidget) paintTip(dst *ggui.Canvas, right bool) {
-	t, tip := themeOrDefault(s.theme), &s.tip
+	t, tip := theme.Of(s.env), &s.tip
 	want := -1
 	if s.railed() && !s.inter.IsInert() {
 		tipped := func(i int) bool { return i >= 0 && i < len(s.rows) && s.rows[i].e.tooltip != "" }
@@ -238,6 +238,7 @@ func (s *SidebarWidget) paintTip(dst *ggui.Canvas, right bool) {
 	tip.box.Padding(ggui.Insets(t.Space*.75, t.Space*1.5)).Fill(s.pageFg).Radius(t.RadiusSm)
 	tip.surface.fill, tip.surface.right = s.pageFg, right
 	tip.effect.Follow(tip.reveal, want < 0)
+	radiusSm := t.RadiusSm
 	dst.Overlay(func(dst *ggui.Canvas) {
 		// The surface holds the arrow in the gap, so it starts at the row.
 		anchor := tip.anchor
@@ -252,7 +253,7 @@ func (s *SidebarWidget) paintTip(dst *ggui.Canvas, right bool) {
 		}
 		// The arrow stays on the row where the screen's edge moved the tip,
 		// clear of the body's corners.
-		margin := min(t.RadiusSm+5, size.H/2)
+		margin := min(radiusSm+5, size.H/2)
 		tip.surface.arrowAt = clamp(anchor.Center().Y-at.Y, margin, size.H-margin)
 		tip.effect.PopFrom(pick(right, widget.PopupLeft, widget.PopupRight), tip.surface.arrowAt/max(size.H, 1))
 		dst.Node(ggui.Rct(at, size), ggui.SemanticsNode{Role: ggui.RoleGroup}, func(dst *ggui.Canvas) { dst.Paint(tip.effect, ggui.Rct(at, size)) })

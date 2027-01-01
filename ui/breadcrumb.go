@@ -143,7 +143,7 @@ func (b *BreadcrumbWidget) build() {
 		last := i == len(crumbs)-1
 		switch {
 		case c.elided:
-			parts = append(parts, &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.BreadcrumbMore }, muted: true, side: func(t *theme.Theme) float64 { return t.IconSize + 4 }})
+			parts = append(parts, &moreIcon{icon: Icon(icons.MoreHorizontal), alt: func(s *Strings) string { return s.BreadcrumbMore }, muted: true, side: func(t theme.Theme) float64 { return t.IconSize + 4 }})
 		case last:
 			b.current = widget.Text(c.label).NoWrap()
 			parts = append(parts, b.current)
@@ -187,7 +187,7 @@ func (b *BreadcrumbWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.row == nil {
 		b.build()
 	}
-	t := themeOf(env)
+	t := theme.Of(env)
 	for _, w := range b.muted {
 		setTextStyle(w, t.Text).Color(t.MutedFg)
 	}
@@ -222,7 +222,7 @@ type breadcrumbLink struct {
 	ggui.Interactive
 	label  *widget.TextWidget
 	onTap  func()
-	theme  *theme.Theme
+	env    ggui.Env
 	motion time.Duration
 	ink    color.Color // what Paint last drew the label in
 }
@@ -238,8 +238,8 @@ func newBreadcrumbLink(label string, onTap func()) *breadcrumbLink {
 // Layout implements ggui.Widget.
 func (l *breadcrumbLink) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	l.Sync()
-	t := themeOf(env)
-	l.theme, l.motion = t, env.Motion(t.MotionFast)
+	t := theme.Of(env)
+	l.env, l.motion = env, env.Motion(t.MotionFast)
 	// Paint recolors the label as the pointer crosses it; here it keeps
 	// the color it was last drawn in, so a layout does not undo a hover.
 	l.label.Color(controlkit.ColorOr(l.ink, t.MutedFg))
@@ -248,8 +248,8 @@ func (l *breadcrumbLink) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (l *breadcrumbLink) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(l.theme)
-	hover := controlkit.Ease(dst, t, l.Anchor(r), breadcrumbHoverSlot, pick(l.Hovered && !l.IsInert(), 1.0, 0.0), l.motion)
+	t := theme.Of(l.env)
+	hover := controlkit.Ease(dst, &t, l.Anchor(r), breadcrumbHoverSlot, pick(l.Hovered && !l.IsInert(), 1.0, 0.0), l.motion)
 	l.ink = t.MutedFg
 	if hover >= 1 {
 		l.ink = t.Fg
@@ -260,7 +260,7 @@ func (l *breadcrumbLink) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	l.Hit(dst, r, l, ggui.CursorShapePointer)
 	dst.Paint(l.label, r)
 	ring := ggui.Rct(r.Origin.Add(ggui.Pt(-3, 0)), ggui.Sz(r.Size.W+6, r.Size.H))
-	FocusRing(dst, &l.Interactive, Ring{Theme: t, Rect: ring, Radius: t.RadiusSm / 2, Color: t.Ring, Motion: l.motion})
+	focusRing(dst, &l.Interactive, &t, ring, t.RadiusSm/2, t.Ring, l.motion)
 }
 
 var breadcrumbHoverSlot = ggui.NewSlot[*ggui.Motion]("breadcrumb hover")
@@ -297,7 +297,7 @@ type breadcrumbSeparatorOf struct {
 }
 
 func (s *breadcrumbSeparatorOf) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	return ggui.MeasureWidget(s.child, c.Loosen(), env.WithText(t.Text.Merge(ggui.TextStyle{Color: t.MutedFg})))
 }
 
@@ -314,13 +314,13 @@ type moreIcon struct {
 	widgetseal.Impl
 	icon  *icons.Widget
 	alt   func(*Strings) string // what a screen reader calls it, in the Strings it is laid out under
-	side  func(*theme.Theme) float64
+	side  func(theme.Theme) float64
 	muted bool // drawn in the muted color rather than the text color
 	size  ggui.Size
 }
 
 func (m *moreIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	m.icon.Alt(m.alt(stringsOf(env))).Size(t.IconSize).Color(pick(m.muted, t.MutedFg, t.Fg))
 	m.size = m.icon.Layout(c.Loosen(), env)
 	side := m.side(t)

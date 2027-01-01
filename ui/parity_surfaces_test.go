@@ -54,7 +54,7 @@ func TestBadgeLooksUnderThePointerLeaveItToWhatTheBadgeIsIn(t *testing.T) {
 	}
 	p.Move(center(spot.at))
 	p.Frame()
-	p.Advance(ghost.theme.MotionFast / 2)
+	p.Advance(theme.Of(ghost.env).MotionFast / 2)
 	p.Frame()
 	if k := ghost.hover; !(k > 0 && k < 1) {
 		t.Fatalf("halfway the badge is %v into its hover look, want it easing", k)
@@ -245,12 +245,12 @@ func TestItemWithAnActionIsALinkAndOneWithoutTakesNoInput(t *testing.T) {
 	at := ggui.Pt(b.at.Origin.X+20, b.at.Origin.Y+b.at.Size.H/2)
 	p.Move(at)
 	p.Frame()
-	p.Advance(link.theme.MotionFast / 3)
+	p.Advance(theme.Of(link.env).MotionFast / 3)
 	p.Frame()
 	if k := link.hover; !(k > 0 && k < 1) || p.Cursor() != ggui.CursorShapePointer {
 		t.Fatalf("50ms in the row is %v onto its hover surface with cursor %v, want it easing under a pointer cursor", k, p.Cursor())
 	}
-	p.Advance(link.theme.MotionFast)
+	p.Advance(theme.Of(link.env).MotionFast)
 	p.Frame()
 	if link.hover != 1 {
 		t.Fatalf("the settled row is %v onto its hover surface", link.hover)
@@ -317,7 +317,7 @@ func TestCommandEntryCheckedShowsATrailingCheckUnlessItHasAShortcut(t *testing.T
 	if !dark.checkable || dark.isChecked() {
 		t.Fatal("an unchecked entry is not a checkable row left unchecked")
 	}
-	if !system.isChecked() || !system.markHidden || system.pad.Right != light.theme.Space {
+	if !system.isChecked() || !system.markHidden || system.pad.Right != theme.Of(light.env).Space {
 		t.Fatalf("an entry with a shortcut keeps room for a check: right padding %v", system.pad.Right)
 	}
 	if plain.checkable {
@@ -411,8 +411,9 @@ func TestSidebarTipIsFilledWithThePagesForeground(t *testing.T) {
 	if bar.tip.surface == nil {
 		t.Fatal("no tip over the rail's row")
 	}
-	if got := bar.tip.surface.fill; !sameColor(got, th.Fg) || sameColor(got, bar.theme.Fg) {
-		t.Fatalf("the tip is filled with %v, want the page's %v and not the sidebar's %v", got, th.Fg, bar.theme.Fg)
+	barFg := theme.Of(bar.env).Fg
+	if got := bar.tip.surface.fill; !sameColor(got, th.Fg) || sameColor(got, barFg) {
+		t.Fatalf("the tip is filled with %v, want the page's %v and not the sidebar's %v", got, th.Fg, barFg)
 	}
 }
 

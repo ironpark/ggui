@@ -22,7 +22,7 @@ type TextFieldWidget struct {
 	input       *widget.TextInputWidget
 	line        *fieldLine // the editor in the box
 	box         *widget.BoxWidget
-	theme       *theme.Theme
+	env         ggui.Env
 	plain       bool
 	ghost       bool
 	invalidProp property.Value[bool]
@@ -262,8 +262,8 @@ func (f *TextFieldWidget) CaretRect() (ggui.Rect, bool) { return f.input.CaretRe
 func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()
 	f.inter.Sync()
-	f.theme = themeOf(env)
-	t := f.theme
+	f.env = env
+	t := theme.Of(env)
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -281,7 +281,7 @@ func (f *TextFieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	// Only the shape is set here: the colors follow the field's state in
 	// Paint, where fieldChromeJoined eases them.
-	fieldBoxShape(f.box, t, pad)
+	fieldBoxShape(f.box, &t, pad)
 	if f.ghost {
 		f.box.Fill(nil).Border(0, nil)
 	}
@@ -313,8 +313,9 @@ func (f *TextFieldWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if f.ghost {
 		f.box.Fill(nil).Outline(0, nil)
 	} else if !f.plain {
+		t := theme.Of(f.env)
 		at := ggui.Anchor{Rect: r, ID: f.input.HitID()}
-		fieldChromeJoined(dst, at, f.box, r, fieldLook{theme: themeOrDefault(f.theme), focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})
+		fieldChromeJoined(dst, at, f.box, r, fieldLook{theme: &t, focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})
 	}
 	dst.Paint(f.box, r)
 }

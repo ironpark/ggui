@@ -23,7 +23,7 @@ type AttachmentGroupWidget struct {
 	offset, content, viewport float64
 	rect                      ggui.Rect
 	settle                    time.Time
-	theme                     *theme.Theme
+	env                       ggui.Env
 	gap, padY, fadeLen        float64 // between cards, above and below them, and a faded end's length
 	paintCardsFn              func(*ggui.Canvas)
 }
@@ -62,9 +62,10 @@ func (g *AttachmentGroupWidget) scrollTo(v float64) { g.offset = max(0, min(v, g
 
 // Layout implements Widget.
 func (g *AttachmentGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	g.theme = themeOf(env)
+	g.env = env
+	t := theme.Of(env)
 	g.words = ui.StringsOf(env)
-	g.gap, g.padY, g.fadeLen = g.theme.Space*1.5, g.theme.Space/2, g.theme.Space*2
+	g.gap, g.padY, g.fadeLen = t.Space*1.5, t.Space/2, t.Space*2
 	g.sizes, g.starts = g.sizes[:0], g.starts[:0]
 	width, height := 0.0, 0.0
 	for i, card := range g.children {
@@ -118,7 +119,7 @@ func (g *AttachmentGroupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// strip shows through whatever it is.
 		dst.Clip(r).FadeEdges(r, true, min(g.offset, g.fadeLen), min(g.limit()-g.offset, g.fadeLen), g.paintCardsFn)
 	})
-	t := themeOrDefault(g.theme)
+	t := theme.Of(g.env)
 	g.inter.FocusRing(dst, r, t.Radius, t.Ring)
 }
 

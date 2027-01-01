@@ -65,7 +65,7 @@ type CodeBlockWidget struct {
 	copy                     *ButtonWidget
 	xScroll, yScroll         *widget.ScrollWidget
 	body                     *codeBlockBody
-	theme                    *theme.Theme
+	env                      ggui.Env
 	motion                   time.Duration
 	codeStyle                ggui.TextStyle
 	// The header row, the code's padding and the footer, as last laid out.
@@ -290,7 +290,7 @@ func (c *CodeBlockWidget) Semantics() (ggui.Role, string) { return c.inter.Role,
 
 // ink is the color of the code and the title.
 func (c *CodeBlockWidget) ink() color.Color {
-	th := themeOrDefault(c.theme)
+	th := theme.Of(c.env)
 	return pick(c.destructive, th.Destructive, th.Fg)
 }
 
@@ -301,8 +301,8 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.rtl = env.Direction() == ggui.DirRTL
 	c.words = stringsOf(env)
 	c.copy.Name(c.words.CopyCode)
-	c.theme = themeOf(env)
-	t := c.theme
+	c.env = env
+	t := theme.Of(env)
 	c.motion = env.Motion(t.MotionFast)
 	code := c.code.Get()
 	if code != c.laidCode {
@@ -392,7 +392,7 @@ var codeActionsSlot = ggui.NewSlot[*ggui.Motion]("code block actions")
 
 // Paint implements Widget.
 func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	dark := controlkit.IsDark(t.Bg)
 	if c.copied {
 		// The check turns back into the copy icon by itself.
@@ -405,7 +405,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The floating action shows while the pointer or focus is in the block.
 	shown := 1.0
 	if c.copyButton && !c.hasHeader {
-		shown = controlkit.Ease(dst, t, c.inter.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
+		shown = controlkit.Ease(dst, &t, c.inter.Anchor(r), codeActionsSlot, pick(dst.PointerIn(r) || dst.FocusWithin(r), 1.0, 0.0), c.motion)
 	}
 	border := t.InputBorder
 	if c.destructive {
@@ -415,6 +415,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	outer := dst
 	dst = dst.Clip(r)
+	space := t.Space
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.caption(), Description: c.words.orDefault().CodeBlockName}, func(dst *ggui.Canvas) {
 		line := max(0, c.headerH-c.pad)
 		c.paintHeader(dst, r, line)
@@ -427,9 +428,9 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// code fades out toward an end there is more beyond, by as much as
 		// there is, as a mask over whatever the block stands on.
 		c.viewport = viewport
-		lead, trail := codeFade(&c.xController, 2*t.Space)
+		lead, trail := codeFade(&c.xController, 2*space)
 		if c.wrap {
-			lead, trail = codeFade(&c.yController, 3*t.Space)
+			lead, trail = codeFade(&c.yController, 3*space)
 		}
 		dst.FadeEdges(viewport, !c.wrap, lead, trail, c.paintBodyFn)
 		if c.footer != nil {
@@ -443,7 +444,7 @@ func (c *CodeBlockWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	focused := c.inter.Focused && c.inter.FocusVisible && !c.inter.IsInert()
 	outer.StrokeRoundRect(r, t.Radius, t.BorderWidth, pick(focused && !c.destructive, t.Ring, border))
 	if focused {
-		controlkit.FieldHalo(outer, t, r, t.Radius, pick(c.destructive, destructiveRing(t), t.Ring))
+		controlkit.FieldHalo(outer, &t, r, t.Radius, pick(c.destructive, destructiveRing(&t), t.Ring))
 	}
 }
 
@@ -453,7 +454,7 @@ func (c *CodeBlockWidget) paintHeader(dst *ggui.Canvas, r ggui.Rect, line float6
 	if !c.hasHeader {
 		return
 	}
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	x := c.pad
 	if c.header != "" {
 		dst.Paint(c.title, ggui.Rct(r.Origin.Add(ggui.Pt(c.side(r, x, c.titleSize.W), c.pad+(line-c.titleSize.H)/2)), c.titleSize))
@@ -467,7 +468,7 @@ func (c *CodeBlockWidget) paintHeader(dst *ggui.Canvas, r ggui.Rect, line float6
 // paintCopy paints the copy action: at the end of the header, or floating
 // in the block's corner, faded by shown.
 func (c *CodeBlockWidget) paintCopy(dst *ggui.Canvas, r ggui.Rect, line, shown float64) {
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	if c.hasHeader {
 		// In the header the action hangs into the padding, so its icon
 		// lines up with the code's edge.
@@ -479,13 +480,14 @@ func (c *CodeBlockWidget) paintCopy(dst *ggui.Canvas, r ggui.Rect, line, shown f
 	at := ggui.Rct(r.Origin.Add(ggui.Pt(c.side(r, r.Size.W-inset-c.copySize.W, c.copySize.W), inset)), c.copySize)
 	if shown <= 0 {
 		// Out of sight it still takes Tab and a click, which bring it back.
-		hitPressable(&c.copy.inter, dst, at, c.copy, t)
+		hitPressable(&c.copy.inter, dst, at, c.copy, &t)
 		return
 	}
+	radius := min(t.RadiusSm, 10)
+	bg, fg := t.Bg, t.Fg
 	float := func(dst *ggui.Canvas) {
-		radius := min(t.RadiusSm, 10)
-		dst.FillRoundRect(at, radius, t.Bg)
-		dst.StrokeRoundRect(at.Grow(1), radius+1, 1, fade(t.Fg, .1))
+		dst.FillRoundRect(at, radius, bg)
+		dst.StrokeRoundRect(at.Grow(1), radius+1, 1, fade(fg, .1))
 		dst.Paint(c.copy, at)
 	}
 	if shown < 1 {
@@ -564,7 +566,7 @@ type codeCopyGlyph struct {
 
 func (g *codeCopyGlyph) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	g.env = env
-	side := themeOf(env).IconSize * .75
+	side := theme.Of(env).IconSize * .75
 	return cs.Constrain(ggui.Sz(side, side))
 }
 
@@ -573,7 +575,7 @@ func (g *codeCopyGlyph) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// In a header the action is muted until the pointer or focus is on it.
 	ink := c.ink()
 	if c.hasHeader && !c.destructive && !c.copy.inter.Hovered && !c.copy.inter.Focused {
-		ink = themeOrDefault(c.theme).MutedFg
+		ink = theme.Of(c.env).MutedFg
 	}
 	PaintIcon(dst, g.env, pick(c.copied, icons.Check, icons.Copy), r, ink, 0)
 }
@@ -619,7 +621,7 @@ type codeNumSlot struct {
 type codeBlockGutter struct {
 	code                string
 	style               ggui.TextStyle // the code's, with its size and line height
-	theme               *theme.Theme
+	themeID             uint64
 	wrapW               float64 // the viewport's width when lines wrap, else 0
 	pad                 float64 // the code's side padding, which a wrapped line's width leaves out
 	lineNumbers         bool
@@ -627,7 +629,7 @@ type codeBlockGutter struct {
 }
 
 func (g codeBlockGutter) same(o codeBlockGutter) bool {
-	return g.code == o.code && g.style.Equal(o.style) && g.theme == o.theme && g.wrapW == o.wrapW && g.pad == o.pad &&
+	return g.code == o.code && g.style.Equal(o.style) && g.themeID == o.themeID && g.wrapW == o.wrapW && g.pad == o.pad &&
 		g.lineNumbers == o.lineNumbers && g.startLine == o.startLine && g.styleGen == o.styleGen
 }
 
@@ -671,7 +673,7 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	resolved := env.ResolveText(style)
 	textW := ggui.Unbounded
-	inputs := codeBlockGutter{code: c.laidCode, style: resolved, theme: themeOrDefault(c.theme), pad: c.pad, lineNumbers: c.lineNumbers, startLine: c.startLine, styleGen: c.lineStylesGen}
+	inputs := codeBlockGutter{code: c.laidCode, style: resolved, themeID: theme.Of(env).ID(), pad: c.pad, lineNumbers: c.lineNumbers, startLine: c.startLine, styleGen: c.lineStylesGen}
 	if c.wrap {
 		inputs.wrapW = c.viewportW
 		textW = max(1, c.viewportW-b.gutter-sides)
@@ -783,7 +785,7 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 // change markers once per layout change instead of shaping N line widgets.
 func (b *codeBlockBody) layoutGutter(loose ggui.Constraints, env ggui.Env) {
 	c := b.owner
-	th := themeOrDefault(c.theme)
+	th := theme.Of(env)
 	b.gutter, b.numberW, b.markerW = 0, 0, 0
 	if c.lineNumbers && b.lineCount > 0 {
 		if b.numMeasure == nil {
@@ -849,7 +851,7 @@ func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui
 		return
 	}
 	c := b.owner
-	th := themeOrDefault(c.theme)
+	th := theme.Of(c.env)
 	words := c.words.orDefault()
 	hasStyles := len(c.lineStyles) > 0
 	var first int

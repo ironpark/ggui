@@ -21,7 +21,7 @@ type ContextMenuWidget struct {
 	tookPress bool
 	opener    ggui.KeyHandler // what had the focus when the menu opened, if not the menu
 	wasOpen   bool
-	theme     *theme.Theme
+	env       ggui.Env
 	words     *Strings // the Strings of the last layout
 	room      menuRoom
 
@@ -240,17 +240,17 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.Popup().IsOpen() {
 		c.build()
 	}
-	c.theme = themeOf(env)
+	c.env = env
 	c.words = stringsOf(env)
-	t := c.theme
-	c.menu.chrome(t)
-	menuLookOf(t, env).place(c.Popup(), &c.room)
+	t := theme.Of(env)
+	c.menu.chrome(env)
+	menuLookOf(&t, env).place(c.Popup(), &c.room)
 	return c.Popup().Layout(cs, env)
 }
 
 // Paint implements ggui.Widget.
 func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(c.theme)
+	th := theme.Of(c.env)
 	open := c.Popup().IsOpen()
 	if !open {
 		c.menu.closeBranch()

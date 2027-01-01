@@ -58,7 +58,7 @@ type scrollerMeasureKey struct {
 	width            float64
 	scale, textScale float64
 	fontGen          uint64
-	theme            *theme.Theme
+	themeID          uint64
 	envText          ggui.TextStyle
 }
 
@@ -100,7 +100,6 @@ type MessageScrollerWidget struct {
 	opened, auto, following                                       bool
 	anchor                                                        string
 	rect                                                          ggui.Rect
-	theme                                                         *theme.Theme
 	env                                                           ggui.Env
 	duration                                                      time.Duration
 	animFrom, animTo                                              float64
@@ -182,7 +181,7 @@ type scrollEdgeGlyph struct {
 }
 
 func (g *scrollEdgeGlyph) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	g.env, g.ink = env, controlkit.ColorOr(env.Text().Color, t.Fg)
 	return cs.Constrain(ggui.Sz(t.IconSize, t.IconSize))
 }
@@ -751,11 +750,11 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	if len(s.rows) > 0 {
 		lastOldID = s.rows[len(s.rows)-1].ID
 	}
-	s.theme, s.env, s.reduced = themeOf(env), env, env.ReducedMotion()
+	s.env, s.reduced = env, env.ReducedMotion()
+	t := theme.Of(env)
 	s.words = ui.StringsOf(env)
 	s.startButton.Name(s.words.ScrollToStart)
 	s.endButton.Name(s.words.ScrollToEnd)
-	t := s.theme
 	s.fadeLen, s.buttonInset = 3*t.Space, 2*t.Space
 	s.buttonIn, s.buttonOut = env.Motion(t.MotionSlow), env.Motion(2*t.MotionSlow)
 	size := c.Constrain(ggui.Sz(bounded(c.MaxW, 400), min(c.MaxH, s.height)))
@@ -764,7 +763,7 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 
 	gap := s.gap
 	if gap < 0 {
-		gap = 3 * s.theme.Space
+		gap = 3 * t.Space
 	}
 	if gap != s.laidGap {
 		s.laidGap = gap
@@ -778,7 +777,7 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 		scale:     ggui.CurrentScale(),
 		textScale: env.TextScale(),
 		fontGen:   ggui.FontGeneration(),
-		theme:     s.theme,
+		themeID:   t.ID(),
 		envText:   envText,
 	}
 	if s.measureGen == 0 || mk != s.measureKey {
@@ -962,7 +961,7 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			s.onVisibility(s.Visibility())
 		}
 	}
-	s.inter.FocusRing(dst, r, 0, themeOrDefault(s.theme).Ring)
+	s.inter.FocusRing(dst, r, 0, theme.Of(s.env).Ring)
 }
 
 // paintRows paints the transcript's rows over rowsRect and notes in painting

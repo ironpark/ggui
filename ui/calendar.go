@@ -57,7 +57,6 @@ type CalendarWidget struct {
 	panes                                          []*calendarPane
 	previous, next                                 *ButtonWidget
 	previousIcon, nextIcon                         *icons.Widget
-	theme                                          *theme.Theme
 	env                                            ggui.Env
 	dropdownEnvIn                                  ggui.Env
 	dropdownEnvOut                                 ggui.Env
@@ -434,7 +433,7 @@ func (c *CalendarWidget) layoutDropdown(p *calendarPane, index int, cs ggui.Cons
 	// shadcn's caption dropdown is a bordered label six units high, shorter
 	// than a field, so that the caption stays a cell high.
 	if !c.dropdownEnvSet || env != c.dropdownEnvIn {
-		t := *themeOf(env)
+		t := theme.Of(env)
 		t.FieldPad = ggui.Insets(t.Space*.625, t.Space*.625)
 		c.dropdownEnvIn = env
 		c.dropdownEnvOut = t.Apply(env)
@@ -464,7 +463,7 @@ type calendarCaptionFace struct {
 }
 
 func (f *calendarCaptionFace) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	if f.text == nil {
 		f.text = widget.Text("").NoWrap()
 	}
@@ -474,7 +473,7 @@ func (f *calendarCaptionFace) Layout(cs ggui.Constraints, env ggui.Env) ggui.Siz
 }
 
 func (f *calendarCaptionFace) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOf(f.env)
+	t := theme.Of(f.env)
 	rtl := f.env.Direction() == ggui.DirRTL
 	textRect := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X+t.Space/4, r.Origin.Y+(r.Size.H-f.size.H)/2), f.size), r, rtl)
 	dst.Paint(f.text, textRect)
@@ -513,8 +512,7 @@ func (c *CalendarWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	angle := pick(env.Direction() == ggui.DirRTL, math.Pi, 0.0)
 	c.previousIcon.Rotate(angle)
 	c.nextIcon.Rotate(angle)
-	t := themeOf(env)
-	c.theme = t
+	t := theme.Of(env)
 	c.syncDate()
 	c.syncView()
 	c.lowest, c.highest = c.date(c.min), c.date(c.max)
@@ -556,7 +554,7 @@ func (c *CalendarWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 // layoutCaptions lays out the two buttons and each pane's caption, its
 // title or its month and year selects, and is the widest caption.
 func (c *CalendarWidget) layoutCaptions(loose ggui.Constraints, env ggui.Env) float64 {
-	t, m := themeOrDefault(c.theme), &c.metrics
+	t, m := theme.Of(env), &c.metrics
 	m.nav = c.previous.Layout(loose, env)
 	c.next.Layout(loose, env)
 	if c.dropdown {
@@ -569,7 +567,7 @@ func (c *CalendarWidget) layoutCaptions(loose ggui.Constraints, env ggui.Env) fl
 		size := ggui.Size{}
 		if c.dropdown {
 			c.layoutDropdown(p, i, loose, env)
-			size = ggui.Sz(p.monthSize.W+calendarDropdownGap(t)+p.yearSize.W, max(p.monthSize.H, p.yearSize.H))
+			size = ggui.Sz(p.monthSize.W+calendarDropdownGap(&t)+p.yearSize.W, max(p.monthSize.H, p.yearSize.H))
 		} else {
 			p.titleSize = p.title.Content(c.caption(c.addMonths(c.first, i))).Layout(loose, env.WithText(captionStyle))
 			size = p.titleSize
@@ -584,7 +582,7 @@ func (c *CalendarWidget) layoutCaptions(loose ggui.Constraints, env ggui.Env) fl
 // wide, or as wide as its caption between the two buttons; as many months
 // share a row as the width holds.
 func (c *CalendarWidget) fitMonths(cs ggui.Constraints, captionW float64) float64 {
-	t, m := themeOrDefault(c.theme), &c.metrics
+	t, m := theme.Of(c.env), &c.metrics
 	monthW := max(7*m.cell, captionW+2*(m.nav.W+t.Space/2))
 	m.perRow = c.count
 	if avail := cs.MaxW - 2*m.pad; !math.IsInf(avail, 1) {
@@ -623,7 +621,7 @@ func (c *CalendarWidget) layoutDays(p *calendarPane, month, end time.Time, cell 
 // day is chosen or ends a range, disabled where it cannot be chosen, and
 // muted outside its month unless the range runs through it or it is today.
 func (c *CalendarWidget) dayColor(d *calendarDay, disabled color.Color) color.Color {
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	switch {
 	case d.mark == calendarSingle || d.mark == calendarStart || d.mark == calendarEnd:
 		return t.PrimaryFg
@@ -695,7 +693,7 @@ func (m *calendarMetrics) fill(day ggui.Rect) ggui.Rect {
 // Paint implements ggui.Widget.
 func (c *CalendarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.name(), Disabled: c.inter.IsInert()}, func(dst *ggui.Canvas) {
-		m, t := &c.metrics, themeOrDefault(c.theme)
+		m, t := &c.metrics, theme.Of(c.env)
 		rtl := c.env.Direction() == ggui.DirRTL
 		head, tail := m.paneRect(0, r), m.paneRect(m.perRow-1, r)
 		navY := head.Origin.Y + (m.caption-m.nav.H)/2
@@ -710,9 +708,9 @@ func (c *CalendarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		for i, p := range c.panes {
 			pane := m.paneRect(i, r)
 			if c.dropdown && p.month != nil {
-				x := pane.Origin.X + (pane.Size.W-p.monthSize.W-calendarDropdownGap(t)-p.yearSize.W)/2
+				x := pane.Origin.X + (pane.Size.W-p.monthSize.W-calendarDropdownGap(&t)-p.yearSize.W)/2
 				dst.Paint(p.month, mirrorHorizontal(ggui.Rct(ggui.Pt(x, pane.Origin.Y+(m.caption-p.monthSize.H)/2), p.monthSize), r, rtl))
-				x += p.monthSize.W + calendarDropdownGap(t)
+				x += p.monthSize.W + calendarDropdownGap(&t)
 				dst.Paint(p.year, mirrorHorizontal(ggui.Rct(ggui.Pt(x, pane.Origin.Y+(m.caption-p.yearSize.H)/2), p.yearSize), r, rtl))
 			} else {
 				at := ggui.Pt(pane.Origin.X+(pane.Size.W-p.titleSize.W)/2, pane.Origin.Y+(m.caption-p.titleSize.H)/2)
@@ -733,7 +731,7 @@ func (c *CalendarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		// Last, so the halo lies over the neighbouring days' fills.
 		if focus.Size.W > 0 {
-			FocusRing(dst, &c.inter, Ring{Theme: t, Rect: focus, Radius: t.RadiusSm, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
+			focusRing(dst, &c.inter, &t, focus, t.RadiusSm, t.Ring, c.env.Motion(t.MotionFast))
 		}
 	})
 }
@@ -880,14 +878,15 @@ var calendarDayHoverSlot = ggui.NewSlot[*ggui.Motion]("calendar day hover")
 // pointer eases in, and a pressed day sits a pixel lower.
 func (d *calendarDay) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	c := d.owner
+	t := theme.Of(c.env)
 	if !d.repeat {
 		dst.Describe(r, d)
 	}
 	if !d.IsInert() {
 		dst.HitPointer(r, d)
-		dst.HitCursor(r, controlCursor(c.theme))
+		dst.HitCursor(r, controlCursor(&t))
 	}
-	hover := controlkit.Ease(dst, themeOrDefault(c.theme), d.Anchor(r), calendarDayHoverSlot, pick(d.Hovered && !d.IsInert(), 1.0, 0.0), c.motion)
+	hover := controlkit.Ease(dst, &t, d.Anchor(r), calendarDayHoverSlot, pick(d.Hovered && !d.IsInert(), 1.0, 0.0), c.motion)
 	if d.Pressed && d.Hovered && !d.IsInert() {
 		r.Origin.Y++
 	}
@@ -901,7 +900,7 @@ func (d *calendarDay) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // outside it is filled while it is today or eased in under the pointer.
 func (d *calendarDay) paintMark(dst *ggui.Canvas, r, fill ggui.Rect, hover float64) {
 	c := d.owner
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	center := fill.Origin.X + fill.Size.W/2
 	// The halves of the column on the side of earlier and of later dates.
 	before := ggui.Rct(ggui.Pt(r.Origin.X, fill.Origin.Y), ggui.Sz(center-r.Origin.X, fill.Size.H))

@@ -162,7 +162,6 @@ type CommandWidget struct {
 	keepOpen           bool                     // choosing leaves the popup open, as a multiple combobox does
 	loop               bool                     // the arrows wrap past the ends of the list
 	onKey              func(ggui.KeyEvent) bool // sees a key before the list does, set by its owner
-	theme              *theme.Theme
 	env                ggui.Env
 	rects              []ggui.Rect
 	revealPending      bool
@@ -555,8 +554,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			}
 		}
 	}
-	t := themeOf(env)
-	c.theme = t
+	t := theme.Of(env)
 	// The rows sit a panel's padding inside their group, which sits another
 	// inside the panel; the search pill is inset as far. The padding is
 	// inside the scroll, so a separator can reach the panel's edges.
@@ -620,7 +618,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		c.panel.Outline(0, nil)
 	}
 	if _, ok := widget.PopupOf(env); ok {
-		panelShadow(c.panel, t)
+		panelShadow(c.panel, &t)
 	} else {
 		c.panel.Shadow()
 	}
@@ -700,7 +698,7 @@ type commandResultsCacheKey struct {
 	maxW                                float64
 	popup                               *widget.PopupWidget
 	inert                               bool
-	theme                               *theme.Theme
+	themeID                             uint64
 	envText                             ggui.TextStyle
 	scale, textScale                    float64
 	fontGen                             uint64
@@ -710,7 +708,7 @@ type commandResultsCacheKey struct {
 
 func (k commandResultsCacheKey) same(o commandResultsCacheKey) bool {
 	return k.matchGen == o.matchGen && k.disabledGen == o.disabledGen && k.itemStyleGen == o.itemStyleGen &&
-		k.maxW == o.maxW && k.popup == o.popup && k.inert == o.inert && k.theme == o.theme &&
+		k.maxW == o.maxW && k.popup == o.popup && k.inert == o.inert && k.themeID == o.themeID &&
 		k.envText.Equal(o.envText) && k.scale == o.scale && k.textScale == o.textScale &&
 		k.fontGen == o.fontGen && k.dir == o.dir && k.lang == o.lang
 }
@@ -744,7 +742,7 @@ func (r *commandResults) heading(group string, t *theme.Theme) *widget.BoxWidget
 
 func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := r.owner
-	t := themeOf(env)
+	t := theme.Of(env)
 	actions := 0
 	for _, i := range c.matched {
 		if !c.entries[i].line {
@@ -755,7 +753,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		r.rows = r.rows[:0]
 		r.tops = r.tops[:0]
 		r.laidValid = false
-		return r.layoutEmpty(cs, env, t)
+		return r.layoutEmpty(cs, env, &t)
 	}
 	var cacheKey commandResultsCacheKey
 	canCache := !c.hasCustomLeading
@@ -770,7 +768,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			maxW:         cs.MaxW,
 			popup:        popup,
 			inert:        env.Inert(),
-			theme:        t,
+			themeID:      t.ID(),
 			envText:      envText,
 			scale:        ggui.CurrentScale(),
 			textScale:    env.TextScale(),
@@ -808,7 +806,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			gap = t.PanelPad.Vertical()
 		}
 		if group != "" && (j == 0 || group != previous || afterLine) {
-			heading = r.heading(group, t)
+			heading = r.heading(group, &t)
 			hs = ggui.MeasureWidget(heading, ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		}
 		previous, afterLine = group, false
@@ -893,7 +891,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 			dst.PreservePressedGroup(item)
 		}
 	}
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	for j := first; j < n; j++ {
 		if r.tops[j] >= visBot {
 			break
@@ -932,7 +930,7 @@ type commandSearchRow struct {
 }
 
 func (w *commandSearchRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	w.rtl = env.Direction() == ggui.DirRTL
 	lead := t.IconSize + t.Space*.75
 	inner := cs
@@ -945,7 +943,7 @@ func (w *commandSearchRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (w *commandSearchRow) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(w.c.theme)
+	t := theme.Of(w.c.env)
 	lead := t.IconSize + t.Space*.75
 	w.icon = ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-t.IconSize)/2), ggui.Sz(t.IconSize, t.IconSize))
 	at := ggui.Rct(ggui.Pt(r.Origin.X+lead, r.Origin.Y+(r.Size.H-w.input.H)/2), ggui.Sz(max(0, r.Size.W-lead), w.input.H))

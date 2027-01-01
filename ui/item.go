@@ -50,7 +50,7 @@ type ItemWidget struct {
 	header, footer     ggui.Widget
 	look               itemLook
 	size               itemSize
-	theme              *theme.Theme
+	env                ggui.Env
 
 	// Where the parts sit inside the row, from the last Layout.
 	mediaAt, textAt, actionAt, headerAt, footerAt ggui.Rect
@@ -153,12 +153,12 @@ func (i *ItemWidget) ExtraSmall() *ItemWidget {
 // Layout implements ggui.Widget.
 func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer i.props.Layout().EndLayout()
-	i.theme = themeOf(env)
-	t := i.theme
+	i.env = env
+	t := theme.Of(env)
 	// shadcn's transition-colors duration-100, two thirds of the 150ms
 	// the theme's MotionFast stands for.
 	i.motion = env.Motion(t.MotionFast * 2 / 3)
-	pad, gap, description := i.style(t)
+	pad, gap, description := i.style(&t)
 
 	inner := pad.Shrink(c).Loosen()
 	bounded := !math.IsInf(inner.MaxW, 1)
@@ -242,11 +242,11 @@ func (i *ItemWidget) style(t *theme.Theme) (pad ggui.EdgeInsets, gap float64, de
 // Paint implements ggui.Widget. A row groups what is inside it, so a screen
 // reader reads the title, the description and the action as one item.
 func (i *ItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(i.theme)
+	t := theme.Of(i.env)
 	i.hover = 0
 	if i.onTap != nil {
 		// shadcn's [a]:hover:bg-muted, whatever the row's own surface.
-		i.hover = controlkit.Ease(dst, t, i.inter.Anchor(r), itemHoverSlot, pick(i.inter.Hovered && !i.inter.IsInert(), 1.0, 0.0), i.motion)
+		i.hover = controlkit.Ease(dst, &t, i.inter.Anchor(r), itemHoverSlot, pick(i.inter.Hovered && !i.inter.IsInert(), 1.0, 0.0), i.motion)
 	}
 	var fill color.Color
 	if i.look == itemMuted {
@@ -288,7 +288,7 @@ func (i *ItemWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	})
 	if i.onTap != nil {
 		// The ring is a shadow, which transition-colors does not ease.
-		FocusRing(dst, &i.inter, Ring{Theme: t, Rect: r, Radius: t.Radius, Color: t.Ring, Motion: 0})
+		focusRing(dst, &i.inter, &t, r, t.Radius, t.Ring, 0)
 	}
 }
 
@@ -347,7 +347,7 @@ type itemIcon struct {
 }
 
 func (m *itemIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.icon.Size(themeOf(env).IconSize)
+	m.icon.Size(theme.Of(env).IconSize)
 	return m.icon.Layout(c, env)
 }
 
@@ -374,7 +374,7 @@ func ItemGroup(items ...ggui.Widget) *ItemGroupWidget {
 
 // Layout implements ggui.Widget.
 func (g *ItemGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	// The densest item sets the gap for the list.
 	size := itemDefault
 	for _, w := range g.items {

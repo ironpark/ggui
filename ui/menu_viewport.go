@@ -22,7 +22,7 @@ type menuColumnCacheKey struct {
 	minW, maxW       float64
 	fill             bool
 	inert            bool
-	theme            *theme.Theme
+	themeID          uint64
 	envText          ggui.TextStyle
 	scale, textScale float64
 	fontGen          uint64
@@ -32,7 +32,7 @@ type menuColumnCacheKey struct {
 
 func (k menuColumnCacheKey) same(o menuColumnCacheKey) bool {
 	return k.minW == o.minW && k.maxW == o.maxW && k.fill == o.fill && k.inert == o.inert &&
-		k.theme == o.theme && k.envText.Equal(o.envText) && k.scale == o.scale &&
+		k.themeID == o.themeID && k.envText.Equal(o.envText) && k.scale == o.scale &&
 		k.textScale == o.textScale && k.fontGen == o.fontGen && k.dir == o.dir && k.lang == o.lang
 }
 
@@ -77,7 +77,7 @@ func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		envText.Color = nil
 		key := menuColumnCacheKey{
 			minW: c.MinW, maxW: c.MaxW, fill: col.fill, inert: env.Inert(),
-			theme: themeOf(env), envText: envText,
+			themeID: theme.Of(env).ID(), envText: envText,
 			scale: ggui.CurrentScale(), textScale: env.TextScale(),
 			fontGen: ggui.FontGeneration(),
 			dir:     env.Direction(),
@@ -213,10 +213,10 @@ func (b *menuBody) rewind() {
 
 func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	m := b.m
+	t := theme.Of(env)
 	if m.fit && !m.widthSet {
 		// A context menu or a menubar's menu is at least 144 wide, and a
 		// submenu 96.
-		t := themeOf(env)
 		least := t.Space * pick(m.parent != nil, 12.0, 18.0)
 		c.MinW = max(c.MinW, min(least-t.PanelPad.Horizontal(), c.MaxW))
 	} else if c.MaxW < ggui.Unbounded {
@@ -228,8 +228,7 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	room := c
 	room.MaxH = ggui.Unbounded
 	size := ggui.MeasureWidget(b.content, room, env)
-	t := themeOf(env)
-	b.env, b.pad = menuLookOf(t, env).bar(env), t.PanelPad
+	b.env, b.pad = menuLookOf(&t, env).bar(env), t.PanelPad
 	b.pad.Right = widget.ScrollLane(b.env, t.PanelPad.Right)
 	b.beyond = b.pad.Right - t.PanelPad.Right
 	if b.beyond > 0 && size.H > c.MaxH+selectScrollTolerance && c.MaxH >= t.Space {
@@ -260,7 +259,7 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	m.updateActiveRows()
 	switch {
 	case b.content == nil:
-	case b.natural <= r.Size.H+selectScrollTolerance, r.Size.H < themeOf(b.env).Space:
+	case b.natural <= r.Size.H+selectScrollTolerance, r.Size.H < theme.Of(b.env).Space:
 		// It fits, or has no room to show anything by scrolling: a button
 		// that fills its window leaves its menu none.
 		b.lastH = 0

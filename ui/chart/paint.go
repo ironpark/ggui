@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -80,7 +81,7 @@ func (c *chartCore) measuredFace(text string, size float64, col color.Color, fac
 		col = color.Transparent
 	}
 	r, g, b, a := col.RGBA()
-	th := c.themeOrDefault()
+	th := theme.Of(c.env)
 	var font *ggui.Font
 	var weight ggui.FontWeight
 	switch face {
@@ -145,9 +146,10 @@ func chartDrawPath(dst *ggui.Canvas, path *ggui.Path, fill, stroke color.Color, 
 func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	n := c.dataLen()
 	hasData := n > 0 && len(c.config) > 0
+	th := theme.Of(c.env)
 	cursor := ggui.CursorShapeDefault
 	if hasData {
-		cursor = controlkit.ControlCursor(c.theme, ui.ControlCursorKey)
+		cursor = controlkit.ControlCursor(&th, ui.ControlCursorKey)
 	}
 	c.inter.Hit(dst, r, c, cursor)
 	if c.customTip != nil && (r.Empty() || c.active < 0 || c.active >= c.dataLen() || c.tooltip.Disabled || len(c.config) == 0) {
@@ -163,21 +165,20 @@ func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	progress := c.progress()
-	th := c.themeOrDefault()
 	if !hasData {
 		c.text(dst, c.words.OrDefault().ChartNoData, r.Center().Add(ggui.Pt(0., -7.)), 12, th.MutedFg, .5)
 		return
 	}
 	if c.kind.polar() {
-		c.paintPolar(dst, progress)
+		c.paintPolar(dst, &th, progress)
 	} else {
-		c.paintAxes(dst)
-		c.paintCartesian(dst, progress)
+		c.paintAxes(dst, &th)
+		c.paintCartesian(dst, &th, progress)
 	}
 	if c.legend {
 		c.paintLegend(dst, ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-legendH), ggui.Sz(r.Size.W, legendH)))
 	}
-	ui.FocusRing(dst, &c.inter, ui.Ring{Theme: th, Rect: r, Radius: th.RadiusSm, Color: th.Ring, Motion: c.env.Motion(th.MotionFast)})
+	controlkit.FocusRing(dst, &c.inter, &th, r, th.RadiusSm, th.Ring, c.env.Motion(th.MotionFast))
 	if c.active >= 0 && c.active < n && !c.tooltip.Disabled {
 		c.paintTooltip(dst, r)
 	}
@@ -288,7 +289,7 @@ func (c *chartCore) yAxisTickLabels(count int, expanded bool) []string {
 	return cache.labels
 }
 
-func (c *chartCore) paintAxes(dst *ggui.Canvas) {
+func (c *chartCore) paintAxes(dst *ggui.Canvas, th *theme.Theme) {
 	r := c.plot
 	var yLabels []string
 	if c.yAxis && !c.horizontal {
@@ -300,23 +301,23 @@ func (c *chartCore) paintAxes(dst *ggui.Canvas) {
 		if c.grid {
 			if c.horizontal {
 				x := r.Origin.X + r.Size.W*f
-				dst.StrokeLine(ggui.Pt(x, r.Origin.Y), ggui.Pt(x, r.Origin.Y+r.Size.H), c.theme.BorderWidth, c.gridLine)
+				dst.StrokeLine(ggui.Pt(x, r.Origin.Y), ggui.Pt(x, r.Origin.Y+r.Size.H), th.BorderWidth, c.gridLine)
 			} else {
-				dst.StrokeLine(ggui.Pt(r.Origin.X, y), ggui.Pt(r.Origin.X+r.Size.W, y), c.theme.BorderWidth, c.gridLine)
+				dst.StrokeLine(ggui.Pt(r.Origin.X, y), ggui.Pt(r.Origin.X+r.Size.W, y), th.BorderWidth, c.gridLine)
 			}
 		}
 		if yLabels != nil {
-			c.text(dst, yLabels[k], ggui.Pt(r.Origin.X-10, y-6), 12, c.theme.MutedFg, 1)
+			c.text(dst, yLabels[k], ggui.Pt(r.Origin.X-10, y-6), 12, th.MutedFg, 1)
 		}
 	}
 	if c.xAxis {
-		c.paintCategoryAxis(dst)
+		c.paintCategoryAxis(dst, th)
 	}
 }
 
 // paintCategoryAxis names the categories along the axis, every one that
 // fits, evenly apart.
-func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas) {
+func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas, th *theme.Theme) {
 	r := c.plot
 	n := c.dataLen()
 	span := r.Size.W
@@ -327,7 +328,7 @@ func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas) {
 	gap := 60.
 	if c.horizontal {
 		gap = 24
-	} else if c.theme.MutedFg != nil && float64(n)*24 <= span {
+	} else if th.MutedFg != nil && float64(n)*24 <= span {
 		// Few enough categories that every name may fit: space them by the
 		// widest, so six months are not thinned to five.
 		if cap(c.catLabels) < n {
@@ -342,7 +343,7 @@ func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas) {
 				s = c.tickFormat(s)
 			}
 			c.catLabels[i] = s
-			widest = max(widest, c.measuredText(s, 12, c.theme.MutedFg).size.W)
+			widest = max(widest, c.measuredText(s, 12, th.MutedFg).size.W)
 		}
 		names = c.catLabels
 		gap = widest + 16
@@ -361,9 +362,9 @@ func (c *chartCore) paintCategoryAxis(dst *ggui.Canvas) {
 			lbl = c.labelAt(i)
 		}
 		if c.horizontal {
-			c.text(dst, lbl, ggui.Pt(r.Origin.X-10, r.Origin.Y+f*r.Size.H-6), 12, c.theme.MutedFg, 1)
+			c.text(dst, lbl, ggui.Pt(r.Origin.X-10, r.Origin.Y+f*r.Size.H-6), 12, th.MutedFg, 1)
 		} else {
-			c.text(dst, lbl, ggui.Pt(r.Origin.X+f*r.Size.W, r.Origin.Y+r.Size.H+10), 12, c.theme.MutedFg, .5)
+			c.text(dst, lbl, ggui.Pt(r.Origin.X+f*r.Size.W, r.Origin.Y+r.Size.H+10), 12, th.MutedFg, .5)
 		}
 	}
 }
@@ -383,10 +384,11 @@ func (c *chartCore) paintLabelAt(dst *ggui.Canvas, i, j int, p ggui.Point) {
 		v, _ := c.value(i, j)
 		label = chartNumber(v)
 	}
+	fg := theme.Of(c.env).Fg
 	if c.kind == KindBar && c.horizontal {
-		c.text(dst, label, p.Add(ggui.Pt(8., -7.)), 12, c.theme.Fg, 0)
+		c.text(dst, label, p.Add(ggui.Pt(8., -7.)), 12, fg, 0)
 	} else {
-		c.text(dst, label, p.Add(ggui.Pt(0., -22.)), 12, c.theme.Fg, .5)
+		c.text(dst, label, p.Add(ggui.Pt(0., -22.)), 12, fg, .5)
 	}
 }
 func (c *chartCore) paintDotAt(dst *ggui.Canvas, i, j int, p ggui.Point) {
@@ -397,12 +399,12 @@ func (c *chartCore) paintDotAt(dst *ggui.Canvas, i, j int, p ggui.Point) {
 	col := c.pointColor(i, j)
 	dst.FillCircle(p, 3, col)
 	if c.active == i || c.selected == i {
-		dst.FillCircle(p, 5, c.theme.Card)
+		dst.FillCircle(p, 5, theme.Of(c.env).Card)
 		dst.FillCircle(p, 3.5, col)
 	}
 }
-func (c *chartCore) paintCartesian(dst *ggui.Canvas, progress float64) {
-	c.paintCursor(dst)
+func (c *chartCore) paintCartesian(dst *ggui.Canvas, th *theme.Theme, progress float64) {
+	c.paintCursor(dst, th)
 	if c.kind != KindBar {
 		c.prepareCurves(c.kind == KindLine && progress < 1)
 	}
@@ -418,7 +420,7 @@ func (c *chartCore) paintCartesian(dst *ggui.Canvas, progress float64) {
 
 // paintCursor marks the active category behind the series: a muted band
 // across a bar chart, a line across any other.
-func (c *chartCore) paintCursor(dst *ggui.Canvas) {
+func (c *chartCore) paintCursor(dst *ggui.Canvas, th *theme.Theme) {
 	r := c.plot
 	n := c.dataLen()
 	if c.active < 0 || c.active >= n || !c.tooltipCursor {
@@ -431,7 +433,7 @@ func (c *chartCore) paintCursor(dst *ggui.Canvas) {
 			band = r.Size.H / float64(n)
 			h = ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+float64(c.active)*band), ggui.Sz(r.Size.W, band))
 		}
-		dst.FillRect(h, c.theme.Muted)
+		dst.FillRect(h, th.Muted)
 		return
 	}
 	// A line or area chart's cursor is one border-coloured line behind the
@@ -440,7 +442,7 @@ func (c *chartCore) paintCursor(dst *ggui.Canvas) {
 	for _, s := range c.geometry.series {
 		if s.valid[c.active] {
 			x := chartPosition(r, s.top[c.active]).X
-			dst.StrokeLine(ggui.Pt(x, r.Origin.Y), ggui.Pt(x, r.Origin.Y+r.Size.H), c.theme.BorderWidth, c.theme.Border)
+			dst.StrokeLine(ggui.Pt(x, r.Origin.Y), ggui.Pt(x, r.Origin.Y+r.Size.H), th.BorderWidth, th.Border)
 			return
 		}
 	}

@@ -36,7 +36,7 @@ type BubbleWidget struct {
 	reactionBox                *widget.BoxWidget
 	reactionTop, reactionStart bool
 	bodySize, reactionSize     ggui.Size
-	theme                      *theme.Theme
+	env                        ggui.Env
 	motion                     time.Duration
 	action                     func()
 }
@@ -208,7 +208,11 @@ func tintOf(base, c color.Color, target float64) color.Color {
 
 // colors returns the variant's surface at rest, its text and its border.
 func (b *BubbleWidget) colors() (fill, fg, border color.Color) {
-	t := themeOrDefault(b.theme)
+	t := theme.Of(b.env)
+	return b.colorsFor(&t)
+}
+
+func (b *BubbleWidget) colorsFor(t *theme.Theme) (fill, fg, border color.Color) {
 	dark := controlkit.IsDark(t.Bg)
 	switch b.variant {
 	case "secondary":
@@ -230,7 +234,11 @@ func (b *BubbleWidget) colors() (fill, fg, border color.Color) {
 // hoverFill is the variant's surface under the pointer, for a bubble with
 // an action.
 func (b *BubbleWidget) hoverFill() color.Color {
-	t := themeOrDefault(b.theme)
+	t := theme.Of(b.env)
+	return b.hoverFillFor(&t)
+}
+
+func (b *BubbleWidget) hoverFillFor(t *theme.Theme) color.Color {
 	dark := controlkit.IsDark(t.Bg)
 	switch b.variant {
 	case "secondary":
@@ -255,14 +263,15 @@ func (b *BubbleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.inter.Sync()
 	inheritedEnd, _ := env.Get(messageEndKey)
 	b.alignedEnd = b.end || inheritedEnd
-	b.theme = themeOf(env)
-	b.motion = env.Motion(b.theme.MotionFast)
-	_, fg, _ := b.colors()
+	b.env = env
+	t := theme.Of(env)
+	b.motion = env.Motion(t.MotionFast)
+	_, fg, _ := b.colorsFor(&t)
 	if b.inter.IsInert() {
-		fg = b.theme.Disabled(fg)
+		fg = t.Disabled(fg)
 	}
-	b.content.Size(b.theme.Text.Size).LineHeight(1.625).Color(fg)
-	tokens := b.theme.Chat
+	b.content.Size(t.Text.Size).LineHeight(1.625).Color(fg)
+	tokens := t.Chat
 	maxW := c.MaxW * .8
 	if b.variant == "ghost" {
 		b.box.Pad(0).Radius(0)
@@ -275,7 +284,7 @@ func (b *BubbleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	b.bodySize = b.box.Layout(ggui.Loose(ggui.Sz(maxW, c.MaxH)), env)
 	if b.reactionBox != nil {
-		b.reactionBox.Fill(b.theme.Muted)
+		b.reactionBox.Fill(t.Muted)
 		b.reactionSize = b.reactionBox.Layout(ggui.Loose(ggui.Sz(maxW, c.MaxH)), env)
 	}
 	return c.Constrain(ggui.Sz(bounded(c.MaxW, b.bodySize.W), b.bodySize.H))
@@ -287,17 +296,17 @@ var bubbleHoverSlot = ggui.NewSlot[*ggui.Motion]("bubble hover")
 // Paint implements Widget.
 func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.inter.Sync()
-	t := themeOrDefault(b.theme)
+	t := theme.Of(b.env)
 	body := ggui.Rct(r.Origin, b.bodySize)
 	if b.alignedEnd {
 		body.Origin.X += max(0, r.Size.W-body.Size.W)
 	}
-	fill, fg, border := b.colors()
+	fill, fg, border := b.colorsFor(&t)
 	if b.action != nil {
 		// Each variant has its own surface under the pointer, eased into.
-		hover := controlkit.Ease(dst, t, b.inter.Anchor(body), bubbleHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
+		hover := controlkit.Ease(dst, &t, b.inter.Anchor(body), bubbleHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)
 		if hover > 0 {
-			if over := b.hoverFill(); fill == nil {
+			if over := b.hoverFillFor(&t); fill == nil {
 				fill = fade(over, hover)
 			} else {
 				fill = mix(fill, over, hover)
@@ -310,11 +319,11 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.content.Color(fg)
 	b.box.Fill(fill).Outline(pick(border != nil, t.BorderWidth, 0.0), border)
 	if b.action != nil {
-		b.inter.Hit(dst, body, b, pick(b.inter.Role == ggui.RoleLink, ggui.CursorShapePointer, controlkit.ControlCursor(t, ui.ControlCursorKey)))
+		b.inter.Hit(dst, body, b, pick(b.inter.Role == ggui.RoleLink, ggui.CursorShapePointer, controlkit.ControlCursor(&t, ui.ControlCursorKey)))
 	}
 	dst.Paint(b.box, body)
 	if b.action != nil {
-		ui.FocusRing(dst, &b.inter, ui.Ring{Theme: t, Rect: body, Radius: pick(b.variant == "ghost", 0, t.Chat.BubbleRadius), Color: t.Ring, Motion: b.motion})
+		controlkit.FocusRing(dst, &b.inter, &t, body, pick(b.variant == "ghost", 0, t.Chat.BubbleRadius), t.Ring, b.motion)
 	}
 	if b.reactionBox != nil {
 		x := body.Origin.X + body.Size.W - b.reactionSize.W - 12

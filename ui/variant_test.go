@@ -178,7 +178,7 @@ func TestControlVariantCannotMutateSharedTheme(t *testing.T) {
 			t.Fatal("variant did not run")
 		}
 		retained.Space = -2
-		if theme.Of(env).Space != before.Space || b.theme.Space != before.Space {
+		if theme.Of(env).Space != before.Space || theme.Of(b.env).Space != before.Space {
 			t.Fatal("application variant modified a shared theme")
 		}
 	}

@@ -277,7 +277,6 @@ type SidebarWidget struct {
 	pageFg           color.Color // the page's text color, which the palette here replaces
 	reveal           bool        // the highlight moved by key: bring it into view
 
-	theme                  *theme.Theme
 	env                    ggui.Env
 	derivedEnvIn           ggui.Env
 	derivedEnvOut          ggui.Env
@@ -673,9 +672,8 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// or badge inside an item paints against the sidebar surface, and the
 	// tokens that follow these follow them here too.
 	if !s.derivedEnvSet || env != s.derivedEnvIn {
-		cur := themeOf(env)
-		s.pageFg = cur.Fg // what a Tooltip is filled with, on the page and here
-		t := *cur
+		t := theme.Of(env)
+		s.pageFg = t.Fg // what a Tooltip is filled with, on the page and here
 		t.Card, t.Fg = t.Sidebar, t.SidebarFg
 		t.Primary, t.PrimaryFg = t.SidebarPrimary, t.SidebarPrimaryFg
 		t.Accent, t.AccentFg = t.SidebarAccent, t.SidebarAccentFg
@@ -685,10 +683,9 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.derivedEnvSet = true
 	}
 	env = s.derivedEnvOut
-	s.theme = themeOf(env) // t, resolved, shared with the children
 	s.env = env
 	s.rtl = env.Direction() == ggui.DirRTL
-	th := s.theme
+	th := theme.Of(env)
 	if s.rem != nil && s.rem.owner != nil && s.rem.owner != s.token {
 		s.adoptState(s.rem, false)
 		s.adoptedThisFrame = true
@@ -730,7 +727,7 @@ func (s *SidebarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.active = controlkit.StepIndex(-1, 1, len(s.rows), s.enabled)
 	}
 
-	pad, chrome := th.Space, s.chrome(th)
+	pad, chrome := th.Space, s.chrome(&th)
 	full := min(s.width, c.MaxW)
 	s.fullW = max(full-chrome, 0)
 	s.panelW = s.fullW
@@ -798,14 +795,14 @@ func (s *SidebarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 func (s *SidebarWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
 	right := s.onRight()
 	root, outer := dst, r
 	// A sidebar going off its edge keeps its width and slides under the
 	// column's clip, taking no input on the way out: from the frame it is
 	// collapsed in, when the slide has yet to move it.
 	if s.mode != SidebarCollapseIcon && (s.progress < 1 || s.laidCollapsed) {
-		w := s.fullW + s.chrome(t)
+		w := s.fullW + s.chrome(&t)
 		outer = ggui.Rct(ggui.Pt(pick(right, r.Origin.X, r.Origin.X+r.Size.W-w), r.Origin.Y), ggui.Sz(w, r.Size.H))
 		dst = dst.Clip(r)
 		if s.laidCollapsed {
@@ -837,7 +834,7 @@ func (s *SidebarWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 // inner edge, a floating card a spacing unit in from outer, or an inset
 // panel on a card backdrop.
 func (s *SidebarWidget) paintSurface(dst *ggui.Canvas, outer ggui.Rect) ggui.Rect {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
 	pad, right := t.Space, s.onRight()
 	panel := outer
 	switch s.variant {
@@ -860,7 +857,7 @@ func (s *SidebarWidget) paintSurface(dst *ggui.Canvas, outer ggui.Rect) ggui.Rec
 // paintColumn paints down panel the header, the list pinned under it, the
 // scrolling middle, the list pinned over the footer, and the footer.
 func (s *SidebarWidget) paintColumn(dst *ggui.Canvas, panel ggui.Rect) {
-	pad := themeOrDefault(s.theme).Space
+	pad := theme.Of(s.env).Space
 	x, w := panel.Origin.X, panel.Size.W
 	y := panel.Origin.Y
 	if s.header != nil && s.headerH > 0 {
@@ -888,7 +885,7 @@ func (s *SidebarWidget) paintColumn(dst *ggui.Canvas, panel ggui.Rect) {
 // panel: as wide as the expanded sidebar's content and at its leading
 // edge, so it keeps its layout while a rail folds it away.
 func (s *SidebarWidget) foldRect(panel ggui.Rect, top float64, size ggui.Size) ggui.Rect {
-	pad := themeOrDefault(s.theme).Space
+	pad := theme.Of(s.env).Space
 	full := max(s.fullW-2*pad, 0)
 	return ggui.Rct(ggui.Pt(pick(s.rtl, panel.Origin.X+panel.Size.W-pad-full, panel.Origin.X+pad), top), ggui.Sz(full, size.H))
 }

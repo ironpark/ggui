@@ -139,7 +139,7 @@ func BenchmarkRelayoutSelects(b *testing.B) {
 	}
 }
 
-// A widget keeps the theme by pointer from Layout to Paint; a theme switch
+// A widget keeps its Env from Layout to Paint; a theme switch
 // must reach it at the next layout, as the copy it kept before did.
 func TestKeptThemeFollowsAThemeSwitch(t *testing.T) {
 	t.Parallel()
@@ -150,14 +150,14 @@ func TestKeptThemeFollowsAThemeSwitch(t *testing.T) {
 	}), ggui.Sz(200, 60))
 	defer p.Close()
 	p.Frame()
-	light := b.theme
+	light := theme.Of(b.env)
 	if light.Bg != theme.Default().Bg {
 		t.Fatal("button not laid out under the light theme")
 	}
 	reactive.Set(dark, true)
 	p.Frame()
-	if b.theme.Bg != theme.Dark().Bg || light.Bg != theme.Default().Bg {
-		t.Fatalf("button theme %v after the switch, light %v", b.theme.Bg, light.Bg)
+	if got := theme.Of(b.env); got.Bg != theme.Dark().Bg || light.Bg != theme.Default().Bg {
+		t.Fatalf("button theme %v after the switch, light %v", got.Bg, light.Bg)
 	}
 }
 

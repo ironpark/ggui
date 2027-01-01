@@ -26,7 +26,7 @@ type MenuWidget struct {
 	current  int // the item the keyboard is on while open, or -1
 	width    float64
 	widthSet bool
-	theme    *theme.Theme
+	env      ggui.Env
 	room     menuRoom
 
 	// fit sizes the panel to its entries, as a context menu, a menubar's
@@ -133,7 +133,7 @@ func (t menuTrigger) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (t menuTrigger) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	m, b := t.m, t.m.button
-	th := themeOrDefault(b.theme)
+	th := theme.Of(b.env)
 	if b.variantSrc != nil && th.ID() != 0 {
 		v := reactive.Get(b.variantSrc)
 		if v == nil {
@@ -142,7 +142,7 @@ func (t menuTrigger) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if v != b.effVariant || v != b.variant {
 			b.variant = v
 			b.effVariant = v
-			b.style = v.controlStyle(th)
+			b.style = v.controlStyle(&th)
 		}
 	}
 	effVar := b.effVariant
@@ -163,7 +163,7 @@ func (t menuTrigger) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.easeInvalid(dst, &k)
 	if !k.inert {
 		dst.HitPointer(r, b)
-		dst.HitCursor(r, pick(effVar == ButtonLink, ggui.CursorShapePointer, controlCursor(th)))
+		dst.HitCursor(r, pick(effVar == ButtonLink, ggui.CursorShapePointer, controlCursor(&th)))
 		dst.HitKey(r, m)
 	}
 	dst.Describe(r, b)
@@ -284,9 +284,10 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if m.button.inter.IsInert() {
 		m.hide()
 	}
-	m.theme = themeOf(env)
-	m.chrome(m.theme)
-	menuLookOf(m.theme, env).place(m.popup, &m.room)
+	m.env = env
+	t := theme.Of(env)
+	m.chrome(env)
+	menuLookOf(&t, env).place(m.popup, &m.room)
 	return m.popup.Layout(c, env)
 }
 

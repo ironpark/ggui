@@ -210,7 +210,6 @@ type chartCore struct {
 	duration                                                       time.Duration
 	delay                                                          time.Duration
 	env                                                            ggui.Env
-	theme                                                          *theme.Theme
 	reduced                                                        bool
 	gridLine                                                       color.Color // the cartesian grid, resolved each layout
 	active, selected                                               int
@@ -227,7 +226,6 @@ type chartCore struct {
 	textLayout                                                     uint64 // counts text-affecting Layouts, so a cached label re-measures only when needed
 	textEnv                                                        chartTextEnvKey
 	textEnvValid                                                   bool
-	gridLineTheme                                                  *theme.Theme
 	gridLineThemeID                                                uint64
 	yTickCache                                                     yAxisTickCache
 	catLabels                                                      []string
@@ -245,7 +243,6 @@ type chartCore struct {
 }
 
 type chartTextEnvKey struct {
-	theme      *theme.Theme
 	themeID    uint64
 	font       *ggui.Font
 	size       float64
@@ -288,7 +285,6 @@ func newChartCore(kind Kind, data []Datum, config Config) *chartCore {
 		separators:         true,
 		tooltipCursor:      true,
 		duration:           1500 * time.Millisecond,
-		theme:              themeOrDefault(nil),
 		active:             -1,
 		selected:           -1,
 		cacheRevision:      ^uint64(0),
@@ -1094,15 +1090,14 @@ func (c *chartCore) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.syncBoundData()
 	c.env = env
 	c.words = ui.StringsOf(env)
-	c.theme = themeOf(env)
+	t := theme.Of(env)
 	c.reduced = env.ReducedMotion()
-	themeID := c.theme.ID()
-	if c.gridLine == nil || c.gridLineTheme != c.theme || c.gridLineThemeID != themeID {
-		c.gridLineTheme = c.theme
+	themeID := t.ID()
+	if c.gridLine == nil || c.gridLineThemeID != themeID {
 		c.gridLineThemeID = themeID
-		c.gridLine = fade(c.theme.Border, .5) // shadcn strokes the grid at border/50
+		c.gridLine = fade(t.Border, .5) // shadcn strokes the grid at border/50
 	}
-	c.syncTextEnv(env, c.theme, themeID)
+	c.syncTextEnv(env, themeID)
 	h := c.height
 	if !c.heightSet && cs.MinH > 0 && cs.MaxH < ggui.Unbounded {
 		h = cs.MaxH
@@ -1110,10 +1105,9 @@ func (c *chartCore) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	return cs.Constrain(ggui.Sz(bounded(cs.MaxW, 400), h))
 }
 
-func (c *chartCore) syncTextEnv(env ggui.Env, th *theme.Theme, themeID uint64) {
+func (c *chartCore) syncTextEnv(env ggui.Env, themeID uint64) {
 	ts := env.Text()
 	key := chartTextEnvKey{
-		theme:      th,
 		themeID:    themeID,
 		font:       ts.Font,
 		size:       ts.Size,
@@ -1143,13 +1137,11 @@ func (c *chartCore) datumAt(i int) Datum { return c.mat.datumAt(i, c.config) }
 func (c *chartCore) value(i, j int) (float64, bool) {
 	return c.mat.value(i, j)
 }
-func (c *chartCore) themeOrDefault() *theme.Theme {
-	return themeOrDefault(c.theme)
-}
 func (c *chartCore) seriesColor(j int) color.Color {
 	s := c.config[j]
 	if s.ThemeColor != nil {
-		if col := s.ThemeColor(c.themeOrDefault()); col != nil {
+		t := theme.Of(c.env)
+		if col := s.ThemeColor(&t); col != nil {
 			return col
 		}
 	}
@@ -1163,7 +1155,7 @@ func (c *chartCore) seriesColor(j int) color.Color {
 // chartToken picks the 0-based i'th palette token, wrapping cleanly for any
 // index (including negative values), and falls back to Primary when unset.
 func (c *chartCore) chartToken(i int) color.Color {
-	t := c.themeOrDefault()
+	t := theme.Of(c.env)
 	n := len(t.Chart)
 	idx := ((i % n) + n) % n
 	return controlkit.ColorOr(t.Chart[idx], t.Primary)

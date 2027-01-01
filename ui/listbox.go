@@ -186,7 +186,7 @@ type listRow[T any, K comparable] struct {
 	item      ggui.Readable[T]
 	key       K
 	box       *widget.BoxWidget
-	theme     *theme.Theme
+	env       ggui.Env
 	motion    time.Duration
 	itemVer   uint64
 	labelGen  uint64
@@ -196,7 +196,8 @@ type listRow[T any, K comparable] struct {
 }
 
 func (r *listRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.theme = themeOf(env)
+	r.env = env
+	t := theme.Of(env)
 	r.Sync()
 	if sv, ok := r.item.(*ggui.StateValue[T]); ok {
 		ver := sv.LayoutVersion()
@@ -210,8 +211,8 @@ func (r *listRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	} else {
 		r.SetName(r.list.label(reactive.Get(r.item)))
 	}
-	r.motion = env.Motion(r.theme.MotionFast)
-	r.box.Padding(r.theme.ItemPad)
+	r.motion = env.Motion(t.MotionFast)
+	r.box.Padding(t.ItemPad)
 	return r.box.Layout(c, env)
 }
 
@@ -239,8 +240,8 @@ func (r *listRow[T, K]) paintCurrent(dst *ggui.Canvas) {
 }
 
 func (r *listRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
-	th, l := themeOrDefault(r.theme), r.list
-	hitPressable(&r.Interactive, dst, rc, r, th)
+	th, l := theme.Of(r.env), r.list
+	hitPressable(&r.Interactive, dst, rc, r, &th)
 	chosen := r.chosen()
 	target := 0.0
 	if chosen {
@@ -248,11 +249,11 @@ func (r *listRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	} else if r.Hovered && !r.IsInert() {
 		target = .5
 	}
-	if amount := controlkit.Ease(dst, th, r.Anchor(rc), listRowFillSlot, target, r.motion); amount > 0 {
+	if amount := controlkit.Ease(dst, &th, r.Anchor(rc), listRowFillSlot, target, r.motion); amount > 0 {
 		dst.FillRoundRect(rc, th.Radius, fade(th.Accent, amount))
 	}
 	dst.Clip(rc).Paint(r.box, rc)
-	FocusRing(dst, &r.Interactive, Ring{Theme: th, Rect: rc, Radius: th.Radius, Color: th.Ring, Motion: r.motion})
+	focusRing(dst, &r.Interactive, &th, rc, th.Radius, th.Ring, r.motion)
 	if l.nav.claim(r.key) {
 		dst.RequestFocus(r)
 	} else if chosen && l.reveal {

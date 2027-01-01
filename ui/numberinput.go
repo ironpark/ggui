@@ -39,7 +39,7 @@ type NumberInputWidget struct {
 	dec, inc    *numberStepper
 	row         *widget.RowWidget
 	box         *widget.BoxWidget
-	theme       *theme.Theme
+	env         ggui.Env
 	disabled    bool                 // own or inherited, as of the last Layout
 	invalidProp property.Value[bool] // set by Invalid or BindInvalid
 	invalid     bool                 // Invalid, or inside a Field showing an error
@@ -326,8 +326,8 @@ func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 			reactive.Set(n.text, formatted)
 		}
 	}
-	n.theme = themeOf(env)
-	t := n.theme
+	n.env = env
+	t := theme.Of(env)
 	inherited := env.Inert()
 	n.disabled = n.inter.IsInert() || inherited
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -340,7 +340,7 @@ func (n *NumberInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	n.row.Gap(t.Space / 2)
 	// The colors follow the field's state in Paint; see fieldChromeJoined.
-	fieldBoxShape(n.box, t, t.FieldPad)
+	fieldBoxShape(n.box, &t, t.FieldPad)
 	size := n.box.Layout(c, env.With(ggui.InputDisabledKey, n.disabled))
 	n.disabled = n.disabled || n.input.IsDisabled()
 	return size
@@ -359,8 +359,9 @@ func (n *NumberInputWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	} else {
 		n.inter.Hit(dst, r, n.input, ggui.CursorShapeText)
 	}
+	t := theme.Of(n.env)
 	at := ggui.Anchor{Rect: r, ID: n.input.HitID()}
-	fieldChromeJoined(dst, at, n.box, r, fieldLook{theme: themeOrDefault(n.theme), focused: n.input.Focused(), invalid: n.invalid, inert: n.disabled, motion: n.motion, sides: n.sides.within(dst)})
+	fieldChromeJoined(dst, at, n.box, r, fieldLook{theme: &t, focused: n.input.Focused(), invalid: n.invalid, inert: n.disabled, motion: n.motion, sides: n.sides.within(dst)})
 	dst.Paint(n.box, r)
 }
 
@@ -380,7 +381,7 @@ func (s *numberStepper) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	s.env = env
 	words := stringsOf(env)
 	s.SetName(pick(s.dir < 0, words.NumberDecrement, words.NumberIncrement))
-	side := themeOf(env).IconSize * 1.25
+	side := theme.Of(env).IconSize * 1.25
 	return c.Constrain(ggui.Sz(side, side))
 }
 
@@ -393,11 +394,11 @@ func (s *numberStepper) HandlePointer(ev ggui.PointerEvent) bool {
 }
 
 func (s *numberStepper) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(s.n.theme)
+	t := theme.Of(s.n.env)
 	enabled := s.n.canStep(s.dir)
 	if enabled {
 		dst.HitPointer(r, s)
-		dst.HitCursor(r, controlCursor(t))
+		dst.HitCursor(r, controlCursor(&t))
 		if s.Hovered {
 			dst.FillRoundRect(r, t.Radius/2, t.Accent)
 		}

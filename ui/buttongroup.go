@@ -32,7 +32,7 @@ type ButtonGroupWidget struct {
 	named        bool   // Name was called; otherwise the Strings name the strip
 	resolvedName string // accessible name resolved at the last Layout
 
-	theme *theme.Theme
+	env   ggui.Env
 	sizes []ggui.Size
 	gap   float64       // between children, for a group of groups
 	rings []joinedFocus // the children's rings of this paint, drawn over them all
@@ -112,10 +112,11 @@ func (g *ButtonGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	} else {
 		g.resolvedName = stringsOf(env).ButtonGroupName
 	}
-	g.theme = themeOf(env)
+	g.env = env
+	t := theme.Of(env)
 	g.rtl = env.Direction() == ggui.DirRTL
 	nested := g.nested()
-	g.gap = pick(nested, g.theme.Space, 0)
+	g.gap = pick(nested, t.Space, 0)
 	g.sizes = g.sizes[:0]
 	var main, cross float64
 	fields := 0
@@ -230,8 +231,8 @@ func (g *ButtonGroupWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 // ButtonGroup. Build one with ButtonGroupSeparator.
 type ButtonGroupSeparatorWidget struct {
 	widgetseal.Impl
-	theme *theme.Theme
-	flat  bool // a horizontal line, in a vertical group
+	env  ggui.Env
+	flat bool // a horizontal line, in a vertical group
 }
 
 // ButtonGroupSeparator creates a line in the InputBorder color to put
@@ -248,17 +249,17 @@ func ButtonGroupSeparator() *ButtonGroupSeparatorWidget { return &ButtonGroupSep
 
 // Layout implements ggui.Widget.
 func (s *ButtonGroupSeparatorWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	s.theme = themeOf(env)
+	s.env = env
 	sides := joinedSidesOf(env)
 	s.flat = sides.Top || sides.Bottom
-	w := s.theme.BorderWidth
+	w := theme.Of(env).BorderWidth
 	return c.Constrain(pick(s.flat, ggui.Sz(c.MinW, w), ggui.Sz(w, c.MinH)))
 }
 
 // Paint implements ggui.Widget. The line stops a border's width short of
 // each end, as shadcn's my-px has it.
 func (s *ButtonGroupSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(s.theme)
+	th := theme.Of(s.env)
 	w := th.BorderWidth
 	if s.flat {
 		r = ggui.Rct(r.Origin.Add(ggui.Pt(w, 0)), ggui.Sz(max(r.Size.W-2*w, 0), r.Size.H))
@@ -274,7 +275,7 @@ func (s *ButtonGroupSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 type ButtonGroupTextWidget struct {
 	widgetseal.Impl
 	child ggui.Widget
-	theme *theme.Theme
+	env   ggui.Env
 	sides JoinedSides
 	size  ggui.Size // the child's
 	pad   float64
@@ -295,8 +296,8 @@ func ButtonGroupTextWith(child ggui.Widget) *ButtonGroupTextWidget {
 
 // Layout implements ggui.Widget.
 func (x *ButtonGroupTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
-	x.theme, x.pad = t, t.ButtonPad.Left
+	t := theme.Of(env)
+	x.env, x.pad = env, t.ButtonPad.Left
 	x.sides, env = takeJoinedSides(env)
 	inner := ggui.Loose(ggui.Sz(max(c.MaxW-2*x.pad, 0), max(c.MaxH-2*t.BorderWidth, 0)))
 	x.size = ggui.MeasureWidget(x.child, inner, env.WithText(t.Text.Merge(t.Label).Merge(ggui.TextStyle{Color: t.Fg})))
@@ -308,14 +309,14 @@ func (x *ButtonGroupTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 func (x *ButtonGroupTextWidget) Baseline() (float64, bool) {
 	if child, ok := x.child.(ggui.Baseliner); ok {
 		base, ok := child.Baseline()
-		return base + themeOrDefault(x.theme).BorderWidth, ok
+		return base + theme.Of(x.env).BorderWidth, ok
 	}
 	return 0, false
 }
 
 // Paint implements ggui.Widget.
 func (x *ButtonGroupTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(x.theme)
+	t := theme.Of(x.env)
 	paintJoinedBox(dst, joinedBox{rect: r, radius: t.Radius, sides: x.sides.within(dst)}, t.Muted, t.BorderWidth, t.Border)
 	dst.Paint(x.child, ggui.Rct(ggui.Pt(r.Origin.X+x.pad, r.Origin.Y+(r.Size.H-x.size.H)/2), x.size))
 }

@@ -59,7 +59,7 @@ func invalidBorder(t *theme.Theme) color.Color {
 var (
 	fieldFocusSlot   = ggui.NewSlot[*ggui.Motion]("field focus")
 	fieldInvalidSlot = ggui.NewSlot[*ggui.Motion]("field invalid")
-	focusRingSlot    = ggui.NewSlot[*ggui.Motion]("focus ring")
+	focusRingSlot    = controlkit.FocusRingSlot
 )
 
 // fieldLook is what a field's chrome is drawn from: the theme, what the
@@ -178,13 +178,11 @@ type Ring struct {
 // out over ring.Motion, retained under the control's identity, and resting
 // once it arrives, so an idle control asks for no frame.
 func FocusRing(dst *ggui.Canvas, state *ggui.Interactive, ring Ring) {
-	on := state.Focused && state.FocusVisible && !state.IsInert()
-	k := controlkit.Ease(dst, ring.Theme, state.Anchor(ring.Rect), focusRingSlot, pick(on, 1.0, 0.0), ring.Motion)
-	if k <= 0 {
-		return
-	}
-	dst.StrokeRoundRect(ring.Rect, ring.Radius, ring.Theme.BorderWidth, fade(ring.Color, k))
-	controlkit.HaloStroke(dst, ring.Rect, ring.Radius, fade(ring.Theme.Halo(ring.Color), k))
+	controlkit.FocusRing(dst, state, ring.Theme, ring.Rect, ring.Radius, ring.Color, ring.Motion)
+}
+
+func focusRing(dst *ggui.Canvas, state *ggui.Interactive, t *theme.Theme, r ggui.Rect, radius float64, col color.Color, motion time.Duration) {
+	controlkit.FocusRing(dst, state, t, r, radius, col, motion)
 }
 
 // DashedBorder strokes a rounded dashed outline inside r with the given corner

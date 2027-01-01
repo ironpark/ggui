@@ -282,7 +282,7 @@ type traceList struct {
 }
 
 func (l *traceList) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	l.gap = themeOf(env).Space
+	l.gap = theme.Of(env).Space
 	l.sizes = l.sizes[:0]
 	var width, height float64
 	for i, row := range l.rows {
@@ -322,7 +322,6 @@ type traceRow struct {
 	reveal                ggui.Motion
 	progress              float64
 	laidOpen              bool // open, as the last layout read it
-	theme                 *theme.Theme
 	env                   ggui.Env
 	reduced               bool
 	gap, chevron          float64 // between the title and the run, and the chevron's box with its gap
@@ -436,8 +435,8 @@ func (r *traceRow) HandlePointer(ev ggui.PointerEvent) bool {
 
 func (r *traceRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	r.Sync()
-	t := themeOf(env)
-	r.theme, r.env, r.reduced = t, env, env.ReducedMotion()
+	t := theme.Of(env)
+	r.env, r.reduced = env, env.ReducedMotion()
 	expandable := r.expandable()
 	r.gap, r.chevron = t.Space, 0
 	if expandable {
@@ -482,7 +481,7 @@ func (r *traceRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 var traceHoverSlot = ggui.NewSlot[*ggui.Motion]("trace hover")
 
 func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
-	t := themeOrDefault(r.theme)
+	t := theme.Of(r.env)
 	expandable, actionable := r.expandable(), r.actionable()
 	open := expandable && reactive.Untrack(r.open)
 	// The body eases by itself; this is for a binding that is no signal,
@@ -493,8 +492,10 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	header := ggui.Rct(rect.Origin, ggui.Sz(min(r.line.W, rect.Size.W), min(r.line.H, rect.Size.H)))
 	r.header = header
 	hover := 0.0
+	var cursor ggui.CursorShape
 	if actionable {
-		hover = controlkit.Ease(dst, t, r.Anchor(header), traceHoverSlot, pick(r.Hovered, 1.0, 0.0), r.env.Motion(t.MotionFast))
+		hover = controlkit.Ease(dst, &t, r.Anchor(header), traceHoverSlot, pick(r.Hovered, 1.0, 0.0), r.env.Motion(t.MotionFast))
+		cursor = controlkit.ControlCursor(&t, ui.ControlCursorKey)
 	}
 	// Muted until the pointer is over a line that does something; the run
 	// beside the title stays fainter either way.
@@ -511,16 +512,18 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	// Text.Color is paint-only for concrete colors.
 	r.title.Color(ink)
 	r.run.Color(faint)
+	iconSize, fg := t.IconSize, t.Fg
+	haloRadius, haloColor := t.RadiusSm, t.Halo(t.Ring)
 	dst.Node(rect, ggui.SemanticsNode{Role: ggui.RoleListItem, Name: r.step.Title, Description: r.described}, func(dst *ggui.Canvas) {
 		if r.step.Status != "" {
 			dst.Leaf(header, ggui.SemanticsNode{Role: ggui.RoleStatus, Name: r.statusName})
 		}
 		if actionable {
-			r.Hit(dst, header, r, controlkit.ControlCursor(t, ui.ControlCursorKey))
+			r.Hit(dst, header, r, cursor)
 		}
 		x := header.Origin.X
 		if r.lead > 0 {
-			ui.PaintIcon(dst, r.env, r.step.Icon, ggui.Rct(ggui.Pt(x, header.Origin.Y+(r.line.H-t.IconSize)/2), ggui.Sz(t.IconSize, t.IconSize)), ink, 0)
+			ui.PaintIcon(dst, r.env, r.step.Icon, ggui.Rct(ggui.Pt(x, header.Origin.Y+(r.line.H-iconSize)/2), ggui.Sz(iconSize, iconSize)), ink, 0)
 			x += r.lead
 		}
 		titleRect := ggui.Rct(ggui.Pt(x, header.Origin.Y+(r.line.H-r.titleSize.H)/2), r.titleSize)
@@ -532,7 +535,7 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		if r.step.Status == TraceRunning && !r.reduced {
 			if visible := dst.Visible(header); visible.Size.W > 0 && visible.Size.H > 0 {
 				r.shimmering = true
-				r.shimmer.paint(dst, r.title, titleRect, ink, t.Fg, traceShimmerSlot, r.id)
+				r.shimmer.paint(dst, r.title, titleRect, ink, fg, traceShimmerSlot, r.id)
 			} else {
 				r.shimmer.releaseSprite()
 			}
@@ -548,11 +551,11 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		if expandable {
 			// The chevron turns from pointing right to pointing down with
 			// the body it reveals.
-			center := ggui.Pt(x+r.chevron-t.IconSize/2, header.Origin.Y+r.line.H/2)
-			controlkit.PaintIconAt(dst, r.env, controlkit.IconMark{Role: icons.ChevronRight, Center: center, Size: t.IconSize, Color: ink, Rotation: r.progress * math.Pi / 2})
+			center := ggui.Pt(x+r.chevron-iconSize/2, header.Origin.Y+r.line.H/2)
+			controlkit.PaintIconAt(dst, r.env, controlkit.IconMark{Role: icons.ChevronRight, Center: center, Size: iconSize, Color: ink, Rotation: r.progress * math.Pi / 2})
 		}
 		if r.Focused && r.FocusVisible {
-			controlkit.FieldHalo(dst, t, header, t.RadiusSm, t.Ring)
+			controlkit.HaloStroke(dst, header, haloRadius, haloColor)
 		}
 		if expandable {
 			controlkit.PaintDisclosure(dst, &r.body, controlkit.Disclosure{At: ggui.Pt(rect.Origin.X, rect.Origin.Y+r.line.H), Width: rect.Size.W, Size: r.bodySize, Progress: r.progress, Open: open})
@@ -572,7 +575,7 @@ type traceBody struct {
 }
 
 func (b *traceBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	// The rule sits under the middle of a line's icon, and the content two
 	// spaces past it.
 	b.rail = max(0, t.IconSize/2-t.BorderWidth)
@@ -597,7 +600,7 @@ func (b *traceBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (b *traceBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(b.row.theme)
+	t := theme.Of(b.row.env)
 	dst.FillRect(ggui.Rct(r.Origin.Add(ggui.Pt(b.rail, b.top)), ggui.Sz(t.BorderWidth, max(0, r.Size.H-b.top-b.bottom))), t.Border)
 	origin := r.Origin.Add(ggui.Pt(b.indent, b.top))
 	width := max(0, r.Size.W-b.indent-b.trail)

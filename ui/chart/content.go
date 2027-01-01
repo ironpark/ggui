@@ -9,6 +9,7 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/ui/icons"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
+	"github.com/ironpark/ggui/ui/theme"
 )
 
 // TooltipContent is reusable tooltip content configured for a chart. It
@@ -56,7 +57,7 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	} else if c.dataProp.Bound() {
 		mat = packMatrix(c.dataProp.Get(), c.config)
 	}
-	th := themeOf(env)
+	th := theme.Of(env)
 	w.context = chartCore{
 		kind:           c.kind,
 		mat:            mat,
@@ -66,7 +67,6 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		active:         c.active,
 		words:          ui.StringsOf(env),
 		env:            env,
-		theme:          th,
 		// The labels measured at the last layout carry over, to re-measure
 		// only when env's theme/text/font/scale changed.
 		textCache:     w.context.textCache,
@@ -75,7 +75,7 @@ func (w *chartContent) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		textEnv:       w.context.textEnv,
 		textEnvValid:  w.context.textEnvValid,
 	}
-	w.context.syncTextEnv(env, th, th.ID())
+	w.context.syncTextEnv(env, th.ID())
 	if w.legend {
 		return cs.Constrain(ggui.Sz(bounded(cs.MaxW, 240), w.context.legendHeight(bounded(cs.MaxW, 240))))
 	}
@@ -133,10 +133,11 @@ func (c *chartCore) legendRows() []chartContentRow {
 	return rows
 }
 func (c *chartCore) legendHeight(width float64) float64 {
+	fg := theme.Of(c.env).Fg
 	x := 0.
 	lines := 1
 	for _, row := range c.legendRows() {
-		w := c.measuredText(row.label, 12, c.theme.Fg).size.W + chartLegendItem
+		w := c.measuredText(row.label, 12, fg).size.W + chartLegendItem
 		if x > 0 && x+w > width {
 			lines++
 			x = 0
@@ -173,11 +174,12 @@ func chartIndicatorWidth(kind Indicator, icon bool) float64 {
 	return 10
 }
 func (c *chartCore) paintLegend(dst *ggui.Canvas, r ggui.Rect) {
+	fg := theme.Of(c.env).Fg
 	rows := c.legendRows()
 	widths := resizeSlice(c.legendWidthsBuf, len(rows))
 	c.legendWidthsBuf = widths
 	for i, row := range rows {
-		widths[i] = c.measuredText(row.label, 12, c.theme.Fg).size.W + chartLegendItem
+		widths[i] = c.measuredText(row.label, 12, fg).size.W + chartLegendItem
 	}
 	y := r.Origin.Y + chartLegendInset + chartLine/2 // the middle of the first line
 	for start := 0; start < len(rows); {
@@ -194,7 +196,7 @@ func (c *chartCore) paintLegend(dst *ggui.Canvas, r ggui.Rect) {
 			} else {
 				dst.FillRoundRect(ggui.Rct(ggui.Pt(x, y-4), ggui.Sz(8., 8.)), 2, row.col)
 			}
-			c.textMiddle(dst, row.label, ggui.Pt(x+14, y), chartRegular, c.theme.Fg, 0)
+			c.textMiddle(dst, row.label, ggui.Pt(x+14, y), chartRegular, fg, 0)
 			x += widths[i]
 		}
 		y += chartLegendPitch
@@ -205,6 +207,7 @@ func (c *chartCore) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
 	if index < 0 || index >= c.dataLen() {
 		return nil, ggui.Size{}
 	}
+	t := theme.Of(c.env)
 	rows := make([]chartContentRow, 0, len(c.config))
 	width := chartTipMinW
 	var datum Datum
@@ -237,9 +240,9 @@ func (c *chartCore) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
 			value = chartNumber(v)
 		}
 		rows = append(rows, chartContentRow{label, value, c.pointColor(index, j), icon})
-		w := c.measuredText(label, 12, c.theme.MutedFg).size.W + 2*c.theme.Space + c.measuredFace(value, 12, c.theme.Fg, chartMono).size.W
+		w := c.measuredText(label, 12, t.MutedFg).size.W + 2*t.Space + c.measuredFace(value, 12, t.Fg, chartMono).size.W
 		if !c.tooltip.HideIndicator {
-			w += chartIndicatorWidth(c.tooltip.Indicator, icon != "") + c.theme.Space
+			w += chartIndicatorWidth(c.tooltip.Indicator, icon != "") + t.Space
 		}
 		width = max(width, w+2*chartTipPadX)
 	}
@@ -250,7 +253,7 @@ func (c *chartCore) tooltipRows(index int) ([]chartContentRow, ggui.Size) {
 		height += 2*chartTipGap + chartTipRow
 	}
 	if !c.tooltip.HideLabel {
-		width = max(width, c.measuredFace(c.tooltipLabel(index), 12, c.theme.Fg, chartMedium).size.W+2*chartTipPadX)
+		width = max(width, c.measuredFace(c.tooltipLabel(index), 12, t.Fg, chartMedium).size.W+2*chartTipPadX)
 		height += chartLine + chartTipGap
 	}
 	return rows, ggui.Sz(width, height)
@@ -272,7 +275,7 @@ func (c *chartCore) paintTooltipContent(dst *ggui.Canvas, r ggui.Rect, index int
 	if len(rows) == 0 {
 		return
 	}
-	t := c.themeOrDefault()
+	t := theme.Of(c.env)
 	// shadcn's rounded-lg border-border/50 bg-background shadow-xl.
 	controlkit.PaintShadows(dst, r, t.Radius, t.PanelShadow, t.PanelContact)
 	dst.FillRoundRect(r, t.Radius, t.Bg)
@@ -293,7 +296,7 @@ func (c *chartCore) paintTooltipContent(dst *ggui.Canvas, r ggui.Rect, index int
 		y += chartTipRow + chartTipGap
 	}
 	if c.tooltip.ShowTotal {
-		c.paintTooltipTotal(dst, index, left, right, y)
+		c.paintTooltipTotal(dst, &t, index, left, right, y)
 	}
 }
 
@@ -321,8 +324,7 @@ func (c *chartCore) paintIndicator(dst *ggui.Canvas, row chartContentRow, top gg
 
 // paintTooltipTotal draws the tooltip's total row under a rule at y, the
 // label from left and the summed value up to right.
-func (c *chartCore) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, y float64) {
-	t := c.themeOrDefault()
+func (c *chartCore) paintTooltipTotal(dst *ggui.Canvas, t *theme.Theme, index int, left, right, y float64) {
 	dst.StrokeLine(ggui.Pt(left, y), ggui.Pt(right, y), t.BorderWidth, fade(t.Border, .5))
 	y += chartTipGap
 	total := 0.

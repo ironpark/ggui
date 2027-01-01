@@ -1047,7 +1047,6 @@ type treeRow[T any, K comparable] struct {
 	box    *widget.BoxWidget
 	toggle treeToggle[T, K]
 	env    ggui.Env
-	theme  *theme.Theme
 	motion time.Duration
 	clip   ggui.Canvas // the Canvas its content paints through, made anew each frame
 }
@@ -1079,24 +1078,24 @@ func (g *treeToggle[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 
 // chevronX is where the row's chevron starts, and inset where its label
 // does.
-func (r *treeRow[T, K]) chevronX(e treeEntry[T, K]) float64 {
-	return themeOrDefault(r.theme).Space + float64(e.depth)*r.tree.indent
+func (r *treeRow[T, K]) chevronX(e treeEntry[T, K], th *theme.Theme) float64 {
+	return th.Space + float64(e.depth)*r.tree.indent
 }
-func (r *treeRow[T, K]) inset(e treeEntry[T, K]) float64 {
-	th := themeOrDefault(r.theme)
+func (r *treeRow[T, K]) inset(e treeEntry[T, K], th *theme.Theme) float64 {
 	if r.tree.noChevrons {
-		return r.chevronX(e)
+		return r.chevronX(e, th)
 	}
-	return r.chevronX(e) + th.IconSize + th.Space/2
+	return r.chevronX(e, th) + th.IconSize + th.Space/2
 }
 
 func (r *treeRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.env, r.theme = env, themeOf(env)
+	r.env = env
+	th := theme.Of(env)
 	r.Sync()
 	e := reactive.Get(r.entry)
 	r.SetName(r.tree.label(e.item))
-	r.motion = env.Motion(r.theme.MotionFast)
-	r.box.Padding(ggui.EdgeInsets{Left: r.inset(e), Right: 8}).Height(r.tree.rowH)
+	r.motion = env.Motion(th.MotionFast)
+	r.box.Padding(ggui.EdgeInsets{Left: r.inset(e, &th), Right: 8}).Height(r.tree.rowH)
 	return r.box.Layout(c, env)
 }
 
@@ -1122,28 +1121,28 @@ func (r *treeRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 }
 
 func (r *treeRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
-	th, t := themeOrDefault(r.theme), r.tree
+	th, t := theme.Of(r.env), r.tree
 	e := reactive.Peek(r.entry)
-	hitPressable(&r.Interactive, dst, rc, r, th)
+	hitPressable(&r.Interactive, dst, rc, r, &th)
 	target := 0.0
 	if r.chosen() {
 		target = 1
 	} else if r.Hovered && !r.IsInert() {
 		target = .5
 	}
-	if amount := controlkit.Ease(dst, th, r.Anchor(rc), treeRowFillSlot, target, r.motion); amount > 0 {
+	if amount := controlkit.Ease(dst, &th, r.Anchor(rc), treeRowFillSlot, target, r.motion); amount > 0 {
 		dst.FillRoundRect(rc, th.Radius, fade(th.Muted, amount))
 	}
 	if e.hasChildren && !r.tree.noChevrons {
-		x := rc.Origin.X + r.chevronX(e)
-		turn := controlkit.Ease(dst, th, r.Anchor(rc), treeChevronSlot, pick(e.open, 1.0, 0.0), r.motion)
+		x := rc.Origin.X + r.chevronX(e, &th)
+		turn := controlkit.Ease(dst, &th, r.Anchor(rc), treeChevronSlot, pick(e.open, 1.0, 0.0), r.motion)
 		controlkit.PaintIconAt(dst, r.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(x+th.IconSize/2, rc.Center().Y), Size: th.IconSize, Color: th.MutedFg, Rotation: turn * math.Pi / 2})
 		if !r.IsInert() {
 			dst.HitPointer(ggui.Rct(ggui.Pt(x-th.Space/2, rc.Origin.Y), ggui.Sz(th.IconSize+th.Space, rc.Size.H)), &r.toggle)
 		}
 	}
 	dst.ClipReusing(&r.clip, rc).Paint(r.box, rc)
-	FocusRing(dst, &r.Interactive, Ring{Theme: th, Rect: rc, Radius: th.Radius, Color: th.Ring, Motion: r.motion})
+	focusRing(dst, &r.Interactive, &th, rc, th.Radius, th.Ring, r.motion)
 	if t.nav.claim(r.key) {
 		dst.RequestFocus(r)
 	}

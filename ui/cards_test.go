@@ -227,12 +227,12 @@ func TestCardWithOnTapIsAButton(t *testing.T) {
 	at := ggui.Pt(b.at.Origin.X+20, b.at.Origin.Y+30)
 	p.Move(at)
 	p.Frame()
-	p.Advance(tappable.theme.MotionFast / 3)
+	p.Advance(theme.Of(tappable.env).MotionFast / 3)
 	p.Frame()
 	if k := tappable.hover; !(k > 0 && k < 1) || p.Cursor() != ggui.CursorShapePointer {
 		t.Fatalf("50ms in the card is %v onto its hover tint with cursor %v, want it easing under a pointer cursor", k, p.Cursor())
 	}
-	p.Advance(tappable.theme.MotionFast)
+	p.Advance(theme.Of(tappable.env).MotionFast)
 	p.Frame()
 	if tappable.hover != 1 {
 		t.Fatalf("the settled card is %v onto its hover tint", tappable.hover)

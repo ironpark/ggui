@@ -385,8 +385,8 @@ func TestTextCacheTwoGenerationSurvivesTooltipScrub(t *testing.T) {
 	env := theme.Default().Apply(ggui.Env{})
 	c.Layout(ggui.Tight(ggui.Sz(400, 240)), env)
 
-	fg := c.core.theme.Fg
-	muted := c.core.theme.MutedFg
+	fg := theme.Of(c.core.env).Fg
+	muted := theme.Of(c.core.env).MutedFg
 	axisJan := c.core.measuredText("Jan", 12, muted)
 	axisFeb := c.core.measuredText("Feb", 12, muted)
 	legendA := c.core.measuredText("Desktop", 12, fg)
