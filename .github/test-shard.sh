@@ -85,7 +85,7 @@ run_testfast() {
   if command -v testfast >/dev/null 2>&1; then
     testfast "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testfast@v0.5.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.7.0 "$@"
   fi
 }
 
@@ -94,6 +94,9 @@ args=(
   -count=1
   -title "${TESTFAST_TITLE:-test-$shard}"
 )
+if [ -n "${TESTFAST_CACHE:-}" ]; then
+  args+=(-cache "$TESTFAST_CACHE")
+fi
 if [ "${TESTFAST_RACE:-false}" = "true" ]; then
   args+=(-race -timeout 20m)
 fi

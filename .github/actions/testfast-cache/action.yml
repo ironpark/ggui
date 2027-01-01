@@ -1,0 +1,23 @@
+name: Cache testfast timings
+description: Restore scheduling estimates for each suite and refresh them on main.
+inputs:
+  suite:
+    description: Separate the main suite from each race shard.
+    required: false
+    default: test
+runs:
+  using: composite
+  steps:
+    # Only timings are portable. Failure records beside them belong to one checkout.
+    - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/testfast-cache/timings.json
+        key: testfast-timings-v1-${{ runner.os }}-${{ inputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: testfast-timings-v1-${{ runner.os }}-${{ inputs.suite }}-
+    - if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/testfast-cache/timings.json
+        key: testfast-timings-v1-${{ runner.os }}-${{ inputs.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: testfast-timings-v1-${{ runner.os }}-${{ inputs.suite }}-

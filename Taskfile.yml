@@ -76,8 +76,37 @@ tasks:
         export GOWORK="$tmp/go.work"
         "{{.GO}}" test ./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/... ./cmd/ggui/...
         "{{.GO}}" test -tags ggui_inspector . ./widget ./internal/apitest
-        "{{.GO}}" test -tags ggui_debug . ./widget ./internal/reactive
+        "{{.GO}}" test -tags ggui_debug . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
         "{{.GO}}" test -tags ggwd_remote . ./internal/platform/... ./platform
+
+  test:impact:
+    desc: Test local changes against the root module's impact index
+    cmds:
+      - 'GOWORK=off "{{.GO}}" run github.com/ggstaxx/tools/cmd/testimpact@v0.7.0 run {{.CLI_ARGS}}'
+
+  test:impact:fast:
+    desc: Limit the local impact check to one dependency level
+    cmds:
+      - 'GOWORK=off "{{.GO}}" run github.com/ggstaxx/tools/cmd/testimpact@v0.7.0 run -depth 1 {{.CLI_ARGS}}'
+
+  test:failed:
+    desc: Probe previously failed tests and subtests in the root module
+    cmds:
+      - 'GOWORK=off "{{.GO}}" run github.com/ggstaxx/tools/cmd/testfast@v0.7.0 -failed -subtests {{.CLI_ARGS}}'
+
+  test:audit:
+    desc: Audit test dependencies and process effects as in CI
+    cmds:
+      - 'GOWORK=off "{{.GO}}" run github.com/ggstaxx/tools/cmd/testimpact@v0.7.0 check-config -audit -strict'
+
+  explore:
+    desc: Explore Homun properties (pass package patterns after --)
+    cmds:
+      - >-
+        GOWORK=off "{{.GO}}" run github.com/ironpark/homun/cmd/homun@v0.18.0 explore
+        -mode=adaptive -rounds=6 -p=2 -run=Homun -frontier-dir=.homun-frontier
+        -out=homun-explore-artifacts -sarif=homun-explore-artifacts/report.sarif
+        {{default ". ./internal/reactive ./router ./widget ./ui ./ship/installer ./ship/updater" .CLI_ARGS}}
 
   bench:
     desc: Run benchmarks (COUNT=6 by default, for benchstat)

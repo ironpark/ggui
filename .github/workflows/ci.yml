@@ -147,7 +147,7 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           cache: 'false'
-      - uses: ggstaxx/tools@v0.5.0
+      - uses: ggstaxx/tools@v0.7.0
 
       - id: cache-key
         env:
@@ -159,7 +159,7 @@ jobs:
           goversion=$(go env GOVERSION)
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
-          base_prefix="tia-v4-linux-amd64-${goversion}-cgo${cgo}-${goexp}-"
+          base_prefix="tia-v5-linux-amd64-${goversion}-cgo${cgo}-${goexp}-"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "exact_prefix=${base_prefix}${base_sha}-" >> "$GITHUB_OUTPUT"
@@ -174,7 +174,7 @@ jobs:
             ${{ steps.cache-key.outputs.exact_prefix }}
             ${{ steps.cache-key.outputs.fallback_prefix }}
 
-      - name: Generate TIA shadow plan
+      - name: Generate TIA spot plan
         env:
           GOWORK: off
           BASE_SHA: ${{ steps.cache-key.outputs.base_sha }}
@@ -187,13 +187,21 @@ jobs:
             index_args=(-index "$RUNNER_TEMP/tia-index/tia-index.json.gz")
           fi
           testimpact plan \
-            -mode shadow \
+            -mode spot -spot-percent 5 \
             -base "$BASE_SHA" \
             -head "$HEAD_SHA" \
             -out "$RUNNER_TEMP/tia-plan/plan.json" \
             -summary "$GITHUB_STEP_SUMMARY" \
             "${index_args[@]}" \
             ./...
+          {
+            echo '<details><summary>Test selection by package</summary>'
+            echo
+            echo '```text'
+            testimpact explain -plan "$RUNNER_TEMP/tia-plan/plan.json" "${index_args[@]}" || true
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -217,7 +225,8 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - uses: ggstaxx/tools@v0.5.0
+      - uses: ggstaxx/tools@v0.7.0
+      - uses: ./.github/actions/testfast-cache
       - name: Warm cmd/ggui module cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: go -C cmd/ggui mod download
@@ -227,17 +236,11 @@ jobs:
         with:
           name: tia-plan
           path: ${{ runner.temp }}/tia-plan
-      # examples/sqlite, fonts/notoemoji and the icon libraries under icons
-      # are modules of their own that
-      # require a published ggui; the workspace makes them build against
-      # this checkout instead. cmd/ggui, the ggui command, is a module of
-      # its own so its dependencies stay out of ggui's; it imports no ggui,
-      # but its tests build an app against this checkout, and are run by
-      # the command job. The developer's own go.work, which also points at ../ggfx, is not
-      # committed.
+      # testfast -workspace expands ./... to every member. Keep cmd/ggui
+      # in the command job and build the five nested modules against this checkout.
       - name: Workspace
         run: |
-          go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler ./cmd/ggui
+          go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler
       # The Ubuntu image has DejaVu Sans but no font for Korean, which the
       # system font fallback is tested with. Mesa supplies a surfaceless EGL
       # context for the offscreen text rendering tests.
@@ -248,36 +251,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          timings="$RUNNER_TEMP/testfast-cache/timings.json"
           args=(
+            -cache "$timings"
             -j 4
             -count=1
             -gha-annotations
-            -title "test (${{ matrix.os }})"
             -summary "$GITHUB_STEP_SUMMARY"
           )
-          pkgs=(./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/...)
           plan_file="$RUNNER_TEMP/tia-plan/plan.json"
-          if [ "${RUNNER_OS}" = "Linux" ] && [ -f "$plan_file" ]; then
-            events_file="$RUNNER_TEMP/testfast-events.jsonl"
-            set +e
-            testfast "${args[@]}" -events "$events_file" "${pkgs[@]}"
-            rc=$?
-            set -e
-            if [ -f "$events_file" ]; then
-              shadow_json=$(testimpact shadow -plan "$plan_file" -events "$events_file" -summary "$GITHUB_STEP_SUMMARY" || true)
-              if [ -n "$shadow_json" ]; then
-                echo "TIA shadow evaluation:"
-                echo "$shadow_json"
+          if [ "$RUNNER_OS" = Linux ] && [ -f "$plan_file" ]; then
+            # v0.7.0 keys workspace samples by module set. Seed the single-module
+            # plan with main's untagged estimates, keeping the workspace entries.
+            if [ -s "$timings" ]; then
+              if jq 'with_entries(.key |= sub(" workspace=[0-9a-f]+$"; "")) + .' "$timings" > "$timings.tmp"; then
+                mv "$timings.tmp" "$timings"
+              else
+                rm -f "$timings.tmp"
               fi
             fi
-            exit "$rc"
+            GOWORK=off testfast -plan "$plan_file" "${args[@]}" -title "test (${{ matrix.os }})" ./...
+            testfast -workspace "${args[@]}" -title "test (${{ matrix.os }} / modules)" \
+              ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/...
+          else
+            testfast -workspace "${args[@]}" -title "test (${{ matrix.os }})" ./...
           fi
-          testfast "${args[@]}" "${pkgs[@]}"
       - name: Test with the inspector
         run: go test -tags ggui_inspector . ./widget
       - name: Test the debug build
         shell: bash
-        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (${{ matrix.os }})" -summary "$GITHUB_STEP_SUMMARY" . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
+        run: GOWORK=off testfast -cache "$RUNNER_TEMP/testfast-cache/timings.json" -j 4 -count=1 -tags ggui_debug -title "debug (${{ matrix.os }})" -summary "$GITHUB_STEP_SUMMARY" . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
       # The build ggui dev shows in its viewer: ggwd's remote backend is
       # linked in. The tests set the viewer's socket in the environment and
       # need no viewer.
@@ -353,7 +356,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-go
-      - uses: ggstaxx/tools@v0.5.0
+      - uses: ggstaxx/tools@v0.7.0
+      - uses: ./.github/actions/testfast-cache
+        if: needs.changes.outputs.lib == 'true'
+        with:
+          suite: race-${{ matrix.shard }}
       - id: race-cache
         run: |
           set -euo pipefail
@@ -385,6 +392,7 @@ jobs:
       - name: Test with the race detector (${{ matrix.shard }})
         if: needs.changes.outputs.lib == 'true'
         env:
+          TESTFAST_CACHE: ${{ runner.temp }}/testfast-cache/timings.json
           TESTFAST_RACE: "true"
           TESTFAST_JOBS: "4"
           TESTFAST_TITLE: "race (${{ matrix.shard }})"
@@ -463,20 +471,22 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - uses: ggstaxx/tools@v0.5.0
+      - uses: ggstaxx/tools@v0.7.0
+      - uses: ./.github/actions/testfast-cache
+        if: needs.changes.outputs.lib == 'true'
       - name: Workspace
         run: |
-          go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler ./cmd/ggui
+          go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler
       # test
       - name: Test
         if: needs.changes.outputs.lib == 'true'
         env:
           HOMUN_CORPUS_STRICT: "1"
         run: >-
-          testfast -j 4 -count=1 -gha-annotations
+          testfast -workspace -cache "$RUNNER_TEMP/testfast-cache/timings.json" -j 4 -count=1 -gha-annotations
           -title "test (macOS)"
           -summary "$GITHUB_STEP_SUMMARY"
-          ./... ./examples/sqlite/... ./fonts/notoemoji/... ./icons/heroicons/... ./icons/lucide/... ./icons/tabler/...
+          ./...
       - name: Test with the inspector
         if: needs.changes.outputs.lib == 'true'
         env:
@@ -486,7 +496,7 @@ jobs:
         if: needs.changes.outputs.lib == 'true'
         env:
           HOMUN_CORPUS_STRICT: "1"
-        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (macOS)" -summary "$GITHUB_STEP_SUMMARY" . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
+        run: GOWORK=off testfast -cache "$RUNNER_TEMP/testfast-cache/timings.json" -j 4 -count=1 -tags ggui_debug -title "debug (macOS)" -summary "$GITHUB_STEP_SUMMARY" . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
       - name: Test the remote display build
         if: needs.changes.outputs.lib == 'true'
         env:
@@ -495,6 +505,9 @@ jobs:
           go test -tags ggwd_remote . ./internal/platform/... ./platform ./wdfx
           go build -tags ggwd_remote,ggui_inspector,ggui_debug -o "$RUNNER_TEMP/counter-remote" ./examples/counter
       # command
+      - name: Add the command to the workspace
+        if: ${{ !cancelled() && needs.changes.outputs.cmd == 'true' }}
+        run: go work use ./cmd/ggui
       - name: Test the command
         if: ${{ !cancelled() && needs.changes.outputs.cmd == 'true' }}
         run: |
@@ -778,7 +791,7 @@ jobs:
           echo "GOARCH=${PLATFORM#*/}" >> "$GITHUB_ENV"
         env:
           PLATFORM: ${{ matrix.platform }}
-      - uses: ggstaxx/tools@v0.5.0
+      - uses: ggstaxx/tools@v0.7.0
         if: matrix.platform == 'linux/amd64'
       - name: gofmt, shard test, and testtools config
         if: matrix.platform == 'linux/amd64'
@@ -788,7 +801,7 @@ jobs:
             echo "gofmt would change:"; echo "$unformatted"; exit 1
           fi
           bash .github/test-shard_test.sh
-          GOWORK=off testimpact check-config
+          GOWORK=off testimpact check-config -audit -strict
       # The Windows accessibility bridge needs unsafeptr off; see
       # vet:windows in Taskfile.yml. The ggui command's job object code and
       # the watcher are vetted with it on.
