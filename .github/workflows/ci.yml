@@ -293,6 +293,8 @@ jobs:
   # The ggui command and its watcher, beside the library's tests rather than
   # after them: they build apps against this checkout and take as long.
   command:
+    env:
+      HOMUN_CORPUS_STRICT: "1"
     name: command (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.cmd == 'true'
@@ -343,6 +345,8 @@ jobs:
   # has no C toolchain configured for, and finds the same races on one
   # system as on another: it runs on Linux, beside the other tests.
   race:
+    env:
+      HOMUN_CORPUS_STRICT: "1"
     name: race (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.lib == 'true' || needs.changes.outputs.cmd_changed == 'true'
@@ -456,9 +460,10 @@ jobs:
   # On macOS the test, command and remote jobs run as one, in that order:
   # GitHub's macOS arm64 runners run short, and a job that finds none is
   # cancelled before it starts. One job asks for a runner once rather than
-  # three times. Its steps are those jobs' steps: keep them in step. Only
-  # the test job's steps set HOMUN_CORPUS_STRICT, as that job does.
+  # three times. Keep its tests and strict corpus checks in sync with those jobs.
   macos:
+    env:
+      HOMUN_CORPUS_STRICT: "1"
     name: macOS
     needs: changes
     if: needs.changes.outputs.lib == 'true' || needs.changes.outputs.cmd == 'true'
@@ -480,8 +485,6 @@ jobs:
       # test
       - name: Test
         if: needs.changes.outputs.lib == 'true'
-        env:
-          HOMUN_CORPUS_STRICT: "1"
         run: >-
           testfast -workspace -cache "$RUNNER_TEMP/testfast-cache/timings.json" -j 4 -count=1 -gha-annotations
           -title "test (macOS)"
@@ -489,18 +492,12 @@ jobs:
           ./...
       - name: Test with the inspector
         if: needs.changes.outputs.lib == 'true'
-        env:
-          HOMUN_CORPUS_STRICT: "1"
         run: go test -tags ggui_inspector . ./widget
       - name: Test the debug build
         if: needs.changes.outputs.lib == 'true'
-        env:
-          HOMUN_CORPUS_STRICT: "1"
         run: GOWORK=off testfast -cache "$RUNNER_TEMP/testfast-cache/timings.json" -j 4 -count=1 -tags ggui_debug -title "debug (macOS)" -summary "$GITHUB_STEP_SUMMARY" . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
       - name: Test the remote display build
         if: needs.changes.outputs.lib == 'true'
-        env:
-          HOMUN_CORPUS_STRICT: "1"
         run: |
           go test -tags ggwd_remote . ./internal/platform/... ./platform ./wdfx
           go build -tags ggwd_remote,ggui_inspector,ggui_debug -o "$RUNNER_TEMP/counter-remote" ./examples/counter
