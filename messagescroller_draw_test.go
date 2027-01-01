@@ -3,6 +3,7 @@ package ggui_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
@@ -54,5 +55,36 @@ func TestMessageScrollerLaysOutARowBuiltAgainOutOfView(t *testing.T) {
 				frame()
 			})
 		}
+	}
+}
+
+// A transcript with no width left, as in a narrow window, lays its rows out
+// before it paints them as any other does.
+func TestMessageScrollerPaintsWithNoWidth(t *testing.T) {
+	t.Parallel()
+	for _, headless := range []bool{false, true} {
+		t.Run(fmt.Sprint("headless ", headless), func(t *testing.T) {
+			t.Parallel()
+			rows := make([]chat.MessageEntry, 60)
+			for i := range rows {
+				rows[i] = chat.MessageEntry{ID: fmt.Sprint(i), Content: widget.Box(widget.Column(
+					widget.EmptyBox().Height(20), widget.EmptyBox().Height(20),
+				))}
+			}
+			s := chat.MessageScroller(ggui.State(rows)).Gap(0).Animation(60 * time.Millisecond).Opening(chat.ScrollStart)
+			p := ggui.NewProbe(widget.Row(widget.EmptyBox().Width(300), widget.Expanded(s)), ggui.Sz(300, 200))
+			defer p.Close()
+			if !headless {
+				img := ggfx.NewImage(300, 200)
+				defer img.Deallocate()
+				p.RenderTo(img)
+			}
+			p.Frame()
+			// The rows on the way to the end come into view in a paint.
+			s.ScrollToEnd()
+			for range 12 {
+				p.Advance(10 * time.Millisecond)
+			}
+		})
 	}
 }
