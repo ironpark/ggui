@@ -58,6 +58,33 @@ func TestMessageScrollerLaysOutARowBuiltAgainOutOfView(t *testing.T) {
 	}
 }
 
+// EndFade(false) paints the rows as they are, with no layer to mask them in.
+func TestMessageScrollerEndFade(t *testing.T) {
+	t.Parallel()
+	rows := make([]chat.MessageEntry, 12)
+	for i := range rows {
+		rows[i] = chat.MessageEntry{ID: fmt.Sprint(i), Content: widget.EmptyBox().Height(40)}
+	}
+	s := chat.MessageScroller(ggui.State(rows)).Height(200).Opening(chat.ScrollStart).Animation(0).
+		StartButton(false).EndButton(false)
+	p := ggui.NewProbe(s, ggui.Sz(300, 200))
+	defer p.Close()
+	img := ggfx.NewImage(300, 200)
+	defer img.Deallocate()
+	p.Draw(img)
+	if !s.Visibility().CanScrollEnd {
+		t.Fatal("there is nothing beyond the end")
+	}
+	if n := p.Layers(); n != 1 {
+		t.Fatalf("the rows that fade out took %d layers, want 1", n)
+	}
+	s.EndFade(false)
+	p.Draw(img)
+	if n := p.Layers(); n != 0 {
+		t.Fatalf("EndFade(false) took %d layers, want none", n)
+	}
+}
+
 // A transcript with no width left, as in a narrow window, lays its rows out
 // before it paints them as any other does.
 func TestMessageScrollerPaintsWithNoWidth(t *testing.T) {

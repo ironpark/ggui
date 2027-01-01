@@ -115,6 +115,7 @@ type MessageScrollerWidget struct {
 	startSize, endSize   ggui.Size
 	startShown, endShown ggui.Motion
 	noStart, noEnd       bool // StartButton(false) and EndButton(false): the button is never offered
+	noFade               bool // EndFade(false): the rows are cut at the end, not faded
 	buttonIn, buttonOut  time.Duration
 	fadeLen, buttonInset float64 // the faded end's length, and a button's distance from its edge
 	// What paintRows paints into and reports to, and paintRows as a value,
@@ -259,6 +260,15 @@ func (s *MessageScrollerWidget) StartButton(v bool) *MessageScrollerWidget {
 func (s *MessageScrollerWidget) EndButton(v bool) *MessageScrollerWidget {
 	defer property.Watch(&s.props, &s.noEnd)()
 	s.noEnd = !v
+	return s
+}
+
+// EndFade says whether the rows fade out toward the end while there is more
+// beyond it, as they do until this says otherwise. Without the fade they are
+// cut at the edge, as where a line or a message field already marks it.
+func (s *MessageScrollerWidget) EndFade(v bool) *MessageScrollerWidget {
+	defer property.Watch(&s.props, &s.noFade)()
+	s.noFade = !v
 	return s
 }
 func (s *MessageScrollerWidget) Animation(d time.Duration) *MessageScrollerWidget {
@@ -902,7 +912,11 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// as there is, up to fadeLen: a mask, so whatever surface is behind
 		// the transcript shows through it.
 		s.rowsRect, s.painting = r, &v
-		clip.FadeEdges(r, false, 0, min(s.limit()-s.offset, s.fadeLen), s.paintRowsFn)
+		if s.noFade {
+			s.paintRowsFn(clip)
+		} else {
+			clip.FadeEdges(r, false, 0, min(s.limit()-s.offset, s.fadeLen), s.paintRowsFn)
+		}
 		s.painting = nil
 		s.paintEdgeButton(clip, r, edgeButton{button: s.startButton, shown: &s.startShown, size: s.startSize, side: -1}, v.CanScrollStart && !s.noStart)
 		s.paintEdgeButton(clip, r, edgeButton{button: s.endButton, shown: &s.endShown, size: s.endSize, side: 1}, v.CanScrollEnd && !s.noEnd)
