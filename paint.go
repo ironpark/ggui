@@ -91,7 +91,7 @@ func (c *Canvas) overlaps(r Rect, extra float64) bool {
 	// Avoid culling huge coordinates where float32 intermediate rounding
 	// can exceed the one-pixel guard.
 	for _, v := range [...]float64{float64(x), float64(y), float64(w), float64(h), pad} {
-		if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > 1<<20 {
+		if !isFinite(v) || math.Abs(v) > 1<<20 {
 			return true
 		}
 	}
@@ -107,7 +107,7 @@ func (c *Canvas) overlaps(r Rect, extra float64) bool {
 // across zero so a 1px band centered on 0 stays 1px wide rather than 2px.
 func snapPx(v float64) float64 { return math.Floor(v + 0.5) }
 
-func isFinite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func isFinite(v float64) bool { return xutil.Finite(v) }
 
 // snapFillRect converts logical r to integer physical pixel coordinates so
 // axis-aligned fills land on the pixel grid without anti-aliasing: adjacent
@@ -309,7 +309,7 @@ func pathOptions(col color.Color) *vector.DrawPathOptions {
 // that logical width is drawn just inside its outline.
 func (c *Canvas) shade(shape Rect, k render.Corners, stroke float64, col color.Color) {
 	scale := c.Scale()
-	if math.IsNaN(scale) || math.IsInf(scale, 0) {
+	if !isFinite(scale) {
 		return
 	}
 	render.Shade(c.Image, render.Field{
@@ -325,12 +325,12 @@ func (c *Canvas) shade(shape Rect, k render.Corners, stroke float64, col color.C
 // square, as the vector renderer's default cap is.
 func (c *Canvas) shadeSegment(a, b Point, w float64, col color.Color) {
 	scale := c.Scale()
-	if math.IsNaN(scale) || math.IsInf(scale, 0) {
+	if !isFinite(scale) {
 		return
 	}
 	dx, dy := c.px(b.X-a.X), c.px(b.Y-a.Y)
 	length := math.Hypot(dx, dy)
-	if length == 0 || math.IsNaN(length) || math.IsInf(length, 0) {
+	if length == 0 || !isFinite(length) {
 		return
 	}
 	render.Shade(c.Image, render.Field{

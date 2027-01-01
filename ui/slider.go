@@ -88,14 +88,16 @@ func sliderConsumesKey(ev ggui.KeyEvent) bool {
 
 // Step snaps the value to multiples of step from the range's start.
 // Zero permits continuous dragging and uses range/100 for arrow keys.
+// Negative and non-finite steps act like zero.
 func (s *SliderWidget) Step(step float64) *SliderWidget {
 	defer property.Watch(&s.props, &s.step)()
-	s.step = step
+	s.step = controlkit.NonNegFinite(step)
 	return s
 }
 
 // LargeStep sets the value increment for PageUp/PageDown and Shift+arrows.
-// It defaults to 10 independently of Step.
+// It defaults to 10 independently of Step. It panics unless step is finite
+// and positive.
 func (s *SliderWidget) LargeStep(step float64) *SliderWidget {
 	requireLargeStep(step)
 	defer property.Watch(&s.props, &s.largeStep)()
@@ -105,7 +107,7 @@ func (s *SliderWidget) LargeStep(step float64) *SliderWidget {
 
 // requireLargeStep panics unless step can be a LargeStep.
 func requireLargeStep(step float64) {
-	if math.IsNaN(step) || math.IsInf(step, 0) || step <= 0 {
+	if !controlkit.Finite(step) || step <= 0 {
 		panic("ui: Slider large step must be finite and positive")
 	}
 }
@@ -127,7 +129,7 @@ func (s *SliderWidget) set(v float64) bool {
 	}
 	lo, hi := min(s.min, s.max), max(s.min, s.max)
 	v = clamp(v, lo, hi)
-	if s.step > 0 && !math.IsInf(s.step, 0) && !math.IsNaN(s.step) && v != s.min && v != s.max {
+	if s.step > 0 && v != s.min && v != s.max {
 		v = s.min + math.Round((v-s.min)/s.step)*s.step
 	}
 	if math.IsNaN(v) {
@@ -473,7 +475,7 @@ func sliderTone(t *theme.Theme, c color.Color, inert bool) color.Color {
 // sliderKeyStep is the distance one arrow key moves: step, or a hundredth
 // of the range when there is none.
 func sliderKeyStep(step, lo, hi float64) float64 {
-	if step > 0 && !math.IsInf(step, 0) && !math.IsNaN(step) {
+	if step > 0 {
 		return step
 	}
 	return math.Abs(hi-lo) / 100

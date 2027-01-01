@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/shape"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 type strokeMaskKey struct {
@@ -229,6 +230,16 @@ type StrokeStyle struct {
 	Cap   LineCap
 }
 
+// A finite logical width can still overflow the vector renderer's float32
+// device width. Skip it before recording coverage or building a stroke mask.
+func (c *Canvas) validStrokeWidth(w float64) bool {
+	if xutil.NonNegFinite(w) <= 0 {
+		return false
+	}
+	px := c.px(w)
+	return px > 0 && px <= math.MaxFloat32
+}
+
 func strokeCapAndReach(s StrokeStyle) (vector.LineCap, float64) {
 	switch s.Cap {
 	case CapRound:
@@ -249,7 +260,7 @@ func (c *Canvas) StrokePath(path *Path, width float64, col color.Color) {
 
 // StrokePathStyle is StrokePath with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyle(path *Path, s StrokeStyle, col color.Color) {
-	if c == nil || path == nil || col == nil || !(s.Width > 0) || !isFinite(s.Width) || isZeroAlpha(col) {
+	if c == nil || path == nil || col == nil || !c.validStrokeWidth(s.Width) || isZeroAlpha(col) {
 		return
 	}
 	lineCap, reach := strokeCapAndReach(s)
@@ -279,11 +290,11 @@ func (c *Canvas) StrokePathAt(path *Path, origin Point, width float64, col color
 
 // StrokePathStyleAt is StrokePathAt with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyleAt(path *Path, origin Point, s StrokeStyle, col color.Color) {
-	if c == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
+	if c == nil || path == nil || col == nil || !c.validStrokeWidth(s.Width) || isZeroAlpha(col) {
 		return
 	}
 	scale := c.Scale()
-	if !isFinite(origin.X) || !isFinite(origin.Y) || !isFinite(s.Width) || !isFinite(scale) || !(scale > 0) {
+	if !isFinite(origin.X) || !isFinite(origin.Y) || !isFinite(scale) || !(scale > 0) {
 		return
 	}
 	lineCap, reach := strokeCapAndReach(s)

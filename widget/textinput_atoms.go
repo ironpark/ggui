@@ -269,8 +269,8 @@ func (a *atomSet) show(value string) string {
 // making it when there is none. ok is false for an atom that shows nothing.
 func (a *atomSet) intern(source string, atom TextAtom, space float64) (i int, ok bool) {
 	if atom.Widget != nil {
-		width := atom.Width
-		if !(width > 0) || math.IsInf(width, 0) {
+		width := xutil.NonNegFinite(atom.Width)
+		if width == 0 {
 			width = a.t.height()
 		}
 		width = min(width, maxAtomWidth)

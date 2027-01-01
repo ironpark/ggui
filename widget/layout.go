@@ -1157,17 +1157,11 @@ type stackGeometry struct{ rects, underRects, overRects []ggui.Rect }
 // sanitizeEdgeInsets takes an inset that is no number for none. A negative
 // one is kept: it is how a layer reaches past the stack.
 func sanitizeEdgeInsets(in ggui.EdgeInsets) ggui.EdgeInsets {
-	clean := func(v float64) float64 {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return 0
-		}
-		return v
-	}
 	return ggui.EdgeInsets{
-		Top:    clean(in.Top),
-		Right:  clean(in.Right),
-		Bottom: clean(in.Bottom),
-		Left:   clean(in.Left),
+		Top:    xutil.FiniteOrZero(in.Top),
+		Right:  xutil.FiniteOrZero(in.Right),
+		Bottom: xutil.FiniteOrZero(in.Bottom),
+		Left:   xutil.FiniteOrZero(in.Left),
 	}
 }
 

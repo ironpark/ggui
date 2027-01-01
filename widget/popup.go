@@ -1,7 +1,6 @@
 package widget
 
 import (
-	"math"
 	"slices"
 
 	"github.com/ironpark/ggui"
@@ -164,10 +163,7 @@ func (p *PopupWidget) PlacedSide() PopupSide { return p.placed }
 // clamped to zero.
 func (p *PopupWidget) SpareHeight(px float64) *PopupWidget {
 	defer property.Watch(&p.props, &p.spare)()
-	if !(px > 0) || math.IsInf(px, 0) {
-		px = 0
-	}
-	p.spare = px
+	p.spare = xutil.NonNegFinite(px)
 	return p
 }
 
@@ -201,10 +197,7 @@ const PopupCollisionPadding = 5.0
 // the edge.
 func (p *PopupWidget) CollisionPadding(px float64) *PopupWidget {
 	defer property.Watch(&p.props, &p.edge)()
-	if !(px > 0) || math.IsInf(px, 0) {
-		px = 0
-	}
-	p.edge = px
+	p.edge = xutil.NonNegFinite(px)
 	return p
 }
 

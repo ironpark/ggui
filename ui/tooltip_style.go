@@ -83,7 +83,7 @@ type tooltipLook struct {
 // tooltipLookOf resolves the TooltipStyle of t, its colors as env has them.
 func tooltipLookOf(t *theme.Theme, env ggui.Env) tooltipLook {
 	s, _ := t.Get(TooltipStyleKey)
-	s.Pad = finiteInsets(s.Pad)
+	s.Pad = nonNegInsets(s.Pad)
 	l := tooltipLook{TooltipStyle: s, inverse: s.Fill == nil, radius: t.RadiusSm, gap: tooltipGap, reach: tooltipGap, half: 5, inset: 3}
 	if l.Fill == nil {
 		l.Fill = t.Fg

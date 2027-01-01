@@ -2,10 +2,10 @@ package ui
 
 import (
 	"image/color"
-	"math"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/layout"
+	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -133,15 +133,15 @@ type menuRoom struct {
 
 // place has p, a menu's popup, keep to what s says of its room.
 func (s MenuStyle) place(p *widget.PopupWidget, room *menuRoom) {
-	if s.Edge > 0 && !math.IsInf(s.Edge, 0) {
-		p.CollisionPadding(s.Edge)
+	if edge := controlkit.NonNegFinite(s.Edge); edge > 0 {
+		p.CollisionPadding(edge)
 		room.edge = true
 	} else if room.edge {
 		p.CollisionPadding(widget.PopupCollisionPadding)
 		room.edge = false
 	}
-	if s.SpareHeight > 0 && !math.IsInf(s.SpareHeight, 0) {
-		p.SpareHeight(s.SpareHeight)
+	if spare := controlkit.NonNegFinite(s.SpareHeight); spare > 0 {
+		p.SpareHeight(spare)
 		room.spare = true
 	} else if room.spare {
 		p.SpareHeight(0)
@@ -152,10 +152,8 @@ func (s MenuStyle) place(p *widget.PopupWidget, room *menuRoom) {
 // look is s with what it leaves unset taken from t. The zero MenuStyle's is
 // that of a list that is no menu, whatever t says of menus.
 func (s MenuStyle) look(t *theme.Theme, env ggui.Env) menuLook {
-	s.RowPad = finiteInsets(s.RowPad)
-	if !(s.SubmenuGap > 0) || math.IsInf(s.SubmenuGap, 0) {
-		s.SubmenuGap = 0
-	}
+	s.RowPad = nonNegInsets(s.RowPad)
+	s.SubmenuGap = controlkit.NonNegFinite(s.SubmenuGap)
 	l := menuLook{MenuStyle: s, pad: t.ItemPad, radius: t.RadiusSm, icon: t.IconSize, gap: t.Space * .75,
 		sepTop: t.PanelPad.Top, sepBelow: t.PanelPad.Bottom, fg: t.PopoverFg, lit: t.AccentFg, markEdge: t.Space}
 	between := t.Space
@@ -201,14 +199,14 @@ func (s MenuStyle) look(t *theme.Theme, env ggui.Env) menuLook {
 	return l
 }
 
-// finiteInsets is e with none for a side that is negative or no number.
-func finiteInsets(e ggui.EdgeInsets) ggui.EdgeInsets {
-	for _, v := range []*float64{&e.Top, &e.Right, &e.Bottom, &e.Left} {
-		if !(*v > 0) || math.IsInf(*v, 0) {
-			*v = 0
-		}
+// nonNegInsets is e with none for a side that is negative or no number.
+func nonNegInsets(e ggui.EdgeInsets) ggui.EdgeInsets {
+	return ggui.EdgeInsets{
+		Top:    controlkit.NonNegFinite(e.Top),
+		Right:  controlkit.NonNegFinite(e.Right),
+		Bottom: controlkit.NonNegFinite(e.Bottom),
+		Left:   controlkit.NonNegFinite(e.Left),
 	}
-	return e
 }
 
 // inset is where the label of a row starts when room is kept for an icon.
