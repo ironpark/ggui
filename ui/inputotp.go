@@ -76,6 +76,7 @@ type InputOTPWidget struct {
 	rect                 ggui.Rect
 	blink                time.Time
 	caretLayer           uint64
+	caretAdopted         bool
 	winBlurred           bool
 	reduced              bool
 	dragAnchor           int
@@ -498,9 +499,12 @@ func (o *InputOTPWidget) paintCaret(d *ggui.Canvas, caret ggui.Rect, fg color.Co
 		return
 	}
 	if d.SupportsOffload() {
-		if o.caretLayer == 0 {
+		// Adopt runs during hit registration. The previous handler may
+		// already have painted its caret elsewhere in this pass.
+		if o.caretLayer == 0 || (o.caretAdopted && d.InternalOffloadSubmitted(o.caretLayer, widgetseal.Token{})) {
 			o.caretLayer = ggui.NextNativeLoopID()
 		}
+		o.caretAdopted = false
 		if d.Offload(caret, ggui.OffloadSpec{
 			ID: o.caretLayer,
 			Layers: []ggui.MotionLayer{{
@@ -660,7 +664,11 @@ func (o *InputOTPWidget) Adopt(prev any) {
 	o.inter.Adopt(&p.inter)
 	o.input.Adopt(p.input)
 	o.dragAnchor = p.dragAnchor
-	o.blink, o.caretLayer, o.winBlurred = p.blink, p.caretLayer, p.winBlurred
+	o.blink, o.winBlurred = p.blink, p.winBlurred
+	if p != o && p.caretLayer != 0 {
+		o.caretLayer, p.caretLayer = p.caretLayer, 0
+		o.caretAdopted = true
+	}
 }
 
 // slotBorderSpec is a line of width and color around one InputOTP slot in

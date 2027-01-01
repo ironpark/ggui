@@ -25,22 +25,38 @@ type SpinnerWidget struct {
 	pauseUnfocused bool        // stop spinning while the OS window lacks focus
 	env            ggui.Env
 	reduced        bool
-	loopID         uint64
+	loop           *offloadSlot
 }
 
-var spinnerLoopSlot = ggui.NewSlot[uint64]("spinner loop id")
+var spinnerLoopSlot = ggui.NewSlot[*offloadSlot]("spinner loop id")
 
-func (s *SpinnerWidget) nativeLoopID(dst *ggui.Canvas, r ggui.Rect) uint64 {
+// The field holding the slot identifies its placement, even when two
+// widgets paint at the same rect. A damage revisit has the same owner.
+type offloadSlot struct {
+	id    uint64
+	owner **offloadSlot
+}
+
+func retainedLoopID(dst *ggui.Canvas, r ggui.Rect, key ggui.Slot[*offloadSlot], owner **offloadSlot) uint64 {
 	anchor := ggui.Anchor{Rect: r}
-	if s.loopID == 0 {
-		if prev, ok := dst.Retained(anchor, spinnerLoopSlot); ok && prev != 0 {
-			s.loopID = prev
+	if *owner == nil || (*owner).owner != owner {
+		prev, _ := dst.Retained(anchor, key)
+		var id uint64
+		if prev == nil || prev.id == 0 || dst.InternalOffloadSubmitted(prev.id, widgetseal.Token{}) {
+			id = ggui.NextNativeLoopID()
 		} else {
-			s.loopID = ggui.NextNativeLoopID()
+			// A refused loop may already have retained prev at its new
+			// rect. Leave that entry empty so it cannot take the ID back.
+			id = prev.id
+			if prev.owner != nil {
+				*prev.owner = nil
+			}
+			*prev = offloadSlot{}
 		}
+		*owner = &offloadSlot{id: id, owner: owner}
 	}
-	dst.Retain(anchor, spinnerLoopSlot, s.loopID)
-	return s.loopID
+	dst.Retain(anchor, key, *owner)
+	return (*owner).id
 }
 
 // Spinner creates an indicator the size of the theme's icons, in the color
@@ -156,7 +172,10 @@ func (s *SpinnerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	paused := s.reduced || (s.pauseUnfocused && !ggui.WindowFocused())
 	if !paused && !dst.Visible(r).Empty() {
 		if dst.SupportsNativeLoop() {
-			if at, spec, ok := spinnerLoopSpec(dst, s.env, r, s.ink, func(at ggui.Rect) uint64 { return s.nativeLoopID(dst, at) }); ok && dst.NativeLoop(at, spec) {
+			at, spec, ok := spinnerLoopSpec(dst, s.env, r, s.ink, func(at ggui.Rect) uint64 {
+				return retainedLoopID(dst, at, spinnerLoopSlot, &s.loop)
+			})
+			if ok && dst.NativeLoop(at, spec) {
 				return
 			}
 		}

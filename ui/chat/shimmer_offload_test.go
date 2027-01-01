@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"slices"
 	"testing"
@@ -320,5 +322,117 @@ func TestAttachmentShimmerPrependIdenticalTitleKeepsDistinctIDs(t *testing.T) {
 	}
 	if len(rootIDs) != 2 || len(spriteIDs) != 2 {
 		t.Fatalf("prepended attachments collided: roots=%v sprites=%v", rootIDs, spriteIDs)
+	}
+}
+
+func TestShimmerPlacementOwnership(t *testing.T) {
+	for _, order := range []string{"prepend", "reverse"} {
+		t.Run(order, func(t *testing.T) {
+			var a, b shimmerState
+			oldText, newText := widget.Text("Old title"), widget.Text("New title")
+			first := ggui.Rct(ggui.Pt(8, 8), ggui.Sz(180, 24))
+			second := ggui.Rct(ggui.Pt(8, 56), first.Size)
+			two := ggui.State(false)
+			visits := 0
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+					ggui.MeasureWidget(oldText, ggui.Tight(first.Size), env)
+					ggui.MeasureWidget(newText, ggui.Tight(first.Size), env)
+					return c.Max()
+				}, func(dst *ggui.Canvas, _ ggui.Rect) {
+					paint := func(s *shimmerState, text *widget.TextWidget, r ggui.Rect) {
+						if dst.Visible(r).Empty() {
+							return
+						}
+						if !s.offload(dst, text, r, color.White, traceShimmerSlot, "same tag") {
+							t.Fatal("shimmer offload refused")
+						}
+						if s == &b {
+							visits++
+						}
+					}
+					switch {
+					case !reactive.Get(two):
+						paint(&a, oldText, first)
+					case order == "reverse":
+						paint(&a, oldText, second)
+						paint(&b, newText, first)
+					default:
+						paint(&b, newText, first)
+						paint(&a, oldText, second)
+					}
+				})
+			}, ggui.Sz(240, 120))
+			defer p.Close()
+			var layers []ggui.MotionLayer
+			resident := map[uint64]uint64{}
+			p.SetMotionHook(func(ls []ggui.MotionLayer) bool {
+				layers = slices.Clone(ls)
+				for _, l := range ls {
+					if c := l.Content; c.Kind == ggui.MotionSprite {
+						if c.Sprite != nil {
+							resident[c.SpriteID] = c.SpriteVersion
+						} else if resident[c.SpriteID] != c.SpriteVersion {
+							t.Fatalf("unknown resident sprite %+v", c)
+						}
+					}
+				}
+				return true
+			})
+			p.SetMotionSpriteResidency(func(id, ver uint64) bool { return resident[id] == ver })
+			p.Step(0)
+			if len(layers) != 4 || a.sprite != nil || a.spriteVer != 1 {
+				t.Fatalf("initial upload: layers=%d sprite=%p version=%d", len(layers), a.sprite, a.spriteVer)
+			}
+			ids, spriteID := a.ids, a.spriteID
+			reactive.Set(two, true)
+			p.Step(16 * time.Millisecond)
+			if len(layers) != 8 || a.ids[0] == b.ids[0] || a.spriteID == b.spriteID {
+				t.Fatalf("after move: layers=%d roots=%d/%d sprites=%d/%d", len(layers), a.ids[0], b.ids[0], a.spriteID, b.spriteID)
+			}
+			// The first painter owns the old IDs. A new title on those IDs
+			// must upload version 2. Moving the old title can reuse version 1.
+			owner, fresh := &b, &a
+			wantVer := uint64(2)
+			if order == "reverse" {
+				owner, fresh = &a, &b
+				wantVer = 1
+			}
+			if owner.ids != ids || owner.spriteID != spriteID || owner.spriteVer != wantVer || fresh.spriteVer != 1 {
+				t.Fatalf("wrong ownership or versions: owner=%+v fresh=%+v", owner, fresh)
+			}
+			if owner.sprite != nil || fresh.sprite != nil || (layers[3].Content.Sprite != nil) != (wantVer == 2) || layers[7].Content.Sprite == nil {
+				t.Fatal("incorrect resident upload or OnUploaded release after move")
+			}
+			visits = 0
+			beforeA, beforeB := a, b
+			p.Window().RepaintRect(ggui.Rct(ggui.Pt(10, 10), ggui.Sz(5, 5)))
+			p.Window().RepaintRect(ggui.Rct(ggui.Pt(140, 10), ggui.Sz(5, 5)))
+			fr := p.Step(16 * time.Millisecond)
+			if fr.Painted != ggui.FramePartial || visits != 2 || len(layers) != 8 || a != beforeA || b != beforeB {
+				t.Fatalf("multi-damage: paint=%v visits=%d layers=%d a=%+v b=%+v", fr.Painted, visits, len(layers), a, b)
+			}
+		})
+	}
+}
+
+func TestShimmerUploadKeepsReplacementPixels(t *testing.T) {
+	a := Attachment("report.pdf", "1.2 MB").State(AttachmentUploading)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return a }, ggui.Sz(320, 100))
+	defer p.Close()
+	replacement := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	p.SetMotionHook(func(layers []ggui.MotionLayer) bool {
+		if len(layers) != 4 || layers[3].Content.Sprite == nil || a.shimmer.sprite != layers[3].Content.Sprite {
+			t.Fatal("missing shimmer upload")
+		}
+		// Simulate a cache replacement between submission and OnUploaded.
+		a.shimmer.spriteVer++
+		a.shimmer.sprite = replacement
+		return true
+	})
+	p.SetMotionSpriteResidency(func(id, ver uint64) bool { return false })
+	p.Step(0)
+	if a.shimmer.sprite != replacement {
+		t.Fatal("the previous upload released the new sprite")
 	}
 }

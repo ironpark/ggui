@@ -12,6 +12,7 @@ import (
 
 	"github.com/ggstaxx/ggfx/host"
 	"github.com/ironpark/ggui/internal/framestats"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // The OS keeps a pool of GPU memory for a process from its first
@@ -500,6 +501,19 @@ func band(cut int, length float32) (float32, bool) {
 		return 0, true
 	}
 	return 0, false
+}
+
+// InternalOffloadSubmitted reports whether a placement claimed id in this
+// paint pass. Covered widgets register a watch even when they paint their
+// fallback. Transferring their ID would also transfer coverage. Both lists
+// span damage rects and reset together on a paint retry.
+func (c *Canvas) InternalOffloadSubmitted(id uint64, _ widgetseal.Token) bool {
+	if c == nil || id == 0 {
+		return false
+	}
+	f := c.fs()
+	return offloadIndex(f.offloads, id) >= 0 ||
+		slices.ContainsFunc(f.loopWatches, func(w loopWatch) bool { return w.id == id })
 }
 
 func offloadIndex(groups []offloadGroup, id uint64) int {

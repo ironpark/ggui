@@ -318,9 +318,14 @@ func (w *toastOverlayWidget) Adopt(prev any) {
 		return
 	}
 	w.id = p.id
-	w.countdownID, w.countdownBarID = p.countdownID, p.countdownBarID
-	if w.mark != nil && p.mark != nil {
-		w.mark.loopID = p.mark.loopID
+	// Overlay replacement and HitPointer can both call Adopt. Move each
+	// set of IDs once so the second call preserves the first transfer.
+	if p.countdownID != 0 {
+		w.countdownID, w.countdownBarID = p.countdownID, p.countdownBarID
+		p.countdownID, p.countdownBarID = 0, 0
+	}
+	if w.mark != nil && p.mark != nil && p.mark.loopID != 0 {
+		w.mark.loopID, p.mark.loopID = p.mark.loopID, 0
 	}
 	w.keyParts()
 	w.dismissBtn.Adopt(p.dismissBtn)

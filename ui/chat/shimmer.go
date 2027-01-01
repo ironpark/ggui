@@ -56,7 +56,9 @@ func (s *shimmerState) releaseSprite() {
 func (s *shimmerState) adoptIDs(dst *ggui.Canvas, r ggui.Rect, slot ggui.Slot[*shimmerState], tag string) {
 	anchor := ggui.Anchor{Rect: r}
 	if s.ids[0] == 0 {
-		if prev, ok := dst.Retained(anchor, slot); ok && prev != nil && prev.ids[0] != 0 && prev.tag == tag {
+		prev, _ := dst.Retained(anchor, slot)
+		if prev != nil && prev.ids[0] != 0 && prev.tag == tag &&
+			!dst.InternalOffloadSubmitted(prev.ids[0], widgetseal.Token{}) {
 			// Move ownership out of prev so a still-living widget that moved to
 			// another rect cannot share compositor layer or sprite IDs with s.
 			*s = *prev
@@ -167,7 +169,12 @@ func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui
 
 	var onUploaded func()
 	if resident && sprite != nil {
-		onUploaded = func() { s.sprite = nil }
+		id, ver := s.spriteID, s.spriteVer
+		onUploaded = func() {
+			if s.spriteID == id && s.spriteVer == ver && s.sprite == sprite {
+				s.releaseSprite()
+			}
+		}
 	}
 	return dst.Offload(r, ggui.OffloadSpec{
 		ID:         s.ids[0],
