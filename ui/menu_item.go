@@ -59,6 +59,9 @@ type menuItemWidget struct {
 	style       menuItemStyle
 	radius      float64 // the highlight's corner radius, or 0 for the style's own
 
+	slider     *SliderWidget // the slider under the label, if any
+	sliderSize ggui.Size
+
 	sub      *MenuWidget         // the submenu this row opens, if any
 	subPopup *widget.PopupWidget // the popup it opens in
 
@@ -178,6 +181,9 @@ func (it *menuItemWidget) Adopt(prev any) {
 	if p, ok := prev.(*menuItemWidget); ok {
 		it.inter.Adopt(&p.inter)
 		it.motion = p.motion
+		if it.slider != nil && p.slider != nil {
+			it.slider.Adopt(p.slider)
+		}
 		return
 	}
 	it.inter.Adopt(prev)
@@ -207,6 +213,11 @@ func (it *menuItemWidget) isChecked() bool {
 // Describe implements ggui.Describer: whether a checkable row is checked
 // and whether a submenu is showing.
 func (it *menuItemWidget) Describe() ggui.SemanticsNode {
+	if it.slider != nil {
+		n := it.slider.Describe()
+		n.Name, n.Disabled = it.inter.SemanticName(), it.inter.IsInert()
+		return n
+	}
 	n := ggui.SemanticsNode{Role: it.inter.Role, Name: it.inter.SemanticName(), Description: it.descText, Disabled: it.inter.IsInert(), Actions: ggui.ActionPress | ggui.ActionFocus}
 	if it.checkable {
 		n.Checked = ggui.Tri(it.isChecked())
@@ -226,6 +237,9 @@ func (it *menuItemWidget) Describe() ggui.SemanticsNode {
 func (it *menuItemWidget) Act(a ggui.SemanticsAction) bool {
 	if it.inter.IsInert() {
 		return false
+	}
+	if it.slider != nil {
+		return it.slider.Act(a)
 	}
 	switch {
 	case a.Kind == ggui.ActionPress:
@@ -447,6 +461,11 @@ func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size 
 		it.desc.Color(it.descInk())
 		it.descSize = it.desc.Layout(inner, env.WithText(t.Caption.Merge(look.Description)))
 	}
+	if it.slider != nil {
+		it.sliderSize = it.layoutSlider(max(it.textSize.W, c.MinW-it.pad.Horizontal()), inner, env)
+		sz := ggui.Sz(max(it.textSize.W, it.sliderSize.W), it.textSize.H+menuSliderGap(t)+it.sliderSize.H)
+		return c.Constrain(it.pad.Inflate(sz))
+	}
 	h := max(it.textSize.H+it.descSize.H, it.shortcutSize.H, it.iconSize.H)
 	if (it.sub != nil || it.checkable && !it.markHidden) && look.IconSize.IsSet() {
 		h = max(h, look.icon)
@@ -525,6 +544,13 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 	if it.textX+max(it.textSize.W, it.descSize.W) > right-r.Origin.X {
 		text = dst.Clip(r)
 	}
+	if it.slider != nil {
+		at := ggui.Pt(r.Origin.X+it.textX, r.Origin.Y+it.pad.Top)
+		text.Paint(it.text, ggui.Rct(at, it.textSize))
+		at.Y += it.textSize.H + menuSliderGap(t)
+		it.slider.paintFace(dst, ggui.Rct(at, ggui.Sz(max(0, right-at.X), it.sliderSize.H)), it.active && !it.menu.pointed)
+		return
+	}
 	top := r.Origin.Y + (r.Size.H-it.textSize.H-it.descSize.H)/2
 	text.Paint(it.text, ggui.Rct(ggui.Pt(r.Origin.X+it.textX, top), it.textSize))
 	if it.desc != nil {
@@ -559,7 +585,11 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 	if it.inter.IsInert() {
 		return false
 	}
-	dst.HitPointer(r, it)
+	if it.slider != nil {
+		dst.HitPointer(r, menuSliderHit{it})
+	} else {
+		dst.HitPointer(r, it)
+	}
 	dst.HitCursor(r, controlCursor(it.theme))
 	if lit := it.active || (it.onHover == nil && it.inter.Hovered); !lit {
 		return false

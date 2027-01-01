@@ -283,6 +283,7 @@ the resulting `*ui.MenuWidget` triggers.
 | `ui.MenuLabel(text)` | A small muted heading over the entries after it, which the keyboard passes over; `.Inset()` lines it up with inset rows. |
 | `ui.MenuCheck(label, checked)` | A row that toggles a `Binding[bool]` and shows a check at its right while it is true; choosing it leaves the menu open. |
 | `ui.MenuRadioGroup(value, options...)` | One row per option with a check on the one the binding holds; `.Format(fn)`, `.Inset()`. |
+| `ui.MenuSlider(label, value, lo, hi)` | A slider under its label, for a `Binding[float64]` such as a volume; Left and Right move the value of the highlighted row and the menu stays open. `.Step(s)`, `.LargeStep(s)`, `.OnCommit(fn)`. |
 | `ui.Submenu(label, entries...)` | A row that opens its entries as a submenu beside it, on hover, a click, or Right, Enter or Space; Left or Escape closes it alone. |
 | `ui.MenuSeparator()` | A line between groups of entries. |
 

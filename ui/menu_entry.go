@@ -12,7 +12,7 @@ import (
 // MenuEntry is a sealed sum type describing one or more immutable entries in a
 // Menu, ContextMenu, or Submenu. MenuEntry values do not implement ggui.Widget.
 // Build entries with MenuItem, MenuSeparator, MenuLabel, Submenu, MenuCheck,
-// MenuRadio, or MenuRadioGroup.
+// MenuRadio, MenuRadioGroup, or MenuSlider.
 type MenuEntry interface {
 	menuEntry()
 	toMenuWidgets() []ggui.Widget

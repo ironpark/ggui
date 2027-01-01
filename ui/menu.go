@@ -19,8 +19,8 @@ import (
 const menuSubDelay = 100 * time.Millisecond
 
 // MenuWidget is a button that opens a list of actions. Build one with Menu
-// or MenuWith, with MenuItem, MenuCheck, MenuRadio, MenuRadioGroup, Submenu,
-// MenuLabel and MenuSeparator as the entries.
+// or MenuWith, with MenuItem, MenuCheck, MenuRadio, MenuRadioGroup, MenuSlider,
+// Submenu, MenuLabel and MenuSeparator as the entries.
 type MenuWidget struct {
 	widgetseal.Impl
 	props    property.Owner
@@ -620,6 +620,9 @@ func (m *MenuWidget) consumes(ev ggui.KeyEvent) bool {
 		return false
 	}
 	leaf := m.leaf()
+	if leaf.slides() && (ev.Key == ggui.KeyArrowLeft || ev.Key == ggui.KeyArrowRight) {
+		return true
+	}
 	switch ev.Key {
 	case ggui.KeyEscape, ggui.KeyArrowLeft:
 		// The focus scope asks after the key was handled, by when the
@@ -660,13 +663,16 @@ func (m *MenuWidget) typeahead(text string) {
 // whether it was used: the arrows, Home and End move, Enter and Space run
 // the highlighted item or open its submenu, Right opens a submenu, and
 // Left and Escape close one. With no submenu open, Left and Escape are
-// left to the owner.
+// left to the owner. On a row with a slider Left and Right move its value.
 func (m *MenuWidget) key(ev ggui.KeyEvent) bool {
 	if ev.Kind != ggui.KeyPress {
 		return false
 	}
 	leaf := m.leaf()
 	switch {
+	case leaf.slides() && (ev.Key == ggui.KeyArrowLeft || ev.Key == ggui.KeyArrowRight):
+		leaf.items[leaf.current].slider.HandleKey(ev)
+		return true
 	case ev.Key == ggui.KeyEscape, ev.Key == ggui.KeyArrowLeft:
 		if leaf == m {
 			return false

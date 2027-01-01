@@ -93,12 +93,17 @@ func (s *SliderWidget) Step(step float64) *SliderWidget {
 // LargeStep sets the value increment for PageUp/PageDown and Shift+arrows.
 // It defaults to 10 independently of Step.
 func (s *SliderWidget) LargeStep(step float64) *SliderWidget {
-	if math.IsNaN(step) || math.IsInf(step, 0) || step <= 0 {
-		panic("ui: Slider large step must be finite and positive")
-	}
+	requireLargeStep(step)
 	defer property.Watch(&s.props, &s.largeStep)()
 	s.largeStep = step
 	return s
+}
+
+// requireLargeStep panics unless step can be a LargeStep.
+func requireLargeStep(step float64) {
+	if math.IsNaN(step) || math.IsInf(step, 0) || step <= 0 {
+		panic("ui: Slider large step must be finite and positive")
+	}
 }
 
 // Vertical makes the slider grow upward, filling the available height.
@@ -240,15 +245,23 @@ func (s *SliderWidget) setFromPosition(pos ggui.Point) {
 func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(s.theme)
 	s.rect = r
+	// The thumb is taken from a little outside the slider too, as shadcn's
+	// after:-inset-2 has it.
+	s.inter.HitReach(dst, r, s.geometry().knobReach(s.fraction(), t.Space), s, ggui.CursorShapeDefault)
+	s.paintFace(dst, r, s.inter.Focused && s.inter.FocusVisible)
+}
+
+// paintFace paints the slider, which has the keyboard if focused is set, and
+// registers no input.
+func (s *SliderWidget) paintFace(dst *ggui.Canvas, r ggui.Rect, focused bool) {
+	t := themeOrDefault(s.theme)
+	s.rect = r
 	g := s.geometry()
 	inert := s.inter.IsInert()
 	// Record the value read on the Paint pass so sharing s.value with a pure
 	// Paint-channel widget cannot leave the slider or its semantics stale.
 	_ = reactive.Get(s.value)
 	f := s.fraction()
-	// The thumb is taken from a little outside the slider too, as shadcn's
-	// after:-inset-2 has it.
-	s.inter.HitReach(dst, r, g.knobReach(f, t.Space), s, ggui.CursorShapeDefault)
 	invalid := s.invalidProp.Get() || s.fieldInvalid
 	fillCol := pick(invalid, invalidBorder(t), t.Primary)
 	dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(t, t.Muted, inert))
@@ -256,7 +269,7 @@ func (s *SliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The halo belongs to the thumb, as shadcn's hover:ring-3 does: the
 	// pointer elsewhere on the track leaves it alone.
 	over := s.inter.Hovered && (g.thumbReach(f, t.Space).Contains(s.pointer) || g.knobReach(f, t.Space).Contains(s.pointer))
-	active := !inert && (over || s.inter.Pressed || (s.inter.Focused && s.inter.FocusVisible))
+	active := !inert && (over || s.inter.Pressed || focused)
 	g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, t, s.inter.Anchor(r), sliderHaloSlot, pick(active, 1.0, 0.0), s.motion), invalid)
 }
 
