@@ -122,13 +122,30 @@ func (s MenuStyle) bar(env ggui.Env) ggui.Env {
 	return env.With(ggui.ScrollStyleKey, s.Bar)
 }
 
+// menuRoom records whether Edge or SpareHeight on a menu's popup came from a
+// theme's MenuStyle so switching back to a theme without them restores the
+// popup defaults without clobbering explicit Popup().CollisionPadding or
+// Popup().SpareHeight calls.
+type menuRoom struct {
+	edge  bool
+	spare bool
+}
+
 // place has p, a menu's popup, keep to what s says of its room.
-func (s MenuStyle) place(p *widget.PopupWidget) {
+func (s MenuStyle) place(p *widget.PopupWidget, room *menuRoom) {
 	if s.Edge > 0 && !math.IsInf(s.Edge, 0) {
 		p.CollisionPadding(s.Edge)
+		room.edge = true
+	} else if room.edge {
+		p.CollisionPadding(widget.PopupCollisionPadding)
+		room.edge = false
 	}
 	if s.SpareHeight > 0 && !math.IsInf(s.SpareHeight, 0) {
 		p.SpareHeight(s.SpareHeight)
+		room.spare = true
+	} else if room.spare {
+		p.SpareHeight(0)
+		room.spare = false
 	}
 }
 

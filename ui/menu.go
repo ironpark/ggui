@@ -34,6 +34,7 @@ type MenuWidget struct {
 	width    float64
 	widthSet bool
 	theme    *theme.Theme
+	room     menuRoom
 
 	// fit sizes the panel to its entries, as a context menu, a menubar's
 	// menu and a submenu are; a dropdown takes the theme's MenuWidth
@@ -438,7 +439,7 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	m.theme = themeOf(env)
 	m.chrome(m.theme)
-	menuLookOf(m.theme, env).place(m.popup)
+	menuLookOf(m.theme, env).place(m.popup, &m.room)
 	return m.popup.Layout(c, env)
 }
 

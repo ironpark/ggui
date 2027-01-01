@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -338,5 +339,47 @@ func TestMenuStyleHoldsMenusToTheirRoom(t *testing.T) {
 	got := menu.Popup().Rect()
 	if got.Size.H != 204 || got.Origin.Y+got.Size.H != 292 {
 		t.Fatalf("the menu is at %v, not 204 high with 8 under it", got)
+	}
+}
+
+// Switching from a theme with MenuStyle Edge/SpareHeight back to a default
+// theme resets the popup's room, while an explicit Popup setting on a default
+// theme is preserved. Non-finite SpareHeight/CollisionPadding are ignored.
+func TestMenuStyleRoomResetsOnThemeSwitchAndGuardsNonFinite(t *testing.T) {
+	t.Parallel()
+	var rows []ui.MenuEntry
+	for i := range 40 {
+		rows = append(rows, ui.MenuItem(fmt.Sprintf("Row %d", i), nil))
+	}
+	styled := theme.Default().Set(ui.MenuStyleKey, ui.MenuStyle{Edge: 8, SpareHeight: 96})
+	th := ggui.State(styled)
+	menu := ui.ContextMenu(widget.EmptyBox().Size(400, 300), rows...)
+	p := ggui.NewProbe(theme.Provide(th, ggui.Provide(ggui.ReducedMotionKey, true, menu)), ggui.Sz(400, 300))
+	defer p.Close()
+	p.ClickButton(ggui.Pt(200, 290), ggui.MouseButtonRight)
+	if got := menu.Popup().Rect(); got.Size.H != 204 || got.Origin.Y+got.Size.H != 292 {
+		t.Fatalf("styled menu rect = %v, want H=204 bottom=292", got)
+	}
+	p.Do(ggui.SetTo(th, theme.Default()))
+	p.Frame()
+	if got := menu.Popup().Rect(); got.Size.H <= 204 || got.Origin.Y+got.Size.H != 300-widget.PopupCollisionPadding {
+		t.Fatalf("after switching back to default theme rect = %v, want H>204 bottom=%v", got, 300-widget.PopupCollisionPadding)
+	}
+
+	// Explicit Popup overrides stay intact when the theme leaves MenuStyle unset.
+	explicit := ui.ContextMenu(widget.EmptyBox().Size(400, 300), rows...)
+	explicit.Popup().CollisionPadding(14).SpareHeight(80)
+	p2 := ggui.NewProbe(theme.ProvideStatic(theme.Default(), ggui.Provide(ggui.ReducedMotionKey, true, explicit)), ggui.Sz(400, 300))
+	defer p2.Close()
+	p2.ClickButton(ggui.Pt(200, 290), ggui.MouseButtonRight)
+	if got := explicit.Popup().Rect(); got.Size.H != 220 || got.Origin.Y+got.Size.H != 286 {
+		t.Fatalf("explicit popup overrides rect = %v, want H=220 bottom=286", got)
+	}
+
+	// Non-finite SpareHeight and CollisionPadding clamp to 0 rather than NaN/Inf.
+	explicit.Popup().SpareHeight(math.NaN()).CollisionPadding(math.Inf(1))
+	p2.Frame()
+	if got := explicit.Popup().Rect(); math.IsNaN(got.Size.H) || math.IsInf(got.Size.H, 0) || got.Size.H <= 0 {
+		t.Fatalf("non-finite SpareHeight/CollisionPadding produced invalid rect %v", got)
 	}
 }
