@@ -79,6 +79,7 @@ type ScrollWidget struct {
 	// at paint, so it leaves the decision to Paint.
 	laidOut, decideAtPaint bool
 	adoptedAtEnd           *bool // whether the scroll it adopted was at its end
+	pauseFollow            bool  // an external move away from the end wins until paint
 
 	childSize   ggui.Size
 	viewport    ggui.Size
@@ -142,12 +143,7 @@ func (s *ScrollWidget) Adopt(prev any) {
 		s.autoHideHovered = p.autoHideHovered
 		s.autoHideLastOff = p.autoHideLastOff
 		s.autoHideInit = p.autoHideInit
-		s.phys.adopt(&p.phys)
-		if s.phys.ctrl != nil {
-			s.phys.autoCtrl = nil
-		} else if s.phys.autoCtrl != nil {
-			s.phys.autoCtrl.scroll = s
-		}
+		s.phys.adopt(s, p)
 		if s.laidOut {
 			s.clampOver()
 		} else if s.phys.mode == OverscrollClamp {
@@ -155,7 +151,7 @@ func (s *ScrollWidget) Adopt(prev any) {
 			s.phys.relaxing = false
 		}
 		defer s.phys.reapply(s) // once the offset is adopted too
-		atEnd := p.laidOut && !p.phys.animating && p.atEnd()
+		atEnd := p.laidOut && !s.phys.animating && p.atEnd()
 		s.adoptedAtEnd = &atEnd
 		if s.bound != nil {
 			return
@@ -265,7 +261,7 @@ func (s *ScrollWidget) AutoHide() *ScrollWidget {
 // scroll programmatically.
 func (s *ScrollWidget) BindOffset(sig ggui.Binding[float64]) *ScrollWidget {
 	property.Require(sig, "BindOffset")
-	if !property.Same(s.bound, sig) {
+	if s.bound == nil || reactive.BindingKey(s.bound) != reactive.BindingKey(sig) {
 		s.bound = sig
 		s.props.Changed()
 	}
@@ -352,6 +348,7 @@ func (s *ScrollWidget) scrollTo(v float64) {
 		if s.bound != nil {
 			if math.IsNaN(raw) || v != raw {
 				reactive.Set(s.bound, v)
+				s.phys.recordSelfWrite(s)
 			}
 		} else if math.IsNaN(s.offset) || v != s.offset {
 			s.offset = v
@@ -412,6 +409,7 @@ func (s *ScrollWidget) moved() {
 // lies beside it, and the frame is painted whole; the next layout held is
 // the business of the boundary around this one.
 func (s *ScrollWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	s.phys.syncExternalBound(s)
 	inner, check := s.hold.Begin(env)
 	s.movedSinceLayout = false
 	var size ggui.Size
@@ -466,7 +464,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	// active scroll animation (such as a discrete wheel notch or ScrollTo
 	// leaving the end) must not be snapped back to the end.
 	prevMax := s.maxOffset()
-	follow := s.follow && s.laidOut && !s.phys.animating && s.atEnd()
+	follow := s.follow && s.laidOut && !s.pauseFollow && !s.phys.animating && s.atEnd()
 	if s.follow && !s.laidOut {
 		s.decideAtPaint = true
 	}
@@ -596,6 +594,10 @@ func (s *ScrollWidget) keepInView(d float64) { s.anchorShift += d }
 // has had its chance: a new scroll starts at the end, and one that
 // replaces another follows if that one was at its end.
 func (s *ScrollWidget) followFirst() {
+	if s.pauseFollow {
+		s.pauseFollow, s.decideAtPaint = false, false
+		return
+	}
 	if !s.decideAtPaint {
 		return
 	}
@@ -611,6 +613,7 @@ func (s *ScrollWidget) atEnd() bool { return s.position() >= s.maxOffset()-0.5 }
 
 // Paint implements Widget.
 func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	s.phys.syncExternalBound(s)
 	if reactive.Debug && s.unboundedAxis != "" {
 		dir, parent := "vertical", "Column"
 		if s.horizontal {
@@ -884,6 +887,7 @@ func (s *ScrollWidget) CaptureDrag() bool { return s.dragging }
 // target, in window coordinates, to be inside it. Focus moved by the
 // keyboard calls it.
 func (s *ScrollWidget) Reveal(target ggui.Rect) {
+	s.phys.syncExternalBound(s)
 	// Only a target inside the content, which may lie beyond the window
 	// along the axis but not across it.
 	content := ggui.Rct(s.rect.Origin, s.childSize)
@@ -905,10 +909,10 @@ func (s *ScrollWidget) Reveal(target ggui.Rect) {
 	}
 	switch {
 	case lo < 0:
-		s.phys.animating = false // the reveal wins over an eased scroll
+		s.pauseFollow, s.phys.animating = false, false // the reveal wins over an eased scroll
 		s.scrollTo(s.position() + lo)
 	case hi > extent:
-		s.phys.animating = false
+		s.pauseFollow, s.phys.animating = false, false
 		s.scrollTo(s.position() + hi - extent)
 	}
 }
@@ -917,17 +921,19 @@ func (s *ScrollWidget) Reveal(target ggui.Rect) {
 // axis moves the window, and a drag of the thumb does.
 func (s *ScrollWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
+	case ggui.PointerScroll:
+		return s.scrollWheel(ev)
 	case ggui.PointerDown:
+		s.phys.syncExternalBound(s)
 		return s.thumbGrab(ev)
 	case ggui.PointerDrag:
+		s.phys.syncExternalBound(s)
 		return s.thumbDrag(ev)
 	case ggui.PointerUp:
+		s.phys.syncExternalBound(s)
 		return s.thumbRelease(ev)
 	}
-	if ev.Kind != ggui.PointerScroll {
-		return false
-	}
-	return s.scrollWheel(ev)
+	return false
 }
 
 // thumbGrab takes a left press on the thumb as the start of a drag, when
@@ -1010,6 +1016,7 @@ func (s *ScrollWidget) scrollWheel(ev ggui.PointerEvent) bool {
 // scroll to settle.
 func (s *ScrollWidget) lift(momentumEnded bool) bool {
 	p := &s.phys
+	p.syncExternalBound(s)
 	if !p.settle {
 		return false
 	}
@@ -1030,6 +1037,7 @@ func (s *ScrollWidget) lift(momentumEnded bool) bool {
 // Under reduced motion, and where the content is pulled past an end or the
 // notch would pull it there, the move is the wheel's plain one.
 func (s *ScrollWidget) wheelStep(d float64) bool {
+	s.phys.syncExternalBound(s)
 	if math.IsNaN(d) || math.IsInf(d, 0) {
 		return false
 	}
@@ -1117,6 +1125,7 @@ func (s *ScrollWidget) Paging() *ScrollWidget {
 // painted for it: what it writes is contained, and the viewport is noted
 // once something moved, by contain or here.
 func (s *ScrollWidget) wheel(d float64, momentum, gesture bool) bool {
+	s.phys.syncExternalBound(s)
 	if !s.hold.Placed() {
 		return s.wheelBy(d, momentum, gesture)
 	}
@@ -1192,6 +1201,8 @@ func (s *ScrollWidget) animateTo(v float64, animate bool) {
 // animateToAt is animateTo anchored at startedAt, used when a deferred
 // ScrollToKey starts an animation from the frame that placed its target.
 func (s *ScrollWidget) animateToAt(v float64, animate bool, startedAt time.Time) {
+	s.phys.syncExternalBound(s)
+	s.pauseFollow = false
 	if math.IsNaN(v) {
 		v = 0
 	}
@@ -1224,6 +1235,7 @@ func (s *ScrollWidget) jumpTo(v float64) {
 	}
 	if s.bound != nil {
 		reactive.Set(s.bound, v)
+		s.phys.recordSelfWrite(s)
 	} else {
 		s.offset = v
 	}

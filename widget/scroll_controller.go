@@ -125,6 +125,9 @@ func (c *ScrollController) ScrollTo(v float64) { c.request(v, true) }
 // ScrollBy eases the window by d from where the scroll is heading, so
 // repeated calls add up.
 func (c *ScrollController) ScrollBy(d float64) {
+	if s := c.scroll; s != nil {
+		s.phys.syncExternalBound(s)
+	}
 	base := c.Offset()
 	if r := c.pending; r != nil {
 		base = r.offset
@@ -143,6 +146,9 @@ func (c *ScrollController) ScrollToKey(k any) {
 }
 
 func (c *ScrollController) scrollToKeyFor(target, k any) {
+	if s := c.scroll; s != nil {
+		s.phys.syncExternalBound(s)
+	}
 	c.target, c.key, c.keyed, c.animate, c.tries = target, k, true, true, 0
 	c.placeSeq++
 	c.pending = nil
@@ -167,6 +173,9 @@ func (c *ScrollController) JumpToKey(k any) {
 func (c *ScrollController) request(v float64, animate bool) {
 	c.clearKey()
 	if c.scroll == nil || !c.scroll.phys.painted {
+		if s := c.scroll; s != nil {
+			s.phys.syncExternalBound(s)
+		}
 		c.pending = &scrollRequest{offset: v, animate: animate}
 		reactive.RequestLayout()
 		return
@@ -221,7 +230,7 @@ func (s *ScrollWidget) placeKey(dst *ggui.Canvas, match func(k any) (at float64,
 	seq := c.placeSeq
 	apply := func() {
 		cur := c.scroll
-		if cur == nil || c.placeSeq != seq {
+		if cur == nil || c.placeSeq != seq || cur.phys.syncExternalBound(cur) {
 			return
 		}
 		cur.animateToAt(target, animate, startedAt)
