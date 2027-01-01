@@ -189,7 +189,9 @@ bind its text directly. The scroller does not own transport or message storage.
 The viewport is keyboard scrollable, reveals focused descendants, clips input
 along with content and shows start/end controls only when useful.
 `StartButton(false)` or `EndButton(false)` leaves one out: a messenger that
-loads older messages as the reader scrolls up keeps only the end's. Large histories
+loads older messages as the reader scrolls up keeps only the end's. The rows
+fade out toward an end there is more beyond; `EndFade(false)` cuts them at the
+edge instead, as above a message field with a border of its own. Large histories
 are measured, not virtualized; paginate the bound collection for very long chats.
 
 ## Questionnaires
