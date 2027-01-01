@@ -2,6 +2,7 @@ package widget
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"slices"
@@ -776,6 +777,41 @@ func (t *TextWidget) String() string { return t.value }
 
 // InspectLabel implements inspect.Labeler: the text it shows.
 func (t *TextWidget) InspectLabel() string { return t.value }
+
+// Rasterize renders the laid-out text in col onto a CPU premultiplied
+// *image.RGBA sized to size at scale device pixels per logical pixel, matching
+// Paint's line placement. Returns nil for empty, rich, bidi, or effect-styled
+// text.
+func (t *TextWidget) Rasterize(size ggui.Size, scale float64, col color.Color) *image.RGBA {
+	if t == nil || col == nil || t.value == "" || t.rich != nil || t.bidi != nil || len(t.lines) == 0 || t.activeEffects().active() {
+		return nil
+	}
+	scale = sanitizeScale(scale)
+	w := int(math.Ceil(size.W * scale))
+	h := int(math.Ceil(size.H * scale))
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	st, _ := t.engine()
+	st.Size *= scale
+	align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
+	var face text.Face
+	xs := make([]float64, len(t.lines))
+	ys := make([]float64, len(t.lines))
+	sp := t.spacing()
+	for i, line := range t.lines {
+		lw := t.widths[i]
+		if align != 0 && scale != t.wrapped.scale {
+			if face == nil {
+				face = faceOf(st, 1)
+			}
+			lw = textlayout.Width(line, face) / scale
+		}
+		xs[i] = (size.W - lw) * align * scale
+		ys[i] = (t.lead + float64(i)*sp) * scale
+	}
+	return paragraph.RenderLines(t.lines, xs, ys, st, col, w, h)
+}
 
 // paintLines emits the semantics leaf, then draws every laid-out line with the
 // shared style and line-advance math. place positions one line: it receives the

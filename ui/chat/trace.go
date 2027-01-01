@@ -329,9 +329,10 @@ type traceRow struct {
 	lead                  float64 // the icon before the title with its gap
 	titleSize, runSize    ggui.Size
 	line, bodySize        ggui.Size
-	header                ggui.Rect   // where the line was last painted
-	ink                   color.Color // the title's color, as last painted
-	shimmering            bool        // whether the last paint moved a highlight across the title
+	header                ggui.Rect    // where the line was last painted
+	ink                   color.Color  // the title's color, as last painted
+	shimmer               shimmerState // compositor offload state for the running highlight
+	shimmering            bool         // whether the last paint moved a highlight across the title
 	metaReady             bool
 	metaTitle, metaDesc   string
 	metaStatus            TraceStatus
@@ -529,8 +530,10 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		if r.step.Status == TraceRunning && !r.reduced {
 			if visible := dst.Visible(header); visible.Size.W > 0 && visible.Size.H > 0 {
 				r.shimmering = true
-				paintShimmer(dst, r.title, titleRect, ink, t.Fg)
+				r.shimmer.paint(dst, r.title, titleRect, ink, t.Fg)
 			}
+		} else {
+			r.shimmer.releaseSprite()
 		}
 		x += r.titleSize.W
 		if r.shown != "" {

@@ -113,6 +113,37 @@ func spinPhase() float64 {
 	return float64(ggui.Paced(loopStep).UnixMilli()%1000) * 2 * math.Pi / 1000
 }
 
+// spinnerLoopSpec prepares the rotating loader NativeLoopSpec at r when the
+// icon sprite mask is available. Callers check dst.SupportsNativeLoop() and
+// call dst.NativeLoop(...) directly so offload refusal attribution names the
+// painting widget.
+func spinnerLoopSpec(dst *ggui.Canvas, env ggui.Env, r ggui.Rect, ink color.Color, idFn func(at ggui.Rect) uint64) (ggui.Rect, ggui.NativeLoopSpec, bool) {
+	side := min(r.Size.W, r.Size.H)
+	pxSize := int(min(1024, math.Ceil(side*dst.Scale())))
+	if pxSize < 1 {
+		return ggui.Rect{}, ggui.NativeLoopSpec{}, false
+	}
+	icon := icons.Resolve(env, lucideset.Set(), icons.Loader)
+	if icon == nil {
+		return ggui.Rect{}, ggui.NativeLoopSpec{}, false
+	}
+	spriteID, mask := icon.SpriteMask(pxSize)
+	if mask == nil {
+		return ggui.Rect{}, ggui.NativeLoopSpec{}, false
+	}
+	at := ggui.FitContain.Place(ggui.Sz(1, 1), r)
+	phaseOff := time.Duration(ggui.FrameTime().UnixMilli()%1000) * time.Millisecond
+	return at, ggui.NativeLoopSpec{
+		ID:       idFn(at),
+		SpriteID: spriteID,
+		Sprite:   mask,
+		Color:    ink,
+		Kind:     ggui.NativeLoopRotate,
+		Period:   time.Second,
+		Phase:    phaseOff,
+	}, true
+}
+
 // Paint implements ggui.Widget.
 func (s *SpinnerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if min(r.Size.W, r.Size.H) <= 0 {
@@ -125,26 +156,8 @@ func (s *SpinnerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	paused := s.reduced || (s.pauseUnfocused && !ggui.WindowFocused())
 	if !paused && !dst.Visible(r).Empty() {
 		if dst.SupportsNativeLoop() {
-			side := min(r.Size.W, r.Size.H)
-			pxSize := int(min(1024, math.Ceil(side*dst.Scale())))
-			if pxSize >= 1 {
-				if icon := icons.Resolve(s.env, lucideset.Set(), icons.Loader); icon != nil {
-					if spriteID, mask := icon.SpriteMask(pxSize); mask != nil {
-						at := ggui.FitContain.Place(ggui.Sz(1, 1), r)
-						phaseOff := time.Duration(ggui.FrameTime().UnixMilli()%1000) * time.Millisecond
-						if dst.NativeLoop(at, ggui.NativeLoopSpec{
-							ID:       s.nativeLoopID(dst, at),
-							SpriteID: spriteID,
-							Sprite:   mask,
-							Color:    s.ink,
-							Kind:     ggui.NativeLoopRotate,
-							Period:   time.Second,
-							Phase:    phaseOff,
-						}) {
-							return
-						}
-					}
-				}
+			if at, spec, ok := spinnerLoopSpec(dst, s.env, r, s.ink, func(at ggui.Rect) uint64 { return s.nativeLoopID(dst, at) }); ok && dst.NativeLoop(at, spec) {
+				return
 			}
 		}
 		phase = spinPhase()

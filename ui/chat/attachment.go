@@ -65,6 +65,7 @@ type AttachmentWidget struct {
 	padX, padY, gap, radius, mediaSide   float64
 	mediaRect, textRect, descriptionRect ggui.Rect
 	actionRects                          []ggui.Rect
+	shimmer                              shimmerState
 }
 
 // The widths of a vertical attachment: with a title or a description under
@@ -435,7 +436,9 @@ func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			// A moving highlight across the glyphs, rather than pulsing the
 			// whole card: from the foreground toward the muted one, which
 			// reads on the card surface whichever way the theme runs.
-			paintShimmer(inner, a.titleText.text, titleRect, t.Fg, t.MutedFg)
+			a.shimmer.paint(inner, a.titleText.text, titleRect, t.Fg, t.MutedFg)
+		} else {
+			a.shimmer.releaseSprite()
 		}
 		if a.description != "" {
 			a.descriptionText.Paint(inner, translated(a.descriptionRect, r.Origin))

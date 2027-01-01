@@ -2,6 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"math"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -234,20 +237,23 @@ type toastOverlayWidget struct {
 	widgetseal.Impl
 	// id is the notice's identity: one per Show, carried to the widget an
 	// Update builds by Adopt.
-	id         *byte
-	msg        ToastEntry
-	close      func()
-	title      *widget.TextWidget
-	desc       *widget.TextWidget
-	closeIcon  *icons.Widget
-	dismissBtn *ButtonWidget
-	actionBtn  *ButtonWidget
-	body       *widget.BoxWidget
-	rowFlow    *widget.RowWidget
-	column     *widget.ColumnWidget
-	cardSize   ggui.Size
-	env        ggui.Env
-	theme      *theme.Theme
+	id             *byte
+	msg            ToastEntry
+	close          func()
+	title          *widget.TextWidget
+	desc           *widget.TextWidget
+	mark           *toastMark
+	closeIcon      *icons.Widget
+	dismissBtn     *ButtonWidget
+	actionBtn      *ButtonWidget
+	body           *widget.BoxWidget
+	rowFlow        *widget.RowWidget
+	column         *widget.ColumnWidget
+	cardSize       ggui.Size
+	env            ggui.Env
+	theme          *theme.Theme
+	countdownID    uint64
+	countdownBarID uint64
 }
 
 func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
@@ -276,7 +282,8 @@ func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
 	w.column = widget.Column(texts...).Align(widget.AlignStretch)
 	var parts []ggui.Widget
 	if msg.kind != ToastPlain {
-		parts = append(parts, &toastMark{kind: msg.kind})
+		w.mark = &toastMark{kind: msg.kind}
+		parts = append(parts, w.mark)
 	}
 	parts = append(parts, widget.Expanded(w.column))
 	if w.actionBtn != nil {
@@ -310,6 +317,10 @@ func (w *toastOverlayWidget) Adopt(prev any) {
 		return
 	}
 	w.id = p.id
+	w.countdownID, w.countdownBarID = p.countdownID, p.countdownBarID
+	if w.mark != nil && p.mark != nil {
+		w.mark.loopID = p.mark.loopID
+	}
 	w.keyParts()
 	w.dismissBtn.Adopt(p.dismissBtn)
 	if w.actionBtn != nil && p.actionBtn != nil {
@@ -395,11 +406,74 @@ func (w *toastOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.HitCursor(card, ggui.CursorShapeDefault)
 	dst.DescribeNode(card, w, func(dst *ggui.Canvas) {
 		dst.Paint(w.body, card)
+		barCol := pick(w.msg.kind == ToastError, t.Destructive, t.Primary)
+		if w.offloadCountdownBar(dst, card, curEnv, barCol) {
+			return
+		}
 		bar, ok := w.countdownBarRect(card, curEnv)
 		if !ok {
 			return
 		}
-		dst.FillRoundRect(bar, bar.Size.H/2, pick(w.msg.kind == ToastError, t.Destructive, t.Primary))
+		dst.FillRoundRect(bar, bar.Size.H/2, barCol)
+	})
+}
+
+func (w *toastOverlayWidget) offloadCountdownBar(dst *ggui.Canvas, card ggui.Rect, env ggui.Env, col color.Color) bool {
+	if !w.msg.countdown || !dst.SupportsOffload() {
+		return false
+	}
+	expiresAt, duration := ggui.OverlayExpiry(env)
+	if duration <= 0 || expiresAt.IsZero() {
+		return false
+	}
+	if expiresAt.Sub(ggui.FrameTime()) <= 0 {
+		return false
+	}
+	t := themeOrDefault(w.theme)
+	inset, thick := t.Space*2, t.BorderWidth*2
+	fullW := max(0, card.Size.W-inset*2)
+	if fullW <= 0 || thick <= 0 {
+		return false
+	}
+	fullBar := ggui.Rct(card.Origin.Add(ggui.Pt(inset, card.Size.H-t.Space/2-thick)), ggui.Sz(fullW, thick))
+	scale := dst.Scale()
+	pxW := int(math.Ceil((fullBar.Origin.X+fullBar.Size.W)*scale)) - int(math.Floor(fullBar.Origin.X*scale))
+	pxH := int(math.Ceil((fullBar.Origin.Y+fullBar.Size.H)*scale)) - int(math.Floor(fullBar.Origin.Y*scale))
+	if pxW <= 0 || pxH <= 0 {
+		return false
+	}
+	if w.countdownID == 0 {
+		w.countdownID = ggui.NextNativeLoopID()
+		w.countdownBarID = ggui.NextNativeLoopID()
+	}
+	radius := float32(pxH) / 2
+	rect := image.Rect(0, 0, pxW, pxH)
+	return dst.Offload(fullBar, ggui.OffloadSpec{
+		ID: w.countdownID,
+		Layers: []ggui.MotionLayer{
+			{ID: w.countdownID},
+			{
+				ID:         w.countdownBarID,
+				Parent:     w.countdownID,
+				Frame:      rect,
+				Clip:       rect,
+				ClipRadius: radius,
+				Content: ggui.MotionContent{
+					Kind:         ggui.MotionRect,
+					Color:        color.NRGBAModel.Convert(col).(color.NRGBA),
+					CornerRadius: radius,
+				},
+				Tracks: []ggui.MotionTrack{{
+					Property: ggui.MotionTranslateX,
+					Values:   []float32{0, -float32(pxW)},
+					Times:    []float32{0, 1},
+					Duration: duration,
+					Repeat:   1,
+					Hold:     true,
+					Begin:    expiresAt.Add(-duration),
+				}},
+			},
+		},
 	})
 }
 
@@ -435,6 +509,22 @@ type toastMark struct {
 	env     ggui.Env
 	theme   *theme.Theme
 	reduced bool
+	loopID  uint64
+}
+
+var toastMarkLoopSlot = ggui.NewSlot[uint64]("toast mark loop id")
+
+func (m *toastMark) nativeLoopID(dst *ggui.Canvas, r ggui.Rect) uint64 {
+	anchor := ggui.Anchor{Rect: r}
+	if m.loopID == 0 {
+		if prev, ok := dst.Retained(anchor, toastMarkLoopSlot); ok && prev != 0 {
+			m.loopID = prev
+		} else {
+			m.loopID = ggui.NextNativeLoopID()
+		}
+	}
+	dst.Retain(anchor, toastMarkLoopSlot, m.loopID)
+	return m.loopID
 }
 
 func (m *toastMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -459,9 +549,15 @@ func (m *toastMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (m *toastMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	th := themeOrDefault(m.theme)
+	col := pick(m.kind == ToastError, th.Destructive, th.PopoverFg)
 	phase := 0.0
-	if m.kind == ToastLoading && !m.reduced {
+	if m.kind == ToastLoading && !m.reduced && !dst.Visible(r).Empty() {
+		if dst.SupportsNativeLoop() {
+			if at, spec, ok := spinnerLoopSpec(dst, m.env, r, col, func(at ggui.Rect) uint64 { return m.nativeLoopID(dst, at) }); ok && dst.NativeLoop(at, spec) {
+				return
+			}
+		}
 		phase = spinPhase()
 	}
-	PaintIcon(dst, m.env, m.role, r, pick(m.kind == ToastError, th.Destructive, th.PopoverFg), phase)
+	PaintIcon(dst, m.env, m.role, r, col, phase)
 }
