@@ -310,10 +310,9 @@ func invertedMenu(c Config) *Theme {
 	return d.For(true)
 }
 
-// Menu is the theme a menu's panel and rows draw under: a fresh copy of t
-// itself, or, for a light theme of a Config whose MenuColor is
-// MenuColorInverted, a fresh copy of the recipe's dark theme. A menu applies
-// it to its panel:
+// Menu returns a fresh copy of the theme a menu's panel and rows draw
+// under. It defaults to t. MenuColorInverted selects the recipe's dark
+// theme on light themes only. WithMenu can customize either choice.
 //
 //	env = theme.Of(env).Menu().Apply(env)
 func (t Theme) Menu() *Theme {

@@ -754,6 +754,26 @@ pointer for all your themes, since styles are compared by it.
 `MenuStyle` is read by `Menu`, `ContextMenu`, `Menubar` and their submenus,
 not by the lists of a `Select`, a `Combobox` or a `Command`.
 
+Menus normally use the surrounding theme. `theme.MenuColorInverted` gives
+a light theme the recipe's dark menu palette. It has no effect on a dark
+theme. `Theme.Set` and `SetColor` for a custom `theme.Var` update both the
+page and its menus. Setting a built-in color such as `theme.Primary` with
+`SetColor` leaves a separate menu palette intact.
+
+Use `WithMenu` to give menus their own colors, even without inversion. It
+passes a copy of the current menu theme to the callback and keeps a resolved
+copy of the result. Call it last when overriding a shared token, since a
+later `Set` or custom `SetColor` replaces the menu value too.
+
+```go
+warning := theme.Var("warning")
+t := theme.Config{MenuColor: theme.MenuColorInverted}.Light()
+t = t.SetColor(warning, color.RGBA{0xb4, 0x53, 0x09, 0xff})
+t = t.WithMenu(func(m *theme.Theme) *theme.Theme {
+	return m.SetColor(warning, color.RGBA{0xfd, 0xba, 0x74, 0xff})
+})
+```
+
 ## Applying styles and a theme switch
 
 Styling has three layers: a widget's own setters, values inherited through the

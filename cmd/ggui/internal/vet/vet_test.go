@@ -2674,3 +2674,21 @@ func TestFallbackSymbolsExistInRootPackages(t *testing.T) {
 		}
 	}
 }
+
+func TestAllChecks(t *testing.T) {
+	t.Parallel()
+	checks := AllChecks()
+	if len(checks) == 0 {
+		t.Fatal("no registered checks")
+	}
+	seen := make(map[string]bool)
+	for _, check := range checks {
+		if strings.TrimSpace(check.Name) == "" || seen[check.Name] {
+			t.Errorf("empty or duplicate check name %q", check.Name)
+		}
+		seen[check.Name] = true
+		if strings.TrimSpace(check.Summary) == "" || check.Run == nil {
+			t.Errorf("check %q needs a summary and a run function", check.Name)
+		}
+	}
+}

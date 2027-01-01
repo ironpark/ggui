@@ -419,8 +419,11 @@ func resultGrid(source ggui.Readable[result], m *model) ggui.Widget {
 				ggui.RunAction(func(u ggui.UI) { m.selectRow(row.ID, !u.Peek(m.Selections)[row.ID]) })
 			}).
 			RowHeight(34)
-		border := theme.Border
-		grid := ggui.FromFuncs(table.Layout, func(dst *ggui.Canvas, rc ggui.Rect) {
+		var border color.Color
+		grid := ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+			border = ggui.ResolveColor(theme.Border, env)
+			return table.Layout(c, env)
+		}, func(dst *ggui.Canvas, rc ggui.Rect) {
 			dst.Paint(table, rc)
 			x := rc.Origin.X + 32
 			dst.FillRect(ggui.Rct(ggui.Pt(x, rc.Origin.Y), ggui.Sz(1, rc.Size.H)), border)

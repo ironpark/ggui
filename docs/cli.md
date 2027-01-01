@@ -1439,6 +1439,7 @@ files marked `//go:build ignore` or `// +build ignore`.
 | Check | Catches |
 | --- | --- |
 | `paintdirect` | Inside a non-Canvas `Paint` method, passing its canvas as the first argument to a child widget’s `Paint`. Containers use `dst.Paint(child, rect)`. |
+| `unresolvedcolor` | An `EnvColor` such as `theme.Primary` passed directly to a Canvas `Fill*`, `Stroke*` or `DrawText*` call, including the `Color` field of an inline `ggui.TextStyle`. Resolve the color with `ggui.ResolveColor(c, env)` during layout. |
 | `snapshotread` | A zero-argument `Get` on a reactive reader directly in a widget builder literal passed to `NewApp`, `OpenWindow`, `Component`, `Remount`, `If`/`ElseIf`/`Else`, `View`/`ViewOf`, `Each`, `EachKeyed` or `VirtualList`. Skips nested functions. Use a binding or a derivation with `r.Get(source)`. |
 | `offthread` | A single-argument `Set`, `Update` or `Edit` on a reactive writable or store in goroutine code. Post an action through a `Port`. |
 | `ctxescape` | Saving, returning or capturing a turn-bound `Build`, `Read`, `UI`, `Layout`, `Paint` or `Mount` beyond its callback. A `Port` can cross goroutines. |
@@ -1448,6 +1449,12 @@ files marked `//go:build ignore` or `// +build ignore`.
 | `misplacedrole` | `Expanded`/`Flexible`/`Flex`/`Shrinkable`/`Spacer` in a non-flow container, including through transparent wrappers and local flex items. |
 | `selfchild` | A builder passed to `Component`, `Reactive`, `View`, `If`, `Each` and the like that returns, or places in what it returns, the variable its own widget is assigned to: `list = ggui.View(over, func(bool) ggui.Widget { return list })`. The builder runs when the widget mounts, by when `list` is the `View` itself. Give the inner widget its own variable. |
 | `missingname` | `ui.ButtonWith`, `ui.ToggleWith`, `ui.MenuWith`, or `ui.NavigationMenuLinkWith` constructed without `.Name`/`.BindName`/`.SetName` or a naming wrapper (`ui.Field`, `ui.FieldCard`, `ui.Label.For`, `widget.Semantics`). |
+
+`unresolvedcolor` follows type aliases and direct interface conversions such
+as `color.Color(theme.Primary)`. It skips calls with missing type information
+and cannot see a token already stored in a `color.Color` variable or returned
+as `color.Color`. Declarative builders such as `.Bg(theme.Primary)` resolve
+tokens during layout and are safe to use.
 
 | Flag | Does |
 | --- | --- |
