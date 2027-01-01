@@ -327,6 +327,7 @@ groups:
 	w.resetPassOffloadLayers()
 	if w.flushOffloadLayers(sink) {
 		for i := range f.offloads {
+			framestats.RecordOffload()
 			if fn := f.offloads[i].onUploaded; fn != nil {
 				f.offloads[i].onUploaded = nil
 				fn()

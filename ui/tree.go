@@ -68,6 +68,10 @@ type TreeWidget[T any, K comparable] struct {
 	content ggui.Widget
 	viewH   float64
 	nav     rovingRows[treeEntry[T, K], K]
+
+	// measuring is set in Layout, which a row that holds the tree itself
+	// would enter again.
+	measuring bool
 }
 
 // treeArenaNode is one item in the static pre-order flat node arena.
@@ -571,6 +575,11 @@ func (t *TreeWidget[T, K]) row(key K, entry ggui.Source[treeEntry[T, K]], label 
 
 // Layout implements Widget.
 func (t *TreeWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if t.measuring {
+		reactive.PanicSelfNested(t, "")
+	}
+	t.measuring = true
+	defer func() { t.measuring = false }()
 	defer t.props.Layout().EndLayout()
 	if t.height > 0 {
 		h := min(t.height, c.MaxH)

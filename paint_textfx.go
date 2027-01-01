@@ -82,11 +82,15 @@ func paintTextEffects(
 
 	if c != nil {
 		c.drew(base, 0)
+		c.noteLoopCover(base, nil)
 		if hasOutline {
 			c.drew(base, outlineReach)
+			c.noteLoopCover(base.Grow(outlineReach), outlineColor)
 		}
 		if hasShadow {
-			c.drew(Rct(base.Origin.Add(shadow.Offset), base.Size), shadowReach)
+			shadowBox := Rct(base.Origin.Add(shadow.Offset), base.Size)
+			c.drew(shadowBox, shadowReach)
+			c.noteLoopCover(shadowBox.Grow(shadowReach), shadow.Color)
 		}
 	}
 

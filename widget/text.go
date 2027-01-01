@@ -2,6 +2,7 @@ package widget
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"slices"
@@ -94,8 +95,16 @@ func (t *TextWidget) paintBidi(batch *text.GlyphBatch, dst *ggui.Canvas, img *gg
 	ps, line := t.bidi.lines[i], t.lines[i]
 	bidiScale := sanitizeScale(t.bidi.key.scale)
 	scale := sanitizeScale(dst.Scale())
-	x := r.Origin.X + (r.Size.W-paragraph.Width(ps)/bidiScale)*align
+	lw := paragraph.Width(ps) / bidiScale
+	x := r.Origin.X + (r.Size.W-lw)*align
 	y := t.lineY(r, i)
+	if line != "" && lw > 0 {
+		lineBox := ggui.Rct(ggui.Pt(x, y), ggui.Sz(lw, t.spacing()))
+		if radians != 0 {
+			lineBox = rotatedAABB(lineBox, r.Center(), radians)
+		}
+		dst.NoteLoopCover(lineBox, col)
+	}
 	baseline := t.faceAt(scale).Metrics().HAscent
 	placeFn := func(op *text.DrawOptions) { op.GeoM.Translate(x*scale, y*scale) }
 	if radians != 0 {
@@ -777,6 +786,47 @@ func (t *TextWidget) String() string { return t.value }
 // InspectLabel implements inspect.Labeler: the text it shows.
 func (t *TextWidget) InspectLabel() string { return t.value }
 
+// Rasterize renders the laid-out text in col onto a CPU premultiplied
+// *image.RGBA sized to size at scale device pixels per logical pixel, matching
+// Paint's line placement. Returns nil for empty, rich, bidi, or effect-styled
+// text.
+func (t *TextWidget) Rasterize(size ggui.Size, scale float64, col color.Color) *image.RGBA {
+	if t == nil || col == nil || t.value == "" || t.rich != nil || t.bidi != nil || len(t.lines) == 0 || t.activeEffects().active() {
+		return nil
+	}
+	if !(size.W > 0) || !(size.H > 0) || math.IsNaN(size.W) || math.IsNaN(size.H) || math.IsInf(size.W, 0) || math.IsInf(size.H, 0) {
+		return nil
+	}
+	scale = sanitizeScale(scale)
+	wf, hf := math.Ceil(size.W*scale), math.Ceil(size.H*scale)
+	if math.IsNaN(wf) || math.IsNaN(hf) || math.IsInf(wf, 0) || math.IsInf(hf, 0) || wf > 16384 || hf > 16384 {
+		return nil
+	}
+	w, h := int(wf), int(hf)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	st, _ := t.engine()
+	st.Size *= scale
+	align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
+	var face text.Face
+	xs := make([]float64, len(t.lines))
+	ys := make([]float64, len(t.lines))
+	sp := t.spacing()
+	for i, line := range t.lines {
+		lw := t.widths[i]
+		if align != 0 && scale != t.wrapped.scale {
+			if face == nil {
+				face = faceOf(st, 1)
+			}
+			lw = textlayout.Width(line, face) / scale
+		}
+		xs[i] = (size.W - lw) * align * scale
+		ys[i] = (t.lead + float64(i)*sp) * scale
+	}
+	return paragraph.RenderLines(t.lines, xs, ys, st, col, w, h)
+}
+
 // paintLines emits the semantics leaf, then draws every laid-out line with the
 // shared style and line-advance math. place positions one line: it receives the
 // freshly reset GeoM and the line's logical origin, so Paint translates and
@@ -866,6 +916,22 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		return
 	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
+		if dst != nil && t.value != "" && len(t.lines) > 0 {
+			align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
+			center := r.Center()
+			sp := t.spacing()
+			for i, line := range t.lines {
+				if line == "" || i >= len(t.widths) || !(t.widths[i] > 0) {
+					continue
+				}
+				x := r.Origin.X + (r.Size.W-t.widths[i])*align
+				lineBox := ggui.Rct(ggui.Pt(x, t.lineY(r, i)), ggui.Sz(t.widths[i], sp))
+				if radians != 0 {
+					lineBox = rotatedAABB(lineBox, center, radians)
+				}
+				dst.NoteLoopCover(lineBox, col)
+			}
+		}
 		return
 	}
 	t.drawLinesInto(dst, dst.Image, r, radians, col, text.GlyphsAll, 0)
@@ -932,6 +998,13 @@ func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rec
 		}
 		if line == "" {
 			continue
+		}
+		if lw > 0 {
+			lineBox := ggui.Rct(ggui.Pt(x, y), ggui.Sz(lw, t.spacing()))
+			if !upright {
+				lineBox = rotatedAABB(lineBox, center, radians)
+			}
+			dst.NoteLoopCover(lineBox, col)
 		}
 		if cachedGlyphs {
 			if len(t.glyphs[i]) > 0 {

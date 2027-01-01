@@ -49,6 +49,7 @@ type EachWidget[T any, K comparable] struct {
 	lruHead      *eachEntry[T, K] // most recently seen entry
 	lruTail      *eachEntry[T, K] // least recently seen entry, evicted first
 	positional   bool             // true for Each/Lines where key(i, _) == i (unique, monotone)
+	measuring    bool             // in Layout, which a row that is the list itself would enter again
 	stale        bool             // items changed since children was last filled
 	estDirty     bool             // items/keys changed since f.est was last synced
 	itemsGen     uint64           // counts the changes to items, for what is worked out from them
@@ -711,6 +712,11 @@ func (f *EachWidget[T, K]) createEntry(i int, k K) *eachEntry[T, K] {
 
 // Layout implements Widget.
 func (f *EachWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if f.measuring {
+		reactive.PanicSelfNested(f, f.origin)
+	}
+	f.measuring = true
+	defer func() { f.measuring = false }()
 	defer f.props.Layout().EndLayout()
 	f.env = env
 	f.pin.port = scrollPortAlong(env, f.horizontal)
