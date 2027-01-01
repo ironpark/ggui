@@ -30,7 +30,7 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-go
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
 
       - id: prev-cache-key
         if: github.event_name != 'schedule'
@@ -41,7 +41,7 @@ jobs:
           goversion=$(go env GOVERSION)
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
-          echo "prefix=tia-v3-linux-amd64-${goversion}-cgo${cgo}-${goexp}-" >> "$GITHUB_OUTPUT"
+          echo "prefix=tia-v4-linux-amd64-${goversion}-cgo${cgo}-${goexp}-" >> "$GITHUB_OUTPUT"
 
       - id: restore-prev-index
         if: github.event_name != 'schedule'
@@ -93,7 +93,7 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           cache: 'false'
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
 
       - uses: actions/download-artifact@v8
         with:
@@ -108,6 +108,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/tia-index"
           testimpact merge \
+            -expect-shards core,ui,other \
             -out "$RUNNER_TEMP/tia-index/tia-index.json.gz" \
             "$RUNNER_TEMP/tia-shards/tia-shard-core/tia-shard-core.json.gz" \
             "$RUNNER_TEMP/tia-shards/tia-shard-ui/tia-shard-ui.json.gz" \
@@ -116,7 +117,7 @@ jobs:
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
           sha=$(git rev-parse HEAD)
-          key="tia-v3-linux-amd64-${goversion}-cgo${cgo}-${goexp}-${sha}-gen${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          key="tia-v4-linux-amd64-${goversion}-cgo${cgo}-${goexp}-${sha}-gen${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           ls -lh "$RUNNER_TEMP/tia-index/tia-index.json.gz" >> "$GITHUB_STEP_SUMMARY"
 

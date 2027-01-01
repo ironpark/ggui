@@ -85,7 +85,7 @@ run_testfast() {
   if command -v testfast >/dev/null 2>&1; then
     testfast "$@"
   else
-    go run github.com/ggstaxx/tools/cmd/testfast@v0.4.0 "$@"
+    go run github.com/ggstaxx/tools/cmd/testfast@v0.5.0 "$@"
   fi
 }
 
