@@ -215,3 +215,110 @@ func TestTraceShimmerResidentSpriteMovedReusesWithoutCPUPixels(t *testing.T) {
 		t.Fatal("moved shimmer re-uploaded CPU sprite instead of referencing resident GPU sprite")
 	}
 }
+
+func TestTraceShimmerPrependRunningRowKeepsDistinctIDs(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	steps := ggui.State([]TraceStep{
+		{ID: "step-a", Title: "Compiling shaders", Status: TraceRunning},
+	})
+	trace := Trace().BindSteps(steps)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Column(trace)
+	}, ggui.Sz(320, 160))
+	defer p.Close()
+
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	p.Step(0)
+	if len(latest) != 4 {
+		t.Fatalf("frame 1 layers = %d, want 4", len(latest))
+	}
+	aRootID := latest[0].ID
+	aSpriteID := latest[3].Content.SpriteID
+
+	// Prepend a new running step with the exact same title and geometry at
+	// step-a's previous rect. Both rows must have distinct root and sprite IDs.
+	reactive.Set(steps, []TraceStep{
+		{ID: "step-b", Title: "Compiling shaders", Status: TraceRunning},
+		{ID: "step-a", Title: "Compiling shaders", Status: TraceRunning},
+	})
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("prepended running trace asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 8 {
+		t.Fatalf("frame 2 layers = %d, want 8 (two independent 4-layer shimmers)", len(latest))
+	}
+	rootIDs := map[uint64]bool{}
+	spriteIDs := map[uint64]bool{}
+	for _, l := range latest {
+		if l.Parent == 0 {
+			rootIDs[l.ID] = true
+		}
+		if l.Content.Kind == ggui.MotionSprite {
+			spriteIDs[l.Content.SpriteID] = true
+		}
+	}
+	if len(rootIDs) != 2 || !rootIDs[aRootID] {
+		t.Fatalf("expected 2 distinct root IDs including %d, got %v", aRootID, rootIDs)
+	}
+	if len(spriteIDs) != 2 || !spriteIDs[aSpriteID] {
+		t.Fatalf("expected 2 distinct sprite IDs including %d, got %v", aSpriteID, spriteIDs)
+	}
+}
+
+func TestAttachmentShimmerPrependIdenticalTitleKeepsDistinctIDs(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	a := Attachment("report.pdf", "1.2 MB").State(AttachmentUploading)
+	b := Attachment("report.pdf", "1.2 MB").State(AttachmentUploading)
+	showTwo := ggui.State(false)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			if reactive.Get(showTwo) {
+				return widget.Column(b, a)
+			}
+			return widget.Column(a)
+		})
+	}, ggui.Sz(320, 200))
+	defer p.Close()
+
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	p.Step(0)
+	if len(latest) != 4 {
+		t.Fatalf("frame 1 layers = %d, want 4", len(latest))
+	}
+
+	// Prepend b with identical title at a's old rect; move semantics must prevent
+	// b and a from ever sharing compositor root or sprite IDs.
+	reactive.Set(showTwo, true)
+	p.Step(16 * time.Millisecond)
+	if len(latest) != 8 {
+		t.Fatalf("frame 2 layers = %d, want 8", len(latest))
+	}
+	rootIDs := map[uint64]bool{}
+	spriteIDs := map[uint64]bool{}
+	for _, l := range latest {
+		if l.Parent == 0 {
+			rootIDs[l.ID] = true
+		}
+		if l.Content.Kind == ggui.MotionSprite {
+			spriteIDs[l.Content.SpriteID] = true
+		}
+	}
+	if len(rootIDs) != 2 || len(spriteIDs) != 2 {
+		t.Fatalf("prepended attachments collided: roots=%v sprites=%v", rootIDs, spriteIDs)
+	}
+}

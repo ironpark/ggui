@@ -596,3 +596,49 @@ func TestNativeLoopToastLoadingAndCountdownReachIdle(t *testing.T) {
 		t.Fatalf("after expiry: loops=%d Next=%v Wake=%v, want 0 loops and idle", len(latest), fr.Next, fr.Wake)
 	}
 }
+
+func TestNativeLoopStackedLoadingToastsUseDistinctSpinnerIDs(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.EmptyBox().Size(500, 300)
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+	p.Step(0)
+
+	// Show first loading toast at offset 0.
+	p.Window().Port().Post(func(u ggui.UI) {
+		ui.Toast("Uploading A", "10%").Loading().Show(u)
+	})
+	p.Step(16 * time.Millisecond)
+	if len(latest) != 1 {
+		t.Fatalf("after first loading toast: got %d layers, want 1", len(latest))
+	}
+	firstID := latest[0].ID
+
+	// Show a second identical-height loading toast; it takes offset 0 while
+	// the first shifts up. Both spinners must stay offloaded with distinct IDs.
+	p.Window().Port().Post(func(u ggui.UI) {
+		ui.Toast("Uploading B", "20%").Loading().Show(u)
+	})
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("stacked loading toasts asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 2 {
+		t.Fatalf("after second loading toast: got %d layers (%+v), want 2", len(latest), latest)
+	}
+	if latest[0].ID == latest[1].ID {
+		t.Fatalf("stacked loading toasts collided on layer ID %d", latest[0].ID)
+	}
+	if latest[0].ID != firstID && latest[1].ID != firstID {
+		t.Fatalf("first toast lost its spinner ID %d: got %d and %d", firstID, latest[0].ID, latest[1].ID)
+	}
+}

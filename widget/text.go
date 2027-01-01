@@ -786,9 +786,15 @@ func (t *TextWidget) Rasterize(size ggui.Size, scale float64, col color.Color) *
 	if t == nil || col == nil || t.value == "" || t.rich != nil || t.bidi != nil || len(t.lines) == 0 || t.activeEffects().active() {
 		return nil
 	}
+	if !(size.W > 0) || !(size.H > 0) || math.IsNaN(size.W) || math.IsNaN(size.H) || math.IsInf(size.W, 0) || math.IsInf(size.H, 0) {
+		return nil
+	}
 	scale = sanitizeScale(scale)
-	w := int(math.Ceil(size.W * scale))
-	h := int(math.Ceil(size.H * scale))
+	wf, hf := math.Ceil(size.W*scale), math.Ceil(size.H*scale)
+	if math.IsNaN(wf) || math.IsNaN(hf) || math.IsInf(wf, 0) || math.IsInf(hf, 0) || wf > 16384 || hf > 16384 {
+		return nil
+	}
+	w, h := int(wf), int(hf)
 	if w <= 0 || h <= 0 {
 		return nil
 	}

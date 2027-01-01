@@ -56,4 +56,17 @@ func TestTextWidgetRasterizeMatchesLayoutScaleAndSkipsUnsupported(t *testing.T) 
 	if outlined.Rasterize(outSz, 1, color.White) != nil {
 		t.Fatal("outlined text should return nil")
 	}
+
+	// Non-finite and oversized dimensions return nil cleanly without panicking.
+	for _, bad := range []ggui.Size{
+		ggui.Sz(math.NaN(), 20),
+		ggui.Sz(math.Inf(1), 20),
+		ggui.Sz(20, math.Inf(1)),
+		ggui.Sz(65536, 65536),
+		ggui.Sz(16384, 16384),
+	} {
+		if got := txt.Rasterize(bad, 1, color.White); got != nil {
+			t.Fatalf("Rasterize(%v) = non-nil, want nil", bad)
+		}
+	}
 }

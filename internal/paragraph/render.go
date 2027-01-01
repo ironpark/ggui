@@ -188,12 +188,19 @@ func Render(s string, st Style, col color.Color, maxWidth float64) *image.RGBA {
 	return img
 }
 
+const (
+	maxRenderLinesDim    = 16384
+	maxRenderLinesPixels = 16 * 1024 * 1024 // 64 MiB RGBA cap
+)
+
 // RenderLines draws pre-laid-out lines in st and col on the CPU into a w×h
 // premultiplied RGBA image. Each line i starts horizontally at xs[i] and its
 // top is at ys[i] in pixels; baselines sit HAscent below ys[i], matching
-// go-text's text.Draw. Returns nil when w <= 0, h <= 0, or lines is empty.
+// go-text's text.Draw. Returns nil when w <= 0, h <= 0, dimensions exceed
+// bounds, or lines is empty.
 func RenderLines(lines []string, xs, ys []float64, st Style, col color.Color, w, h int) *image.RGBA {
-	if w <= 0 || h <= 0 || len(lines) == 0 || len(xs) < len(lines) || len(ys) < len(lines) || col == nil {
+	if w <= 0 || h <= 0 || w > maxRenderLinesDim || h > maxRenderLinesDim || w > maxRenderLinesPixels/h ||
+		len(lines) == 0 || len(xs) < len(lines) || len(ys) < len(lines) || col == nil {
 		return nil
 	}
 	sc := renderPool.Get().(*renderScratch)
@@ -214,8 +221,9 @@ func RenderLines(lines []string, xs, ys []float64, st Style, col color.Color, w,
 	r.init(sc, st, mayEmoji)
 	sc.runsBuf = sc.runsBuf[:0]
 	sc.glyphsUsed = 0
-	if totalLen > 0 && cap(sc.glyphsBuf) < totalLen {
-		sc.glyphsBuf = make([]shaping.Glyph, 0, totalLen)
+	prealloc := min(totalLen, maxRenderScratchGlyph)
+	if prealloc > 0 && cap(sc.glyphsBuf) < prealloc {
+		sc.glyphsBuf = make([]shaping.Glyph, 0, prealloc)
 	}
 
 	m := r.face.Metrics()

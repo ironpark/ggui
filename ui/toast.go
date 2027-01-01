@@ -145,7 +145,8 @@ func (t ToastEntry) Loading() ToastEntry {
 func (t ToastEntry) Destructive() ToastEntry { return t.Error() }
 
 // Countdown draws a thin bar along the notice's bottom edge that empties
-// as its lifetime runs out. The bar is painted every frame while it runs.
+// as its lifetime runs out. When supported, the bar is offloaded to the OS
+// compositor; otherwise it is painted each frame while it runs.
 func (t ToastEntry) Countdown() ToastEntry { t.countdown = true; return t }
 
 // Action adds a button that dismisses the toast before running fn.
@@ -437,6 +438,9 @@ func (w *toastOverlayWidget) offloadCountdownBar(dst *ggui.Canvas, card ggui.Rec
 	}
 	fullBar := ggui.Rct(card.Origin.Add(ggui.Pt(inset, card.Size.H-t.Space/2-thick)), ggui.Sz(fullW, thick))
 	scale := dst.Scale()
+	if !(scale > 0) || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		return false
+	}
 	pxW := int(math.Ceil((fullBar.Origin.X+fullBar.Size.W)*scale)) - int(math.Floor(fullBar.Origin.X*scale))
 	pxH := int(math.Ceil((fullBar.Origin.Y+fullBar.Size.H)*scale)) - int(math.Floor(fullBar.Origin.Y*scale))
 	if pxW <= 0 || pxH <= 0 {
@@ -512,18 +516,10 @@ type toastMark struct {
 	loopID  uint64
 }
 
-var toastMarkLoopSlot = ggui.NewSlot[uint64]("toast mark loop id")
-
-func (m *toastMark) nativeLoopID(dst *ggui.Canvas, r ggui.Rect) uint64 {
-	anchor := ggui.Anchor{Rect: r}
+func (m *toastMark) nativeLoopID() uint64 {
 	if m.loopID == 0 {
-		if prev, ok := dst.Retained(anchor, toastMarkLoopSlot); ok && prev != 0 {
-			m.loopID = prev
-		} else {
-			m.loopID = ggui.NextNativeLoopID()
-		}
+		m.loopID = ggui.NextNativeLoopID()
 	}
-	dst.Retain(anchor, toastMarkLoopSlot, m.loopID)
 	return m.loopID
 }
 
@@ -553,7 +549,7 @@ func (m *toastMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	phase := 0.0
 	if m.kind == ToastLoading && !m.reduced && !dst.Visible(r).Empty() {
 		if dst.SupportsNativeLoop() {
-			if at, spec, ok := spinnerLoopSpec(dst, m.env, r, col, func(at ggui.Rect) uint64 { return m.nativeLoopID(dst, at) }); ok && dst.NativeLoop(at, spec) {
+			if at, spec, ok := spinnerLoopSpec(dst, m.env, r, col, func(ggui.Rect) uint64 { return m.nativeLoopID() }); ok && dst.NativeLoop(at, spec) {
 				return
 			}
 		}

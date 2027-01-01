@@ -18,6 +18,7 @@ const (
 	shimmerMargin   = 40.0 // sweep starts at -40 and ends at w+40
 	shimmerMaxPxW   = 4096
 	shimmerMaxPxH   = 1024
+	shimmerMaxBytes = 4096
 )
 
 type shimmerKey struct {
@@ -38,29 +39,37 @@ type shimmerState struct {
 	ids       [4]uint64
 	spriteID  uint64
 	spriteVer uint64
+	tag       string
 	key       shimmerKey
 	sprite    *image.RGBA
 }
 
-var shimmerRetainedSlot = ggui.NewSlot[*shimmerState]("chat shimmer state")
+var (
+	traceShimmerSlot      = ggui.NewSlot[*shimmerState]("chat trace shimmer state")
+	attachmentShimmerSlot = ggui.NewSlot[*shimmerState]("chat attachment shimmer state")
+)
 
 func (s *shimmerState) releaseSprite() {
 	s.sprite = nil
 }
 
-func (s *shimmerState) adoptIDs(dst *ggui.Canvas, r ggui.Rect) {
+func (s *shimmerState) adoptIDs(dst *ggui.Canvas, r ggui.Rect, slot ggui.Slot[*shimmerState], tag string) {
 	anchor := ggui.Anchor{Rect: r}
 	if s.ids[0] == 0 {
-		if prev, ok := dst.Retained(anchor, shimmerRetainedSlot); ok && prev != nil && prev.ids[0] != 0 {
+		if prev, ok := dst.Retained(anchor, slot); ok && prev != nil && prev.ids[0] != 0 && prev.tag == tag {
+			// Move ownership out of prev so a still-living widget that moved to
+			// another rect cannot share compositor layer or sprite IDs with s.
 			*s = *prev
+			*prev = shimmerState{}
 		} else {
 			for i := range s.ids {
 				s.ids[i] = ggui.NextNativeLoopID()
 			}
 			s.spriteID = ggui.NextNativeLoopID()
+			s.tag = tag
 		}
 	}
-	dst.Retain(anchor, shimmerRetainedSlot, s)
+	dst.Retain(anchor, slot, s)
 }
 
 // paint moves a highlight across text already painted over r in base: a band
@@ -68,18 +77,23 @@ func (s *shimmerState) adoptIDs(dst *ggui.Canvas, r ggui.Rect) {
 // two seconds. When the surface supports MotionLayer with ClipFade it hands
 // the sweeping band to the OS compositor; otherwise it falls back to stepped
 // GPU bands on loopStep.
-func (s *shimmerState) paint(dst *ggui.Canvas, text *widget.TextWidget, r ggui.Rect, base, highlight color.Color) {
+func (s *shimmerState) paint(dst *ggui.Canvas, text *widget.TextWidget, r ggui.Rect, base, highlight color.Color, slot ggui.Slot[*shimmerState], tag string) {
 	if r.Size.W <= 0 || r.Size.H <= 0 || text == nil {
 		return
 	}
-	if s.offload(dst, text, r, highlight) {
+	if s.offload(dst, text, r, highlight, slot, tag) {
 		return
 	}
 	paintShimmer(dst, text, r, base, highlight)
 }
 
-func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui.Rect, highlight color.Color) bool {
+func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui.Rect, highlight color.Color, slot ggui.Slot[*shimmerState], tag string) bool {
 	if !dst.SupportsOffload() || !dst.SupportsOffloadClipFade() {
+		return false
+	}
+	content := text.String()
+	if len(content) > shimmerMaxBytes {
+		s.releaseSprite()
 		return false
 	}
 	scale := dst.Scale()
@@ -95,14 +109,14 @@ func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui
 	if atW <= 0 || atH <= 0 || spriteW <= 0 || spriteH <= 0 || spriteW > shimmerMaxPxW || spriteH > shimmerMaxPxH {
 		return false
 	}
-	s.adoptIDs(dst, r)
+	s.adoptIDs(dst, r, slot, tag)
 	if !dst.CanOffload(r, s.ids[0]) {
 		return false
 	}
 
 	col := color.NRGBAModel.Convert(highlight).(color.NRGBA)
 	key := shimmerKey{
-		content:   text.String(),
+		content:   content,
 		truncated: text.Truncated(),
 		w:         spriteW,
 		h:         spriteH,
@@ -130,6 +144,7 @@ func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui
 	} else {
 		img := text.Rasterize(r.Size, scale, col)
 		if img == nil {
+			s.releaseSprite()
 			return false
 		}
 		s.sprite = img
@@ -146,6 +161,8 @@ func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui
 	bandX1 := bandX0 + bandW
 	dx := int(math.Round(r.Origin.X*scale)) - atMinX
 	dy := int(math.Round(r.Origin.Y*scale)) - atMinY
+	clipW := max(atW, dx+spriteW)
+	clipH := max(atH, dy+spriteH)
 	begin := ggui.FrameTime().Truncate(shimmerPeriod)
 
 	var onUploaded func()
@@ -160,8 +177,8 @@ func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui
 			{
 				ID:     s.ids[1],
 				Parent: s.ids[0],
-				Frame:  image.Rect(0, 0, atW, atH),
-				Clip:   image.Rect(0, 0, atW, atH),
+				Frame:  image.Rect(0, 0, clipW, clipH),
+				Clip:   image.Rect(0, 0, clipW, clipH),
 				Tracks: []ggui.MotionTrack{{
 					Property: ggui.MotionTranslateX,
 					Values:   []float32{0, sweep},
@@ -174,7 +191,7 @@ func (s *shimmerState) offload(dst *ggui.Canvas, text *widget.TextWidget, r ggui
 			{
 				ID:       s.ids[2],
 				Parent:   s.ids[1],
-				Frame:    image.Rect(bandX0, 0, bandX1, atH),
+				Frame:    image.Rect(bandX0, 0, bandX1, clipH),
 				ClipFade: ggui.MotionInsets{Left: float32(bandHalf), Right: float32(bandHalf)},
 				Tracks: []ggui.MotionTrack{{
 					Property: ggui.MotionOpacity,

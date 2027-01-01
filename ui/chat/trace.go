@@ -530,7 +530,9 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		if r.step.Status == TraceRunning && !r.reduced {
 			if visible := dst.Visible(header); visible.Size.W > 0 && visible.Size.H > 0 {
 				r.shimmering = true
-				r.shimmer.paint(dst, r.title, titleRect, ink, t.Fg)
+				r.shimmer.paint(dst, r.title, titleRect, ink, t.Fg, traceShimmerSlot, r.id)
+			} else {
+				r.shimmer.releaseSprite()
 			}
 		} else {
 			r.shimmer.releaseSprite()

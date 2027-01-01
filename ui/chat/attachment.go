@@ -436,7 +436,7 @@ func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			// A moving highlight across the glyphs, rather than pulsing the
 			// whole card: from the foreground toward the muted one, which
 			// reads on the card surface whichever way the theme runs.
-			a.shimmer.paint(inner, a.titleText.text, titleRect, t.Fg, t.MutedFg)
+			a.shimmer.paint(inner, a.titleText.text, titleRect, t.Fg, t.MutedFg, attachmentShimmerSlot, a.title)
 		} else {
 			a.shimmer.releaseSprite()
 		}
