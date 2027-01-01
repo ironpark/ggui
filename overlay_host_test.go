@@ -911,3 +911,52 @@ func TestScrimResolvesInPresenterEnv(t *testing.T) {
 		t.Fatalf("alpha=0 scrim unexpectedly emitted FillRect with rgba=%#x", got)
 	}
 }
+
+// A dismissed overlay with a Leave is seen for a while, and has gone for
+// everything else at once.
+func TestOverlayLeave(t *testing.T) {
+	t.Parallel()
+	for _, reduced := range []bool{false, true} {
+		p := NewProbe(sized(300, 200), Sz(300, 200))
+		defer p.Close()
+		p.SetReducedMotion(reduced)
+		p.Advance(0)
+		var gone, disposed int
+		var shown OverlayHandle
+		p.Do(func(u UI) {
+			shown = u.Present(NewOverlay(OverlaySpec{
+				Layer: LayerModal, Modal: true, TrapFocus: true, DismissOnEsc: true,
+				Scrim:     color.NRGBA{A: 0x80},
+				Leave:     OverlayLeave{Duration: 200 * time.Millisecond, Scale: .9, Scrim: 100 * time.Millisecond},
+				OnDismiss: func() { gone++ },
+				Build: func(func()) Widget {
+					return Component(func(Build) Widget {
+						reactive.OnCleanup(func() { disposed++ })
+						return sized(100, 50)
+					})
+				},
+			}))
+		})
+		p.Frame()
+		p.Key("escape")
+		if gone != 1 || shown.Active() {
+			t.Fatalf("reduced %v: dismissed %d times, active %v", reduced, gone, shown.Active())
+		}
+		if len(p.overlays.entries) != 0 {
+			t.Errorf("reduced %v: %d overlays are up", reduced, len(p.overlays.entries))
+		}
+		want := 1
+		if reduced {
+			want = 0
+		}
+		p.Advance(100 * time.Millisecond)
+		if got := len(p.overlays.leaving); got != want || disposed != 1-want {
+			t.Errorf("reduced %v: %d leave, disposed %d times", reduced, got, disposed)
+		}
+		p.Advance(150 * time.Millisecond)
+		p.Frame()
+		if len(p.overlays.leaving) != 0 || disposed != 1 {
+			t.Errorf("reduced %v: in the end %d leave, disposed %d times", reduced, len(p.overlays.leaving), disposed)
+		}
+	}
+}

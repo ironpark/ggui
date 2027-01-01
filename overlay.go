@@ -40,7 +40,26 @@ type OverlaySpec struct {
 	DismissOnScrim bool          // clicking scrim closes overlay
 	Duration       time.Duration // >0: FrameClock-driven auto-expiration (e.g. Toast)
 	OnDismiss      func()
+	Leave          OverlayLeave // how it goes once it is dismissed
 	Build          func(close func()) Widget
+}
+
+// OverlayLeave is how an overlay goes once it is dismissed: what it showed
+// fades out, and shrinks where Scale says so, beneath the overlays that are
+// still up. It has gone for everything else by then: OnDismiss has run, the
+// handle is not Active, and it takes no input, no focus and no keys. The
+// zero value takes it off at once, as does reduced motion, and the window or
+// the component that presented it going away.
+type OverlayLeave struct {
+	// Duration is how long what it showed is still seen.
+	Duration time.Duration
+	// Easing is the curve of the fade and the scale, EaseOut when nil.
+	Easing Easing
+	// Scale is the size it shrinks to about the middle of the window. 0
+	// leaves it at its size.
+	Scale float64
+	// Scrim is how long the scrim takes to fade, Duration when it is 0.
+	Scrim time.Duration
 }
 
 // OverlaySeal is embedded by external packages (such as package ui) to seal
@@ -168,6 +187,7 @@ func (w *Window) SetOverlay(o CanvasOverlay) { w.overlay = o }
 type overlayHost struct {
 	loop      *frameLoop
 	entries   []*overlayEntry
+	leaving   []*overlayEntry // dismissed, and still seen for their Leave
 	layoutBuf []*overlayEntry
 	paintBuf  []*overlayEntry
 	nextID    uint64
@@ -197,6 +217,7 @@ type overlayEntry struct {
 	noticeOffset     float64
 	building         bool
 	dismissed        bool
+	left             time.Time // when it was dismissed, while it leaves
 	pendingOnClose   bool
 	pendingOnDismiss bool
 	expiresAt        time.Time
@@ -257,7 +278,7 @@ func (h *overlayHost) init(l *frameLoop) {
 }
 
 func (h *overlayHost) active() bool {
-	return len(h.entries) > 0
+	return len(h.entries) > 0 || len(h.leaving) > 0
 }
 
 func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackEnv Env, hasFallback bool, onClose func()) *overlayEntry {
@@ -497,7 +518,9 @@ func (h *overlayHost) remove(e *overlayEntry, fireOnClose, fireOnDismiss bool) {
 	}
 	h.entries = slices.DeleteFunc(h.entries, func(x *overlayEntry) bool { return x == e })
 	h.markChanged()
-	e.disposeAll()
+	if !fireOnDismiss || !h.startLeaving(e) {
+		e.disposeAll()
+	}
 	if fireOnClose && e.onClose != nil {
 		e.onClose()
 	}
@@ -506,7 +529,33 @@ func (h *overlayHost) remove(e *overlayEntry, fireOnClose, fireOnDismiss bool) {
 	}
 }
 
+// startLeaving keeps e, which was just dismissed, to be seen for its Leave,
+// and reports whether it does.
+func (h *overlayHost) startLeaving(e *overlayEntry) bool {
+	l := h.loop
+	if e.spec.Leave.Duration <= 0 || l == nil || l.closed || e.widget == nil || e.paintViewport.Empty() {
+		return false
+	}
+	if e.resolvedValid && e.resolvedEnv.ReducedMotion() || l.world().reducedMotionActive() {
+		return false
+	}
+	clk := &l.world().frame
+	e.left = clk.raw()
+	h.leaving = append(h.leaving, e)
+	clk.requestWake(e.leaves())
+	return true
+}
+
+// leaves is when nothing of an overlay that leaves is seen any more.
+func (e *overlayEntry) leaves() time.Time {
+	return e.left.Add(max(e.spec.Leave.Duration, e.spec.Leave.Scrim))
+}
+
 func (h *overlayHost) close() {
+	for _, e := range h.leaving {
+		e.disposeAll()
+	}
+	h.leaving = nil
 	if len(h.entries) == 0 {
 		return
 	}
@@ -524,6 +573,14 @@ func (h *overlayHost) close() {
 }
 
 func (h *overlayHost) expire(now time.Time) bool {
+	h.leaving = slices.DeleteFunc(h.leaving, func(e *overlayEntry) bool {
+		gone := !now.Before(e.leaves())
+		if gone {
+			e.disposeAll()
+			h.markChanged()
+		}
+		return gone
+	})
 	if len(h.entries) == 0 {
 		return false
 	}
@@ -541,6 +598,11 @@ func (h *overlayHost) expire(now time.Time) bool {
 
 func (h *overlayHost) nextExpiry() time.Time {
 	var earliest time.Time
+	for _, e := range h.leaving {
+		if at := e.leaves(); earliest.IsZero() || at.Before(earliest) {
+			earliest = at
+		}
+	}
 	for _, e := range h.entries {
 		if e.dismissed || e.expiresAt.IsZero() {
 			continue
@@ -625,6 +687,9 @@ func (h *overlayHost) layoutEntry(e *overlayEntry, size Size, env Env) {
 }
 
 func (h *overlayHost) layout(size Size, baseEnv Env) {
+	for _, e := range h.leaving {
+		h.layoutEntry(e, size, e.resolveEnv(baseEnv, 0))
+	}
 	if len(h.entries) == 0 {
 		return
 	}
@@ -670,7 +735,7 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 }
 
 func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
-	if len(h.entries) == 0 {
+	if !h.active() {
 		return
 	}
 	f := c.fs()
@@ -686,6 +751,13 @@ func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
 		clock = &activeWorld().frame
 	}
 	savedCur := f.cur
+	for _, e := range h.leaving {
+		env := e.resolveEnv(baseEnv, 0)
+		f.cur = regionCursor{}
+		f.openOverlay(clock)
+		h.paintLeaving(c.Inert(), e, viewport, env)
+		f.closeOverlay(clock)
+	}
 	snapshot := append(h.paintBuf[:0], h.entries...)
 	h.paintBuf = nil
 	defer func() {
@@ -757,6 +829,41 @@ func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env 
 		c.onOverlayEscape(e.closeFn)
 	}
 	e.paintBody(c)
+}
+
+// paintLeaving paints what an overlay that was dismissed showed, as far as
+// it has faded. c takes no input.
+func (h *overlayHost) paintLeaving(c *Canvas, e *overlayEntry, viewport Rect, env Env) {
+	defer enterEnv(env).leave()
+	leave := e.spec.Leave
+	past := Now().Sub(e.left) // and a frame for the next step
+	part := func(of time.Duration) float64 { return min(1, max(0, float64(past)/float64(of))) }
+	if e.spec.Scrim != nil {
+		over := leave.Scrim
+		if over <= 0 {
+			over = leave.Duration
+		}
+		if scrim, at := ResolveColor(e.spec.Scrim, env), part(over); scrim != nil && at < 1 {
+			c.Layer(LayerOptions{Fade: at}, func(layer *Canvas) { layer.FillRect(viewport, scrim) })
+		}
+	}
+	at := part(leave.Duration)
+	if at >= 1 {
+		return
+	}
+	ease := leave.Easing
+	if ease == nil {
+		ease = EaseOut
+	}
+	o := LayerOptions{Fade: ease(at)}
+	if leave.Scale > 0 {
+		o.Scale = 1 + (leave.Scale-1)*o.Fade
+		o.About = viewport.Origin.Add(Pt(viewport.Size.W/2, viewport.Size.H/2))
+	}
+	c.Layer(o, func(layer *Canvas) {
+		layer.PaintSlot(e, 0, e.widget, overlayContentRect(e.spec, e.size, viewport))
+		layer.paintOverlays()
+	})
 }
 
 func overlayContentRect(spec OverlaySpec, size Size, viewport Rect) Rect {
