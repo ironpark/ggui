@@ -61,6 +61,7 @@ type ScrollWidget struct {
 	horizontal       bool
 	gutter           bool // the bar has a lane of its own beside the content
 	lane             float64
+	grab             float64 // how far from its edge the thumb is grabbed at most, where set
 	speed            float64
 	bar              color.Color
 	barSet           bool
@@ -225,6 +226,21 @@ func (s *ScrollWidget) Gutter() *ScrollWidget {
 	s.gutter = true
 	return s
 }
+
+// InternalScrollLane is how wide the lane is that a vertical scroll under env
+// has its bar in, beside content that keeps pad free there: pad where the bar
+// fits in it, and else as much as the thumb is grabbed across.
+func InternalScrollLane(env ggui.Env, pad float64, _ widgetseal.Token) float64 {
+	s := env.ScrollStyle()
+	if pad >= max(s.Thickness, s.HoverThickness)+2*s.Margin {
+		return pad
+	}
+	return thumbGrabWidth(s)
+}
+
+// InternalLane keeps the thumb from being grabbed outside the lane of
+// InternalScrollLane.
+func (s *ScrollWidget) InternalLane(px float64, _ widgetseal.Token) { s.grab = px }
 
 // Speed sets how many pixels one unit of a wheel moves, in place of what
 // the platform scrolls for it, which is the default and what its other
@@ -437,7 +453,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		style := env.ScrollStyle()
 		// As wide as the thumb is grabbed across, so that no press on
 		// the content lands on the bar; see thumbRects.
-		s.lane = max(10, max(style.Thickness, style.HoverThickness)+2*style.Margin)
+		s.lane = thumbGrabWidth(style)
 	}
 	s.unboundedAxis = ""
 	if s.horizontal {
@@ -792,6 +808,10 @@ func (s *ScrollWidget) paintBar(dst *ggui.Canvas, r ggui.Rect) {
 	at := (track - thumb) * s.position() / maxOff
 	var visual ggui.Rect
 	visual, s.thumbHit = thumbRects(style, r, s.horizontal, at, thumb, amount)
+	if over := s.thumbHit.Size.W - s.grab; s.grab > 0 && !s.horizontal && over > 0 {
+		s.thumbHit.Origin.X += over
+		s.thumbHit.Size.W -= over
+	}
 	// Register after the content so grabbing the thumb never activates a row.
 	dst.HitPointer(s.thumbHit, scrollThumb{s})
 	dst.HitCursor(s.thumbHit, ggui.CursorShapePointer)
@@ -805,7 +825,7 @@ func (s *ScrollWidget) paintBar(dst *ggui.Canvas, r ggui.Rect) {
 // style as Env.ScrollStyle returns it.
 func thumbRects(s ggui.ScrollStyle, r ggui.Rect, horizontal bool, at, thumb, amount float64) (visual, hit ggui.Rect) {
 	thickness := s.Thickness + (s.HoverThickness-s.Thickness)*amount
-	hitWidth := max(10, max(s.Thickness, s.HoverThickness)+2*s.Margin)
+	hitWidth := thumbGrabWidth(s)
 	if horizontal {
 		visual = ggui.Rct(ggui.Pt(r.Origin.X+at, r.Origin.Y+r.Size.H-thickness-s.Margin), ggui.Sz(thumb, thickness))
 		hit = ggui.Rct(ggui.Pt(r.Origin.X+at, r.Origin.Y+max(0, r.Size.H-hitWidth)), ggui.Sz(thumb, min(hitWidth, r.Size.H)))
@@ -814,6 +834,11 @@ func thumbRects(s ggui.ScrollStyle, r ggui.Rect, horizontal bool, at, thumb, amo
 	visual = ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-thickness-s.Margin, r.Origin.Y+at), ggui.Sz(thickness, thumb))
 	hit = ggui.Rct(ggui.Pt(r.Origin.X+max(0, r.Size.W-hitWidth), r.Origin.Y+at), ggui.Sz(min(hitWidth, r.Size.W), thumb))
 	return visual, hit
+}
+
+// thumbGrabWidth is how far across a thumb is grabbed with s, a resolved style.
+func thumbGrabWidth(s ggui.ScrollStyle) float64 {
+	return max(10, max(s.Thickness, s.HoverThickness)+2*s.Margin)
 }
 
 // A separate handler keeps the thumb from being treated as a second scroll

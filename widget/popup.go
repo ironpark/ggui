@@ -160,12 +160,18 @@ func (p *PopupWidget) PlacedSide() PopupSide { return p.placed }
 // SpareHeight sets how much of the window's height the content leaves free
 // at least, however much there is beside the anchor: with 96 it is never
 // higher than the window less 96, and scrolls or is cut off past that. None
-// by default, where CollisionPadding alone limits it. Negative values are
-// clamped to zero.
+// by default, where CollisionPadding alone limits it. In a window so low
+// that this would leave the content less than a quarter of it, it has that
+// quarter. Negative values are clamped to zero.
 func (p *PopupWidget) SpareHeight(px float64) *PopupWidget {
 	defer property.Watch(&p.props, &p.spare)()
 	p.spare = xutil.NonNegFinite(px)
 	return p
+}
+
+// most is how high the content may be in a window of height.
+func (p *PopupWidget) most(height float64) float64 {
+	return max(height-p.spare, height/4)
 }
 
 // Modal controls focus trapping and outside-click interception. The default
@@ -605,7 +611,7 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 	if screen.H != ggui.Unbounded {
 		// Measure within the largest available vertical side so virtualized
 		// lists inside a scrolling popup never see an unbounded viewport.
-		most := max(screen.H-p.spare, 0)
+		most := p.most(screen.H)
 		room, other = min(room, most), min(other, most)
 		probeH = max(room, other, 0)
 	}
@@ -639,7 +645,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	edge := p.edge
 	maxH := ggui.Unbounded
 	if screen.H != ggui.Unbounded {
-		maxH = max(screen.H-max(2*edge, p.spare), 0)
+		maxH = max(min(screen.H-2*edge, p.most(screen.H)), 0)
 	}
 	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	probeW := ggui.Unbounded
