@@ -127,7 +127,7 @@ var uiConstructors = map[string]bool{
 	"Item": true, "ItemGroup": true, "ItemSeparator": true,
 	"Kbd": true, "KbdGroup": true, "ListBox": true, "Markdown": true, "MarkdownPage": true,
 	"Menu": true, "MenuCheck": true, "MenuItem": true, "MenuLabel": true,
-	"MenuRadio": true, "MenuRadioGroup": true, "MenuSeparator": true, "MenuWith": true,
+	"MenuRadio": true, "MenuRadioGroup": true, "MenuSeparator": true, "MenuSlider": true, "MenuWith": true,
 	"Menubar": true, "Mono": true, "MonoOf": true, "Monof": true,
 	"NativeContextMenu": true, "NativeContextMenuAt": true, "NativeContextMenuFunc": true,
 	"NativeSelect": true, "NavigationMenu": true, "NavigationMenuItem": true,
