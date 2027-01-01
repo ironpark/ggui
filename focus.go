@@ -209,9 +209,13 @@ func (in *inputState) focus(r *hitRegion, keyboard bool) {
 	}
 	var nextKey KeyHandler
 	var nextFull Rect
+	var holders []Revealer
 	if r != nil {
 		nextKey = r.key
 		nextFull = r.full
+		if keyboard {
+			holders = in.holders(r)
+		}
 	}
 
 	// Update focus generation and state before firing callbacks so re-entrant
@@ -238,7 +242,9 @@ func (in *inputState) focus(r *hitRegion, keyboard bool) {
 		ev := KeyEvent{Kind: KeyFocus}
 		if keyboard {
 			ev.Key = KeyTab
-			in.reveal(nextFull)
+			for _, v := range holders {
+				v.Reveal(nextFull)
+			}
 			if in.focusGen != gen {
 				return
 			}
@@ -263,6 +269,19 @@ func (in *inputState) keyRegions() []int32 {
 		x.keyRegionsReady = true
 	}
 	return in.keyRegionIdx
+}
+
+// holders are the Revealers r is inside, the nearest first. Where r is
+// beside one, as a field under a transcript is, its place alone does not
+// tell: it is as far down as a row that is scrolled out of view.
+func (in *inputState) holders(r *hitRegion) []Revealer {
+	var out []Revealer
+	for p := r.parent; p > 0 && int(p) <= len(in.regions); p = in.regions[p-1].parent {
+		if v, ok := in.regions[p-1].pointer.(Revealer); ok {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // reveal asks every Revealer painted to scroll target into view; each
