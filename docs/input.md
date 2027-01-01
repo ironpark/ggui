@@ -602,6 +602,7 @@ registers as the row's, and before letting a row go asks
 or a touch being dragged, as of the last input dispatched. A row the user
 is typing in, or dragging, is then not disposed under them as it scrolls
 away. The group is compared as a map key: a pointer to the row's state.
+To keep a press across rebuilds, use a stable pointer or other stable comparable key for the group, or give the handler a `HitID`.
 
 ## Keeping interaction state across rebuilds
 

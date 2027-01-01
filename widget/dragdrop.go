@@ -133,6 +133,7 @@ func (d *DragSourceWidget[T]) DragMoved(at, grab ggui.Point) {
 // DragEnded implements Draggable.
 func (d *DragSourceWidget[T]) DragEnded(dropped bool) {
 	d.dragging = false
+	ggui.EndParentLayoutIn(d.env, d) // no preview slot remains in use
 	if d.onEnd != nil {
 		d.onEnd(dropped)
 	}
@@ -140,8 +141,12 @@ func (d *DragSourceWidget[T]) DragEnded(dropped bool) {
 
 // Adopt implements Adopter: a source rebuilt mid-drag carries on with it.
 func (d *DragSourceWidget[T]) Adopt(prev any) {
-	if p, ok := prev.(*DragSourceWidget[T]); ok && p.dragging {
-		d.dragging, d.at, d.grab = true, p.at, p.grab
+	if p, ok := prev.(*DragSourceWidget[T]); ok && p != d {
+		if p.dragging {
+			d.dragging, d.at, d.grab = true, p.at, p.grab
+		}
+		// The rebuilt source measures its preview under its own pointer.
+		ggui.EndParentLayoutIn(p.env, p)
 	}
 }
 

@@ -59,7 +59,7 @@ type PopupWidget struct {
 	restore         bool
 	focusContent    bool
 	id              any
-	scrimID         *byte // identity of an open modal across adoption
+	scrimID         any // identity of an open modal across adoption
 	point           *ggui.Point
 
 	env         ggui.Env
@@ -239,14 +239,16 @@ func (p *PopupWidget) Gap(v float64) *PopupWidget {
 // its open state. Without one the anchor's Rect identifies it.
 func (p *PopupWidget) Key(k any) *PopupWidget { p.id = k; return p }
 
-// The anchor can occupy the popup's entire rectangle and be the
-// handler found by Adopt. A binding identifies the popup even then.
+// Keep the adopted identity even when a rebuild creates a new binding.
+// A stable binding also identifies a popup when its anchor fills the
+// entire rectangle and is the handler found by Adopt.
 func (p *PopupWidget) modalScrimID() any {
-	if p.bound != nil {
-		return reactive.BindingKey(p.bound)
-	}
 	if p.scrimID == nil {
-		p.scrimID = new(byte)
+		if p.bound != nil {
+			p.scrimID = reactive.BindingKey(p.bound)
+		} else {
+			p.scrimID = new(byte)
+		}
 	}
 	return p.scrimID
 }

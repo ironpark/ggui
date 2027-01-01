@@ -239,6 +239,39 @@ func TestModalPopupRebuildDuringOpenerPress(t *testing.T) {
 	}
 }
 
+func TestModalPopupInlineBindingDuringOpenerPress(t *testing.T) {
+	for _, mode := range []string{"keyed anchor", "external opener"} {
+		t.Run(mode, func(t *testing.T) {
+			open, rebuild := ggui.State(false), ggui.State(false)
+			taps, builds := 0, 0
+			opener := Tap(EmptyBox().Size(100, 40), func(ggui.UI) { taps++ }).OnDown(func(ggui.PointerEvent) {
+				ggui.RunAction(ggui.SetTo(open, true))
+			})
+			popup := ggui.View(rebuild, func(bool) ggui.Widget {
+				builds++
+				bound := ggui.Bind(func(r ggui.Read) bool { return r.Get(open) }, func(u ggui.UI, v bool) { u.Set(open, v) })
+				if mode == "keyed anchor" {
+					return Popup(opener, Text("popup")).BindOpen(bound).Key("panel")
+				}
+				return Popup(EmptyBox().Size(80, 30), Text("popup")).BindOpen(bound)
+			})
+			tree := Column(popup)
+			if mode == "external opener" {
+				tree = Column(opener, popup)
+			}
+			p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, tree), ggui.Sz(240, 180))
+			defer p.Close()
+			at := ggui.Pt(10, 15)
+			p.Press(at)
+			p.Set(rebuild, true)
+			p.Release(at)
+			if builds != 2 || taps != 1 || !p.Read(open) {
+				t.Fatalf("builds=%d taps=%d open=%t", builds, taps, p.Read(open))
+			}
+		})
+	}
+}
+
 func TestVirtualListDoesNotTapReplacementRow(t *testing.T) {
 	data := make([]int, 30)
 	for i := range data {
