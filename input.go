@@ -201,6 +201,13 @@ type TabStopper interface {
 	TabStop() bool
 }
 
+// TabStopAround is a KeyHandler around others that Tab stops at only where
+// nothing inside its region is a stop: a context menu is reached from the
+// button it is for, and by itself around a picture.
+type TabStopAround interface {
+	TabStopAround() bool
+}
+
 // ChordClaimer is a KeyHandler that keeps chords from the runtime's own
 // bindings while it has the focus. A chord it claims skips everything that
 // would otherwise take it before the handler sees it -- Tab's focus

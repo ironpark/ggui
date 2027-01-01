@@ -1,6 +1,10 @@
 package ggui
 
-import "github.com/ironpark/ggui/internal/xutil"
+import (
+	"slices"
+
+	"github.com/ironpark/ggui/internal/xutil"
+)
 
 // sameScope reports whether a and b belong to the same focus trap owner.
 func sameScope(a, b *focusScope) bool {
@@ -306,6 +310,30 @@ func (in *inputState) reveal(target Rect) {
 	}
 }
 
+// tabStop reports whether Tab stops at the key region at idx: see
+// TabStopper and TabStopAround.
+func (in *inputState) tabStop(idx int32, scope *focusScope) bool {
+	h := in.regions[idx].key
+	if t, ok := h.(TabStopper); ok && !t.TabStop() {
+		return false
+	}
+	if t, ok := h.(TabStopAround); !ok || !t.TabStopAround() {
+		return true
+	}
+	// What is inside a region is right after it in the list.
+	keys := in.keyRegions()
+	at, _ := slices.BinarySearch(keys, idx+1)
+	for _, i := range keys[at:] {
+		if !in.isAncestorOf(idx, i) {
+			break
+		}
+		if in.regions[i].inScope(scope) && in.tabStop(i, scope) {
+			return false
+		}
+	}
+	return true
+}
+
 // moveFocus steps focus through the key regions in paint order, wrapping
 // at the ends: Tab is dir 1, Shift+Tab is -1. While a focus scope is
 // showing, only its regions take part.
@@ -337,7 +365,7 @@ func (in *inputState) moveFocus(dir int) {
 			}
 			continue
 		}
-		if t, ok := r.key.(TabStopper); ok && !t.TabStop() {
+		if !in.tabStop(idx, scope) {
 			continue
 		}
 		if first == nil {

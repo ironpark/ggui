@@ -312,7 +312,10 @@ pointer, with placement adjusted to fit the window. Left clicks and scrolling
 continue to the wrapped content. Use `.Name("File actions")` for its accessible
 name; `.Disabled(true)` disables the menu while keeping the content usable.
 
-Tab focuses the wrapper, then Shift+F10, Enter or Space opens it. Up/Down wrap
+Shift+F10 and the menu key open the menu from whatever inside the content has
+the focus, which gets it back as the menu closes. Around content that Tab does
+not stop at, the wrapper is a stop itself, where Enter and Space open it too.
+Up/Down wrap
 through enabled items, Home/End jump to the first/last enabled item, and
 Enter/Space runs the highlighted action. Escape or an outside click closes it.
 Accessibility clients can expand/collapse the menu and press its items. Keep

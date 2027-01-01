@@ -18,6 +18,8 @@ type ContextMenuWidget struct {
 	at        *ggui.Point
 	localAt   ggui.Point
 	tookPress bool
+	opener    ggui.KeyHandler // what had the focus when the menu opened, if not the menu
+	wasOpen   bool
 	theme     *theme.Theme
 	words     *Strings // the Strings of the last layout
 
@@ -233,8 +235,7 @@ func (c *ContextMenuWidget) Act(a ggui.SemanticsAction) bool {
 	}
 	switch a.Kind {
 	case ggui.ActionPress, ggui.ActionExpand:
-		local := ggui.Pt(0, c.rect.Size.H)
-		return c.open(c.rect.Origin.Add(local), local, true)
+		return c.openAtFoot()
 	case ggui.ActionCollapse:
 		c.menu.hide()
 	default:
@@ -273,6 +274,10 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	c.rect = r
 	if !c.inter.IsInert() {
 		dst.HitKey(r, c)
+		dst.HitWithin(r, c)
+		if open && !c.wasOpen && !dst.HasFocus(c) {
+			c.opener = dst.Focused()
+		}
 	}
 	dst.Describe(r, c)
 	// A context menu inside another tells it where it is, in a frame whose
@@ -284,13 +289,26 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		c.inner = c.inner[:0]
 	}
 	dst.Enclose(c, func() { dst.Paint(c.Popup(), r) })
+	if !open && c.opener != nil {
+		// The menu took the keys from what is inside, which has them back
+		// unless they went elsewhere.
+		if c.wasOpen && dst.HasFocus(c) {
+			dst.RestoreFocus(c.opener)
+		}
+		c.opener = nil
+	}
+	c.wasOpen = open
 	// Secondary clicks take precedence over child controls, though not over
 	// a context menu inside this one, as a row's in a list that has its own;
 	// other events pass on.
 	if !c.inter.IsInert() {
 		dst.HitPointer(r, c)
 	}
-	c.inter.FocusRing(dst, r, th.Radius, th.Ring)
+	// A ring around the whole while its menu is used from inside it would
+	// move the eye off what the menu is for.
+	if c.opener == nil {
+		c.inter.FocusRing(dst, r, th.Radius, th.Ring)
+	}
 }
 
 // HandlePointer implements ggui.PointerHandler.
@@ -321,8 +339,33 @@ func (c *ContextMenuWidget) ConsumesKey(ev ggui.KeyEvent) bool {
 	if c.inter.IsInert() || ev.Kind != ggui.KeyPress {
 		return false
 	}
-	return ggui.Activates(ev) || (ev.Key == ggui.KeyF10 && ev.Mods.Shift) ||
+	return ggui.Activates(ev) || opensMenu(ev) ||
 		(c.Popup().IsOpen() && (navConsumes(ev, navVertical) || c.menu.consumes(ev)))
+}
+
+// TabStopAround implements ggui.TabStopAround: what is inside is the stop, and
+// the keys that open a menu do so from there. See HandleKeyWithin.
+func (c *ContextMenuWidget) TabStopAround() bool { return true }
+
+// opensMenu reports whether ev is a press that asks for the context menu of
+// what has the focus, whatever that is.
+func opensMenu(ev ggui.KeyEvent) bool {
+	return ev.Key == ggui.KeyF10 && ev.Mods == ggui.Mods{Shift: true} || ev.Key == ggui.KeyContextMenu && ev.Mods == ggui.Mods{}
+}
+
+// HandleKeyWithin implements ggui.KeyWithinHandler: Shift+F10 and the menu key
+// open the menu from what is inside.
+func (c *ContextMenuWidget) HandleKeyWithin(ev ggui.KeyEvent) bool {
+	if c.inter.IsInert() || ev.Kind != ggui.KeyPress || c.Popup().IsOpen() || !opensMenu(ev) {
+		return false
+	}
+	return c.openAtFoot()
+}
+
+// openAtFoot opens the menu under the content, its first row chosen.
+func (c *ContextMenuWidget) openAtFoot() bool {
+	local := ggui.Pt(0, c.rect.Size.H)
+	return c.open(c.rect.Origin.Add(local), local, true)
 }
 
 // HandleKey implements ggui.KeyHandler.
@@ -336,9 +379,8 @@ func (c *ContextMenuWidget) HandleKey(ev ggui.KeyEvent) {
 		return
 	}
 	if !c.Popup().IsOpen() {
-		if ggui.Activates(ev) || (ev.Key == ggui.KeyF10 && ev.Mods.Shift) {
-			local := ggui.Pt(0, c.rect.Size.H)
-			c.open(c.rect.Origin.Add(local), local, true)
+		if ggui.Activates(ev) || opensMenu(ev) {
+			c.openAtFoot()
 		}
 		return
 	}
@@ -355,6 +397,7 @@ func (c *ContextMenuWidget) Adopt(prev any) {
 		c.inter.Adopt(&p.inter)
 		if !c.inter.IsInert() {
 			c.tookPress = p.tookPress
+			c.opener, c.wasOpen = p.opener, p.wasOpen
 			if p.Popup().IsOpen() && p.at != nil {
 				c.at = p.at
 				c.localAt = p.localAt

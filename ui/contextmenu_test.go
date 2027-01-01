@@ -252,3 +252,51 @@ func TestContextMenuOpensBesideThePointerFourPixelsDown(t *testing.T) {
 		t.Fatalf("by the right edge the menu is at %v on side %v, want it ending at the pointer on the left", r, menu.Popup().PlacedSide())
 	}
 }
+
+// Tab stops at what a context menu is for rather than at the menu too, which
+// opens from there and gives the focus back.
+func TestContextMenuOpensFromWhatIsInside(t *testing.T) {
+	t.Parallel()
+	for _, key := range []struct {
+		name string
+		mods ggui.Mods
+		key  ggui.KeyboardKey
+	}{{"Shift+F10", ggui.Mods{Shift: true}, ggui.KeyF10}, {"the menu key", ggui.Mods{}, ggui.KeyContextMenu}} {
+		picked := ""
+		outer := ui.ContextMenu(widget.Column(
+			ui.ContextMenu(ui.Button("One", nil), ui.MenuItem("Open one", func(ggui.UI) { picked = "one" })),
+			ui.ContextMenu(widget.Text("Picture"), ui.MenuItem("Save", nil)).Name("Picture actions"),
+			ui.Button("Two", nil),
+		), ui.MenuItem("New", func(ggui.UI) { picked = "new" }))
+		p := ggui.NewProbe(outer, ggui.Sz(320, 300))
+		defer p.Close()
+		at := func(want string) {
+			t.Helper()
+			n, _ := p.Semantics().Focused()
+			if n.Name != want {
+				t.Fatalf("%s: the focus is on %q, not %q", key.name, n.Name, want)
+			}
+		}
+		for _, want := range []string{"One", "Picture actions", "Two", "One"} {
+			p.Type(ggui.Mods{}, ggui.KeyTab)
+			at(want)
+		}
+		p.Type(key.mods, key.key)
+		p.Type(ggui.Mods{}, ggui.KeyEscape)
+		p.Settle(time.Second)
+		at("One")
+		p.Type(key.mods, key.key)
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+		if picked != "one" {
+			t.Fatalf("%s in the first button ran %q", key.name, picked)
+		}
+		p.Settle(time.Second)
+		p.Type(ggui.Mods{Shift: true}, ggui.KeyTab)
+		at("Two")
+		p.Type(key.mods, key.key)
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+		if picked != "new" {
+			t.Fatalf("%s beside an inner menu ran %q", key.name, picked)
+		}
+	}
+}
