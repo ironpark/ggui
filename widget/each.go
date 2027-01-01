@@ -104,6 +104,7 @@ type eachEntry[T any, K comparable] struct {
 	item     ggui.StateValue[T]
 	position ggui.StateValue[int]
 	widget   ggui.Widget
+	trans    *TransitionWidget
 	dispose  func()
 	key      K
 	seen     uint64 // the last frame the entry was laid out
@@ -121,8 +122,7 @@ func (e *eachEntry[T, K]) GroupKey() any { return e.key }
 
 // transition returns the row's Transition, when EachKeyed wraps rows in one.
 func (e *eachEntry[T, K]) transition() *TransitionWidget {
-	t, _ := e.widget.(*TransitionWidget)
-	return t
+	return e.trans
 }
 
 func intEqual(a, b int) bool { return a == b }
@@ -205,6 +205,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 		}
 		t := f.transition(w)
 		t.id = eachRowKey[K]{e.key} // the row keeps its animation when it moves
+		e.trans = t
 		return t
 	}
 	// Every row lays out and paints in a slot of its own entry, not in the
@@ -725,6 +726,11 @@ func (f *EachWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.mount.Layout(c, env)
 	if len(f.items) == 0 && len(f.leaving) == 0 && f.empty != nil {
 		f.first, f.last = 0, 0
+		clear(f.children)
+		f.children = f.children[:0]
+		clear(f.childEntries)
+		f.childEntries = f.childEntries[:0]
+		f.childItem = f.childItem[:0]
 		clear(f.visible)
 		f.visible = f.visible[:0]
 		f.virtualRects = f.virtualRects[:0]

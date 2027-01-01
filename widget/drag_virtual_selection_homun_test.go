@@ -893,7 +893,7 @@ func dragDropActions() []stateful.ActionSpec[*dragDropSUT, dragDropModel] {
 				idx := a.Idx % len(items)
 				if a.Sem {
 					if idx < len(s.list.list.children) {
-						row := s.list.list.children[idx].(*reorderRow[dvsRow, int])
+						row := unwrapReorderRow[dvsRow, int](s.list.list.children[idx])
 						kind := ggui.ActionDecrement
 						if a.Down {
 							kind = ggui.ActionIncrement

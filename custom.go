@@ -592,14 +592,6 @@ func (n *leafNode) Paint(pc *Paint) {
 
 type stableID struct{ SlotScope }
 
-type stableEnvVal struct {
-	id         *stableID
-	owner      *reactive.Computation
-	outerCache *CachedWidget
-}
-
-var stableEnvKey = NewEnvKey[stableEnvVal]("stableIdentity")
-
 // StableWidget preserves a subtree's mount identity, Mount.Keep state, and
 // keyboard focus across structural nesting depth changes (such as switching
 // branches in Responsive or If). Construct one with Stable.
@@ -642,12 +634,12 @@ func (s StableWidget) Layout(c Constraints, env Env) Size {
 	}
 	owner := s.resolveOwner()
 	outerCache, _ := env.Get(cacheOwner)
-	leave := w.enterStableLayoutSlot(s.id, outerCache)
+	leave := w.enterScopeLayoutSlot(s.id, outerCache)
 	defer func() {
 		leave.Leave()
 		EndParentLayoutIn(env, s.id)
 	}()
-	innerEnv := env.With(stableEnvKey, stableEnvVal{id: s.id, owner: owner, outerCache: outerCache})
+	innerEnv := env.With(scopeBoundaryKey, &scopeBoundary{owner: owner, outerCache: outerCache})
 	return MeasureWidget(s.child, c, innerEnv)
 }
 
@@ -666,14 +658,14 @@ func (s StableWidget) Paint(dst *Canvas, r Rect) {
 
 // Baseline implements Baseliner: the child's.
 func (s StableWidget) Baseline() (float64, bool) {
-	leave := activeWorld().enterStableLayoutSlot(s.id, nil)
+	leave := activeWorld().enterScopeLayoutSlot(s.id, nil)
 	defer leave.Leave()
 	return BaselineOf(s.child)
 }
 
 // Vacant implements Vacant: the child's.
 func (s StableWidget) Vacant() bool {
-	leave := activeWorld().enterStableLayoutSlot(s.id, nil)
+	leave := activeWorld().enterScopeLayoutSlot(s.id, nil)
 	defer leave.Leave()
 	return IsVacant(s.child)
 }

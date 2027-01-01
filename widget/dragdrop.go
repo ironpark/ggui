@@ -475,9 +475,10 @@ func (l *ReorderableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			// window lies under whatever is drawn there instead.
 			if keyed && rc.Contains(focus) && (!clipped || clip.Contains(focus)) {
 				keyed = false
-				row := child.(*reorderRow[T, K])
-				dst.Shortcut(reorderUp, func() { row.moveBy(-1) })
-				dst.Shortcut(reorderDown, func() { row.moveBy(1) })
+				if row := unwrapReorderRow[T, K](child); row != nil {
+					dst.Shortcut(reorderUp, func() { row.moveBy(-1) })
+					dst.Shortcut(reorderDown, func() { row.moveBy(1) })
+				}
 			}
 			if st.reveal != nil && *st.reveal == k {
 				dst.RequestReveal(ggui.Rct(r.Origin.Add(f.rects[i].Origin), f.rects[i].Size))
@@ -617,10 +618,24 @@ func (l *ReorderableWidget[T, K]) drawn() map[K]float64 {
 	return at
 }
 
+func unwrapReorderRow[T any, K comparable](w ggui.Widget) *reorderRow[T, K] {
+	for w != nil {
+		if row, ok := w.(*reorderRow[T, K]); ok {
+			return row
+		}
+		p, ok := w.(ggui.ProxyWidget)
+		if !ok {
+			return nil
+		}
+		w = p.ProxyChild()
+	}
+	return nil
+}
+
 // paintRow paints one row as a list item that knows its place and offers
 // the move actions, which reach the row.
 func (l *ReorderableWidget[T, K]) paintRow(dst *ggui.Canvas, e *eachEntry[T, K], w ggui.Widget, rc ggui.Rect, i, n int) {
-	row := w.(*reorderRow[T, K])
+	row := unwrapReorderRow[T, K](w)
 	row.index, row.count = i, n
 	dst.DescribeNode(rc, row, func(dst *ggui.Canvas) { dst.PaintSlot(e, 0, w, rc) })
 }

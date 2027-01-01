@@ -156,9 +156,9 @@ func TestResolveOwnerInUsesExplicitBoundaries(t *testing.T) {
 			if got, blocked := child.resolveOwnerIn(env); got != parent || blocked {
 				t.Fatal("did not skip the disposed cache owner")
 			}
-			stable := env.With(stableEnvKey, stableEnvVal{id: &stableID{}, owner: reactive.CurrentOwner(), outerCache: cache})
+			stable := env.With(scopeBoundaryKey, &scopeBoundary{owner: reactive.CurrentOwner(), outerCache: cache})
 			if got, _ := child.resolveOwnerIn(stable); got != reactive.CurrentOwner() {
-				t.Fatal("walked out of the Stable boundary")
+				t.Fatal("walked out of the scope boundary")
 			}
 			child.ProxyChildIn(env)
 		})()

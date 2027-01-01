@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `Scope.Mount`, `Scope.MountAs`, and `Scope.MountBuildAs` now propagate their
+  mounted reactive scope through layout, paint, and proxy inspection, so
+  `Custom` nodes, `Mount.Keep` entries, `ScopeIn(env)` lookups, and ownerless
+  components inside `EachKeyed`/`VirtualList` rows, `EachKeyed.Else`,
+  `ui.Tree` rows, `widget.Switcher` pages, `ui.EditorTab`, and custom
+  `Scope.Mount` containers dispose immediately when their `Cleanup` runs.
 - `ggui.LinearGradientTo(dx, dy, stops...)` aims a linear gradient at a
   corner or side of the filled `Rect`, choosing the angle from the box's
   aspect ratio as CSS's `to bottom right` does. `Gradient.Repeat(length)`

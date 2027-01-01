@@ -133,7 +133,7 @@ func (w *world) mirrorPaintSlots(env Env, outer *CachedWidget) mirroredSlots {
 		s := &w.paintSlots[i]
 		if s.isStable {
 			outer, _ := s.outerCache.(*CachedWidget)
-			w.enterStableLayoutSlot(s.parent.(*stableID), outer)
+			w.enterScopeLayoutSlot(s.parent, outer)
 		} else {
 			EnterLayoutSlotIn(env, s.parent, s.slot)
 		}

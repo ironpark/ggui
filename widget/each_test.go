@@ -61,6 +61,9 @@ func TestForReusesChildrenByKey(t *testing.T) {
 	names := func() []string {
 		var out []string
 		for _, w := range f.(*EachWidget[todo, int]).children {
+			if p, ok := w.(ggui.ProxyWidget); ok {
+				w = p.ProxyChild()
+			}
 			out = append(out, shown[w].value)
 		}
 		return out

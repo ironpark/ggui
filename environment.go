@@ -1524,12 +1524,11 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 	}
 	ta, tb := e.vals, other.vals
 	if ta == tb {
-		return false
+		return true
 	}
 	if ta == nil || tb == nil || ta.mask != tb.mask {
 		return false
 	}
-	changed := false
 	for i := range ta.vals {
 		av, bv := ta.vals[i], tb.vals[i]
 		if taVP, ok := av.(*trackedViewport); ok {
@@ -1538,7 +1537,6 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 					continue
 				}
 				if !taVP.read.Load() {
-					changed = true
 					continue
 				}
 				bv = tbVP.val
@@ -1584,7 +1582,6 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 						continue
 					}
 					if !taVP.read.Load() {
-						changed = true
 						continue
 					}
 					bv = tbVP.val
@@ -1598,5 +1595,5 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 			}
 		}
 	}
-	return changed
+	return true
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/internal/xutil"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/property"
 )
@@ -83,7 +84,7 @@ func Component(setup func(b Build) Widget) *ComponentWidget {
 			var built Widget
 			dispose := rt.RootWith(c, func() {
 				rootOwner := reactive.CurrentOwner()
-				built, _ = Scope{rootOwner}.MountAs(c, "", func() Widget {
+				built, _, _ = Scope{rootOwner}.mountRawAs(c, "", func() Widget {
 					return buildWithLiveEnv(c, setup)
 				})
 			})
@@ -96,7 +97,7 @@ func Component(setup func(b Build) Widget) *ComponentWidget {
 			return
 		}
 		c.ephemeral = false
-		c.child, _ = Scope{owner}.MountAs(c, "", func() Widget {
+		c.child, _, _ = Scope{owner}.mountRawAs(c, "", func() Widget {
 			c.cw.scopeOwner = reactive.CurrentOwner()
 			reactive.OnCleanup(func() {
 				c.cw.scopeOwner = nil
@@ -307,7 +308,7 @@ func Remount[K comparable](key Source[K], build func(b Build, k K) Widget) *Comp
 				dispose()
 				dispose = nil
 			}
-			c.child, dispose = scope.Mount(func() Widget {
+			c.child, _, dispose = scope.mountRawAs(new(int), "", func() Widget {
 				c.cw.scopeOwner = reactive.CurrentOwner()
 				return buildWithLiveEnv(outer, func(b Build) Widget {
 					return build(b, value)
@@ -578,9 +579,13 @@ func (s Scope) Run(fn func()) { reactive.WithOwner(s.owner, fn) }
 // the root of computations of its own, with a Remember memory of its own
 // that goes when the subtree does, and with an identity of its own, so the
 // controls of a subtree mounted again for the same key start afresh rather
-// than taking the state of those the last mount built. What was mounted
-// before stays mounted until its own Cleanup is called: a Switcher keeps
-// the subtree it switched from while it fades out.
+// than taking the state of those the last mount built. Custom nodes,
+// Mount.Keep entries, ScopeIn lookups and ownerless Components laid out
+// inside the returned subtree belong to this mount's scope and are disposed
+// when its Cleanup runs. What was mounted before stays mounted until its own
+// Cleanup is called: a Switcher keeps the subtree it switched from while it
+// fades out. A container should not keep laying out a subtree after calling
+// its Cleanup.
 func (s Scope) Mount(build func() Widget) (Widget, Cleanup) {
 	// A unique root gives remounted controls fresh identities.
 	return s.MountAs(new(int), "", build)
@@ -591,14 +596,215 @@ func (s Scope) Mount(build func() Widget) (Widget, Cleanup) {
 // and with name, which the subtree's computations are listed under in a
 // ggui_debug build and the inspector. EachKeyed mounts each row as the
 // entry it keeps for it, named by its key: a row whose key comes back after
-// it was disposed is a new entry, and starts afresh.
-func (s Scope) MountAs(id any, name string, build func() Widget) (child Widget, dispose Cleanup) {
+// it was disposed is a new entry, and starts afresh. When id is not the
+// active layout slot parent (for example, remounting a standalone MountAs
+// with the same id), each mount isolates its own Custom slots so remounted
+// Custom nodes start afresh.
+func (s Scope) MountAs(id any, name string, build func() Widget) (Widget, Cleanup) {
+	child, owner, dispose := s.mountRawAs(id, name, build)
+	return wrapMountedScope(child, owner, id), dispose
+}
+
+func (s Scope) mountRawAs(id any, name string, build func() Widget) (child Widget, owner *reactive.Computation, dispose Cleanup) {
 	reactive.WithOwner(s.owner, func() {
 		dispose = reactive.RootWith(id, name, func() {
+			owner = reactive.CurrentOwner()
 			child = normalizeChild(remembering(build), "")
 		})
 	})
-	return child, dispose
+	return child, owner, dispose
+}
+
+// scopeBoundary marks a non-cache reactive ownership boundary in Env, used
+// by Scope.Mount/MountAs/MountBuildAs, StableWidget, and overlay entries.
+type scopeBoundary struct {
+	owner      *reactive.Computation
+	outerCache *CachedWidget
+	borrowable bool // true for Scope.Mount; overlays adopt borrowed subtrees on close
+}
+
+var scopeBoundaryKey = NewEnvKey[*scopeBoundary]("scopeBoundary")
+
+// resolveScopeBoundary returns the innermost explicit non-cache scope
+// boundary active in env. An overlay adopts borrowable subtrees (created via
+// Scope.Mount outside the overlay) so they unmount when the overlay closes.
+func resolveScopeBoundary(env Env) (until *CachedWidget, boundary *reactive.Computation) {
+	sb, _ := env.Get(scopeBoundaryKey)
+	ov, _ := env.Get(overlayMountKey)
+	if sb != nil && sb.owner != nil {
+		if sb.borrowable && ov.owner != nil && !ov.owner.Disposed() && !sb.owner.HasAncestor(ov.owner) {
+			return ov.outerCache, ov.owner
+		}
+		return sb.outerCache, sb.owner
+	}
+	if ov.entry != nil {
+		return ov.outerCache, ov.owner
+	}
+	return nil, nil
+}
+
+// mountedScopeWidget propagates the reactive scope created by Scope.Mount,
+// Scope.MountAs, or Scope.MountBuildAs through Layout, Paint, and proxy
+// inspection so Custom nodes, Mount.Keep entries, ScopeIn lookups, and
+// ownerless Components mounted inside the subtree end when its Cleanup runs.
+type mountedScopeWidget struct {
+	widgetseal.Impl
+	SlotScope
+	child        Widget
+	owner        *reactive.Computation
+	id           any
+	boundary     *scopeBoundary
+	inWorld      *world
+	childValues  *envTable
+	inRev        uint64
+	childPresent uint64
+	childRev     uint64
+	lastEnv      Env
+	laid         bool
+}
+
+func wrapMountedScope(child Widget, owner *reactive.Computation, id any) Widget {
+	if child == nil {
+		return nil
+	}
+	return &mountedScopeWidget{child: child, owner: owner, id: id}
+}
+
+func (m *mountedScopeWidget) envFor(env Env, outerCache *CachedWidget, cache bool) Env {
+	if m.owner == nil || m.owner.Disposed() {
+		return env
+	}
+	boundary := m.boundary
+	if boundary == nil || boundary.outerCache != outerCache {
+		boundary = &scopeBoundary{owner: m.owner, outerCache: outerCache, borrowable: true}
+		if cache {
+			m.boundary = boundary
+			m.childValues = nil
+		}
+	}
+	if m.childValues != nil && m.inWorld == env.w && m.boundary == boundary &&
+		(env.rev != 0 && env.rev == m.inRev || env.rev == 0 && env.vals == nil && m.inRev == 0) {
+		out := env
+		out.vals = m.childValues
+		out.present = m.childPresent
+		out.rev = m.childRev
+		return out
+	}
+	out := env
+	out.vals = withEnvTable(env.vals, scopeBoundaryKey.id, scopeBoundaryKey.mask, boundary, false)
+	out.present |= scopeBoundaryKey.mask
+	out.rev = nextRev()
+	if cache && (env.rev != 0 || env.vals == nil) {
+		m.inWorld = env.w
+		m.inRev = env.rev
+		m.childValues = out.vals
+		m.childPresent = out.present
+		m.childRev = out.rev
+	}
+	return out
+}
+
+// useOwnLayoutSlot reports whether m needs an isolated scope slot of its own.
+// Containers like EachKeyed and ui.Tree pass their row entry as both
+// MountBuildAs's id and their active layout slot parent; skipping a duplicate
+// slot preserves their slotted parent tracking and per-row EndParentLayoutIn
+// sweeping when inner Views rebuild.
+func (m *mountedScopeWidget) useOwnLayoutSlot(w *world) bool {
+	if m.id == nil {
+		return true
+	}
+	n := len(w.layoutSlots)
+	return n == 0 || !xutil.Same(w.layoutSlots[n-1].parent, m.id)
+}
+
+func (m *mountedScopeWidget) useOwnPaintSlot(w *world) bool {
+	if m.id == nil {
+		return true
+	}
+	n := len(w.paintSlots)
+	return n == 0 || !xutil.Same(w.paintSlots[n-1].parent, m.id)
+}
+
+// Layout implements Widget.
+func (m *mountedScopeWidget) Layout(c Constraints, env Env) Size {
+	w := env.world()
+	if w.spanCollector != nil && m.owner != nil && !m.owner.Disposed() {
+		defer w.restoreSpanCollector(w.spanCollector)
+		w.spanCollector = nil
+	}
+	outerCache, _ := env.Get(cacheOwner)
+	if m.useOwnLayoutSlot(w) {
+		leave := w.enterScopeLayoutSlot(m, outerCache)
+		defer func() {
+			leave.Leave()
+			EndParentLayoutIn(env, m)
+		}()
+	}
+	childEnv := m.envFor(env, outerCache, true)
+	if m.owner != nil && !m.owner.Disposed() {
+		m.lastEnv, m.laid = childEnv, true
+	} else {
+		m.lastEnv, m.laid = Env{}, false
+	}
+	return MeasureWidget(m.child, c, childEnv)
+}
+
+// Paint implements Widget.
+func (m *mountedScopeWidget) Paint(dst *Canvas, r Rect) {
+	w := canvasWorld(dst)
+	if m.laid && m.owner != nil && !m.owner.Disposed() {
+		defer envScope{w, m.lastEnv, true}.enter().leave()
+	}
+	if m.useOwnPaintSlot(w) {
+		w.paintSlots = append(w.paintSlots, activeSlot{
+			parent:     m,
+			slot:       0,
+			isStable:   true,
+			outerCache: w.paintPass.paintCache,
+		})
+		defer w.popPaintSlot()
+	}
+	dst.Paint(m.child, r)
+}
+
+// Baseline implements Baseliner: the child's.
+func (m *mountedScopeWidget) Baseline() (float64, bool) {
+	w := activeWorld()
+	if m.useOwnLayoutSlot(w) {
+		leave := w.enterScopeLayoutSlot(m, nil)
+		defer leave.Leave()
+	}
+	return BaselineOf(m.child)
+}
+
+// Vacant implements Vacant: the child's.
+func (m *mountedScopeWidget) Vacant() bool {
+	w := activeWorld()
+	if m.useOwnLayoutSlot(w) {
+		leave := w.enterScopeLayoutSlot(m, nil)
+		defer leave.Leave()
+	}
+	return IsVacant(m.child)
+}
+
+// ProxyChild implements ProxyWidget so RoleOf transparently sees through
+// Scope.Mount, Scope.MountAs, and Scope.MountBuildAs.
+func (m *mountedScopeWidget) ProxyChild() Widget {
+	if m == nil {
+		return nil
+	}
+	return m.child
+}
+
+// ProxyChildIn implements EnvProxyWidget so RoleOfIn and FillsIn thread the
+// mounted scope boundary into lazy child mounts without clobbering Layout's
+// cached child environment.
+func (m *mountedScopeWidget) ProxyChildIn(env Env) (Widget, Env) {
+	if m == nil {
+		return nil, env
+	}
+	outerCache, _ := env.Get(cacheOwner)
+	return m.child, m.envFor(env, outerCache, false)
 }
 
 // normalizeChild turns a typed-nil Widget (such as (*widget.BoxWidget)(nil)
@@ -711,14 +917,9 @@ func resolveMountOwner(env Env, captured *reactive.Computation) (owner *reactive
 			return captured, false
 		}
 	}
-	// As for Custom, a Stable or overlay boundary stops the cache walk.
-	var until *CachedWidget
-	var boundary *reactive.Computation
-	if st, ok := env.Get(stableEnvKey); ok && st.id != nil {
-		until, boundary = st.outerCache, st.owner
-	} else if ov.entry != nil {
-		until, boundary = ov.outerCache, ov.owner
-	}
+	// As for Custom, a scope boundary (Scope.Mount, Stable, or overlay) stops
+	// the cache walk.
+	until, boundary := resolveScopeBoundary(env)
 	for cache, _ := env.Get(cacheOwner); cache != nil && cache != until; cache = cache.outer {
 		if o := cache.scopeOwner; o != nil && !o.Disposed() {
 			return o, false

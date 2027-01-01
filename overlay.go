@@ -596,7 +596,7 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 		env = env.With(overlayDurationKey, e.spec.Duration)
 	}
 	outerCache, _ := env.Get(cacheOwner)
-	env = env.With(stableEnvKey, stableEnvVal{})
+	env = env.With(scopeBoundaryKey, &scopeBoundary{owner: owner, outerCache: outerCache})
 	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: owner, outerCache: outerCache})
 	if inRev != 0 {
 		e.resolvedValid = true
