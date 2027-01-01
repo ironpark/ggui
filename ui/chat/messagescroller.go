@@ -610,6 +610,7 @@ func (s *MessageScrollerWidget) measureRow(i int, width float64, env ggui.Env, f
 	if !force && s.rowMeasGen[i] == s.measureGen {
 		return s.rowSize(i)
 	}
+	defer ggui.InternalMeasureInPaint(widgetseal.Token{}, env)()
 	sz := ggui.MeasureWidget(s.rows[i].Content, ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
 	if s.extents.MeasuredCount() == 0 && sz.H > 0 {
 		s.estHeight = clamp(sz.H, 16, 400)

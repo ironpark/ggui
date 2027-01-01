@@ -115,6 +115,34 @@ func LoadSlotStateFrom[T any](dst *Canvas, owner any) (T, bool) {
 	return *v, true
 }
 
+// InternalMeasureInPaint has what is measured until the returned function is
+// called take the place in the tree that is being painted, for a viewport
+// that lays out a child as it comes into view. Without it the child would
+// look placed twice, and the geometry kept for the one place would not be
+// found at the other. It does nothing during a layout.
+func InternalMeasureInPaint(_ widgetseal.Token, env Env) func() {
+	w := env.world()
+	if len(w.layoutSlots) != 0 || len(w.paintSlots) == 0 {
+		return func() {}
+	}
+	for _, s := range w.paintSlots {
+		if s.isStable {
+			outer, _ := s.outerCache.(*CachedWidget)
+			w.enterStableLayoutSlot(s.parent.(*stableID), outer)
+		} else {
+			EnterLayoutSlotIn(env, s.parent, s.slot)
+		}
+	}
+	n, prev := len(w.paintSlots), w.layoutCache
+	w.layoutCache, _ = w.paintPass.paintCache.(*CachedWidget)
+	return func() {
+		w.layoutCache = prev
+		for range n {
+			LayoutSlotGuard{w}.Leave()
+		}
+	}
+}
+
 // InLayoutSlot reports whether a parent has established a child slot.
 // Containers can skip copying borrowed engine buffers outside a slot.
 func InLayoutSlot() bool { return len(activeWorld().layoutSlots) != 0 }
