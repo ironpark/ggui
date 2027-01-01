@@ -403,6 +403,69 @@ func TestNativeLoopInAFadedEndFadesInTheCompositor(t *testing.T) {
 	}
 }
 
+func TestNativeLoopCoveredByTextAndRichTextWidgets(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	cases := []struct {
+		name  string
+		label func() ggui.Widget
+		spot  ggui.Rect
+		at    ggui.Rect
+		cover bool
+	}{
+		{"Text_over_spinner", func() ggui.Widget { return widget.Text("Busy label") }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_beside_spinner", func() ggui.Widget { return widget.Text("Hi") }, ggui.Rct(ggui.Pt(90, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(0, 12), ggui.Sz(120, 24)), false},
+		{"Text_bidi_over_spinner", func() ggui.Widget { return widget.Text("שלום Busy") }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_outlined_over_spinner", func() ggui.Widget { return widget.Text("Busy").Outline(1, color.Black) }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_shadow_overhang_over_spinner", func() ggui.Widget {
+			return widget.Text("Hi").Shadow(ggui.ShadowStyle{Offset: ggui.Pt(25, 0), Blur: 4, Color: color.Black})
+		}, ggui.Rct(ggui.Pt(30, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(0, 12), ggui.Sz(120, 24)), true},
+		{"RichText_over_spinner", func() ggui.Widget { return widget.RichText(widget.Span("Busy rich")) }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"RichText_transparent_over_spinner", func() ggui.Widget {
+			return widget.RichText(widget.Span("Busy hidden").Color(color.Transparent))
+		}, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spinner := ui.Spinner().Size(24)
+			lbl := tc.label()
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, env ggui.Env) ggui.Size {
+						spinner.Layout(ggui.Loose(c.Max()), env)
+						ggui.MeasureWidget(lbl, ggui.Loose(tc.at.Size), env)
+						return c.Max()
+					},
+					func(dst *ggui.Canvas, _ ggui.Rect) {
+						dst.Paint(spinner, tc.spot)
+						dst.Paint(lbl, tc.at)
+					},
+				)
+			}, ggui.Sz(140, 60))
+			defer p.Close()
+
+			var latest []ggui.MotionLayer
+			p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+				latest = slices.Clone(loops)
+				return true
+			})
+
+			fr := p.Step(0)
+			if tc.cover {
+				if len(latest) != 0 || fr.Wake.IsZero() {
+					t.Fatalf("%s: loops=%d Wake=%v, want 0 loops (GPU fallback)", tc.name, len(latest), fr.Wake)
+				}
+			} else {
+				if len(latest) != 1 || fr.Next || !fr.Wake.IsZero() {
+					t.Fatalf("%s: loops=%d Next=%v Wake=%v, want 1 loop and idle", tc.name, len(latest), fr.Next, fr.Wake)
+				}
+			}
+		})
+	}
+}
+
 func TestNativeLoopInputOTPCaretReachesIdle(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	defer ggui.SetClock(func() time.Time { return now })()

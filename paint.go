@@ -199,6 +199,7 @@ func (c *Canvas) StrokeCircle(center Point, radius, w float64, col color.Color) 
 		return
 	}
 	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
+	c.noteLoopCoverAnnulus(center, radius, w, col)
 	c.noteStrictDraw(strictDrawStrokeCircle, r, col, "")
 	if c.Image == nil || c.Image.Bounds().Empty() {
 		return
@@ -216,6 +217,7 @@ func (c *Canvas) StrokeLine(a, b Point, w float64, col color.Color) {
 		return
 	}
 	bounds := Rct(Pt(min(a.X, b.X), min(a.Y, b.Y)), Sz(math.Abs(b.X-a.X), math.Abs(b.Y-a.Y)))
+	c.noteLoopCover(bounds.Grow(w/2), col)
 	c.noteStrictDraw(strictDrawStrokeLine, bounds, col, "")
 	if c.Image == nil || c.Image.Bounds().Empty() {
 		return
@@ -282,6 +284,7 @@ func (c *Canvas) StrokeRounded(r Rect, k Corners, w float64, col color.Color) {
 		c.FillRounded(r, k, col)
 		return
 	}
+	c.noteLoopCoverStrokeRect(r, k, w, col)
 	c.noteStrictDraw(strictDrawStrokeRounded, r, col, "")
 	if c.Image == nil || c.Image.Bounds().Empty() {
 		return
@@ -708,6 +711,11 @@ func (c *Canvas) DrawText(s string, font *Font, size float64, at Point, col colo
 	}
 	c.noteStrictDraw(strictDrawText, Rct(at, Sz(0, size)), col, s)
 	if c.Image == nil {
+		if c.fs().activeLoops > 0 && !isZeroAlpha(col) {
+			if w := c.TextWidth(s, font, size); w > 0 {
+				c.noteLoopCover(Rct(at, Sz(w, size)), col)
+			}
+		}
 		return
 	}
 	if font == nil {
@@ -748,6 +756,11 @@ func (c *Canvas) DrawTextStyle(s string, st TextStyle, at Point) {
 	st = st.resolved()
 	c.noteStrictDraw(strictDrawText, Rct(at, Sz(0, st.Size)), st.Color, s)
 	if c.Image == nil {
+		if c.fs().activeLoops > 0 && st.Color != nil && !isZeroAlpha(st.Color) {
+			if w := c.TextStyleWidth(s, st); w > 0 {
+				c.noteLoopCover(Rct(at, Sz(w, st.Size)), st.Color)
+			}
+		}
 		return
 	}
 	c.drawTextFace(textlayout.OneLine(s), st.face(c.Scale()), at, st.Color)
@@ -796,7 +809,11 @@ func (c *Canvas) drawTextFace(s string, face text.Face, at Point, col color.Colo
 	if pf := fontsys.PlainFace(face, s); pf != nil {
 		*gp = text.AppendLazyGlyphs((*gp)[:0], s, pf, nil)
 		ink, ok := c.glyphInk(*gp, tx, ty)
-		if !ok || !c.visiblePaintBounds(ink, 0) {
+		if !ok {
+			return
+		}
+		c.noteLoopCover(ink, col)
+		if !c.visiblePaintBounds(ink, 0) {
 			return
 		}
 		text.DrawLazyGlyphs(c.Image, *gp, &op)
@@ -807,13 +824,16 @@ func (c *Canvas) drawTextFace(s string, face text.Face, at Point, col color.Colo
 	for run, f := range fontsys.TextRuns(s, face) {
 		dy := baseline - f.Metrics().HAscent
 		*gp = text.AppendLazyGlyphs((*gp)[:0], run, f, nil)
-		if ink, ok := c.glyphInk(*gp, tx+x, ty+dy); ok && c.visiblePaintBounds(ink, 0) {
-			runOp := op
-			var local ggfx.GeoM
-			local.Translate(x, dy)
-			local.Concat(runOp.GeoM)
-			runOp.GeoM = local
-			text.DrawLazyGlyphs(c.Image, *gp, &runOp)
+		if ink, ok := c.glyphInk(*gp, tx+x, ty+dy); ok {
+			c.noteLoopCover(ink, col)
+			if c.visiblePaintBounds(ink, 0) {
+				runOp := op
+				var local ggfx.GeoM
+				local.Translate(x, dy)
+				local.Concat(runOp.GeoM)
+				runOp.GeoM = local
+				text.DrawLazyGlyphs(c.Image, *gp, &runOp)
+			}
 		}
 		x += text.AdvanceAt(run, len(run), f)
 	}
@@ -829,12 +849,24 @@ func (c *Canvas) drawTextFace(s string, face text.Face, at Point, col color.Colo
 // half a pixel instead of growing with the column. The run is shaped
 // once, so it costs what DrawTextStyle does rather than a draw per cell.
 func (c *Canvas) DrawTextCells(s string, st TextStyle, at Point, cellW float64) {
-	if c == nil || c.Image == nil || s == "" {
+	if c == nil || s == "" {
 		return
 	}
 	// A line break takes a cell, as the space it is drawn as.
 	s = textlayout.OneLine(s)
 	st = st.resolved()
+	if c.Image == nil {
+		if c.fs().activeLoops > 0 && cellW > 0 && isFinite(cellW) && st.Size > 0 && isFinite(st.Size) && st.Color != nil && !isZeroAlpha(st.Color) {
+			n := 0
+			for i := 0; i < len(s); i = grapheme.Next(s, i) {
+				n++
+			}
+			if n > 0 {
+				c.noteLoopCover(Rct(at, Sz(float64(n)*cellW, st.Size)), st.Color)
+			}
+		}
+		return
+	}
 	// A terminal draws a run per row and colour every frame, each a string
 	// of its own: the run's graphemes, glyphs, shifts and images are kept
 	// in buffers it reuses.
@@ -883,7 +915,12 @@ func (c *Canvas) DrawTextCells(s string, st TextStyle, at Point, cellW float64) 
 			maxX, maxY = max(maxX, gx1), max(maxY, gy1)
 		}
 	}
-	if !hasInk || !c.visiblePaintBounds(Rct(Pt(c.dp(minX), c.dp(minY)), Sz(c.dp(maxX-minX), c.dp(maxY-minY))), 0) {
+	if !hasInk {
+		return
+	}
+	ink := Rct(Pt(c.dp(minX), c.dp(minY)), Sz(c.dp(maxX-minX), c.dp(maxY-minY)))
+	c.noteLoopCover(ink, st.Color)
+	if !c.visiblePaintBounds(ink, 0) {
 		return
 	}
 	// Realize every image before drawing any, as text.Draw does, so the

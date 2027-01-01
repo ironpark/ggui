@@ -1408,7 +1408,11 @@ It prints:
   small but lay apart in more places than a frame paints;
 - the widget types that moved with time, by the frames each moved in, and
   those whose motion a frame could not place, which make the frame after
-  them whole.
+  them whole;
+- compositor offload telemetry: how many motion groups were offloaded
+  (`offloaded N`), and why motion had to be painted by frames instead of the
+  compositor (`Motion painted by frames instead of the compositor`, from
+  `offloadRefused` in the JSONL log).
 
 | Flag | Does |
 | --- | --- |
