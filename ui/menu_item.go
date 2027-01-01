@@ -253,6 +253,7 @@ func (it *menuItemWidget) Act(a ggui.SemanticsAction) bool {
 			return false
 		}
 		it.menu.current, it.menu.hover, it.menu.pointed = idx, -1, false
+		it.menu.body.needReveal = true
 		it.menu.root().refocus = true
 		ggui.Invalidate(it.env)
 		return true
@@ -325,6 +326,7 @@ func (it *menuItemWidget) openSub(first bool) {
 	it.sub.closeSub()
 	it.sub.current, it.sub.hover = -1, -1
 	it.sub.search.clear()
+	it.sub.body.rewind()
 	for _, row := range it.sub.items {
 		row.inter.Sync()
 	}

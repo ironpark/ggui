@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"slices"
 	"sort"
 	"time"
@@ -53,10 +54,12 @@ type MenuWidget struct {
 	hoverAt time.Time // when it came there
 	took    time.Time // the frame a submenu last used Escape, Left or Right
 
-	pointed bool                     // the pointer, not the keyboard, put the highlight where it is
-	refocus bool                     // restore keyboard focus to keys after clicking inside a submenu overlay
-	search  typeahead                // the search by typing under way
-	motion  controlkit.PointerMotion // last pointer position seen by this menu tree
+	pointed    bool                     // the pointer, not the keyboard, put the highlight where it is
+	refocus    bool                     // restore keyboard focus to keys after clicking inside a submenu overlay
+	wasOpen    bool                     // whether the owning popup was open on the last paint
+	needRewind bool                     // rewind scroll on the next open, including direct Popup().Show()
+	search     typeahead                // the search by typing under way
+	motion     controlkit.PointerMotion // last pointer position seen by this menu tree
 }
 
 // Menu creates a secondary button labelled label that opens entries below
@@ -84,7 +87,7 @@ func MenuWith(content ggui.Widget, entries ...MenuEntry) *MenuWidget {
 // newMenu is a menu with no entries, button or popup yet.
 func newMenu() *MenuWidget {
 	m := &MenuWidget{current: -1, hover: -1}
-	m.body = &menuBody{m: m}
+	m.body = &menuBody{m: m, offset: ggui.State(0.0), revealed: -1}
 	m.panel = widget.Box(m.body)
 	return m
 }
@@ -276,7 +279,7 @@ func newMenuColumn(entries []ggui.Widget) *menuColumn {
 func menuEntryWidthIndependent(e ggui.Widget) bool {
 	switch e := e.(type) {
 	case *menuItemWidget:
-		return e.sub == nil
+		return e.sub == nil && e.slider == nil
 	case *menuDivider, *menuLabelWidget:
 		return true
 	default:
@@ -397,6 +400,7 @@ func (m *MenuWidget) toggle() {
 	m.closeSub()
 	m.current, m.hover = -1, -1
 	m.search.clear()
+	m.body.rewind()
 	m.popup.Show()
 }
 
@@ -414,6 +418,7 @@ func (m *MenuWidget) Act(a ggui.SemanticsAction) bool {
 		m.closeSub()
 		m.current, m.hover = -1, -1
 		m.search.clear()
+		m.body.rewind()
 		m.popup.Show()
 		m.jumpFirst()
 	case ggui.ActionCollapse:
@@ -438,13 +443,27 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (m *MenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if !m.popup.IsOpen() {
+	open := m.popup.IsOpen()
+	if !open {
 		m.releaseSliders()
 		if m.sub != nil {
 			m.closeSub()
 		}
 	}
+	m.trackOpen(open)
 	dst.Paint(m.popup, r)
+}
+
+// trackOpen rewinds a menu's scroll position when its popup reopens after
+// closing, including through the exported Popup().Hide()/Show() handle,
+// without snapping the scroll position during a close exit animation.
+func (m *MenuWidget) trackOpen(open bool) {
+	if open && m.needRewind {
+		m.body.rewind()
+	} else if !open && m.wasOpen {
+		m.needRewind = true
+	}
+	m.wasOpen = open
 }
 
 // HandleKey implements KeyHandler for the trigger button region.
@@ -544,6 +563,7 @@ func (m *MenuWidget) navigate(ev ggui.KeyEvent) bool {
 	i, ok := navIndex(ev, navVertical, m.current, len(m.items), m.enabled)
 	if ok {
 		m.current, m.hover, m.pointed = i, -1, false
+		m.body.needReveal = true
 	}
 	return ok
 }
@@ -551,6 +571,7 @@ func (m *MenuWidget) navigate(ev ggui.KeyEvent) bool {
 // jumpFirst puts the highlight on the first enabled item from the top.
 func (m *MenuWidget) jumpFirst() {
 	m.current, m.pointed = controlkit.StepIndex(-1, 1, len(m.items), m.enabled), false
+	m.body.needReveal = true
 }
 
 // reopen refreshes the items and, when first is set, highlights the first
@@ -563,6 +584,7 @@ func (m *MenuWidget) reopen(first bool) {
 	m.closeSub()
 	m.hover, m.current = -1, -1
 	m.search.clear()
+	m.body.rewind()
 	for _, it := range m.items {
 		it.inter.Sync()
 		if it.slider != nil {
@@ -667,6 +689,7 @@ func (m *MenuWidget) typeahead(text string) {
 		return
 	}
 	leaf.current, leaf.hover, leaf.pointed = i, -1, false
+	leaf.body.needReveal = true
 }
 
 // key gives a key press to the innermost open menu under m and reports
@@ -682,6 +705,7 @@ func (m *MenuWidget) key(ev ggui.KeyEvent) bool {
 	switch {
 	case leaf.slides() && (ev.Key == ggui.KeyArrowLeft || ev.Key == ggui.KeyArrowRight):
 		leaf.pointed, leaf.hover = false, -1
+		leaf.body.needReveal = true
 		leaf.items[leaf.current].slider.HandleKey(ev)
 		m.took = ggui.FrameTime()
 		return true
@@ -799,6 +823,14 @@ func (m *MenuWidget) adoptState(p *MenuWidget) {
 	m.pointed = p.pointed
 	m.search = p.search
 	m.motion = p.motion
+	m.body.revealed = p.body.revealed
+	m.body.needReveal = p.body.needReveal
+	m.body.lastH = p.body.lastH
+	m.wasOpen = p.wasOpen
+	m.needRewind = p.needRewind
+	if at := reactive.Peek(p.body.offset); at != reactive.Peek(m.body.offset) {
+		reactive.Set(m.body.offset, at)
+	}
 	if p.sub == nil || !p.sub.subPopup.IsOpen() {
 		return
 	}
@@ -833,11 +865,70 @@ func (m *MenuWidget) Adopt(prev any) {
 }
 
 // menuBody is a menu panel's content: the column of entries, at least as
-// wide as a fitted panel's minimum.
+// wide as a fitted panel's minimum. A column taller than the room the popup
+// has scrolls in it.
 type menuBody struct {
 	widgetseal.Impl
 	m       *MenuWidget
 	content ggui.Widget
+
+	scroll     *widget.ScrollWidget // around scrolled
+	scrolled   ggui.Widget
+	ctrl       widget.ScrollController
+	offset     *ggui.StateValue[float64]
+	env        ggui.Env
+	natural    float64 // the height of the whole column
+	lastH      float64 // viewport height of the last scrolling paint
+	revealed   int     // the row the keyboard last scrolled to, or -1
+	needReveal bool    // explicit keyboard movement asked to reveal m.current
+}
+
+// menuScrollContent keeps a scrolled menu column at the scroll viewport's
+// full width instead of letting widget.Scroll's loose child measurement shrink
+// row highlights, hit targets, dividers, and trailing marks to the longest
+// entry's natural width.
+type menuScrollContent struct {
+	widgetseal.Impl
+	child ggui.Widget
+}
+
+func (w menuScrollContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	if c.MaxW < ggui.Unbounded {
+		c.MinW = c.MaxW
+	}
+	return ggui.MeasureWidget(w.child, c, env)
+}
+
+func (w menuScrollContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(w.child, r)
+}
+
+// column returns the menuColumn backing b.content, unwrapping lazyEntries
+// used by ContextMenuFunc, ContextMenuAt, and NativeContextMenu fallbacks.
+func (b *menuBody) column() *menuColumn {
+	switch c := b.content.(type) {
+	case *menuColumn:
+		return c
+	case *lazyEntries:
+		col, _ := c.col.(*menuColumn)
+		return col
+	default:
+		return nil
+	}
+}
+
+// rewind goes back to the first entry, for a menu that opens again.
+func (b *menuBody) rewind() {
+	b.m.needRewind = false
+	b.revealed = -1
+	b.needReveal = false
+	b.lastH = 0
+	b.scroll = nil
+	b.scrolled = nil
+	b.ctrl = widget.ScrollController{}
+	if reactive.Peek(b.offset) != 0 {
+		reactive.Set(b.offset, 0)
+	}
 }
 
 func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -854,7 +945,11 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if b.content == nil {
 		return c.Constrain(ggui.Size{})
 	}
-	return ggui.MeasureWidget(b.content, c, env)
+	room := c
+	room.MaxH = ggui.Unbounded
+	size := ggui.MeasureWidget(b.content, room, env)
+	b.env, b.natural = env, size.H
+	return c.Constrain(size)
 }
 
 func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -867,13 +962,114 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			dst.RequestFocus(m.keys)
 		}
 	}
-	m.settle()
+	if dst.TakesInput() {
+		m.settle()
+	}
 	shown := m.showing()
 	for i, it := range m.items {
 		it.active = i == m.current || it == shown
 	}
-	if b.content != nil {
+	switch {
+	case b.content == nil:
+	case b.natural <= r.Size.H+selectScrollTolerance, r.Size.H < themeOf(b.env).Space:
+		// It fits, or has no room to show anything by scrolling: a button
+		// that fills its window leaves its menu none.
+		b.lastH = 0
 		dst.Paint(b.content, r)
+	default:
+		if b.scroll == nil || b.scrolled != b.content {
+			b.ctrl = widget.ScrollController{}
+			b.scroll = widget.Scroll(menuScrollContent{child: b.content}).BindOffset(b.offset).Controller(&b.ctrl)
+			b.scrolled = b.content
+		}
+		if dst.TakesInput() {
+			b.reveal(r.Size.H)
+		}
+		ggui.MeasureWidget(b.scroll, ggui.Tight(r.Size), b.env)
+		if dst.TakesInput() && b.closeCulledSub(r.Size.H) {
+			shown = m.showing()
+			for i, it := range m.items {
+				it.active = i == m.current || it == shown
+			}
+		}
+		dst.Paint(b.scroll, r)
+	}
+}
+
+// closeCulledSub closes an open submenu whose anchor row scrolled out of the
+// visible viewport, preventing keyboard input from staying routed to a hidden
+// submenu panel.
+func (b *menuBody) closeCulledSub(height float64) bool {
+	m := b.m
+	shown := m.showing()
+	if shown == nil {
+		return false
+	}
+	col := b.column()
+	if col == nil {
+		return false
+	}
+	off := reactive.Peek(b.offset)
+	if math.IsNaN(off) {
+		off = 0
+	}
+	for i, e := range col.entries {
+		if e != ggui.Widget(shown) {
+			continue
+		}
+		top, bottom := col.tops[i], col.tops[i]+col.sizes[i].H
+		if bottom <= off || top >= off+height {
+			m.closeSub()
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// reveal scrolls to the row the keyboard moved to. The pointer has its row
+// under it already.
+func (b *menuBody) reveal(height float64) {
+	m := b.m
+	limit := max(0, b.natural-height)
+	cur := reactive.Peek(b.offset)
+	if math.IsNaN(cur) {
+		cur = 0
+	}
+	offset := clamp(cur, 0, limit)
+	resized := b.lastH > 0 && height != b.lastH
+	b.lastH = height
+	if m.pointed || m.current < 0 || m.current >= len(m.items) {
+		b.revealed, b.needReveal = -1, false
+	} else if col := b.column(); col != nil && (m.current != b.revealed || b.needReveal || resized) {
+		b.revealed, b.needReveal = m.current, false
+		row := m.items[m.current]
+		for i, e := range col.entries {
+			if e != ggui.Widget(row) {
+				continue
+			}
+			top, bottom := col.tops[i], col.tops[i]+col.sizes[i].H
+			switch {
+			case top < offset:
+				offset = top
+			case bottom > offset+height:
+				offset = bottom - height
+			}
+			// What stands before the first row or after the last comes with it,
+			// provided the row itself stays inside the viewport.
+			if m.current == 0 && bottom <= height {
+				offset = 0
+			} else if m.current == len(m.items)-1 && top >= limit {
+				offset = limit
+			}
+			break
+		}
+		// Cancel any in-flight wheel easing animation so ScrollWidget.Layout's
+		// phys.step does not overwrite the keyboard jump on this frame.
+		b.ctrl.JumpTo(offset)
+	}
+	if cur := reactive.Peek(b.offset); math.IsNaN(cur) || offset != cur {
+		reactive.Set(b.offset, offset)
 	}
 }
 

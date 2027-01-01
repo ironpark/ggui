@@ -353,3 +353,28 @@ func TestMenuSliderKeyedReorderPreservesCurrent(t *testing.T) {
 		t.Fatalf("second Right after keyed reorder gave %v, want 52", got)
 	}
 }
+
+func TestMenuSliderInScrollingMenu(t *testing.T) {
+	t.Parallel()
+	value := ggui.State(50.0)
+	var rows []ui.MenuEntry
+	for i := range 30 {
+		rows = append(rows, ui.MenuItem("Row "+string(rune('A'+i%26)), nil))
+	}
+	rows = append(rows, ui.MenuSlider("Volume", value, 0, 100))
+	size := ggui.Sz(400, 260)
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, ui.ContextMenu(ui.Button("Target", nil), rows...)), size)
+	t.Cleanup(p.Close)
+	p.ClickButton(find(t, p, ggui.RoleButton, "Target").Center(), ggui.MouseButtonRight)
+
+	p.Key("End")
+	p.Frame()
+	n, ok := p.FindSemantics(ggui.RoleSlider, "Volume")
+	if !ok || n.Rect.Origin.Y < 0 || n.Rect.Origin.Y+n.Rect.Size.H > size.H {
+		t.Fatalf("End did not scroll MenuSlider into view: ok=%v rect=%+v", ok, n.Rect)
+	}
+	p.Key("right")
+	if got := reactive.Peek(value); got != 51 {
+		t.Fatalf("Right on scrolled MenuSlider gave %v, want 51", got)
+	}
+}
