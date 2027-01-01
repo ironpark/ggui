@@ -146,25 +146,6 @@ func (c *ContextMenuWidget) build() {
 	c.lazy.col = c.menu.column(entries)
 }
 
-// lazyEntries is a ContextMenuFunc's panel content, nothing until built.
-type lazyEntries struct {
-	widgetseal.Impl
-	col ggui.Widget
-}
-
-func (e *lazyEntries) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	if e.col == nil {
-		return cs.Constrain(ggui.Size{})
-	}
-	return ggui.MeasureWidget(e.col, cs, env)
-}
-
-func (e *lazyEntries) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if e.col != nil {
-		dst.Paint(e.col, r)
-	}
-}
-
 // Name sets the accessible name of the context-menu target.
 func (c *ContextMenuWidget) Name(name string) *ContextMenuWidget { c.inter.SetName(name); return c }
 
