@@ -782,6 +782,33 @@ func (t *RichTextWidget) spanHasEffect(spanIdx int) bool {
 	return t.hasEffects && spanIdx >= 0 && spanIdx < len(t.effects) && t.effects[spanIdx].active()
 }
 
+func (t *RichTextWidget) lineHasVisibleText(ln *paragraph.Line, overrideColor color.Color) bool {
+	if overrideColor != nil {
+		_, _, _, a := overrideColor.RGBA()
+		return a != 0
+	}
+	if len(ln.Styles) == 0 {
+		if t.base.Color == nil {
+			return ln.S != ""
+		}
+		_, _, _, a := t.base.Color.RGBA()
+		return a != 0
+	}
+	for _, st := range ln.Styles {
+		if st.Object != nil {
+			continue
+		}
+		col := t.runStyle(st.Run).Color
+		if col == nil {
+			return true
+		}
+		if _, _, _, a := col.RGBA(); a != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Baseline implements Baseliner: the first line's baseline.
 func (t *RichTextWidget) Baseline() (float64, bool) {
 	if len(t.para.Lines) == 0 {
@@ -839,7 +866,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if dst != nil {
 			for i := range p.Lines {
 				ln := &p.Lines[i]
-				if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) {
+				if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) && t.lineHasVisibleText(ln, overrideColor) {
 					top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
 					x := r.Origin.X + p.LineX(i, r.Size.W, align)
 					dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
@@ -894,7 +921,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
-		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) {
+		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) && t.lineHasVisibleText(ln, overrideColor) {
 			dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
 		}
 		var flags uint8
@@ -955,7 +982,7 @@ func (t *RichTextWidget) paintWithEffects(dst *ggui.Canvas, r ggui.Rect, align, 
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
-		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) {
+		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) && t.lineHasVisibleText(ln, overrideColor) {
 			dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
 		}
 		col := func(style int) color.Color {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ggstaxx/ggfx"
 	"github.com/ggstaxx/ggwd"
+	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
@@ -1625,6 +1626,7 @@ func TestOffloadCoverDetectsTextLinesAndStrokes(t *testing.T) {
 		{"StrokePath", func(dst *Canvas) { dst.StrokePath(&strokePath, 2, red) }},
 		{"StrokePathAt", func(dst *Canvas) { dst.StrokePathAt(&localPath, Pt(10, 22), 2, red) }},
 		{"StrokeRoundRect_crossing", func(dst *Canvas) { dst.StrokeRoundRect(Rct(Pt(20, 10), Sz(60, 40)), 4, 2, red) }},
+		{"StrokeRoundRect_corner_arc", func(dst *Canvas) { dst.StrokeRoundRect(Rct(Pt(6, 2), Sz(100, 100)), 40, 2, red) }},
 		{"StrokeCircle_crossing", func(dst *Canvas) { dst.StrokeCircle(Pt(40, 22), 14, 2, red) }},
 	}
 
@@ -1695,6 +1697,7 @@ func TestOffloadHollowBorderAndRingDoNotCoverInteriorLoop(t *testing.T) {
 		draw func(dst *Canvas)
 	}{
 		{"StrokeRoundRect_around", func(dst *Canvas) { dst.StrokeRoundRect(Rct(Pt(4, 4), Sz(92, 92)), 8, 2, red) }},
+		{"StrokeRoundRect_large_radius_around", func(dst *Canvas) { dst.StrokeRoundRect(Rct(Pt(4, 4), Sz(92, 92)), 46, 2, red) }},
 		{"StrokeCircle_around", func(dst *Canvas) { dst.StrokeCircle(Pt(50, 50), 40, 2, red) }},
 	}
 
@@ -1770,3 +1773,64 @@ type fakeUnderlayView struct{}
 func (*fakeUnderlayView) Attach(NativeAttachment) error { return nil }
 func (*fakeUnderlayView) Place(NativePlacement)         {}
 func (*fakeUnderlayView) Detach()                       {}
+
+func TestOffloadStatsSkipDiscardedPassAndRejectedSink(t *testing.T) {
+	red := color.NRGBA{R: 220, G: 40, B: 40, A: 255}
+	loopID := NextNativeLoopID()
+	cover := State(false)
+	acceptSink := true
+
+	p := NewWindowProbe(func() Widget {
+		return Reactive(func() Widget {
+			on := reactive.Get(cover)
+			loopWidget := FromFuncs(func(c Constraints, _ Env) Size {
+				return Sz(20, 20)
+			}, func(dst *Canvas, r Rect) {
+				if !dst.Offload(r, OffloadSpec{
+					ID:     loopID,
+					Layers: []MotionLayer{{ID: loopID, Content: MotionContent{Kind: MotionRect, Color: red}}},
+				}) {
+					_ = Paced(16 * time.Millisecond)
+				}
+			})
+			return FromFuncs(func(c Constraints, env Env) Size {
+				MeasureWidget(loopWidget, Loose(c.Max()), env)
+				return c.Max()
+			}, func(dst *Canvas, _ Rect) {
+				dst.Paint(loopWidget, Rct(Pt(10, 10), Sz(20, 20)))
+				if on {
+					dst.FillRect(Rct(Pt(10, 10), Sz(20, 20)), color.Black)
+				}
+			})
+		})
+	}, Sz(100, 100))
+	defer p.Close()
+
+	p.SetMotionHook(func([]MotionLayer) bool { return acceptSink })
+
+	// 1. Rejected sink must not increment Offloaded.
+	acceptSink = false
+	before := framestats.Read().Offloaded
+	p.Step(0)
+	if got := framestats.Read().Offloaded - before; got != 0 {
+		t.Fatalf("rejected sink incremented Offloaded by %d, want 0", got)
+	}
+
+	// 2. Covered pass (retried to fallback) must not increment Offloaded.
+	acceptSink = true
+	reactive.Set(cover, true)
+	before = framestats.Read().Offloaded
+	p.Step(16 * time.Millisecond)
+	if got := framestats.Read().Offloaded - before; got != 0 {
+		t.Fatalf("covered retry incremented Offloaded by %d, want 0", got)
+	}
+
+	// 3. Uncovered accepted pass increments Offloaded once.
+	reactive.Set(cover, false)
+	before = framestats.Read().Offloaded
+	p.Step(16 * time.Millisecond)
+	p.Step(16 * time.Millisecond)
+	if got := framestats.Read().Offloaded - before; got < 1 {
+		t.Fatalf("accepted pass incremented Offloaded by %d, want >= 1", got)
+	}
+}

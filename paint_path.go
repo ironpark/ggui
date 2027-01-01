@@ -249,7 +249,7 @@ func (c *Canvas) StrokePath(path *Path, width float64, col color.Color) {
 
 // StrokePathStyle is StrokePath with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyle(path *Path, s StrokeStyle, col color.Color) {
-	if c == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
+	if c == nil || path == nil || col == nil || !(s.Width > 0) || !isFinite(s.Width) || isZeroAlpha(col) {
 		return
 	}
 	lineCap, reach := strokeCapAndReach(s)

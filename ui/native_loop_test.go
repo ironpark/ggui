@@ -409,12 +409,21 @@ func TestNativeLoopCoveredByTextAndRichTextWidgets(t *testing.T) {
 	cases := []struct {
 		name  string
 		label func() ggui.Widget
+		spot  ggui.Rect
 		at    ggui.Rect
 		cover bool
 	}{
-		{"Text_over_spinner", func() ggui.Widget { return widget.Text("Busy label") }, ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
-		{"Text_beside_spinner", func() ggui.Widget { return widget.Text("Hi") }, ggui.Rct(ggui.Pt(0, 12), ggui.Sz(120, 24)), false},
-		{"RichText_over_spinner", func() ggui.Widget { return widget.RichText(widget.Span("Busy rich")) }, ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_over_spinner", func() ggui.Widget { return widget.Text("Busy label") }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_beside_spinner", func() ggui.Widget { return widget.Text("Hi") }, ggui.Rct(ggui.Pt(90, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(0, 12), ggui.Sz(120, 24)), false},
+		{"Text_bidi_over_spinner", func() ggui.Widget { return widget.Text("שלום Busy") }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_outlined_over_spinner", func() ggui.Widget { return widget.Text("Busy").Outline(1, color.Black) }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_shadow_overhang_over_spinner", func() ggui.Widget {
+			return widget.Text("Hi").Shadow(ggui.ShadowStyle{Offset: ggui.Pt(25, 0), Blur: 4, Color: color.Black})
+		}, ggui.Rct(ggui.Pt(30, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(0, 12), ggui.Sz(120, 24)), true},
+		{"RichText_over_spinner", func() ggui.Widget { return widget.RichText(widget.Span("Busy rich")) }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"RichText_transparent_over_spinner", func() ggui.Widget {
+			return widget.RichText(widget.Span("Busy hidden").Color(color.Transparent))
+		}, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), false},
 	}
 
 	for _, tc := range cases {
@@ -429,12 +438,7 @@ func TestNativeLoopCoveredByTextAndRichTextWidgets(t *testing.T) {
 						return c.Max()
 					},
 					func(dst *ggui.Canvas, _ ggui.Rect) {
-						spot := ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24))
-						if !tc.cover {
-							// Spinner on the right while short text sits on the left of a wide rect.
-							spot = ggui.Rct(ggui.Pt(90, 10), ggui.Sz(24, 24))
-						}
-						dst.Paint(spinner, spot)
+						dst.Paint(spinner, tc.spot)
 						dst.Paint(lbl, tc.at)
 					},
 				)

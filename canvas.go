@@ -2187,9 +2187,10 @@ func (c *Canvas) noteLoopCover(r Rect, col color.Color) {
 }
 
 // noteLoopCoverStrokeRect marks active motion layers overlapped by the four
-// w-thick perimeter strips of r without treating the hollow interior as
-// covering (so a border drawn around a spinner does not demote it).
-func (c *Canvas) noteLoopCoverStrokeRect(r Rect, w float64, col color.Color) {
+// w-thick perimeter strips of r and any rounded corner arcs of k whose radius
+// exceeds w, without treating the hollow interior as covering (so a border
+// drawn around a spinner does not demote it).
+func (c *Canvas) noteLoopCoverStrokeRect(r Rect, k Corners, w float64, col color.Color) {
 	if c == nil || c.invisible || r.Empty() || !(w > 0) || c.fs().activeLoops == 0 {
 		return
 	}
@@ -2201,6 +2202,104 @@ func (c *Canvas) noteLoopCoverStrokeRect(r Rect, w float64, col color.Color) {
 	if innerH := r.Size.H - 2*w; innerH > 0 {
 		c.noteLoopCover(Rct(Pt(r.Origin.X, r.Origin.Y+w), Sz(w, innerH)), nil)
 		c.noteLoopCover(Rct(Pt(r.Origin.X+r.Size.W-w, r.Origin.Y+w), Sz(w, innerH)), nil)
+	}
+	if k.IsZero() || c.fs().activeLoops == 0 {
+		return
+	}
+	norm := func(v float64) float64 {
+		if !(v > 0) || !isFinite(v) {
+			return 0
+		}
+		return v
+	}
+	tl, tr, br, bl := norm(k.TopLeft), norm(k.TopRight), norm(k.BottomRight), norm(k.BottomLeft)
+	scale := 1.0
+	if s := tl + tr; s > r.Size.W {
+		scale = min(scale, r.Size.W/s)
+	}
+	if s := bl + br; s > r.Size.W {
+		scale = min(scale, r.Size.W/s)
+	}
+	if s := tl + bl; s > r.Size.H {
+		scale = min(scale, r.Size.H/s)
+	}
+	if s := tr + br; s > r.Size.H {
+		scale = min(scale, r.Size.H/s)
+	}
+	tl, tr, br, bl = tl*scale, tr*scale, br*scale, bl*scale
+
+	x0, y0 := r.Origin.X, r.Origin.Y
+	x1, y1 := x0+r.Size.W, y0+r.Size.H
+	corners := [4]struct {
+		rad    float64
+		quad   Rect
+		center Point
+	}{
+		{tl, Rct(Pt(x0, y0), Sz(tl, tl)), Pt(x0+tl, y0+tl)},
+		{tr, Rct(Pt(x1-tr, y0), Sz(tr, tr)), Pt(x1-tr, y0+tr)},
+		{br, Rct(Pt(x1-br, y1-br), Sz(br, br)), Pt(x1-br, y1-br)},
+		{bl, Rct(Pt(x0, y1-bl), Sz(bl, bl)), Pt(x0+bl, y1-bl)},
+	}
+	for _, corner := range corners {
+		if corner.rad > w {
+			c.noteLoopCoverCornerArc(corner.quad, corner.center, corner.rad, w)
+			if c.fs().activeLoops == 0 {
+				return
+			}
+		}
+	}
+}
+
+// noteLoopCoverCornerArc marks active motion layers whose intersection with
+// corner quadrant quad extends past the inner arc of radius (radius - w)
+// centered at center. All ggui CornerShape curves have exponent >= 2, so the
+// circular inner arc lies wholly inside the stroke's inner boundary.
+func (c *Canvas) noteLoopCoverCornerArc(quad Rect, center Point, radius, w float64) {
+	f := c.fs()
+	if f.activeLoops == 0 || quad.Empty() {
+		return
+	}
+	win := c.visibleWindowRect(quad)
+	if win.Empty() {
+		return
+	}
+	dm := f.tileMask(win)
+	if c.space != nil {
+		markLoopCover(f, win, dm)
+		return
+	}
+	if f.loopTileMask == 0 {
+		for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
+			lw := &f.loopWatches[i]
+			if lw.armed && !lw.covered {
+				lw.tileMask = f.tileMask(lw.rect)
+				f.loopTileMask |= lw.tileMask
+			}
+		}
+	}
+	if dm&f.loopTileMask == 0 {
+		return
+	}
+	inner := max(0, radius-w)
+	innerSq := inner * inner
+	for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
+		lw := &f.loopWatches[i]
+		if !lw.armed || lw.covered || (lw.tileMask != 0 && dm&lw.tileMask == 0) {
+			continue
+		}
+		sub := win.Intersect(lw.rect)
+		if sub.Empty() {
+			continue
+		}
+		if innerSq > 0 && rectInsideCircle(sub, center, innerSq) {
+			continue
+		}
+		lw.covered = true
+		f.activeLoops--
+		if f.activeLoops == 0 {
+			f.loopTileMask = 0
+			break
+		}
 	}
 }
 

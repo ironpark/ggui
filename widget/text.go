@@ -94,8 +94,16 @@ func (t *TextWidget) paintBidi(batch *text.GlyphBatch, dst *ggui.Canvas, img *gg
 	ps, line := t.bidi.lines[i], t.lines[i]
 	bidiScale := sanitizeScale(t.bidi.key.scale)
 	scale := sanitizeScale(dst.Scale())
-	x := r.Origin.X + (r.Size.W-paragraph.Width(ps)/bidiScale)*align
+	lw := paragraph.Width(ps) / bidiScale
+	x := r.Origin.X + (r.Size.W-lw)*align
 	y := t.lineY(r, i)
+	if line != "" && lw > 0 {
+		lineBox := ggui.Rct(ggui.Pt(x, y), ggui.Sz(lw, t.spacing()))
+		if radians != 0 {
+			lineBox = rotatedAABB(lineBox, r.Center(), radians)
+		}
+		dst.NoteLoopCover(lineBox, col)
+	}
 	baseline := t.faceAt(scale).Metrics().HAscent
 	placeFn := func(op *text.DrawOptions) { op.GeoM.Translate(x*scale, y*scale) }
 	if radians != 0 {

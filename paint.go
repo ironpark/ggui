@@ -284,7 +284,7 @@ func (c *Canvas) StrokeRounded(r Rect, k Corners, w float64, col color.Color) {
 		c.FillRounded(r, k, col)
 		return
 	}
-	c.noteLoopCoverStrokeRect(r, w, col)
+	c.noteLoopCoverStrokeRect(r, k, w, col)
 	c.noteStrictDraw(strictDrawStrokeRounded, r, col, "")
 	if c.Image == nil || c.Image.Bounds().Empty() {
 		return
@@ -856,8 +856,11 @@ func (c *Canvas) DrawTextCells(s string, st TextStyle, at Point, cellW float64) 
 	s = textlayout.OneLine(s)
 	st = st.resolved()
 	if c.Image == nil {
-		if c.fs().activeLoops > 0 && cellW > 0 && st.Color != nil && !isZeroAlpha(st.Color) {
-			n := len(grapheme.AppendBounds(nil, s)) - 1
+		if c.fs().activeLoops > 0 && cellW > 0 && isFinite(cellW) && st.Size > 0 && isFinite(st.Size) && st.Color != nil && !isZeroAlpha(st.Color) {
+			n := 0
+			for i := 0; i < len(s); i = grapheme.Next(s, i) {
+				n++
+			}
 			if n > 0 {
 				c.noteLoopCover(Rct(at, Sz(float64(n)*cellW, st.Size)), st.Color)
 			}
