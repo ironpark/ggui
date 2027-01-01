@@ -618,17 +618,29 @@ rounded at the top alone; the fill, gradient, border, shadows and `Clip` all
 keep to them. See [Rounded corners](rendering.md#rounded-corners).
 
 `Box.Gradient(g)` fills a box with a `Gradient`, over its `Fill` and under its
-border, with the box's rounded corners. A gradient is placed relative to the
-Rect it fills, so one value fits a box of any size:
+border, with the box's rounded corners; `Text.Gradient(g)` and `TextSpan.Gradient(g)`
+fill monochrome glyphs with the same `Gradient` while keeping color emoji intact.
+A gradient is placed relative to the Rect it fills, so one value fits a box or
+line of text of any size:
 
 ```go
 widget.Box(content).Radius(12).Gradient(ggui.LinearGradient(math.Pi/4, ggui.Stops(from, to)...))
+widget.Text("Heading").Gradient(ggui.LinearGradientTo(1, 1, ggui.Stops(from, mid, to)...))
+widget.Text("Shimmer").Gradient(ggui.LinearGradient(0, ggui.Stops(dim, shine, dim)...).Repeat(100).Offset(phase))
 widget.Box().Size(64, 64).Gradient(ggui.RadialGradient(ggui.Stops(glow, transparent)...).Center(0.5, 0.3))
 widget.Box().Size(48, 48).Radius(24).Gradient(ggui.SweepGradient(ggui.Stops(red, green, blue, red)...))
 ```
 
 `LinearGradient(angle, stops...)` runs at `angle` radians clockwise from
 pointing right, far enough that its ends reach the corners, as CSS's does.
+`LinearGradientTo(dx, dy, stops...)` picks the angle from the Rect's own
+aspect ratio (`atan2(dy*W, dx*H)`), as CSS's `to bottom right` (`1, 1`) does,
+so the first and last stops land on opposite corners and the midpoint line
+runs through the other two corners whatever the box's shape. `Repeat(length)`
+tiles a linear or radial gradient every `length` logical pixels instead of
+stretching once and clamping its end colors; `Offset(px)` shifts it forward
+along its direction (or outward from its centre) by `px` logical pixels,
+wrapping cleanly with `Repeat` for shimmers and moving bands.
 `RadialGradient` reaches half the shorter side until `Radius` says otherwise;
 `SweepGradient` turns a full circle from `StartAngle`. `Stops(colors...)`
 spaces colors evenly; give `GradientStop{Offset, Color}` values to place them.

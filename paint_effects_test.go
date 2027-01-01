@@ -121,6 +121,162 @@ func TestGradientStopsAndPlacement(t *testing.T) {
 	}
 }
 
+func linearParamAt(d render.Gradient, p Point) float64 {
+	dx, dy := d.End.X-d.Start.X, d.End.Y-d.Start.Y
+	return ((p.X-d.Start.X)*dx+(p.Y-d.Start.Y)*dy)/(dx*dx+dy*dy) - d.Phase
+}
+
+func TestLinearGradientToPlacement(t *testing.T) {
+	t.Parallel()
+	s := Stops(color.RGBA{R: 255, A: 255}, color.RGBA{G: 255, A: 255}, color.RGBA{B: 255, A: 255})
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+	// All four corners on wide, tall, and square rectangles (1x and 2x scale):
+	// CSS "to <corner>" places t=0 on the opposite corner, t=1 on the target
+	// corner, and t=0.5 on both remaining corners.
+	rects := []Rect{
+		Rct(Pt(0, 0), Sz(200, 40)),
+		Rct(Pt(10, 20), Sz(40, 200)),
+		Rct(Pt(5, 5), Sz(80, 80)),
+	}
+	corners := []struct {
+		name   string
+		dx, dy float64
+		tl, tr float64
+		bl, br float64
+	}{
+		{"bottom-right", 1, 1, 0, 0.5, 0.5, 1},
+		{"bottom-left", -1, 1, 0.5, 0, 1, 0.5},
+		{"top-right", 1, -1, 0.5, 1, 0, 0.5},
+		{"top-left", -1, -1, 1, 0.5, 0.5, 0},
+		{"scaled-br", 3, 3, 0, 0.5, 0.5, 1},
+		{"huge-br", 1e308, 1e308, 0, 0.5, 0.5, 1},
+		{"tiny-br", 1e-320, 1e-320, 0, 0.5, 0.5, 1},
+		{"right", 1, 0, 0, 1, 0, 1},
+		{"left", -1, 0, 1, 0, 1, 0},
+		{"bottom", 0, 1, 0, 0, 1, 1},
+		{"top", 0, -1, 1, 1, 0, 0},
+		{"zero-defaults-right", 0, 0, 0, 1, 0, 1},
+	}
+	for _, scale := range []float64{1, 2} {
+		c := &Canvas{scale: scale}
+		for _, r := range rects {
+			tl := Pt(c.px(r.Origin.X), c.px(r.Origin.Y))
+			tr := Pt(c.px(r.Origin.X+r.Size.W), c.px(r.Origin.Y))
+			bl := Pt(c.px(r.Origin.X), c.px(r.Origin.Y+r.Size.H))
+			br := Pt(c.px(r.Origin.X+r.Size.W), c.px(r.Origin.Y+r.Size.H))
+			for _, tc := range corners {
+				d := LinearGradientTo(tc.dx, tc.dy, s...).device(c, r)
+				if d.Kind != render.Linear || d.Repeat || d.Phase != 0 {
+					t.Fatalf("%s: unexpected device fields %+v", tc.name, d)
+				}
+				for _, pt := range []struct {
+					label string
+					p     Point
+					want  float64
+				}{
+					{"TL", tl, tc.tl},
+					{"TR", tr, tc.tr},
+					{"BL", bl, tc.bl},
+					{"BR", br, tc.br},
+				} {
+					if got := linearParamAt(d, pt.p); !near(got, pt.want) {
+						t.Fatalf("scale=%.0f rect=%v %s %s: t=%v, want %v", scale, r, tc.name, pt.label, got, pt.want)
+					}
+				}
+			}
+		}
+	}
+
+	// Non-finite direction produces NaN geometry and does not panic when drawn.
+	img := ggfx.NewImage(20, 20)
+	defer img.Deallocate()
+	(&Canvas{Image: img}).FillGradientRect(Rct(Pt(0, 0), Sz(20, 20)), LinearGradientTo(math.NaN(), 1, s...))
+	if !(LinearGradientTo(1, 1)).IsZero() {
+		t.Fatal("LinearGradientTo without stops should be zero")
+	}
+}
+
+func TestGradientRepeatAndOffsetPlacement(t *testing.T) {
+	t.Parallel()
+	s := Stops(color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255})
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+	c := &Canvas{scale: 2}
+	r := Rct(Pt(10, 20), Sz(200, 40))
+
+	// Linear Repeat(40).Offset(10) at 2x scale: one cycle spans 80 device px, phase=0.25.
+	d := LinearGradient(0, s...).Repeat(40).Offset(10).device(c, r)
+	if !d.Repeat || !near(d.Phase, 0.25) {
+		t.Fatalf("linear repeat/offset: Repeat=%v Phase=%v, want true / 0.25", d.Repeat, d.Phase)
+	}
+	if !nearPt(d.Start, Pt(20, 80)) || !nearPt(d.End, Pt(100, 80)) {
+		t.Fatalf("linear repeat start/end = %v -> %v, want (20,80) -> (100,80)", d.Start, d.End)
+	}
+	// Logical x=20 (10 logical px right of origin) lands at t=0.
+	if got := linearParamAt(d, Pt(c.px(20), c.px(40))); !near(got, 0) {
+		t.Fatalf("shifted start param = %v, want 0", got)
+	}
+
+	// Large and negative offsets wrap modulo cycle length cleanly in [0, 1).
+	for _, off := range []float64{10, 50, -30, 1_000_010, -999_990} {
+		g := LinearGradient(0, s...).Repeat(40).Offset(off).device(c, r)
+		if !near(g.Phase, 0.25) {
+			t.Fatalf("offset %v: phase = %v, want 0.25", off, g.Phase)
+		}
+	}
+	// Tiny negative offset that rounds to repeat when added must wrap to 0, not 1.
+	tinyNeg := LinearGradient(0, s...).Repeat(100).Offset(-1e-20).device(c, r)
+	if tinyNeg.Phase < 0 || tinyNeg.Phase >= 1 {
+		t.Fatalf("tiny negative offset phase = %v, want in [0, 1)", tinyNeg.Phase)
+	}
+
+	// LinearGradientTo composes with Repeat and Offset along the corner-derived angle.
+	dt := LinearGradientTo(1, 1, s...).Repeat(20).Offset(5).device(&Canvas{}, Rct(Pt(0, 0), Sz(200, 40)))
+	if !dt.Repeat || !near(dt.Phase, 0.25) {
+		t.Fatalf("LinearGradientTo repeat/offset: %+v", dt)
+	}
+	if dist := math.Hypot(dt.End.X-dt.Start.X, dt.End.Y-dt.Start.Y); !near(dist, 20) {
+		t.Fatalf("LinearGradientTo repeat length = %v, want 20", dist)
+	}
+
+	// Non-repeating Linear Offset shifts phase in logical rect-span units.
+	nonRep := LinearGradient(0, s...).Offset(50).device(c, r)
+	if nonRep.Repeat || !near(nonRep.Phase, 0.25) {
+		t.Fatalf("non-repeating linear offset: Repeat=%v Phase=%v, want false / 0.25", nonRep.Repeat, nonRep.Phase)
+	}
+
+	// Radial Repeat and Offset.
+	radRep := RadialGradient(s...).Repeat(20).Offset(5).device(c, r)
+	if !radRep.Repeat || !near(radRep.Phase, 0.25) || !nearPt(radRep.End, Pt(40, 40)) {
+		t.Fatalf("radial repeat/offset: %+v", radRep)
+	}
+	radShift := RadialGradient(s...).Radius(0.5).Offset(5).device(c, r)
+	// min(200, 40) * 0.5 = 20 logical px -> phase = 5/20 = 0.25.
+	if radShift.Repeat || !near(radShift.Phase, 0.25) || !nearPt(radShift.End, Pt(40, 40)) {
+		t.Fatalf("radial non-repeat offset: %+v", radShift)
+	}
+
+	// Sweep ignores Repeat and Offset.
+	sw := SweepGradient(s...).StartAngle(1).Repeat(20).Offset(5).device(c, r)
+	if sw.Repeat || sw.Phase != 0 || sw.End.X != 1 {
+		t.Fatalf("sweep should ignore Repeat/Offset: %+v", sw)
+	}
+
+	// Non-positive/non-finite Repeat turns repeating off; non-finite Offset becomes 0.
+	base := LinearGradient(0, s...)
+	for _, bad := range []float64{0, -10, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if got := base.Repeat(40).Repeat(bad); !got.Equal(base) {
+			t.Fatalf("Repeat(%v) did not clear repeat: %+v", bad, got)
+		}
+	}
+	for _, bad := range []float64{0, math.Copysign(0, -1), math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if got := base.Offset(12).Offset(bad); !got.Equal(base) {
+			t.Fatalf("Offset(%v) did not clear offset: %+v", bad, got)
+		}
+	}
+}
+
 func TestBlurPaintsTheSubtreeOnceAndReturnsItsImages(t *testing.T) {
 	t.Parallel()
 	img := ggfx.NewImage(80, 80)

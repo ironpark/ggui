@@ -444,6 +444,7 @@ func (s TextStyle) Equal(o TextStyle) bool {
 func init() {
 	property.RegisterEqual(TextStyle.Equal)
 	property.RegisterEqual(equalColor)
+	property.RegisterEqual(Gradient.Equal)
 }
 
 // Merge returns s with every set field of o laid over it.

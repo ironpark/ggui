@@ -44,6 +44,8 @@ struct Uniforms {
 	half_size: vec2f,
 	radii: vec4f,
 	exponent: f32,
+	repeat: i32,
+	phase: f32,
 }
 @group(1) @binding(0) var<uniform> u: Uniforms;
 
@@ -72,12 +74,15 @@ fn fragment(v: Vertex) -> vec4f {
 	var t = 0.0;
 	if (u.kind == 0) {
 		let d = u.end - u.start;
-		t = dot(p - u.start, d) / max(dot(d, d), 1e-6);
+		t = dot(p - u.start, d) / max(dot(d, d), 1e-6) - u.phase;
 	} else if (u.kind == 1) {
-		t = length((p - u.start) / max(u.end, vec2f(1e-6)));
+		t = length((p - u.start) / max(u.end, vec2f(1e-6))) - u.phase;
 	} else {
 		let q = p - u.start;
 		t = fract((atan2(q.y, q.x) - u.end.x) / tau);
+	}
+	if (u.repeat != 0) {
+		t = fract(t);
 	}
 	var coverage = 1.0;
 	if (u.cover == 1) {
@@ -99,12 +104,16 @@ var (
 )
 
 // Gradient is a gradient in a destination's pixels. Start and End are its
-// line for a Linear one; Start is the centre and End the radii for a Radial
-// one, and Start the centre and End.X the angle it starts at for a Sweep.
-// Stops are in ascending Offset.
+// line for a Linear one (one cycle when Repeat is set); Start is the centre
+// and End the radii for a Radial one, and Start the centre and End.X the
+// angle it starts at for a Sweep. Phase shifts linear and radial parameters
+// in stop units; when Repeat is true, t wraps with fract(t) instead of
+// clamping. Stops are in ascending Offset.
 type Gradient struct {
 	Kind       int
 	Start, End layout.Point
+	Repeat     bool
+	Phase      float64
 	Stops      [MaxStops]Stop
 	StopCount  int
 }
@@ -133,11 +142,23 @@ func (g *Gradient) set(u *ggfx.Uniforms) {
 	end := [2]float32{float32(g.End.X), float32(g.End.Y)}
 	u.SetSlice("start", start[:])
 	u.SetSlice("end", end[:])
+	var repeat int32
+	if g.Repeat {
+		repeat = 1
+	}
+	u.Set("repeat", repeat)
+	phase := g.Phase
+	if phase > 1e18 {
+		phase = 1e18
+	} else if phase < -1e18 {
+		phase = -1e18
+	}
+	u.Set("phase", float32(phase))
 }
 
 // valid reports whether g has a stop and finite geometry.
 func (g *Gradient) valid() bool {
-	for _, v := range [...]float64{g.Start.X, g.Start.Y, g.End.X, g.End.Y} {
+	for _, v := range [...]float64{g.Start.X, g.Start.Y, g.End.X, g.End.Y, g.Phase} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return false
 		}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `ggui.LinearGradientTo(dx, dy, stops...)` aims a linear gradient at a
+  corner or side of the filled `Rect`, choosing the angle from the box's
+  aspect ratio as CSS's `to bottom right` does. `Gradient.Repeat(length)`
+  tiles linear and radial gradients at a logical pixel length and
+  `Gradient.Offset(px)` shifts them along their axis for shimmers and moving
+  bands across boxes, paths, `Text.Gradient` and `TextSpan.Gradient`.
 - A press interrupted by window focus loss, touch panning, removal, inert
   state or a blocking modal now ends with `PointerCancel`. Custom pointer
   handlers should clear drag state on cancellation. `PointerWidget.OnUp`,
