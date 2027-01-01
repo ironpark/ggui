@@ -223,7 +223,9 @@ type TabStopper interface {
 
 // TabStopAround is a KeyHandler around others that Tab stops at only where
 // nothing inside its region is a stop: a context menu is reached from the
-// button it is for, and by itself around a picture.
+// button it is for, and by itself around a picture. The stops inside another
+// TabStopAround within it are that one's, so a list with a menu of its own is
+// a stop beside the rows that have theirs.
 type TabStopAround interface {
 	TabStopAround() bool
 }

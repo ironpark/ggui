@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -406,6 +407,69 @@ func TestContextMenuRebuiltAsItCloses(t *testing.T) {
 			t.Errorf("disabled %v: the focus is on %q, not back on the button", disabled, got)
 		}
 		p.Close()
+	}
+}
+
+// option is a control of a group that has one Tab stop, as a row of a list is.
+type option struct {
+	widgetseal.Impl
+	name string
+	stop bool
+}
+
+func (o *option) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+	return c.Constrain(ggui.Sz(80, 20))
+}
+
+func (o *option) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.HitKey(r, o)
+	dst.Describe(r, o)
+}
+func (o *option) HandleKey(ggui.KeyEvent)        {}
+func (o *option) TabStop() bool                  { return o.stop }
+func (o *option) Semantics() (ggui.Role, string) { return ggui.RoleButton, o.name }
+
+// A menu around others is a stop beside them, as their keys are not its own,
+// but not for the options of a group that the arrows reach.
+func TestContextMenuTabStopsNestedAndRoving(t *testing.T) {
+	t.Parallel()
+	stops := func(w ggui.Widget) (got []string) {
+		p := ggui.NewProbe(w, ggui.Sz(320, 300))
+		defer p.Close()
+		for range 4 {
+			p.Type(ggui.Mods{}, ggui.KeyTab)
+			got = append(got, focusedName(t, p))
+		}
+		return got
+	}
+	row := func(name string) ggui.Widget {
+		return ui.ContextMenu(widget.Text(name), ui.MenuItem("Act", nil)).Name(name)
+	}
+	list := ui.ContextMenu(widget.Column(row("a"), row("b")), ui.MenuItem("New", nil)).Name("list")
+	if got, want := stops(list), []string{"list", "a", "b", "list"}; !slices.Equal(got, want) {
+		t.Errorf("a list of rows with menus stops at %q, want %q", got, want)
+	}
+	opened := ""
+	list = ui.ContextMenu(widget.Column(row("a"), row("b")), ui.MenuItem("New", func(ggui.UI) { opened = "new" })).Name("list")
+	p := ggui.NewProbe(list, ggui.Sz(320, 300))
+	defer p.Close()
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if opened != "new" {
+		t.Error("the keys do not reach the menu of the list")
+	}
+
+	menued := func(name string) ggui.Widget {
+		return ui.ContextMenu(&option{name: name, stop: name == "x"}, ui.MenuItem("Act", nil)).Name("menu of " + name)
+	}
+	group := widget.Column(menued("x"), menued("y"), menued("z"), ui.Button("After", nil))
+	if got, want := stops(group), []string{"x", "After", "x", "After"}; !slices.Equal(got, want) {
+		t.Errorf("options with menus stop at %q, want %q", got, want)
+	}
+	text := ui.ContextMenu(widget.Text("words").Selectable(), ui.MenuItem("Act", nil)).Name("menu of words")
+	if got := stops(widget.Column(text, ui.Button("After", nil)))[0]; got != "menu of words" {
+		t.Errorf("selectable text, which no key reaches, has the first stop at %q", got)
 	}
 }
 
