@@ -187,16 +187,16 @@ func TestMessageScrollerLeavesWhatIsUnderItAlone(t *testing.T) {
 func TestMessageScrollerStaysScrolledAsFocusMovesUnderIt(t *testing.T) {
 	t.Parallel()
 	s := chat.MessageScroller(ggui.State(transcript(6))).Height(200).Gap(10).AutoScroll(true).Animation(0)
-	p := ggui.NewProbe(widget.Column(s, ui.Button("Under", func(ggui.UI) {})).Stretch(), ggui.Sz(300, 260))
+	p := ggui.NewProbe(widget.Column(s, widget.AutoFocus(ui.Button("Under", func(ggui.UI) {}))).Stretch(), ggui.Sz(300, 260))
 	defer p.Close()
-	p.Frame()
 	s.Restore(chat.TranscriptPosition{MessageID: "1", Offset: 20})
 	p.Frame()
-	at := s.Position()
-	p.Key("tab", "tab")
 	p.Frame()
-	if got := s.Position(); got != at || at == 330 {
-		t.Errorf("the transcript is at %v with focus under it, and was at %v", got, at)
+	if !p.Focused() {
+		t.Fatal("the button under the transcript did not take focus")
+	}
+	if got := s.Position(); got != 110 {
+		t.Errorf("the transcript is at %v with focus under it, want where it was restored to (110)", got)
 	}
 }
 
