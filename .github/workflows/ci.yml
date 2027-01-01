@@ -277,7 +277,7 @@ jobs:
         run: go test -tags ggui_inspector . ./widget
       - name: Test the debug build
         shell: bash
-        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (${{ matrix.os }})" -summary "$GITHUB_STEP_SUMMARY" . ./widget ./internal/reactive
+        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (${{ matrix.os }})" -summary "$GITHUB_STEP_SUMMARY" . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
       # The build ggui dev shows in its viewer: ggwd's remote backend is
       # linked in. The tests set the viewer's socket in the environment and
       # need no viewer.
@@ -486,7 +486,7 @@ jobs:
         if: needs.changes.outputs.lib == 'true'
         env:
           HOMUN_CORPUS_STRICT: "1"
-        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (macOS)" -summary "$GITHUB_STEP_SUMMARY" . ./widget ./internal/reactive
+        run: testfast -j 4 -count=1 -tags ggui_debug -title "debug (macOS)" -summary "$GITHUB_STEP_SUMMARY" . ./internal/reactive ./widget ./ui ./ui/chat ./ui/chart
       - name: Test the remote display build
         if: needs.changes.outputs.lib == 'true'
         env:

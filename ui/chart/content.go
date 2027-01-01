@@ -342,37 +342,86 @@ func (c *chartCore) paintTooltipTotal(dst *ggui.Canvas, index int, left, right, 
 	c.textMiddle(dst, label, ggui.Pt(left, y+chartTipRow/2), chartMedium, t.Fg, 0)
 	c.textMiddle(dst, value, ggui.Pt(right, y+chartTipRow/2), chartMono, t.Fg, 1)
 }
+
+// A tooltip owns just the current payload. The matrix is immutable and
+// replaced on data changes. setTooltip invalidates the builder separately.
+type customTooltip struct {
+	index   int
+	mat     *chartMatrix
+	child   ggui.Widget
+	dispose ggui.Cleanup
+}
+
+func (c *chartCore) clearCustomTooltip() {
+	if tip := c.customTip; tip != nil {
+		c.customTip = nil
+		tip.dispose()
+	}
+}
+
+func (c *chartCore) customTooltip(index int) ggui.Widget {
+	if tip := c.customTip; tip != nil {
+		if tip.index == index && tip.mat == c.mat {
+			return tip.child
+		}
+		c.clearCustomTooltip()
+	}
+	build := c.tooltip.Content
+	if build == nil {
+		return nil
+	}
+	payload := TooltipPayload{index, c.datumAt(index), append(Config(nil), c.config...)}
+	scope := ggui.InternalScopeIn(widgetseal.Token{}, c.env)
+	if scope.IsZero() {
+		return build(payload)
+	}
+	tip := &customTooltip{index: index, mat: c.mat}
+	tip.child, tip.dispose = scope.Mount(func() ggui.Widget {
+		reactive.OnCleanup(func() {
+			if c.customTip == tip {
+				c.customTip = nil
+			}
+		})
+		// Stable also gives a bare Custom its own slot and the tooltip's
+		// lifetime, separate from the chart and the window overlay.
+		if child := build(payload); child != nil {
+			return ggui.Stable(child)
+		}
+		return nil
+	})
+	c.customTip = tip
+	return tip.child
+}
+
 func (c *chartCore) paintTooltip(dst *ggui.Canvas, r ggui.Rect) {
 	index := c.active
-	rows, size := c.tooltipRows(index)
-	var custom ggui.Widget
-	if c.tooltip.Content != nil {
-		custom = c.tooltip.Content(TooltipPayload{index, c.datumAt(index), append(Config(nil), c.config...)})
-		if custom != nil {
-			size = ggui.MeasureWidget(custom, ggui.Loose(dst.Size()), c.env)
-		}
-	}
-	if len(rows) == 0 {
-		return
-	}
 	p := c.plot.Center()
 	if point, ok := dst.Pointer(); ok && c.inter.Hovered {
 		p = point
 	} else if !c.kind.polar() && len(c.geometry.series) > 0 {
 		p = chartPosition(c.plot, c.geometry.series[0].top[index])
 	}
-	bounds := dst.Size()
-	if bounds.W <= 0 || bounds.H <= 0 {
-		bounds = r.Size
-	}
-	x := p.X + 14
-	if x+size.W > bounds.W-8 {
-		x = p.X - size.W - 14
-	}
-	x = max(4, min(x, bounds.W-size.W-4))
-	y := max(4, min(p.Y-size.H/2, bounds.H-size.H-4))
-	box := ggui.Rct(ggui.Pt(x, y), size)
 	dst.Overlay(func(overlay *ggui.Canvas) {
+		rows, size := c.tooltipRows(index)
+		if len(rows) == 0 {
+			c.clearCustomTooltip()
+			return
+		}
+		bounds := overlay.Size()
+		if bounds.W <= 0 || bounds.H <= 0 {
+			bounds = r.Size
+		}
+		custom := c.customTooltip(index)
+		if custom != nil {
+			size = overlay.InternalMeasureChild(widgetseal.Token{}, custom, ggui.Loose(bounds), c.env)
+		}
+		x := p.X + 14
+		if x+size.W > bounds.W-8 {
+			x = p.X - size.W - 14
+		}
+		x = max(4, min(x, bounds.W-size.W-4))
+		y := max(4, min(p.Y-size.H/2, bounds.H-size.H-4))
+		box := ggui.Rct(ggui.Pt(x, y), size)
 		if custom != nil {
 			overlay.Paint(custom, box)
 		} else {

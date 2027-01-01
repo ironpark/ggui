@@ -197,6 +197,7 @@ func (b *MenubarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			// Under the popup, which is painted after it, and inert.
 			dst.Overlay(func(dst *ggui.Canvas) {
 				b.ghost.PopFrom(side, 0).InternalFollow(b.depart, true, widgetseal.Token{})
+				// The ghost is measured and painted together on this overlay.
 				b.ghost.Layout(ggui.Tight(b.leftAt.Size), b.env)
 				dst.Inert().Paint(b.ghost, b.leftAt)
 			})

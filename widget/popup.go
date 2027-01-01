@@ -489,6 +489,8 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 	if dst.TakesInput() {
 		p.children = p.children[:0]
 	}
+	// Both placement paths measure under (&p.content, 0) in this overlay.
+	// PaintSlot below re-enters that same slot for the panel.
 	screen := dst.Size()
 	if screen == (ggui.Size{}) {
 		screen = ggui.Sz(ggui.Unbounded, ggui.Unbounded)

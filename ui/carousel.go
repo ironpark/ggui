@@ -354,7 +354,7 @@ func (c *CarouselWidget) Layout(con ggui.Constraints, e ggui.Env) ggui.Size {
 	if len(c.laidGen) != len(c.items) {
 		c.laidGen = make([]uint64, len(c.items))
 	}
-	c.layoutVisibleSlides(e)
+	c.layoutVisibleSlides()
 	side := carouselButtonSide(c.theme)
 	c.prev.Layout(ggui.Tight(ggui.Sz(side, side)), e)
 	c.next.Layout(ggui.Tight(ggui.Sz(side, side)), e)
@@ -412,20 +412,20 @@ func (c *CarouselWidget) measureSlides(viewSize ggui.Size) {
 	c.canLoop = c.loop && len(c.items) > 1 && c.total-maxExtent >= c.view
 }
 
-func (c *CarouselWidget) layoutSlide(i int, e ggui.Env) {
+func (c *CarouselWidget) layoutSlide(dst *ggui.Canvas, i int) {
 	s := c.viewSize
 	if c.vertical {
 		s.H = c.extents[i]
 	} else {
 		s.W = c.extents[i]
 	}
-	c.items[i].Layout(ggui.Tight(s), e)
+	dst.InternalMeasureChild(widgetseal.Token{}, c.items[i], ggui.Tight(s), c.env)
 	if i < len(c.laidGen) {
 		c.laidGen[i] = c.layoutGen
 	}
 }
 
-func (c *CarouselWidget) layoutVisibleSlides(e ggui.Env) {
+func (c *CarouselWidget) layoutVisibleSlides() {
 	if len(c.items) == 0 || c.view <= 0 {
 		return
 	}
@@ -455,7 +455,7 @@ func (c *CarouselWidget) layoutVisibleSlides(e ggui.Env) {
 			continue
 		}
 		if c.laidGen[i] != c.layoutGen {
-			c.layoutSlide(i, e)
+			c.layoutSlide(nil, i)
 		}
 	}
 }
@@ -589,7 +589,7 @@ func (c *CarouselWidget) paintSlides(d *ggui.Canvas, v ggui.Rect) {
 			continue
 		}
 		if i < len(c.laidGen) && c.laidGen[i] != c.layoutGen {
-			c.layoutSlide(i, c.env)
+			c.layoutSlide(clip, i)
 		}
 		at := c.slideRect(v, i, pos)
 		clip.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.slideName(i)}, func(dst *ggui.Canvas) { dst.Paint(c.items[i], at) })

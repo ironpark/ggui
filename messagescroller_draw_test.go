@@ -99,7 +99,8 @@ func TestMessageScrollerPaintsWithNoWidth(t *testing.T) {
 				))}
 			}
 			s := chat.MessageScroller(ggui.State(rows)).Gap(0).Animation(60 * time.Millisecond).Opening(chat.ScrollStart)
-			p := ggui.NewProbe(widget.Row(widget.EmptyBox().Width(300), widget.Expanded(s)), ggui.Sz(300, 200))
+			root := widget.Row(widget.EmptyBox().Width(300), widget.Expanded(s))
+			p := strictTranscriptProbe(t, root, ggui.Sz(300, 200), headless)
 			defer p.Close()
 			if !headless {
 				img := ggfx.NewImage(300, 200)
@@ -111,6 +112,152 @@ func TestMessageScrollerPaintsWithNoWidth(t *testing.T) {
 			s.ScrollToEnd()
 			for range 12 {
 				p.Advance(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// A row measured by a paint, as a scroll brings it into view, lies where
+// one measured by a layout does, also once the window has another width.
+func TestMessageScrollerRowMeasuredInPaintFollowsTheWidth(t *testing.T) {
+	t.Parallel()
+	for _, headless := range []bool{false, true} {
+		t.Run(fmt.Sprint("headless ", headless), func(t *testing.T) {
+			t.Parallel()
+			rows := make([]chat.MessageEntry, 30)
+			wide := make([]float64, len(rows))
+			for i := range rows {
+				rows[i] = chat.MessageEntry{ID: fmt.Sprint(i), Content: widget.Box(widget.Column(
+					widget.EmptyBox().Height(10),
+					widget.Box(ggui.Custom(func(*ggui.Mount) *paintedWidth { return &paintedWidth{&wide[i]} })).Height(50),
+				)).Padding(ggui.Insets(10))}
+			}
+			s := chat.MessageScroller(ggui.State(rows)).Gap(0).Animation(0).Opening(chat.ScrollStart)
+			p := strictTranscriptProbe(t, widget.Column(widget.Expanded(s)), ggui.Sz(300, 300), headless)
+			defer p.Close()
+			// The far end is where the next width is laid out, so that each
+			// row has been measured both ways by the last.
+			step := -170.0
+			for _, w := range []float64{300, 600, 400} {
+				p.Resize(ggui.Sz(w, 300))
+				for range 20 {
+					clear(wide)
+					if headless {
+						p.Frame()
+					} else {
+						img := ggfx.NewImage(int(w), 300)
+						p.Draw(img)
+						img.Deallocate()
+					}
+					for i, got := range wide {
+						if got != 0 && got != w-20 {
+							t.Fatalf("at %v wide row %d is %v wide", w, i, got)
+						}
+					}
+					p.ScrollPixels(ggui.Pt(150, 100), ggui.Pt(0, step), ggui.Mods{})
+				}
+				step = -step
+			}
+		})
+	}
+}
+
+// paintedWidth fills its room and notes how wide it is painted.
+type paintedWidth struct{ w *float64 }
+
+func (*paintedWidth) Layout(_ *ggui.Layout, c ggui.Constraints) ggui.Size { return c.Max() }
+
+func (n *paintedWidth) Paint(pc *ggui.Paint) { *n.w = pc.Rect().Size.W }
+
+// Probe.Strict paints its reference on a headless canvas. Give that pass
+// its own target in GPU tests so both paints visit just the visible rows.
+// A headless transcript also emits every offscreen row for accessibility.
+func strictTranscriptProbe(t *testing.T, root ggui.Widget, size ggui.Size, headless bool) *ggui.Probe {
+	if headless {
+		return ggui.NewProbe(root, size).Strict()
+	}
+	var ref *ggfx.Image
+	var refSize ggui.Size
+	t.Cleanup(func() {
+		if ref != nil {
+			ref.Deallocate()
+		}
+	})
+	return ggui.NewProbe(ggui.FromFuncs(func(cs ggui.Constraints, env ggui.Env) ggui.Size {
+		return ggui.MeasureWidget(root, cs, env)
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		if dst.Image == nil {
+			if ref == nil || refSize != r.Size {
+				if ref != nil {
+					ref.Deallocate()
+				}
+				refSize = r.Size
+				ref = ggfx.NewImage(int(r.Size.W), int(r.Size.H))
+			}
+			dst.Image = ref
+			defer func() { dst.Image = nil }()
+		}
+		dst.Paint(root, r)
+	}), size).Strict()
+}
+
+type customMessageRow struct{ paints int }
+
+func (*customMessageRow) Layout(l *ggui.Layout, cs ggui.Constraints) ggui.Size {
+	l.Present()
+	return cs.Constrain(ggui.Sz(200, 40))
+}
+func (row *customMessageRow) Paint(*ggui.Paint) { row.paints++ }
+
+func TestMessageScrollerBareCustomRowsKeepTheirMounts(t *testing.T) {
+	t.Parallel()
+	for _, headless := range []bool{false, true} {
+		t.Run(fmt.Sprint("headless ", headless), func(t *testing.T) {
+			t.Parallel()
+			const n = 20
+			var mounts, ended [n]int
+			var nodes [n]customMessageRow
+			rows := make([]chat.MessageEntry, n)
+			for i := range rows {
+				rows[i] = chat.MessageEntry{ID: fmt.Sprint(i), Content: ggui.Custom(func(m *ggui.Mount) *customMessageRow {
+					mounts[i]++
+					m.OnCleanup(func() { ended[i]++ })
+					return &nodes[i]
+				})}
+			}
+			src := ggui.State(rows)
+			s := chat.MessageScroller(src).Gap(0).Animation(0).Opening(chat.ScrollStart)
+			p := ggui.NewProbe(s, ggui.Sz(200, 160))
+			defer p.Close()
+			if !headless {
+				img := ggfx.NewImage(200, 160)
+				defer img.Deallocate()
+				p.RenderTo(img)
+			}
+			p.Frame()
+			for _, step := range []float64{-80, 80} {
+				for range 12 {
+					p.ScrollPixels(ggui.Pt(100, 80), ggui.Pt(0, step), ggui.Mods{})
+					p.Frame()
+				}
+			}
+			for i := range rows {
+				if mounts[i] != 1 || ended[i] != 0 || nodes[i].paints == 0 {
+					t.Fatalf("row %d after scrolling: mounts=%d cleanups=%d paints=%d", i, mounts[i], ended[i], nodes[i].paints)
+				}
+			}
+			history := append([]chat.MessageEntry{{ID: "older", Content: widget.EmptyBox().Height(40)}}, rows...)
+			p.Do(ggui.SetTo(src, history))
+			p.Frame()
+			for i := range rows {
+				if mounts[i] != 1 || ended[i] != 0 {
+					t.Fatalf("history prepend replaced row %d: mounts=%d cleanups=%d", i, mounts[i], ended[i])
+				}
+			}
+			p.Do(ggui.SetTo(src, history[2:]))
+			p.Frame()
+			if ended[0] != 1 {
+				t.Fatalf("removed row cleaned up %d times, want once", ended[0])
 			}
 		})
 	}

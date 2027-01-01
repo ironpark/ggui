@@ -168,6 +168,8 @@ func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 		}
 	}
+	// The list contains internal text rows and dividers. The user-supplied
+	// trigger is laid out separately in the anchor.
 	v.scroll.Layout(ggui.Constraints{MinW: r.Size.W, MaxW: r.Size.W, MinH: r.Size.H, MaxH: r.Size.H}, v.env)
 	dst.Paint(v.scroll, r)
 	v.up.paint(dst, t, r, offset > 0)

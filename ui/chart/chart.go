@@ -201,6 +201,7 @@ type chartCore struct {
 	centerValue, centerLabel                                       string
 	polarGrid                                                      PolarGrid
 	tooltip                                                        TooltipOptions
+	customTip                                                      *customTooltip
 	tickFormat                                                     func(string) string
 	labelFormat                                                    func(PointContext) string
 	dotPaint                                                       func(*ggui.Canvas, PointContext)
@@ -1046,6 +1047,7 @@ func (c *chartCore) setPolarGrid(v PolarGrid) {
 	c.polarGrid = v
 }
 func (c *chartCore) setTooltip(v TooltipOptions) {
+	c.clearCustomTooltip()
 	defer property.Watch(&c.props, &c.tooltip)()
 	c.tooltip = v
 }

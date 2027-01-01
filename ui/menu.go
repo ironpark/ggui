@@ -996,7 +996,7 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// The panel's padding scrolls too, so that rows go to its edges and
 		// the bar is beside them rather than over them.
 		outer := ggui.Rct(ggui.Pt(r.Origin.X-b.pad.Left, r.Origin.Y-b.pad.Top), ggui.Sz(r.Size.W+b.pad.Horizontal(), r.Size.H+b.pad.Vertical()))
-		ggui.MeasureWidget(b.scroll, ggui.Tight(outer.Size), menuLookOf(themeOf(b.env), b.env).bar(b.env))
+		dst.InternalMeasureChild(widgetseal.Token{}, b.scroll, ggui.Tight(outer.Size), menuLookOf(themeOf(b.env), b.env).bar(b.env))
 		if dst.TakesInput() && b.closeCulledSub(r.Size.H) {
 			shown = m.showing()
 			for i, it := range m.items {

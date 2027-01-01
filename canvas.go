@@ -620,6 +620,70 @@ func canvasWorld(c *Canvas) *world {
 	return activeWorld()
 }
 
+// InternalMeasureSlot measures a child that will be painted with PaintSlot.
+// Enter its slot on the path InternalMeasureChild uses for this pass.
+func (c *Canvas) InternalMeasureSlot(token widgetseal.Token, parent any, slot int, child Widget, cs Constraints, env Env) Size {
+	if c == nil {
+		defer EnterLayoutSlotIn(env, parent, slot).Leave()
+	} else {
+		w := canvasWorld(c)
+		if w.inLayoutPass {
+			if env.world() != w {
+				env = c.Env()
+				env.w = w
+			}
+			defer EnterLayoutSlotIn(env, parent, slot).Leave()
+		} else {
+			w.paintSlots = append(w.paintSlots, activeSlot{parent: parent, slot: slot})
+			defer w.popPaintSlot()
+		}
+	}
+	return c.InternalMeasureChild(token, child, cs, env)
+}
+
+// InternalMeasureChild measures a child that becomes visible during Paint.
+// A nil canvas is the ordinary Layout path for a shared measurement helper.
+func (c *Canvas) InternalMeasureChild(_ widgetseal.Token, child Widget, cs Constraints, env Env) Size {
+	if c == nil {
+		return MeasureWidget(child, cs, env)
+	}
+	w := canvasWorld(c)
+	if env.world() != w {
+		env = c.Env()
+		env.w = w
+	}
+	if w.inLayoutPass {
+		return MeasureWidget(child, cs, env)
+	}
+
+	prev := w.layoutCache
+	w.layoutCache, _ = w.paintPass.paintCache.(*CachedWidget)
+	w.inLayoutPass = true
+	defer func() {
+		w.inLayoutPass = false
+		w.layoutCache = prev
+	}()
+
+	// The environment names the cache that should remeasure on a write.
+	// In an overlay this can differ from the cache holding the geometry.
+	// Nested caches install their own recorders and still tell their outer.
+	outer, _ := env.Get(cacheOwner)
+	if outer == nil && w.layoutCache != nil {
+		outer = w.layoutCache
+		env = env.With(cacheOwner, outer)
+	}
+	defer w.mirrorPaintSlots(env, outer).leave()
+	var record func(reactive.LayoutSource, uint64)
+	if outer != nil {
+		if outer.recordFn == nil {
+			outer.recordFn = outer.record
+		}
+		record = outer.recordFn
+	}
+	defer reactive.BeginMeasure(record, true).End()
+	return MeasureWidget(child, cs, env)
+}
+
 // parentFor returns, as an index plus one, the region h is inside: the
 // nearest region the widget painting registered itself whose unclipped
 // Rect covers h's in the same space, else the region the widget is inside.

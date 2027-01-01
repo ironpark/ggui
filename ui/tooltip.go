@@ -399,6 +399,7 @@ func (t *TooltipWidget) paintTip(dst *ggui.Canvas, anchor ggui.Rect) {
 	// opposite side is along the same axis, so the size holds either way.
 	rtl := t.env.Direction() == ggui.DirRTL
 	_, t.placed, _ = widget.PlacePopup(ggui.Size{}, widget.PopupPlacement{Anchor: anchor, Side: t.side, Align: t.align, RTL: rtl})
+	// Already in the overlay. Only the built-in text and arrow are measured here.
 	size := t.effect.Layout(ggui.Loose(ggui.Sz(maxW, maxH)), t.env)
 	body := size
 	if t.arrow {

@@ -72,6 +72,8 @@ func (c *chartCore) putTextCache(key chartTextKey, t *chartText) {
 	c.textCache[key] = t
 }
 
+// These cached labels are text leaves shared by Layout and Paint. The
+// floating tooltip asks for them on the overlay that draws the labels.
 func (c *chartCore) measuredFace(text string, size float64, col color.Color, face chartFace) *chartText {
 	if col == nil {
 		col = color.Transparent
@@ -141,12 +143,16 @@ func chartDrawPath(dst *ggui.Canvas, path *ggui.Path, fill, stroke color.Color, 
 }
 func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	c.inter.Hit(dst, r, c, ggui.CursorShapeDefault)
+	if c.customTip != nil && (r.Empty() || c.active < 0 || c.active >= c.dataLen() || c.tooltip.Disabled || len(c.config) == 0) {
+		c.clearCustomTooltip()
+	}
 	if r.Empty() {
 		return
 	}
 	c.geometryFor(r.Size)
 	legendH := c.placePlot(r)
 	if c.plot.Empty() {
+		c.clearCustomTooltip()
 		return
 	}
 	progress := c.progress()

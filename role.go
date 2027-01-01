@@ -126,15 +126,17 @@ func findIn[D any](w Widget, env Env, match func(Widget, Env) (D, bool)) (D, boo
 		}
 		var next Widget
 		if ep, ok := w.(EnvProxyWidget); ok {
-			if cw, isComp := w.(*ComponentWidget); isComp && cw != nil && cw.mount != nil && cw.needsEphemeralOwner() {
-				var out D
-				var found bool
-				rt := reactive.NewRuntime()
-				dispose := rt.Root(func() {
-					out, found = findIn(w, env, match)
-				})
-				dispose()
-				return out, found
+			if cw, isComp := w.(*ComponentWidget); isComp && cw != nil && cw.mount != nil {
+				if owner, blocked := cw.resolveOwnerIn(env); owner == nil && !blocked {
+					var out D
+					var found bool
+					rt := reactive.NewRuntime()
+					dispose := rt.Root(func() {
+						out, found = findIn(w, env, match)
+					})
+					dispose()
+					return out, found
+				}
 			}
 			next, env = ep.ProxyChildIn(env)
 		} else if p, ok := w.(ProxyWidget); ok {

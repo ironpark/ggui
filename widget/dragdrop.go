@@ -32,11 +32,10 @@ type DragSourceWidget[T any] struct {
 	onEnd    func(dropped bool)
 	disabled bool
 
-	dragging    bool
-	at, grab    ggui.Point // the pointer, and where on the child it took hold
-	size        ggui.Size
-	env         ggui.Env
-	previewLaid bool
+	dragging bool
+	at, grab ggui.Point // the pointer, and where on the child it took hold
+	size     ggui.Size
+	env      ggui.Env
 }
 
 // DragSource makes child draggable with value. The child keeps its clicks;
@@ -55,7 +54,6 @@ func DragSource[T any](child ggui.Widget, value T) *DragSourceWidget[T] {
 func (d *DragSourceWidget[T]) Preview(w ggui.Widget) *DragSourceWidget[T] {
 	defer property.Watch(&d.props, &d.preview)()
 	d.preview = w
-	d.previewLaid = false
 	return d
 }
 
@@ -84,12 +82,6 @@ func (d *DragSourceWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	defer d.props.Layout().EndLayout()
 	d.env = env
 	d.size = ggui.MeasureWidget(d.child, c, env)
-	d.previewLaid = false
-	// The preview is only painted mid-drag, so only then is it laid out.
-	if d.preview != nil && d.dragging {
-		ggui.MeasureWidget(d.preview, ggui.Tight(d.size), env)
-		d.previewLaid = true
-	}
 	return d.size
 }
 
@@ -105,14 +97,22 @@ func (d *DragSourceWidget[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !d.dragging {
 		return
 	}
-	if d.preview != nil && !d.previewLaid {
-		ggui.MeasureWidget(d.preview, ggui.Tight(d.size), d.env)
-		d.previewLaid = true
-	}
-	ghost := xutil.Pick(d.preview != nil, d.preview, d.child)
+	preview := d.preview
 	at := ggui.Rct(ggui.Pt(d.at.X-d.grab.X, d.at.Y-d.grab.Y), d.size)
 	dst.Overlay(func(dst *ggui.Canvas) {
-		dst.Inert().Layer(ggui.LayerOptions{Fade: 0.3, Bounds: at}, func(layer *ggui.Canvas) { layer.Paint(ghost, at) })
+		if preview != nil {
+			// The preview lives in its own slot, even if the source is
+			// the unslotted first Custom in the enclosing component.
+			dst.InternalMeasureSlot(widgetseal.Token{}, d, 0, preview, ggui.Tight(at.Size), d.env)
+			ggui.EndParentLayoutIn(d.env, d)
+		}
+		dst.Inert().Layer(ggui.LayerOptions{Fade: 0.3, Bounds: at}, func(layer *ggui.Canvas) {
+			if preview != nil {
+				layer.PaintSlot(d, 0, preview, at)
+			} else {
+				layer.Paint(d.child, at)
+			}
+		})
 	})
 }
 
@@ -123,7 +123,6 @@ func (d *DragSourceWidget[T]) DragValue() any { return d.value }
 func (d *DragSourceWidget[T]) DragMoved(at, grab ggui.Point) {
 	if !d.dragging {
 		d.dragging = true
-		d.props.Changed() // lay out the preview
 		if d.onStart != nil {
 			d.onStart()
 		}

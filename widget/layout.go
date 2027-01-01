@@ -2,11 +2,13 @@ package widget
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"reflect"
 	"slices"
 	"sort"
 	"strconv"
+	"sync"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/bvh"
@@ -583,15 +585,41 @@ func slotRects(dst *ggui.Canvas, owner any, multi bool, fallback []ggui.Rect) []
 	return fallback
 }
 
+var unlaidPaintWarning sync.Once
+
+// Check all geometry before emitting even the first child. Equal lengths
+// cannot detect stale rectangles, which require the matching layout slot.
+func paintLaid(parent any, layer string, children, laid int) bool {
+	if children == laid {
+		return true
+	}
+	name := fmt.Sprintf("%T", parent)
+	if f, ok := parent.(*flow); ok {
+		name = xutil.Pick(f.horizontal, "widget.RowWidget", "widget.ColumnWidget")
+	}
+	msg := fmt.Sprintf("ggui: %s%s.Paint without matching Layout (children=%d, laid=%d)", name, layer, children, laid)
+	if reactive.Debug {
+		panic(msg)
+	}
+	unlaidPaintWarning.Do(func() { log.Print(msg) })
+	return false
+}
+
 // paintRects paints each child at its rectangle, moved to r's origin, within parent's slot i.
 func paintRects(dst *ggui.Canvas, parent any, r ggui.Rect, children []ggui.Widget, rects []ggui.Rect) {
+	if !paintLaid(parent, "", len(children), len(rects)) {
+		return
+	}
 	for i, child := range children {
 		dst.PaintSlot(parent, i, child, ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size))
 	}
 }
 
 func (f *flow) paint(dst *ggui.Canvas, r ggui.Rect) {
-	if !f.slotMulti && len(f.rects) >= mostScannedChildren && len(f.rects) == len(f.children) {
+	if !f.slotMulti && len(f.rects) >= mostScannedChildren {
+		if !paintLaid(f, "", len(f.children), len(f.rects)) {
+			return
+		}
 		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
 			if f.ordered {
 				f.paintReach(dst, r, reach)
@@ -1173,10 +1201,15 @@ func (st *StackWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			g = saved
 		}
 	}
+	if !paintLaid(st, ".Under", len(st.under), len(g.underRects)) ||
+		!paintLaid(st, "", len(st.children), len(g.rects)) ||
+		!paintLaid(st, ".Over", len(st.over), len(g.overRects)) {
+		return
+	}
 	for i, child := range st.under {
 		dst.PaintSlot(st, -(i + 1), child, ggui.Rct(r.Origin.Add(g.underRects[i].Origin), g.underRects[i].Size))
 	}
-	if !st.slotMulti && len(g.rects) >= mostScannedChildren && len(g.rects) == len(st.children) {
+	if !st.slotMulti && len(g.rects) >= mostScannedChildren {
 		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
 			paintReachIndexed(dst, st, r, reach, st.children, g.rects, &st.spatial)
 		} else {
@@ -1537,7 +1570,10 @@ func (w *WrapWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (w *WrapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if !w.slotMulti && len(w.rects) >= mostScannedChildren && len(w.rects) == len(w.children) {
+	if !w.slotMulti && len(w.rects) >= mostScannedChildren {
+		if !paintLaid(w, "", len(w.children), len(w.rects)) {
+			return
+		}
 		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
 			paintReachIndexed(dst, w, r, reach, w.children, w.rects, &w.spatial)
 			return
@@ -1686,7 +1722,10 @@ func (g *GridWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (g *GridWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if !g.slotMulti && len(g.rects) >= mostScannedChildren && len(g.rects) == len(g.children) {
+	if !g.slotMulti && len(g.rects) >= mostScannedChildren {
+		if !paintLaid(g, "", len(g.children), len(g.rects)) {
+			return
+		}
 		if reach, ok := dst.InternalPartialReach(widgetseal.Token{}); ok {
 			paintReachIndexed(dst, g, r, reach, g.children, g.rects, &g.spatial)
 			return

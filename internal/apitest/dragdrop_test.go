@@ -164,7 +164,11 @@ func TestDragPreviewIsLaidOutOnlyWhileDragging(t *testing.T) {
 	}
 	p.Press(ggui.Pt(50, 20))
 	p.Move(ggui.Pt(50, 60))
-	if !source.Dragging() || preview.layouts == 0 {
+	if preview.layouts != 0 {
+		t.Fatal("preview was measured before its overlay ran")
+	}
+	p.Frame()
+	if !source.Dragging() || preview.layouts != 1 {
 		t.Fatalf("mid-drag: dragging %v, preview laid out %d times", source.Dragging(), preview.layouts)
 	}
 	p.Release(ggui.Pt(50, 60))
