@@ -69,7 +69,7 @@ func TestScrollExternalOffsetStopsWheel(t *testing.T) {
 func TestScrollExternalOffsetUsesBindingIdentity(t *testing.T) {
 	type wrapped struct {
 		ggui.Binding[float64]
-		data []byte
+		_ []byte
 	}
 	off := ggui.State(0.0)
 	s := Scroll(EmptyBox().Size(100, 1000)).BindOffset(wrapped{Binding: off})
