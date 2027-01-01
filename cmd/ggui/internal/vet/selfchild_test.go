@@ -45,6 +45,16 @@ func (*ColumnWidget) Layout() {}
 func (*ColumnWidget) Paint() {}
 func Column(w ...ggui.Widget) *ColumnWidget { return nil }
 func List[T any](items []T, f func(T) ggui.Widget) *ColumnWidget { return nil }
+type EachWidget struct{}
+func (*EachWidget) Layout() {}
+func (*EachWidget) Paint() {}
+func (e *EachWidget) Else(f func() ggui.Widget) *EachWidget { return e }
+func Each[T any](items []T, f func(int, T) ggui.Widget) *EachWidget { return nil }
+type ScrollWidget struct{}
+func (*ScrollWidget) Layout() {}
+func (*ScrollWidget) Paint() {}
+func (s *ScrollWidget) Key(any) *ScrollWidget { return s }
+func Scroll(w ggui.Widget) *ScrollWidget { return nil }
 `,
 	"ggui/ui/ui.go": `package ui
 import "github.com/ironpark/ggui"
@@ -54,6 +64,12 @@ type TableWidget struct{}
 func (*TableWidget) Layout() {}
 func (*TableWidget) Paint() {}
 func Table(cols ...TableColumn) *TableWidget { return nil }
+type TableModel[T any] struct{}
+func NewTableModel[T any](items []T, cols ...TableColumn) *TableModel[T] { return nil }
+type DataTableWidget struct{}
+func (*DataTableWidget) Layout() {}
+func (*DataTableWidget) Paint() {}
+func DataTable[T any](m *TableModel[T]) *DataTableWidget { return nil }
 type ButtonWidget struct{}
 func (*ButtonWidget) Layout() {}
 func (*ButtonWidget) Paint() {}
@@ -73,6 +89,11 @@ import (
 )
 var _ = ui.Button
 type page struct{ body, head ggui.Widget }
+type recNodes []recNodes
+type recA []recB
+type recB []recA
+func mkRecNodes() recNodes { return nil }
+func mkRecA() recA { return nil }
 func use(...any) {}
 func build(on ggui.Readable[bool], p, q *page, names []string) ggui.Widget {
 	var list ggui.Widget = widget.Text("files")
@@ -112,6 +133,10 @@ func TestSelfChild(t *testing.T) {
 		"concrete builder type": `box := widget.Box(nil); box = widget.Box(ggui.View(on, func(bool) *widget.BoxWidget { return box.Pad(2) })); use(box)`,
 		"a field":               `p.body = ggui.View(on, func(bool) ggui.Widget { return widget.Box(p.body) })`,
 		"a table's cell":        `list = ui.Table(ui.Col("", func(int) ggui.Widget { return list }))`,
+		"datatable model cell":  `list = ui.DataTable(ui.NewTableModel(names, ui.Col("", func(int) ggui.Widget { return list })))`,
+		"each else":             `list = widget.Each(names, func(int, string) ggui.Widget { return widget.Text("") }).Else(func() ggui.Widget { return list })`,
+		"mixed short decl":      `list, n := ggui.View(on, func(bool) ggui.Widget { return list }), 1; use(n)`,
+		"handler assigns later": `list = ggui.Reactive(func() ggui.Widget { return widget.Column(list, ui.Button("reset", func() { list = nil })) })`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			diags := vetSelfChild(t, body)
@@ -141,6 +166,8 @@ func TestSelfChildAllows(t *testing.T) {
 		"shadowed":                `list = ggui.View(on, func(bool) ggui.Widget { list := widget.Text(""); return list })`,
 		"another value's field":   `p.body = ggui.View(on, func(bool) ggui.Widget { return q.body })`,
 		"another field":           `p.body = ggui.View(on, func(bool) ggui.Widget { return p.head })`,
+		"recursive slice types":   `list = ggui.View(on, func(bool) ggui.Widget { _ = mkRecNodes(); _ = mkRecA(); return widget.Text("") })`,
+		"scroll key":              `list = ggui.Reactive(func() ggui.Widget { return widget.Scroll(widget.Text("x")).Key(list) })`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if diags := vetSelfChild(t, body); len(diags) != 0 {

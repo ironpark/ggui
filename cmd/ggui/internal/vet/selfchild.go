@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"slices"
 )
 
 // Builders that run when the widget they make mounts, and so read a captured
@@ -54,11 +53,15 @@ func checkSelfChild(fc *fileContext, diags *[]diagnostic) {
 	}
 	ast.Inspect(fc.file, func(n ast.Node) bool {
 		as, ok := n.(*ast.AssignStmt)
-		// A := declares a variable its own right side cannot name.
-		if !ok || as.Tok != token.ASSIGN || len(as.Lhs) != len(as.Rhs) {
+		if !ok || (as.Tok != token.ASSIGN && as.Tok != token.DEFINE) || len(as.Lhs) != len(as.Rhs) {
 			return true
 		}
 		for i, lhs := range as.Lhs {
+			// A freshly declared := variable cannot be named by its own RHS,
+			// but a mixed := can reassign an existing widget variable.
+			if as.Tok == token.DEFINE && isNewDef(fc.info, lhs) {
+				continue
+			}
 			lhs = unwrapParens(lhs)
 			if !isGGUIWidgetType(fc.info.TypeOf(lhs)) {
 				continue
@@ -114,6 +117,7 @@ func (c selfChildCheck) call(call *ast.CallExpr) {
 	if !holdsWidgets(c.fc.info.TypeOf(call)) {
 		return
 	}
+	skipArgs := false
 	if sel, ok := unwrapParens(stripIndexExpr(call.Fun)).(*ast.SelectorExpr); ok && c.fc.info.Selections[sel] != nil {
 		recv := unwrapParens(sel.X)
 		// A fluent setter gives its receiver back. Another method of the
@@ -121,6 +125,13 @@ func (c selfChildCheck) call(call *ast.CallExpr) {
 		if !c.isTarget(recv) || types.Identical(c.fc.info.TypeOf(call), c.fc.info.TypeOf(recv)) {
 			c.placed(recv)
 		}
+		// Identity setters store a comparable key, not a child widget.
+		if sel.Sel.Name == "Key" || sel.Sel.Name == "SetKey" {
+			skipArgs = true
+		}
+	}
+	if skipArgs {
+		return
 	}
 	builder := mountedBuilder(c.fc.info, call)
 	for _, arg := range call.Args {
@@ -168,16 +179,38 @@ func (c selfChildCheck) body(body *ast.BlockStmt) {
 	})
 }
 
-// assigns reports whether body itself assigns the variable.
+// assigns reports whether body itself (excluding nested closures) assigns the variable.
 func (c selfChildCheck) assigns(body *ast.BlockStmt) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
-		if as, ok := n.(*ast.AssignStmt); ok && as.Tok == token.ASSIGN {
-			found = found || slices.ContainsFunc(as.Lhs, c.isTarget)
+		if found {
+			return false
 		}
-		return !found
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		as, ok := n.(*ast.AssignStmt)
+		if !ok || (as.Tok != token.ASSIGN && as.Tok != token.DEFINE) {
+			return true
+		}
+		for _, lhs := range as.Lhs {
+			if as.Tok == token.DEFINE && isNewDef(c.fc.info, lhs) {
+				continue
+			}
+			if c.isTarget(lhs) {
+				found = true
+				return false
+			}
+		}
+		return true
 	})
 	return found
+}
+
+// isNewDef reports whether e is an identifier newly declared by :=.
+func isNewDef(info *types.Info, e ast.Expr) bool {
+	id, ok := unwrapParens(e).(*ast.Ident)
+	return ok && info.Defs[id] != nil
 }
 
 // isTarget reports whether e names the variable or field assigned.
@@ -210,18 +243,36 @@ func sameVariable(info *types.Info, a, b ast.Expr) bool {
 }
 
 // holdsWidgets reports whether a value of type t is a widget or can hold
-// one: a slice of them, or a struct with a field for one or for its builder,
-// as a table's column has.
+// one: a slice of them, a struct with a field for one or for its builder
+// (as a table's column has), or *ui.TableModel.
 func holdsWidgets(t types.Type) bool {
+	return holdsWidgetsSeen(t, nil)
+}
+
+func holdsWidgetsSeen(t types.Type, seen map[types.Type]bool) bool {
 	if !isValidType(t) {
 		return false
 	}
 	if isGGUIWidgetType(t) {
 		return true
 	}
-	switch u := types.Unalias(t).Underlying().(type) {
+	t = types.Unalias(t)
+	if seen[t] {
+		return false
+	}
+	switch u := t.Underlying().(type) {
 	case *types.Slice:
-		return holdsWidgets(u.Elem())
+		if seen == nil {
+			seen = map[types.Type]bool{t: true}
+		} else {
+			seen[t] = true
+		}
+		return holdsWidgetsSeen(u.Elem(), seen)
+	case *types.Pointer:
+		if named, ok := types.Unalias(u.Elem()).(*types.Named); ok && named.Obj() != nil &&
+			named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == pkgPathUI && named.Obj().Name() == "TableModel" {
+			return true
+		}
 	case *types.Struct:
 		for f := range u.Fields() {
 			if isGGUIWidgetType(f.Type()) || isWidgetCallbackType(f.Type()) {
@@ -246,11 +297,11 @@ func mountedBuilder(info *types.Info, call *ast.CallExpr) string {
 			return name
 		}
 	case pkgPathWidget:
-		if !method && mountedWidgetBuilders[name] {
+		if method && name == "Else" || !method && mountedWidgetBuilders[name] {
 			return name
 		}
 	case pkgPathUI:
-		if !method && mountedUIBuilders[name] {
+		if method && name == "Else" || !method && mountedUIBuilders[name] {
 			return name
 		}
 	}
