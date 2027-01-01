@@ -525,6 +525,13 @@ func SelectBind[M, T any](s *Store[M], get func(*M) T, set func(*M, T)) Binding[
 	return reactive.SelectBind(s, get, set)
 }
 
+// EditCanceler is an optional binding capability for controls that preview
+// edits during a gesture. A slider calls CancelEdit on PointerCancel so the
+// binding can discard its preview without invoking the commit callback.
+type EditCanceler interface {
+	CancelEdit(UI)
+}
+
 // Bind adapts a getter and setter pair into a Binding, for controls that
 // edit state owned by a model method rather than a signal. The getter
 // should read a signal, through the model's StateValue, Lens or Field:

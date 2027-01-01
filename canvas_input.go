@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"github.com/ironpark/ggui/bvh"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/internal/xutil"
 )
 
@@ -90,14 +91,22 @@ type inputView struct {
 	// pointerWas is where the pointer was as the frame before began, and
 	// wasKnown whether it was known: what a move from there changed is
 	// what a frame painted in part for it must show.
-	pointerWas   Point
-	wasKnown     bool
-	focusBounds  Rect       // focused input region at the start of this paint
-	focusKey     KeyHandler // its handler
-	focusPainted bool       // the focused handler registered since PaintFocus began
-	focusVisible bool       // focus came there by keyboard
-	pressed      bool       // a pointer button is held
-	pressPointer PointerHandler
+	pointerWas      Point
+	wasKnown        bool
+	focusBounds     Rect       // focused input region at the start of this paint
+	focusKey        KeyHandler // its handler
+	focusPainted    bool       // the focused handler registered since PaintFocus began
+	focusVisible    bool       // focus came there by keyboard
+	pressed         bool       // a pointer button is held
+	pressRegion     *hitRegion
+	groupLinks      []groupLink
+	pressParents    []any
+	pressAt         int // index in hits, -1 while fully clipped
+	pressPainted    bool
+	pressMatch      PointerHandler // current receiver, including an Adopter
+	pressExact      bool
+	scrims          []any // modal owners in paint order
+	pressScrimStart int   // only scrims painted above the receiver can block it
 
 	// found is what the paint learns of its regions as it registers them,
 	// for input to start from: see regionIndex.
@@ -111,10 +120,15 @@ func (v *inputView) take(in *inputState) {
 		v.focusBounds, v.focusKey = in.focused.rect, in.focused.key
 	}
 	v.focusVisible = in.focused != nil && in.focusVisible
-	v.pressed, v.pressPointer = in.pressed != nil, nil
-	if in.pressed != nil {
-		v.pressPointer = in.pressed.pointer
-	}
+	v.pressed, v.pressRegion = in.pressed != nil, in.pressed
+	clear(v.groupLinks)
+	v.groupLinks = v.groupLinks[:0]
+	v.pressParents = in.pressParents
+	v.pressAt, v.pressMatch = -1, nil
+	v.pressPainted, v.pressExact = false, false
+	clear(v.scrims)
+	v.scrims = v.scrims[:0]
+	v.pressScrimStart = 0
 	clear(v.pointerAt)
 	v.pointerRead, v.pointerLost, v.pointerAt = false, false, v.pointerAt[:0]
 	v.pointerBVHValid = false
@@ -123,8 +137,8 @@ func (v *inputView) take(in *inputState) {
 	if v.focusKey != nil {
 		v.found.key = handlerHint{h: v.focusKey, at: -1}
 	}
-	if v.pressPointer != nil {
-		v.found.pointer = handlerHint{h: v.pressPointer, at: -1}
+	if v.pressRegion != nil {
+		v.found.pointer = handlerHint{h: v.pressRegion.pointer, at: -1}
 	}
 }
 
@@ -208,6 +222,17 @@ func (c *Canvas) KeysSince(m HitMark, keys []KeyHandler) []KeyHandler {
 	}
 	all := c.fs().keys
 	return append(keys, all[min(m.n, len(all)):]...)
+}
+
+// InternalModalScrim marks a pointer barrier at this paint position. A
+// keyboard-only focus trap does not block captures. Conversely a modal
+// without a trap does, and submenus above its scrim can own a press even
+// when painted outside the focus scope.
+func (c *Canvas) InternalModalScrim(_ widgetseal.Token, owner any) {
+	if c.TakesInput() {
+		f := c.fs()
+		f.scrims = append(f.scrims, owner)
+	}
 }
 
 // FocusTrap paints through fn as a focus scope, which is what a dialog or

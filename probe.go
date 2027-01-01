@@ -456,6 +456,10 @@ func (p *Probe) Frame() Size {
 	if err := p.tick(true); err != nil {
 		panic(err)
 	}
+	return p.paintFrame()
+}
+
+func (p *Probe) paintFrame() Size {
 	if p.root == nil {
 		return Size{}
 	}
@@ -992,6 +996,13 @@ func (p *Probe) dispatch(f frameInput) {
 	p.pointer, p.hasPointer = f.pos, true
 	p.Frame()
 	p.deliver(f)
+	if p.input.openingPress && !p.closed {
+		// Finish the down's paint before a caller can change a binding or
+		// present an unrelated modal. Leave posted work for the next Frame.
+		p.paintFrame()
+		p.input.openingPress = false
+		return
+	}
 	if err := p.settle(p.size); err != nil {
 		panic(err)
 	}

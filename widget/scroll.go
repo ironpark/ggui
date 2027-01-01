@@ -929,6 +929,9 @@ func (s *ScrollWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	case ggui.PointerDrag:
 		s.phys.syncExternalBound(s)
 		return s.thumbDrag(ev)
+	case ggui.PointerCancel:
+		s.dragging, s.thumbHovered = false, false
+		return true
 	case ggui.PointerUp:
 		s.phys.syncExternalBound(s)
 		return s.thumbRelease(ev)

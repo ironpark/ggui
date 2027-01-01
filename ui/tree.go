@@ -566,6 +566,7 @@ func (t *TreeWidget[T, K]) row(key K, entry ggui.Source[treeEntry[T, K]], label 
 	e := reactive.Peek(entry)
 	r := &treeRow[T, K]{tree: t, entry: entry, key: key, label: widget.Align(label(item)).At(0, .5)}
 	r.toggle.row = r
+	r.toggle.id = treeToggleID[K]{t.scroll.HitID(), key}
 	r.box = widget.Box(r.label)
 	r.Role = ggui.RoleTreeItem
 	r.SetName(t.label(e.item))
@@ -687,6 +688,8 @@ type treeMountedRow[T any, K comparable] struct {
 	lruNext  *treeMountedRow[T, K]
 	inLRU    bool
 }
+
+func (e *treeMountedRow[T, K]) InternalGroupKey(widgetseal.Token) any { return e.key }
 
 // treeBody renders the visible rows of a TreeWidget directly from its
 // sumtree.VisTree and pre-order arena without materializing a flat []treeEntry.
@@ -1021,6 +1024,10 @@ func (b *treeBody[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (b *treeBody[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	tok := widgetseal.Token{}
+	if e, ok := dst.InternalPressedGroup(tok).(*treeMountedRow[T, K]); ok && e.seen != b.frame && b.rows[e.key] == e && b.tree.isVisibleKey(e.key) {
+		dst.InternalPreservePressedGroup(tok, e)
+	}
 	for j, e := range b.visible {
 		if e == nil {
 			continue
@@ -1047,7 +1054,21 @@ type treeRow[T any, K comparable] struct {
 }
 
 // treeToggle is the chevron's click target.
-type treeToggle[T any, K comparable] struct{ row *treeRow[T, K] }
+type treeToggle[T any, K comparable] struct {
+	row *treeRow[T, K]
+	id  any
+}
+
+// A tree rebuild replaces its row groups. Identify each chevron by the
+// tree and row key so it keeps its press across that rebuild.
+type treeToggleID[K comparable] struct {
+	tree any
+	key  K
+}
+
+func (g *treeToggle[T, K]) HitID() any {
+	return g.id
+}
 
 // HandlePointer implements PointerHandler: a click opens or closes the row.
 func (g *treeToggle[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
@@ -1247,7 +1268,7 @@ func (r *treeRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 
 // HandlePointer implements PointerHandler: a click activates the row.
 func (r *treeRow[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
-	if r.IsInert() {
+	if ev.Kind != ggui.PointerCancel && r.IsInert() {
 		return false
 	}
 	return r.Pointer(ev, r.activate)

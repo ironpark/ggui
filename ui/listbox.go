@@ -326,7 +326,7 @@ func (r *listRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 
 // HandlePointer implements PointerHandler: a click activates the row.
 func (r *listRow[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
-	if r.IsInert() {
+	if ev.Kind != ggui.PointerCancel && r.IsInert() {
 		return false
 	}
 	return r.Pointer(ev, r.activate)

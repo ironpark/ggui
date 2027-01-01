@@ -425,17 +425,42 @@ func (in *inputState) moveFocus(dir int) {
 	in.focus(target, true)
 }
 
-// releasePress takes the press away from the widget under it when a drag
-// or a pan takes over: it gets a PointerUp without a tap.
+// endPress relinquishes capture before calling a handler that may reenter.
+func (in *inputState) endPress() {
+	in.pressed, in.openingPress = nil, false
+	clear(in.pressParents)
+	in.pressParents = in.pressParents[:0]
+	clear(in.pressAllowedScrims)
+	in.pressAllowedScrims = in.pressAllowedScrims[:0]
+}
+
+// releasePress preserves the PointerUp (without tap) promised to app drag
+// sources and to OS menu and file drag handoffs. Blur, pan takeover and
+// disappearing or blocked controls instead use cancelPress.
 func (in *inputState) releasePress(pos Point, mods Mods) {
 	in.pressStolen = true
 	if in.pressed == nil {
 		return
 	}
-	if cur := in.findPointer(in.pressed); cur != nil {
-		in.deliver(cur, PointerEvent{Kind: PointerUp, Pos: pos, Button: in.pressedBtn, Mods: mods})
+	p := in.pressed
+	in.endPress()
+	in.deliver(p, PointerEvent{Kind: PointerUp, Pos: pos, Button: in.pressedBtn, Mods: mods})
+}
+
+// cancelPress ends the capture before calling out. The retained handler
+// can still clean up after unmount, when a hit test might find a different
+// widget at the very same rectangle.
+func (in *inputState) cancelPress(pos Point, mods Mods) {
+	p := in.pressed
+	if p == nil {
+		return
 	}
-	in.pressed = nil
+	in.endPress()
+	in.canceledBtns |= 1 << uint(in.pressedBtn)
+	if in.drag != nil && in.drag.source == nil {
+		in.drag = nil // the canceled down cannot start an app drag later
+	}
+	in.deliver(p, PointerEvent{Kind: PointerCancel, Pos: pos, Button: in.pressedBtn, Mods: mods})
 }
 
 // applyRevealRequests runs the Canvas.RequestReveal calls this paint made.

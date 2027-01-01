@@ -963,6 +963,7 @@ func (l *frameLoop) paint(p paintPass) (bool, error) {
 	}
 	delivered := l.world().delivered
 	in.setRegions(f.hits, f.withins, f.found)
+	in.refreshPress(&f.inputView)
 	in.observers = f.inputObservers
 	in.painted = f.shortcuts
 	in.escapes = f.escapes

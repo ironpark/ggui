@@ -117,6 +117,8 @@ type eachEntry[T any, K comparable] struct {
 	since time.Time
 }
 
+func (e *eachEntry[T, K]) InternalGroupKey(widgetseal.Token) any { return e.key }
+
 // transition returns the row's Transition, when EachKeyed wraps rows in one.
 func (e *eachEntry[T, K]) transition() *TransitionWidget {
 	t, _ := e.widget.(*TransitionWidget)
@@ -955,7 +957,7 @@ func (f *EachWidget[T, K]) evict() {
 	}
 	// All entries seen on f.frame were promoted to the front of the LRU list,
 	// so offscreen entries occupy a contiguous suffix ending at lruTail in
-	// newest-to-oldest order. Inspect the active world's ≤3 busy groups once
+	// newest-to-oldest order. Inspect the active world's busy groups once
 	// to count busy offscreen rows belonging to this list, then evict exactly
 	// excess non-busy rows from lruTail.
 	var busyBuf [4]any
@@ -1051,6 +1053,12 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	n := len(f.items)
 	if f.virtual() {
+		// A retained row is still mounted while culled. Visible rows must
+		// register their own hits so hiding a child still cancels a press.
+		tok := widgetseal.Token{}
+		if e, ok := dst.InternalPressedGroup(tok).(*eachEntry[T, K]); ok && e.seen != f.frame && f.entries[e.key] == e {
+			dst.InternalPreservePressedGroup(tok, e)
+		}
 		f.paintLead(dst, r)
 	}
 	f.placeKey(dst, r)

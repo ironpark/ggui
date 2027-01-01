@@ -64,6 +64,14 @@ type scrollerMeasureKey struct {
 
 const defaultMessageEstimate = 64.0
 
+// The slot and its group survive prepends, but leave with the message.
+type messageSlot struct {
+	ggui.SlotScope
+	id string
+}
+
+func (s *messageSlot) InternalGroupKey(widgetseal.Token) any { return s.id }
+
 // MessageScrollerWidget owns viewport behavior, never message storage or I/O.
 // Keep it alive across transcript updates. AutoScroll defaults to false; the
 // first nonempty transcript opens at the end without painting at the wrong edge.
@@ -77,7 +85,7 @@ type MessageScrollerWidget struct {
 	hasSrcVer                                                     bool
 	rows                                                          []MessageEntry
 	idToIdx                                                       map[string]int
-	rowSlots                                                      map[string]*ggui.SlotScope // allocated on first measurement, retained across history prepends
+	rowSlots                                                      map[string]*messageSlot // allocated on first measurement, retained across history prepends
 	extents                                                       sumtree.ExtentTree
 	rowMeasGen                                                    []uint32
 	rowH                                                          []float64 // -1 when unmeasured; mirrors extents measured sizes for O(1) reads
@@ -134,7 +142,7 @@ func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget
 	s := &MessageScrollerWidget{
 		source:    items,
 		idToIdx:   map[string]int{},
-		rowSlots:  map[string]*ggui.SlotScope{},
+		rowSlots:  map[string]*messageSlot{},
 		estHeight: defaultMessageEstimate,
 		height:    320,
 		gap:       -1,
@@ -638,7 +646,7 @@ func (s *MessageScrollerWidget) measureRow(dst *ggui.Canvas, i int, force bool) 
 	row := s.rows[i]
 	slot := s.rowSlots[row.ID]
 	if slot == nil {
-		slot = new(ggui.SlotScope)
+		slot = &messageSlot{id: row.ID}
 		s.rowSlots[row.ID] = slot
 	}
 	defer ggui.EndParentLayoutIn(s.env, slot)
@@ -982,11 +990,9 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 	first := s.rowAtOffset(s.offset)
 	gap := s.laidGap
 	if dst != nil && dst.Image != nil {
-		if first >= n {
-			return
-		}
 		pos := s.rowStart(first)
-		for i := first; i < n; i++ {
+		i := first
+		for ; i < n; i++ {
 			if !s.laid[i] {
 				s.measureRow(dst, i, true)
 				s.total = s.extents.Total()
@@ -998,8 +1004,14 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 			}
 			row := s.rows[i]
 			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
-			dst.PaintSlot(s.rowSlots[row.ID], 0, row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
+			s.paintRow(dst, row, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
 			pos += h + gap
+		}
+		tok := widgetseal.Token{}
+		if slot, ok := dst.InternalPressedGroup(tok).(*messageSlot); ok && s.rowSlots[slot.id] == slot {
+			if j := s.index(slot.id); j < first || j >= i {
+				dst.InternalPreservePressedGroup(tok, slot)
+			}
 		}
 		return
 	}
@@ -1012,9 +1024,14 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 		if i >= first && y < r.Size.H {
 			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
 		}
-		dst.PaintSlot(s.rowSlots[row.ID], 0, row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
+		s.paintRow(dst, row, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
 		pos += h + gap
 	}
+}
+
+func (s *MessageScrollerWidget) paintRow(dst *ggui.Canvas, row MessageEntry, r ggui.Rect) {
+	slot := s.rowSlots[row.ID]
+	dst.Group(slot, func() { dst.PaintSlot(slot, 0, row.Content, r) })
 }
 
 // measureAll measures the rows the layout left out, for a paint that emits

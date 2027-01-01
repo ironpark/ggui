@@ -342,6 +342,11 @@ func (s *RangeSliderWidget) CaptureTouchDrag() bool { return !s.inter.IsInert() 
 func (s *RangeSliderWidget) CaptureDrag() bool { return !s.inter.IsInert() }
 
 func (s *RangeSliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		s.inter.Pointer(ev, nil)
+		cancelSliderEdit(s.value)
+		return true
+	}
 	if s.inter.IsInert() {
 		s.inter.Pressed = false
 		return false
@@ -458,6 +463,11 @@ func (h *rangeSliderThumb) Act(a ggui.SemanticsAction) bool {
 	return true
 }
 func (h *rangeSliderThumb) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		h.Pointer(ev, nil)
+		cancelSliderEdit(h.owner.value)
+		return true
+	}
 	s := h.owner
 	if s.inter.IsInert() {
 		h.Pressed = false

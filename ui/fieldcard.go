@@ -194,7 +194,7 @@ func (c *FieldCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // HandlePointer implements ggui.PointerHandler: a click on the card is a
 // click on its control.
 func (c *FieldCardWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if c.disabled() {
+	if ev.Kind != ggui.PointerCancel && c.disabled() {
 		return false
 	}
 	return c.inter.Pointer(ev, func() {

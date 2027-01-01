@@ -606,6 +606,10 @@ func (o *InputOTPWidget) slotAt(p ggui.Point) int {
 	return best
 }
 func (o *InputOTPWidget) HandlePointer(e ggui.PointerEvent) bool {
+	if e.Kind == ggui.PointerCancel {
+		o.dragAnchor = 0
+		return o.inter.Pointer(e, nil)
+	}
 	if o.disabled {
 		return false
 	}

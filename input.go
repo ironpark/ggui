@@ -21,6 +21,7 @@ const (
 	PointerExit                      // the cursor left the region and everything painted inside it
 	PointerScroll                    // the wheel moved over the region
 	PointerDrag                      // a button that went down inside the region is still held, wherever the cursor is now
+	PointerCancel                    // capture was lost without a release or tap
 )
 
 // PointerEvent is a mouse or touch event delivered to a hit region.
@@ -81,7 +82,9 @@ type PointerEvent struct {
 // A region that consumed PointerDown captures the pointer: until the button
 // comes up it receives PointerDrag every frame and then PointerUp, even when
 // the cursor has left it. That is what a slider knob or a text selection
-// needs.
+// needs. If capture is canceled (for example on window blur, unmount or
+// touch pan takeover), PointerCancel ends it instead, without a tap.
+// Clear any drag state without committing the gesture.
 type PointerHandler interface {
 	HandlePointer(ev PointerEvent) bool
 }
@@ -109,7 +112,7 @@ type DragCapturer interface {
 // handlers of the regions it is inside itself. Returning false lets the
 // event go on. Returning true takes it: nothing inside hears it, and a
 // press taken belongs to the region, whose PointerHandler, if it has one,
-// receives the PointerDrag, PointerUp and PointerTap that follow.
+// receives subsequent drags, release and tap or PointerCancel.
 type PointerWithinHandler interface {
 	HandlePointerWithin(ev PointerEvent) bool
 }
@@ -319,6 +322,7 @@ type frameEventKind uint8
 const (
 	frameEventPointerDown frameEventKind = iota
 	frameEventPointerUp
+	frameEventBlur
 	frameEventKeyPress
 	frameEventKeyRelease
 	frameEventComposition
@@ -461,10 +465,9 @@ func withoutPointerEdges(events []frameEvent, keepTouch bool) []frameEvent {
 	return out
 }
 
-// inputState routes frameInput to the regions painted last frame. A pressed
-// or focused region is matched across frames by its handler when the widget
-// survived, or by Rect when a rebuild replaced it, so a widget that moves
-// while dragged keeps the drag and a tap completes across a rebuild.
+// inputState routes frameInput to the regions painted last frame. Capture
+// follows the handler through movement and clipping, or a replacement
+// through hit identity and adoption. See refreshPress.
 type inputState struct {
 	// touched are the regions, in the window's coordinates, pointer events
 	// were handed to since takeTouched; touchedUnplaced, that one was under
@@ -518,8 +521,17 @@ type inputState struct {
 	// so a pointer into it would soon describe a different region.
 	pressed             *hitRegion
 	pressedBtn          MouseButton
-	dispatchingLeftDown bool // true while PointerDown for MouseButtonLeft is in flight
-	pressStolen         bool // true if a PointerDown handler handed the press to an OS drag
+	groupLinks          []groupLink // enclosing groups of the last whole paint
+	pressParents        []any       // enclosing groups of the capture, innermost first
+	pressPainted        bool        // registered in the last whole paint, even outside a clip
+	pressClipped        bool        // still mounted, but has no hit region
+	pressBlocked        bool        // a modal scrim was painted over the capture
+	scrims              []any       // owners in the last whole paint
+	pressAllowedScrims  []any       // opened by the captured down
+	openingPress        bool        // through settle and first paint
+	canceledBtns        uint8       // consume one late physical release per canceled button
+	dispatchingLeftDown bool        // true while PointerDown for MouseButtonLeft is in flight
+	pressStolen         bool        // true if a PointerDown handler handed the press to an OS drag
 	focused             *hitRegion
 	// The slot focused is kept in: it is kept again every frame, which a
 	// slot does without allocating.
@@ -622,6 +634,12 @@ func (in *inputState) dispatch(f frameInput) {
 	defer in.markBusyGroups(w)
 	in.ime.beginDispatch()
 	in.updateTrap()
+	if in.needsPressCancel() {
+		in.cancelPress(f.pos, f.mods)
+		if loop != nil && loop.closed {
+			return
+		}
+	}
 	in.notifyObservers(f)
 	in.updateHover(f)
 	if loop != nil && loop.closed {
@@ -636,14 +654,14 @@ func (in *inputState) dispatch(f frameInput) {
 		switch f.events[i].kind {
 		case frameEventPointerDown:
 			hasDown, last = true, i
-		case frameEventPointerUp:
+		case frameEventPointerUp, frameEventBlur:
 			hasUp, last = true, i
 		}
 	}
 	if hasDown {
 		in.unlatch() // a press ends a gesture
 	}
-	if in.pressed != nil && !hasDown && !hasUp {
+	if in.pressed != nil && !in.pressClipped && !hasDown && !hasUp {
 		if cur := in.findPointer(in.pressed); cur != nil {
 			in.deliver(cur, PointerEvent{Kind: PointerDrag, Pos: f.pos, Button: in.pressedBtn, Mods: f.mods})
 		}
@@ -674,6 +692,8 @@ func (in *inputState) dispatch(f frameInput) {
 			in.pointerDown(ev)
 		case frameEventPointerUp:
 			in.pointerUp(ev)
+		case frameEventBlur:
+			in.cancelPress(ev.pos, ev.mods)
 		case frameEventKeyPress:
 			in.keyPress(ev)
 		case frameEventKeyRelease:
@@ -793,16 +813,25 @@ func deletedByKey(events []frameEvent, i int) bool {
 	return next.kind == frameEventKeyPress && next.consumedByIME && (next.key == KeyBackspace || next.key == KeyDelete)
 }
 
+// needsPressCancel also schedules a dispatch when the pointer is still.
+func (in *inputState) needsPressCancel() bool {
+	return in.pressed != nil && (!in.pressPainted || in.pressBlocked)
+}
+
 // pointerDown sends a press: the first region to take one holds the press,
 // a press with the left button may pick up a drag, and focus moves to the
 // region under it.
 func (in *inputState) pointerDown(ev *frameEvent) {
 	in.pointerLast = true
+	in.canceledBtns &^= 1 << uint(ev.button)
 	pe := PointerEvent{Kind: PointerDown, Pos: ev.pos, Button: ev.button, Mods: ev.mods}
 	prevLeft := in.dispatchingLeftDown
 	prevStolen := in.pressStolen
 	in.dispatchingLeftDown = ev.button == MouseButtonLeft
 	in.pressStolen = false
+	if in.pressed == nil {
+		in.openingPress = true
+	}
 	pressedIdx := in.sendAt(pe)
 	var pressed *hitRegion
 	if pressedIdx >= 0 {
@@ -815,7 +844,12 @@ func (in *inputState) pointerDown(ev *frameEvent) {
 		if ev.button == MouseButtonLeft {
 			in.pressDrag(ev.pos, pressed)
 		}
+		in.rememberPressParents(pressed)
 		in.pressed, in.pressedBtn = keep(pressed), ev.button
+		in.pressPainted, in.pressClipped, in.pressBlocked = pressed != nil, false, false
+	}
+	if in.pressed == nil {
+		in.openingPress = false
 	}
 	in.setFocus(in.focusTargetAt(ev.pos, pressedIdx))
 }
@@ -824,19 +858,26 @@ func (in *inputState) pointerDown(ev *frameEvent) {
 // the press, with a tap when it landed back inside it, and any other to the
 // region under the pointer.
 func (in *inputState) pointerUp(ev *frameEvent) {
+	if mask := uint8(1 << uint(ev.button)); in.canceledBtns&mask != 0 {
+		in.canceledBtns &^= mask
+		return
+	}
 	pe := PointerEvent{Kind: PointerUp, Pos: ev.pos, Button: ev.button, Mods: ev.mods}
 	p := in.pressed
 	if p == nil || ev.button != in.pressedBtn {
 		in.send(pe)
 		return
 	}
-	if cur := in.findPointer(p); cur != nil {
+	in.endPress()
+	if in.pressClipped {
+		// Still held, but no visible area can take a tap.
+		in.deliver(p, pe)
+	} else if cur := in.findPointer(p); cur != nil {
 		in.deliver(cur, pe)
 		if cur.contains(ev.pos) {
 			in.deliver(cur, PointerEvent{Kind: PointerTap, Pos: ev.pos, Button: ev.button, Mods: ev.mods})
 		}
 	}
-	in.pressed = nil
 }
 
 // keyRelease tells the focused handler of a key let go of, when it asks to
@@ -952,6 +993,11 @@ func (in *inputState) cursorOver(inspector, user CanvasOverlay, p Point) CursorS
 func (in *inputState) markBusyGroups(w *world) {
 	busy := w.busy
 	clear(busy)
+	for _, parent := range in.pressParents {
+		if isHashable(parent) {
+			busy[parent] = true
+		}
+	}
 	for _, r := range []*hitRegion{in.focused, in.pressed, in.touchMotion.target} {
 		if r != nil && r.group != nil && isHashable(r.group) {
 			busy[r.group] = true

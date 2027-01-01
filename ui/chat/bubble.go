@@ -335,7 +335,7 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // HandlePointer implements PointerHandler.
 func (b *BubbleWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if b.inter.IsInert() {
+	if ev.Kind != ggui.PointerCancel && b.inter.IsInert() {
 		return false
 	}
 	return b.inter.Pointer(ev, b.action)

@@ -981,7 +981,7 @@ func TestAppDrainPropagatesPerWindowWriteAndSkipsUnaffectedSibling(t *testing.T)
 
 func TestWindowFocusLossReleasesPressAndClearsTouches(t *testing.T) {
 	// BUG-40: FocusEvent{Focused: false} must release any active pointer capture
-	// (delivering PointerUp without tap) and clear active touch state.
+	// (canceling without PointerUp or tap) and clear active touch state.
 	var kinds []PointerKind
 	btn := FromFuncs(sized(40, 40).Layout, func(dst *Canvas, r Rect) {
 		dst.HitPointer(r, handedTo(func(ev PointerEvent) {
@@ -1014,17 +1014,17 @@ func TestWindowFocusLossReleasesPressAndClearsTouches(t *testing.T) {
 	if p.w.input.pressed != nil {
 		t.Fatal("focus loss leaked w.input.pressed capture")
 	}
-	gotUp := false
+	cancels := 0
 	for _, k := range kinds {
-		if k == PointerUp {
-			gotUp = true
-		}
-		if k == PointerTap {
-			t.Fatal("focus loss must not emit PointerTap")
+		switch k {
+		case PointerCancel:
+			cancels++
+		case PointerUp, PointerTap:
+			t.Fatalf("focus loss must not release or tap: %v", kinds)
 		}
 	}
-	if !gotUp {
-		t.Fatalf("focus loss did not deliver PointerUp to captured widget; saw %v", kinds)
+	if cancels != 1 {
+		t.Fatalf("want one PointerCancel on focus loss, saw %v", kinds)
 	}
 }
 

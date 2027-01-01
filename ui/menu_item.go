@@ -57,8 +57,12 @@ type menuItemWidget struct {
 	checked     ggui.Readable[bool]
 	markHidden  bool // checkable, but with no mark drawn or room kept for one: a command entry beside its shortcut
 	stay        bool // a click leaves the menu open, as a checkbox or radio row does
-	style       menuItemStyle
-	radius      float64 // the highlight's corner radius, or 0 for the style's own
+
+	commandIndex int // original entry index, independent of filtering
+	commandRow   int // current position in filtered command results
+
+	style  menuItemStyle
+	radius float64 // the highlight's corner radius, or 0 for the style's own
 
 	slider      *SliderWidget // the slider under the label, if any
 	sliderSize  ggui.Size

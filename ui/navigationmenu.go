@@ -370,7 +370,7 @@ func (i *NavigationMenuItemWidget) keyMove(e ggui.KeyEvent) bool {
 
 // HandlePointer activates only enabled navigation entries.
 func (i *NavigationMenuItemWidget) HandlePointer(e ggui.PointerEvent) bool {
-	if i.disabled() {
+	if e.Kind != ggui.PointerCancel && i.disabled() {
 		return false
 	}
 	return i.btn.inter.Pointer(e, func() { i.activateWith(false) })

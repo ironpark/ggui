@@ -1,6 +1,9 @@
 package ggui
 
 import (
+	"reflect"
+	"slices"
+
 	"github.com/ironpark/ggui/bvh"
 	"github.com/ironpark/ggui/internal/xutil"
 )
@@ -156,7 +159,10 @@ func keep(r *hitRegion) *hitRegion {
 // unlink clears what r knows of the list it was registered in, for a copy
 // that outlives it: following a kept copy's link then finds nothing rather
 // than a region of another frame.
-func (r *hitRegion) unlink() { r.parent = 0 }
+func (r *hitRegion) unlink() {
+	r.parent = 0
+	r.group = groupValue(r.group)
+}
 
 // parentOf returns the region r is inside, or nil. r must point into
 // in.regions: a kept copy has no parent, the list it indexed being gone.
@@ -322,6 +328,115 @@ func (in *inputState) setRegions(rs []hitRegion, withins []withinEntry, found re
 	if len(rs) > 0 {
 		in.ix.base = &rs[0]
 	}
+}
+
+// matchPress runs before clipping. An exact receiver always wins, even
+// when another control with the same ID paints later. A fallback may be
+// superseded until the entire tree (including overlays) has painted.
+func (f *frameState) matchPress(h *hitRegion, space *paintSpace) bool {
+	p := f.pressRegion
+	exact := xutil.Same(p.pointer, h.pointer)
+	if !exact {
+		if f.pressExact {
+			return false
+		}
+		if p.id != nil {
+			if !xutil.Same(p.id, h.id) {
+				return false
+			}
+		} else if !f.rebuiltPress(h, space) {
+			return false
+		}
+	}
+	f.recordPress(h.pointer, exact)
+	return true
+}
+
+// rebuiltPress recognizes a fresh unkeyed receiver, including a handler
+// with no Adopt method. A control already under the old one must never
+// inherit its press. Non-comparable values have only type and placement.
+func (f *frameState) rebuiltPress(h *hitRegion, space *paintSpace) bool {
+	p := f.pressRegion
+	t := reflect.TypeOf(h.pointer)
+	if h.id != nil || t != reflect.TypeOf(p.pointer) || space.window(h.rect, true) != p.full || !f.samePressGroups(h.group) {
+		return false
+	}
+	if t.Comparable() {
+		if t.Kind() == reflect.Pointer && f.prevIndexed {
+			return !f.heldLastFrame(h.pointer)
+		}
+		for i := range f.prev {
+			if xutil.Same(f.prev[i].pointer, h.pointer) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (v *inputView) recordPress(h PointerHandler, exact bool) {
+	// A multi-line link registers one hit per line. A later clipped line
+	// must not erase an earlier visible hit of the same receiver.
+	if exact && !v.pressExact {
+		v.pressAt = -1
+	}
+	v.pressPainted, v.pressExact = true, exact
+	v.pressMatch = h
+	v.pressScrimStart = len(v.scrims)
+}
+
+func hasScrim(owners []any, owner any) bool {
+	for _, candidate := range owners {
+		if xutil.Same(candidate, owner) {
+			return true
+		}
+	}
+	return false
+}
+
+// refreshPress runs only after a whole paint, including its overlays and
+// adoption. Keep a copy independent of both rotating hit buffers. A partial
+// paint reuses the last complete result. Dispatch owns cancellation.
+func (in *inputState) refreshPress(v *inputView) {
+	in.groupLinks, v.groupLinks = v.groupLinks, in.groupLinks
+	previous := in.scrims
+	in.scrims, v.scrims = v.scrims, previous
+	p := in.pressed
+	if p == nil {
+		return
+	}
+	// Observe what actually appeared, including bound and nested modals.
+	// An existing scrim must not acquire permission when its opener moves.
+	if in.openingPress {
+		for _, owner := range in.scrims {
+			if !hasScrim(previous, owner) {
+				in.pressAllowedScrims = append(in.pressAllowedScrims, owner)
+			}
+		}
+		in.openingPress = false
+	} else {
+		in.pressAllowedScrims = slices.DeleteFunc(in.pressAllowedScrims, func(owner any) bool {
+			return !hasScrim(in.scrims, owner)
+		})
+	}
+	in.pressPainted, in.pressBlocked = v.pressPainted, false
+	for _, owner := range in.scrims[v.pressScrimStart:] {
+		if !hasScrim(in.pressAllowedScrims, owner) {
+			in.pressBlocked = true
+			break
+		}
+	}
+	if !v.pressPainted {
+		return
+	}
+	in.pressClipped = v.pressAt < 0
+	if in.pressClipped {
+		p.pointer = v.pressMatch
+		return
+	}
+	*p = in.regions[v.pressAt]
+	in.rememberPressParents(p)
+	p.unlink()
 }
 
 // index returns the index of the regions, scanning them once for one

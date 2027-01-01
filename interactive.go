@@ -233,7 +233,7 @@ func (s *Interactive) HitReach(dst *Canvas, r, reach Rect, h Control, cursor Cur
 }
 
 // Pointer tracks hover and press and calls onTap on a left click. Press is
-// cleared by PointerUp, not by leaving, so a drag that strays outside keeps
+// cleared by PointerUp or PointerCancel, not by leaving, so a drag that strays outside keeps
 // going. Scroll is left to whatever is behind.
 func (s *Interactive) Pointer(ev PointerEvent, onTap func()) bool {
 	switch ev.Kind {
@@ -245,6 +245,8 @@ func (s *Interactive) Pointer(ev PointerEvent, onTap func()) bool {
 		s.Pressed = ev.Button == MouseButtonLeft
 	case PointerUp:
 		s.Pressed = false
+	case PointerCancel:
+		s.Pressed, s.Hovered = false, false
 	case PointerTap:
 		if ev.Button == MouseButtonLeft && onTap != nil {
 			onTap()

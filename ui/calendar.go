@@ -864,7 +864,7 @@ func (d *calendarDay) Act(a ggui.SemanticsAction) bool {
 	return true
 }
 func (d *calendarDay) HandlePointer(e ggui.PointerEvent) bool {
-	if !d.owner.enabled(d.date) {
+	if e.Kind != ggui.PointerCancel && !d.owner.enabled(d.date) {
 		return false
 	}
 	return d.Pointer(e, func() { d.owner.choose(d.date) })

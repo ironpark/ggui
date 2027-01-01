@@ -59,6 +59,7 @@ type PopupWidget struct {
 	restore         bool
 	focusContent    bool
 	id              any
+	scrimID         *byte // identity of an open modal across adoption
 	point           *ggui.Point
 
 	env         ggui.Env
@@ -238,6 +239,18 @@ func (p *PopupWidget) Gap(v float64) *PopupWidget {
 // its open state. Without one the anchor's Rect identifies it.
 func (p *PopupWidget) Key(k any) *PopupWidget { p.id = k; return p }
 
+// The anchor can occupy the popup's entire rectangle and be the
+// handler found by Adopt. A binding identifies the popup even then.
+func (p *PopupWidget) modalScrimID() any {
+	if p.bound != nil {
+		return reactive.BindingKey(p.bound)
+	}
+	if p.scrimID == nil {
+		p.scrimID = new(byte)
+	}
+	return p.scrimID
+}
+
 // HitID implements Identified.
 func (p *PopupWidget) HitID() any { return p.id }
 
@@ -245,6 +258,7 @@ func (p *PopupWidget) HitID() any { return p.id }
 func (p *PopupWidget) Adopt(prev any) {
 	if q, ok := prev.(*PopupWidget); ok {
 		p.reveal = q.reveal
+		p.scrimID = q.scrimID
 		p.paintedOpen, p.opener = q.paintedOpen, q.opener
 		p.hadContentFocus, p.anchorKeys, p.contentKeys = q.hadContentFocus, q.anchorKeys, q.contentKeys
 		p.children = q.children
@@ -515,6 +529,9 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 	p.rect = ggui.Rct(at, size)
 	p.effect.PopFrom(side, along)
 
+	if !p.nonmodal {
+		dst.InternalModalScrim(widgetseal.Token{}, p.modalScrimID())
+	}
 	dst.HitPointer(ggui.Rect{Size: screen}, popupScrim{p})
 	if !p.nonmodal {
 		// A modal popup leaves nothing under its scrim to point at.

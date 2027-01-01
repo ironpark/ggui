@@ -1553,6 +1553,10 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 		}
 		return -1, false
 	}
+	f := c.fs()
+	// A fully clipped pointer-only region is still mounted. In particular
+	// scrolling a selection out of view must not end its capture.
+	matched := f.pressed && h.pointer != nil && f.matchPress(h, c.space)
 	h.within = within != nil
 	h.full = h.rect
 	if !c.trimToClip(h) {
@@ -1561,7 +1565,6 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 	if c.space != nil && !c.space.placeRegion(h) {
 		return -1, false
 	}
-	f := c.fs()
 	f.adopt(h)
 	f.claimKeyFocus(h)
 	if h.key != nil {
@@ -1569,6 +1572,9 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 	}
 	nBefore := len(f.hits)
 	i := f.mergeOrAppend(h)
+	if matched {
+		f.pressAt = i
+	}
 	merged = len(f.hits) == nBefore
 	f.cur.at = int32(i + 1)
 	if within != nil {
@@ -1944,13 +1950,19 @@ func (f *frameState) indexPrev() {
 // go: a row scrolled away mid-drag, or with focus in its text field, is not
 // disposed under the user. g is compared as a map key, so it is a pointer,
 // as a row's own state is, or another comparable value, and never nil.
-// Groups do not nest: the innermost Group marks the regions painted in it.
+// Grouped reports the innermost group. A held press also keeps its
+// enclosing rows busy so a virtual list cannot evict a nested selection.
 func (c *Canvas) Group(g any, fn func()) {
 	if c == nil {
 		fn()
 		return
 	}
 	prev := c.group
+	if prev != nil && c.TakesInput() {
+		f := c.fs()
+		f.groupLinks = append(f.groupLinks, groupLink{g, prev})
+		g = &f.groupLinks[len(f.groupLinks)-1]
+	}
 	c.group = g
 	defer func() { c.group = prev }()
 	fn()
@@ -1964,7 +1976,7 @@ func (c *Canvas) Grouped() any {
 	if c == nil {
 		return nil
 	}
-	return c.group
+	return groupValue(c.group)
 }
 
 // GroupBusy reports whether a region painted in group g, through

@@ -1,0 +1,15 @@
+# Changelog
+
+## Unreleased
+
+- A press interrupted by window focus loss, touch panning, removal, inert
+  state or a blocking modal now ends with `PointerCancel`. Custom pointer
+  handlers should clear drag state on cancellation. `PointerWidget.OnUp`,
+  `OnTap` and slider `OnCommit` no longer run on blur or pan takeover.
+  App drag, native menu and file drag handoffs retain their release callbacks.
+- Capture follows a surviving handler before a matching key. Rebuilt
+  unkeyed handlers such as `widget.Pointer` and `widget.Tap` keep a
+  gesture when the type, full window rectangle and row keys stay the same.
+  Retained virtual rows preserve capture while offscreen.
+- Slider bindings can implement `EditCanceler` to discard previews.
+  Canceled audio scrubs resume following the playhead without seeking.

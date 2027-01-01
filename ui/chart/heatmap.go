@@ -402,6 +402,9 @@ func (h *HeatmapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // HandlePointer implements ggui.PointerHandler.
 func (h *HeatmapWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		return h.inter.Pointer(ev, nil)
+	}
 	if h.inter.IsInert() || !h.interactive {
 		return false
 	}

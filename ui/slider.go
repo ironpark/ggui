@@ -343,9 +343,21 @@ func (s *SliderWidget) CaptureTouchDrag() bool { return !s.inter.IsInert() }
 // keeps its own drag.
 func (s *SliderWidget) CaptureDrag() bool { return !s.inter.IsInert() }
 
+// MenuSlider delegates its pointer cancellation to the same control.
+func cancelSliderEdit(value any) {
+	if binding, ok := value.(ggui.EditCanceler); ok {
+		ggui.RunAction(binding.CancelEdit)
+	}
+}
+
 // HandlePointer implements PointerHandler: a left press jumps to the
 // pointer and a drag from there follows it, past the ends included.
 func (s *SliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		s.inter.Pointer(ev, nil)
+		cancelSliderEdit(s.value)
+		return true
+	}
 	if s.inter.IsInert() {
 		s.inter.Pressed = false
 		return false

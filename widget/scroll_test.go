@@ -1232,7 +1232,7 @@ func TestPerformFocusesAndScrollsIntoView(t *testing.T) {
 
 // A Scroll follows a finger that pans it one to one, whatever its Speed,
 // which is the wheel's, and the pan takes the gesture from the control the
-// finger came down on: it hears the release but no tap. A finger's jitter
+// finger came down on: it hears neither release nor tap. A finger's jitter
 // is a tap, and a drag across a vertical scroll is the control's.
 func TestScrollFollowsATouchPan(t *testing.T) {
 	t.Parallel()
@@ -1257,8 +1257,8 @@ func TestScrollFollowsATouchPan(t *testing.T) {
 		t.Fatalf("offset = %v past the viewport, want 90: the pan holds the finger", s.position())
 	}
 	p.TouchUp(ggui.Pt(50, -10))
-	if taps != 1 || ups != 2 {
-		t.Fatalf("taps %d, releases %d; want the pan to have released the press without a tap", taps, ups)
+	if taps != 1 || ups != 1 {
+		t.Fatalf("taps %d, releases %d; only the jittering tap should have fired callbacks", taps, ups)
 	}
 	drags = 0
 	across := Scroll(Pointer(EmptyBox().Size(100, 400)).OnDrag(func(ggui.PointerEvent) { drags++ }))

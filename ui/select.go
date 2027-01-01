@@ -820,7 +820,7 @@ func (s *SelectWidget[T]) Adopt(prev any) {
 
 // HandlePointer implements PointerHandler.
 func (s *SelectWidget[T]) HandlePointer(ev ggui.PointerEvent) bool {
-	if s.inter.IsInert() {
+	if ev.Kind != ggui.PointerCancel && s.inter.IsInert() {
 		return false
 	}
 	if ev.Kind == ggui.PointerMove || ev.Kind == ggui.PointerDown || ev.Kind == ggui.PointerUp {

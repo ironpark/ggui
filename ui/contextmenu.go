@@ -315,6 +315,10 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // HandlePointer implements ggui.PointerHandler.
 func (c *ContextMenuWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		c.tookPress = false
+		return true
+	}
 	if c.inter.IsInert() || ev.Button != ggui.MouseButtonRight {
 		return false
 	}

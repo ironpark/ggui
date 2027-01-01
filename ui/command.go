@@ -226,6 +226,7 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 			e.disabled = c.entries[i].disabled
 		}
 		item := newMenuItem(e.label, func(ggui.UI) { c.choose(i) }).Disabled(e.disabled)
+		item.commandIndex = i
 		item.style = commandStyle
 		item.Key(item)
 		if e.shortcut != "" {
@@ -673,6 +674,8 @@ func (c *CommandWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(c.panel, r)
 }
 
+func (it *menuItemWidget) InternalGroupKey(widgetseal.Token) any { return it.commandIndex }
+
 // commandRow is one matched entry, with the group heading above it when the
 // group changes. Keeping the three together stops them drifting out of step.
 type commandRow struct {
@@ -799,6 +802,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			hs = ggui.MeasureWidget(heading, ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		}
 		previous, afterLine = group, false
+		c.items[i].commandRow = j
 		sz := c.items[i].Layout(ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		r.rows = append(r.rows, commandRow{gap: gap, heading: heading, headingSize: hs, size: sz})
 		w = max(w, hs.W, sz.W)
@@ -861,7 +865,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	visBot := math.Inf(1)
 	if visible.Empty() {
 		if dst != nil && dst.Image != nil {
-			return
+			first = n
 		}
 	} else {
 		visTop := visible.Origin.Y - rect.Origin.Y
@@ -871,6 +875,13 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 				row := r.rows[j]
 				return r.tops[j]+row.gap+row.headingSize.H+row.size.H > visTop
 			})
+		}
+	}
+	tok := widgetseal.Token{}
+	if item, ok := dst.InternalPressedGroup(tok).(*menuItemWidget); ok {
+		j := item.commandRow
+		if j < n && c.items[c.matched[j]] == item && (j < first || r.tops[j] >= visBot) {
+			dst.InternalPreservePressedGroup(tok, item)
 		}
 	}
 	t := themeOrDefault(c.theme)
@@ -895,7 +906,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		at := ggui.Rct(ggui.Pt(rect.Origin.X, y), ggui.Sz(rect.Size.W, row.size.H))
 		c.rects[i] = at
 		c.items[i].active = i == c.highlight
-		dst.Paint(c.items[i], at)
+		dst.Group(c.items[i], func() { dst.Paint(c.items[i], at) })
 	}
 }
 

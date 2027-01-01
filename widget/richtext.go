@@ -1386,6 +1386,12 @@ func (l *spanLink) HandlePointer(ev ggui.PointerEvent) bool {
 			}
 		}
 		return l.inter.Pointer(ev, l.tap)
+	case ggui.PointerCancel:
+		if l.dragged && l.w.selectable {
+			l.w.HandlePointer(ev)
+		}
+		l.dragged = false
+		return l.inter.Pointer(ev, nil)
 	case ggui.PointerUp:
 		if l.dragged {
 			l.inter.Pressed = false
@@ -1746,6 +1752,10 @@ func (t *RichTextWidget) clipboardKey(k ggui.KeyboardKey) {
 // start, a drag extends it, and repeated clicks select a word, then the
 // line.
 func (t *RichTextWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		t.clicks = textedit.Clicks{} // end selection drag, keep the selection
+		return true
+	}
 	if t.area != nil {
 		return t.area.pointer(t, ev)
 	}

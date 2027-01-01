@@ -135,6 +135,10 @@ func (h menuSliderHit) CaptureTouchDrag() bool { return !h.inter.IsInert() && h.
 // HandlePointer implements ggui.PointerHandler: the row takes the highlight
 // as any other, and what is on the slider moves its value.
 func (h menuSliderHit) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		h.inter.Pointer(ev, nil)
+		return h.slider.HandlePointer(ev)
+	}
 	if h.inter.IsInert() {
 		h.slider.inter.Pressed = false
 		h.inter.Pressed = false

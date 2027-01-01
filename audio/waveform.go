@@ -742,6 +742,13 @@ func (n *waveformNode) commitSeek(f float64) {
 }
 
 func (n *waveformNode) handlePointer(u ggui.UI, ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		n.dragging = false
+		if n.cfg.ctrl != nil {
+			n.cfg.ctrl.CancelScrub(u)
+		}
+		return n.inter.Pointer(ev, nil)
+	}
 	if n.inter.IsInert() || !n.interactive() {
 		n.dragging = false
 		n.inter.Pressed = false

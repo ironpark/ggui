@@ -194,7 +194,7 @@ func (l *FormLabelWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 // HandlePointer activates a toggle control or focuses an editor.
 func (l *FormLabelWidget) HandlePointer(ev ggui.PointerEvent) bool {
-	if l.disabled() || l.target == nil {
+	if ev.Kind != ggui.PointerCancel && (l.disabled() || l.target == nil) {
 		return false
 	}
 	return l.inter.Pointer(ev, func() {

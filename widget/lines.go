@@ -485,6 +485,9 @@ func (w *LinesWidget[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 		}
 		w.follow(ev.Pos)
 		return true
+	case ggui.PointerCancel:
+		w.clicks = textedit.Clicks{}
+		fallthrough
 	case ggui.PointerUp:
 		w.dragging = false
 		ggui.NoRepaint()

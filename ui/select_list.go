@@ -105,7 +105,7 @@ func (it *selectItem[T]) Act(a ggui.SemanticsAction) bool {
 }
 
 func (it *selectItem[T]) HandlePointer(ev ggui.PointerEvent) bool {
-	if it.IsInert() {
+	if ev.Kind != ggui.PointerCancel && it.IsInert() {
 		return ev.Kind != ggui.PointerScroll
 	}
 	if ev.Kind == ggui.PointerMove && it.owner.pointer.Moved(ev.Pos) {

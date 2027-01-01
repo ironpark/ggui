@@ -757,6 +757,9 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 						reactive.Set(open, false)
 					}
 				})
+				// A rebuilt presenter can replace the entry while the same
+				// binding still holds its modal open.
+				entry.scrimID = reactive.BindingKey(open)
 				active = entry
 			})
 		})

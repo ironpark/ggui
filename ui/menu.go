@@ -262,6 +262,7 @@ func (k menuColumnCacheKey) same(o menuColumnCacheKey) bool {
 type menuColumn struct {
 	widgetseal.Impl
 	entries   []ggui.Widget
+	groups    rowGroups
 	sizes     []ggui.Size
 	tops      []float64
 	fill      bool // take all the width there is, as a Select's list does
@@ -272,7 +273,7 @@ type menuColumn struct {
 }
 
 func newMenuColumn(entries []ggui.Widget) *menuColumn {
-	return &menuColumn{entries: entries, sizes: make([]ggui.Size, len(entries)), tops: make([]float64, len(entries))}
+	return &menuColumn{entries: entries, groups: make(rowGroups, len(entries)), sizes: make([]ggui.Size, len(entries)), tops: make([]float64, len(entries))}
 }
 
 // menuEntryWidthIndependent reports whether e's internal layout and height are
@@ -346,32 +347,31 @@ func (col *menuColumn) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	visible := dst.Visible(r)
+	first, visBot := 0, math.Inf(1)
 	if visible.Empty() {
+		// Headless probes keep emitting semantics past the window edge.
 		if dst != nil && dst.Image != nil {
-			return
+			first = n
 		}
-		// Headless probes may open a popup past the root window edge; keep
-		// emitting semantics when the entire column lies outside the window clip.
-		for i, e := range col.entries {
-			dst.Paint(e, ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+col.tops[i]), ggui.Sz(r.Size.W, col.sizes[i].H)))
+	} else {
+		visTop := visible.Origin.Y - r.Origin.Y
+		visBot = visTop + visible.Size.H
+		if visTop > 0 {
+			first = sort.Search(n, func(i int) bool {
+				return col.tops[i]+col.sizes[i].H > visTop
+			})
 		}
-		return
 	}
-	visTop := visible.Origin.Y - r.Origin.Y
-	visBot := visTop + visible.Size.H
-	first := 0
-	if visTop > 0 {
-		first = sort.Search(n, func(i int) bool {
-			return col.tops[i]+col.sizes[i].H > visTop
-		})
-	}
+	rows := col.groups.begin(dst)
 	for i := first; i < n; i++ {
 		top := col.tops[i]
 		if top >= visBot {
 			break
 		}
-		dst.Paint(col.entries[i], ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, col.sizes[i].H)))
+		at := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, col.sizes[i].H))
+		rows.paint(dst, i, col.entries[i], at)
 	}
+	rows.finish(dst)
 }
 
 // Width sets the popup panel width, constrained to the available space.

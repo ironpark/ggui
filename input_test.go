@@ -719,13 +719,15 @@ func TestTouchPanScrollsAndCancelsTap(t *testing.T) {
 	t.Parallel()
 	var in inputState
 	var touch touchInput
-	taps, ups := 0, 0
+	var taps, ups, cancels int
 	child := onPointer(sized(100, 400), func(ev PointerEvent) bool {
 		switch ev.Kind {
 		case PointerTap:
 			taps++
 		case PointerUp:
 			ups++
+		case PointerCancel:
+			cancels++
 		}
 		return ev.Kind == PointerDown || ev.Kind == PointerUp || ev.Kind == PointerTap
 	})
@@ -759,8 +761,8 @@ func TestTouchPanScrollsAndCancelsTap(t *testing.T) {
 		t.Fatalf("captured offset = %v, want 90", s.offset)
 	}
 	step(false, Point{})
-	if taps != 1 || ups != 2 || in.pressed != nil || in.touchPan.Panning {
-		t.Fatalf("pan did not cancel press: taps=%d ups=%d", taps, ups)
+	if taps != 1 || ups != 1 || cancels != 1 || in.canceledBtns != 0 || in.pressed != nil || in.touchPan.Panning {
+		t.Fatalf("pan did not cancel press: taps=%d ups=%d cancels=%d", taps, ups, cancels)
 	}
 }
 

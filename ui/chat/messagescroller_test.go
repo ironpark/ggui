@@ -568,3 +568,70 @@ func TestMessageScrollerPaintsWithoutACanvas(t *testing.T) {
 	p.Frame()
 	s.Paint(nil, ggui.Rct(ggui.Point{}, ggui.Sz(300, 200)))
 }
+
+func TestMessageScrollerRetainsSelectionAcrossCulling(t *testing.T) {
+	rows := transcript(30)
+	text := widget.RichText(widget.Span("one two three")).Selectable()
+	rows[0].Content = text
+	s := chat.MessageScroller(ggui.State(rows)).Opening(chat.ScrollStart).Height(120).Gap(0).Animation(0).StartButton(false).EndButton(false)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return s }, ggui.Sz(280, 120))
+	defer p.Close()
+	p.Step(0)
+	p.Press(ggui.Pt(0.5, 10))
+	p.Step(0)
+	p.Move(ggui.Pt(25, 10))
+	p.Step(0)
+	if text.SelectedText() == "" || text.SelectedText() == "one two three" {
+		t.Fatalf("missing initial selection: %q", text.SelectedText())
+	}
+	p.Window().Post(s.ScrollToEnd)
+	p.Step(0)
+	if s.Position() < 120 {
+		t.Fatal("did not scroll out")
+	}
+	p.Step(0)
+	p.Window().Post(s.ScrollToStart)
+	p.Step(0)
+	at := ggui.Pt(200, 10)
+	p.Move(at)
+	p.Step(0)
+	p.Release(at)
+	p.Step(0)
+	if text.SelectedText() != "one two three" {
+		t.Fatalf("selection after return: %q", text.SelectedText())
+	}
+}
+
+func TestRebuiltMessageScrollerKeepsRowPress(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		rebuild := ggui.State(false)
+		builds, taps := 0, 0
+		p := ggui.NewWindowProbe(func() ggui.Widget {
+			return ggui.View(rebuild, func(changed bool) ggui.Widget {
+				builds++
+				id := "first"
+				if changed && replace {
+					id = "second"
+				}
+				row := widget.Tap(widget.EmptyBox().Size(240, 40), func(ggui.UI) { taps++ })
+				return chat.MessageScroller(ggui.Const([]chat.MessageEntry{{ID: id, Content: row}})).Opening(chat.ScrollStart).Height(80)
+			})
+		}, ggui.Sz(240, 80))
+		defer p.Close()
+		p.Step(0)
+		at := ggui.Pt(15, 15)
+		p.Press(at)
+		p.Step(0)
+		p.Window().Post(func() { ggui.RunAction(ggui.SetTo(rebuild, true)) })
+		p.Step(0)
+		p.Release(at)
+		p.Step(0)
+		want := 1
+		if replace {
+			want = 0
+		}
+		if builds != 2 || taps != want {
+			t.Errorf("replace=%v builds=%d taps=%d want=%d", replace, builds, taps, want)
+		}
+	}
+}

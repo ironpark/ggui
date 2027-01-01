@@ -1198,6 +1198,9 @@ func (r *tableRow[T, K]) TabStop() bool {
 
 // HandlePointer implements PointerHandler.
 func (r *tableRow[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		return r.Pointer(ev, nil)
+	}
 	if r.IsInert() {
 		return false
 	}
@@ -1236,6 +1239,13 @@ func (g *columnGrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	edge := ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-gripWidth, r.Origin.Y), ggui.Sz(gripWidth, r.Size.H))
 	dst.HitPointer(edge, g)
 	dst.HitCursor(edge, ggui.CursorShapeEWResize)
+}
+
+// Adopt preserves the origin of a resize across a header rebuild.
+func (g *columnGrip) Adopt(prev any) {
+	if p, ok := prev.(*columnGrip); ok {
+		g.from, g.startX = p.from, p.startX
+	}
 }
 
 // HandlePointer implements ggui.PointerHandler.

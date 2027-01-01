@@ -138,6 +138,8 @@ func (w *Window) frameOn(screen *ggfx.Image, scale float64, kept bool, setDamage
 		return false, time.Time{}, err
 	}
 	w.draw(screen, scale, kept, setDamage, setOffload)
+	// A partial or skipped paint reused all the existing scrims.
+	w.input.openingPress = false
 	if w.frameErr != nil || w.closed {
 		// A layout effect may close the window and drop its statistics
 		// after draw has already chosen the paint mode.
@@ -302,7 +304,7 @@ func (w *Window) wantsFrame(drag bool) bool {
 		anim:     anim,
 		callback: !w.frame.empty(),
 		input: drag || w.touch.active || w.touch.waiting || w.input.touchMotion.target != nil || len(w.input.deferred) > 0 ||
-			w.refocusFrame,
+			w.refocusFrame || w.input.needsPressCancel(),
 	}
 	w.markWanted(wants)
 	switch {

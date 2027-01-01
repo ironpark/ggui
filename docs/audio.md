@@ -30,7 +30,9 @@ ui.Slider(track.Progress(), 0, 1).Step(0).OnCommit(track.SeekProgress)
 - **Drag preview without jitter:** Dragging a `ui.Slider` bound to
   `track.Progress()` updates the preview position smoothly without fighting
   playback and performs a single `Seek` when `OnCommit(track.SeekProgress)`
-  fires.
+  fires. Canceling a slider or waveform drag restores the live playhead
+  without seeking. A custom scrubber can call `track.CancelScrub(u)` on
+  `PointerCancel`.
 - **App-scoped players:** Use `audio.AttachController(b, eng, player)` or
   `audio.AttachPlayer(app.Port(), eng, player)` to observe a player whose
   lifetime outlives individual windows or views.

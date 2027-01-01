@@ -284,6 +284,10 @@ func (r *ResizableWidget) CaptureDrag() bool { return !r.inter.IsInert() }
 
 // HandlePointer implements ggui.PointerHandler; captures drag past the divider.
 func (r *ResizableWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		r.dragOffset = 0
+		return r.inter.Pointer(ev, nil)
+	}
 	if r.inter.IsInert() {
 		return false
 	}

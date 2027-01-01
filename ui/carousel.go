@@ -78,6 +78,7 @@ type CarouselWidget struct {
 	words                                      *Strings // the Strings of the last layout
 	selected                                   ggui.Binding[int]
 	items                                      []*CarouselItemWidget
+	groups                                     rowGroups
 	prev, next                                 *CarouselNavigationWidget
 	vertical, rtl, loop, controls, dragEnabled bool
 	rtlSet, gapSet                             bool // RTL and Gap were called; otherwise the Env and theme decide
@@ -135,6 +136,7 @@ func Carousel(selected ggui.Binding[int], items ...ggui.Widget) *CarouselWidget 
 	for _, w := range items {
 		add(w)
 	}
+	c.groups = make(rowGroups, len(c.items))
 	c.prev, c.next = CarouselPrevious(c), CarouselNext(c)
 	return c
 }
@@ -561,6 +563,7 @@ func (c *CarouselWidget) autoplayWaits(d *ggui.Canvas, r ggui.Rect) bool {
 // named by its place among them.
 func (c *CarouselWidget) paintSlides(d *ggui.Canvas, v ggui.Rect) {
 	clip := d.Clip(v)
+	rows := c.groups.begin(clip)
 	// Locate the visible range once. Looping uses the same ordered lookup;
 	// no cloned widgets or scan over offscreen slides is necessary.
 	local := c.offset
@@ -592,8 +595,9 @@ func (c *CarouselWidget) paintSlides(d *ggui.Canvas, v ggui.Rect) {
 			c.layoutSlide(clip, i)
 		}
 		at := c.slideRect(v, i, pos)
-		clip.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.slideName(i)}, func(dst *ggui.Canvas) { dst.Paint(c.items[i], at) })
+		clip.Node(at, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.slideName(i)}, func(dst *ggui.Canvas) { rows.paint(dst, i, c.items[i], at) })
 	}
+	rows.finish(clip)
 }
 
 // slideRect is where in the view v the slide at index i lies, pos along
@@ -692,6 +696,10 @@ func (c *CarouselWidget) CaptureTouchDrag() bool {
 // moves its slides, not a drag source around it.
 func (c *CarouselWidget) CaptureDrag() bool { return c.CaptureTouchDrag() }
 func (c *CarouselWidget) HandlePointer(e ggui.PointerEvent) bool {
+	if e.Kind == ggui.PointerCancel {
+		c.dragging, c.velocity = false, 0
+		return c.inter.Pointer(e, nil)
+	}
 	if c.inter.IsInert() {
 		return false
 	}

@@ -41,6 +41,8 @@ type ScrollEvent struct {
 // at mount time via Mount.Handle, incurring zero per-frame allocations.
 // Pointer and Scroll get positions in the coordinates the node paints in,
 // those of pc.Rect(), not relative to the node; see ScrollEvent.Pos.
+// A Pointer that takes a down should also handle PointerCancel to end
+// any drag when capture is lost, including after the node was removed.
 type Handlers struct {
 	Pointer     func(UI, PointerEvent) bool
 	Key         func(UI, KeyEvent) bool

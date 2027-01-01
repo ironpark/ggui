@@ -80,6 +80,7 @@ func (in *inputState) panTouch(f *frameInput) {
 		ended := len(f.up) != 0
 		f.dropPointerEdges()
 		if ended {
+			in.canceledBtns &^= 1 << uint(MouseButtonLeft) // dropPointerEdges consumed the lift
 			in.touchMotion.Boost()
 			in.touchMotion.target = in.touchScroll
 			in.touchMotion.origin = in.touchPan.Start
@@ -92,20 +93,11 @@ func (in *inputState) panTouch(f *frameInput) {
 // touchCaptured reports whether the region holding the press captures the
 // touch's drag, as a TouchDragCapturer that asks to.
 func (in *inputState) touchCaptured() bool {
-	// Assert before re-resolving: the scan only pays off for the rare control
-	// that captures drags, and it runs on every frame of a held finger.
 	if in.pressed == nil {
 		return false
 	}
-	if _, ok := in.pressed.pointer.(TouchDragCapturer); !ok {
-		return false
-	}
-	cur := in.findPointer(in.pressed)
-	if cur == nil {
-		return false
-	}
-	capturer, ok := cur.pointer.(TouchDragCapturer)
-	return ok && capturer.CaptureTouchDrag()
+	c, ok := in.pressed.pointer.(TouchDragCapturer)
+	return ok && c.CaptureTouchDrag()
 }
 
 // scrollPan sends the finger's movement, delta, to the region the pan
@@ -120,7 +112,7 @@ func (in *inputState) scrollPan(f *frameInput, delta Point) {
 	} else if delta != (Point{}) {
 		if target := in.send(ev); target != nil {
 			in.touchScroll, in.touchPan.Panning = keep(target), true
-			in.releasePress(f.pos, f.mods)
+			in.cancelPress(f.pos, f.mods)
 		}
 	}
 }
