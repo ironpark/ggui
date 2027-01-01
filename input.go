@@ -214,9 +214,9 @@ type ChordClaimer interface {
 }
 
 // Revealer is a container that can scroll to show a Rect: Scroll is one.
-// Focus moved by the keyboard into a region asks every Revealer painted to
-// reveal it, in window coordinates; one that does not contain r ignores
-// the call.
+// Focus moved by the keyboard into a region asks the Revealers the region is
+// inside to reveal it, in window coordinates. Canvas.RequestReveal asks every
+// one painted; one that does not contain r ignores the call.
 type Revealer interface {
 	Reveal(r Rect)
 }

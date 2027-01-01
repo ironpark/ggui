@@ -182,6 +182,24 @@ func TestMessageScrollerLeavesWhatIsUnderItAlone(t *testing.T) {
 	}
 }
 
+// Scrolled away from its end, a transcript has rows as far down as the field
+// under it. Focus that moves there leaves the reader where they are.
+func TestMessageScrollerStaysScrolledAsFocusMovesUnderIt(t *testing.T) {
+	t.Parallel()
+	s := chat.MessageScroller(ggui.State(transcript(6))).Height(200).Gap(10).AutoScroll(true).Animation(0)
+	p := ggui.NewProbe(widget.Column(s, widget.AutoFocus(ui.Button("Under", func(ggui.UI) {}))).Stretch(), ggui.Sz(300, 260))
+	defer p.Close()
+	s.Restore(chat.TranscriptPosition{MessageID: "1", Offset: 20})
+	p.Frame()
+	p.Frame()
+	if !p.Focused() {
+		t.Fatal("the button under the transcript did not take focus")
+	}
+	if got := s.Position(); got != 110 {
+		t.Errorf("the transcript is at %v with focus under it, want where it was restored to (110)", got)
+	}
+}
+
 func TestMessageScrollerEdgeButtonEasesInAndOut(t *testing.T) {
 	t.Parallel()
 	// Six 80px rows a default 24 apart are 600 tall: 400 past a 200px viewport.
