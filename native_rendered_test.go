@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,9 +38,61 @@ func TestRendered(t *testing.T) {
 	cmd.Env = append(os.Environ(), renderedEnv+"=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if missingRenderDisplay(string(out)) {
+			const msg = "no headless GL display for pixel tests (on Linux install Mesa with surfaceless EGL)"
+			if os.Getenv("CI") != "" {
+				t.Fatalf("%s: CI must run TestRendered\n%s", msg, out)
+			}
+			t.Skipf("%s\n%s", msg, out)
+		}
 		t.Fatalf("%v\n%s", err, out)
 	}
 	t.Logf("%s", out)
+}
+
+// gfxtest.MainInFrame panics before m.Run if headless.Start fails. Match
+// only its startup diagnostic. An unset DISPLAY is normal with surfaceless
+// EGL, and failures after acquiring the display must still fail the test.
+func missingRenderDisplay(out string) bool {
+	line, details, _ := strings.Cut(out, "\n")
+	const prefix = "panic: testing: OpenGL needs a context: "
+	const missing = ": cannot open shared object file: No such file or directory"
+	switch strings.TrimSpace(line) {
+	case prefix + "eglInitialize failed: EGL error 0x3001", // EGL_NOT_INITIALIZED
+		prefix + "libEGL.so.1" + missing:
+		return true
+	case "panic: testing: gl: failed to load libGL.so, libOpenGL.so, and libGLESv2.so:":
+		// A broken or incompatible library also produces this header.
+		loads, _, _ := strings.Cut(details, "\n\n")
+		for line := range strings.SplitSeq(loads, "\n") {
+			if !strings.HasSuffix(line, missing) {
+				return false
+			}
+		}
+		return true
+	}
+	return strings.HasPrefix(line, prefix+"eglGetPlatformDisplay failed: EGL error ")
+}
+
+func TestMissingRenderDisplay(t *testing.T) {
+	const startup = "panic: testing: OpenGL needs a context: "
+	const missing = startup + "eglGetPlatformDisplay failed: EGL error 0x300c"
+	for _, tc := range []struct {
+		out  string
+		want bool
+	}{
+		{missing + "\n\ngoroutine 1 [running]:", true},
+		{startup + "eglInitialize failed: EGL error 0x3001", true},
+		{startup + "libEGL.so.1: cannot open shared object file: No such file or directory", true},
+		{"panic: testing: gl: failed to load libGL.so, libOpenGL.so, and libGLESv2.so:\n\twrong ELF class", false},
+		{startup + "eglCreateContext failed: EGL error 0x3001", false},
+		{"--- FAIL: TestRenderedTextureViewFits\n" + missing, false},
+		{"panic: testing: stopping the renderer: " + missing, false},
+	} {
+		if got := missingRenderDisplay(tc.out); got != tc.want {
+			t.Errorf("missingRenderDisplay(%q) = %v, want %v", tc.out, got, tc.want)
+		}
+	}
 }
 
 func needRenderer(t *testing.T) {

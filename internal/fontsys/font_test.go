@@ -14,6 +14,16 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
+// Even changing a test's own font bumps the process-wide ConfigGen. Call
+// serialFontConfig before configuring a font or checking cache reuse. Setenv
+// rejects t.Parallel in either order and restores the marker at cleanup.
+// Use fresh fonts and restore any shared chain with t.Cleanup. Rewinding
+// ConfigGen could make stale cache entries valid again.
+func serialFontConfig(t *testing.T) {
+	t.Helper()
+	t.Setenv("GGUI_TEST_FONT_CONFIG", t.Name())
+}
+
 func mustLoad(t testing.TB, data []byte) *Font {
 	t.Helper()
 	f, err := Load(data)
@@ -36,7 +46,7 @@ func emojiChain(t testing.TB) *Font {
 }
 
 func TestFontPicksTheNearestWeight(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	medium, bold := mustLoad(t, gomedium.TTF), mustLoad(t, gobold.TTF)
 	f := mustLoad(t, goregular.TTF)
 	f.WithWeight(500, medium)
@@ -59,7 +69,7 @@ func TestFontPicksTheNearestWeight(t *testing.T) {
 }
 
 func TestFontConcurrentConfigAndRead(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	f := mustLoad(t, goregular.TTF)
 	bold := mustLoad(t, gobold.TTF)
 	med := mustLoad(t, gomedium.TTF)
@@ -96,7 +106,7 @@ func TestWeightAxisCachedZeroAllocs(t *testing.T) {
 // with a tall symbol font installed as on one without. Fallbacks a font
 // was given are part of it, and do size them.
 func TestSystemFallbacksDoNotSizeLines(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	const size = 14
 	own := (&text.GoTextFace{Source: mustLoad(t, goregular.TTF).Source(), Size: size}).Metrics()
 
@@ -112,7 +122,7 @@ func TestSystemFallbacksDoNotSizeLines(t *testing.T) {
 // A variable font draws text that asks for no weight at regular, as CSS
 // does, and not at the font's default, which for Noto Sans CJK is Thin.
 func TestVariableFontDrawsNoWeightAsRegular(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	data, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +172,7 @@ func TestAxisWeight(t *testing.T) {
 }
 
 func TestAliasAndNilFallbacksSafe(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	target := mustLoad(t, goregular.TTF)
 	bold := mustLoad(t, gobold.TTF)
 	med := mustLoad(t, gomedium.TTF)
@@ -228,7 +238,7 @@ func TestAliasAndNilFallbacksSafe(t *testing.T) {
 // upright. Its own glyphs are drawn as they are, and nothing leans beside a
 // font that is no italic.
 func TestItalicLeansItsFallbacks(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +280,7 @@ func TestItalicLeansItsFallbacks(t *testing.T) {
 // A fallback that is an italic by its own metadata does not lean on top of
 // that, though nobody said it is one.
 func TestItalicFallbackDoesNotLeanTwice(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +306,7 @@ func TestItalicFallbackDoesNotLeanTwice(t *testing.T) {
 // italic was made: an Alias is not said to be an italic, the font it stands
 // for being upright text's too, and a picker knows a fallback said to be one.
 func TestItalicOfAnAliasAndAFallback(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	mono := mustLoad(t, goitalic.TTF)
 	Alias(func() *Font { return mono }).SetItalic()
 	if mono.italic.Load() {

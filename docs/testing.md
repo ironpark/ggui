@@ -203,6 +203,24 @@ confirm it, then writes it to the package's `testdata/homun/`. CI sets
 `HOMUN_CORPUS_STRICT=1` to validate committed `testdata/homun/*.replay`
 files.
 
+### Preserve the choice schema of saved cases
+
+A replay token records the choices a property made. Splitting a stateful
+rule, reordering rules, or changing the order or range of draws can make an
+existing token replay a different sequence or fail strict validation.
+Keep the original rules and generators intact. To exercise a rare action
+more often, raise `homun.WithChecks`. If the new behavior needs different
+choices, give it a separate test function with its own property.
+
+For example, commit `85fbb8bb` kept row-gap drags in `CrossDrag` and raised
+`TestSelectionAreaStatefulHomun` from 80 to 160 checks. This kept both
+saved regressions replayable while covering `sa_row_gap_drag`. Verify the
+committed cases before submitting a change with
+
+```sh
+HOMUN_CORPUS_STRICT=1 go test -count=1 ./widget ./ui
+```
+
 ## Pixels
 
 A probe on its own paints with no renderer, so a test cannot read what it

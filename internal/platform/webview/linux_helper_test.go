@@ -222,27 +222,32 @@ func TestLoaderFindsLibrary(t *testing.T) {
 	}
 }
 
+// Prefer the libc mapped by this process. On a multiarch installation the
+// first match under /lib may belong to a different architecture.
+func testLibc() string {
+	maps, _ := os.ReadFile("/proc/self/maps")
+	for _, line := range strings.Split(string(maps), "\n") {
+		if i := strings.IndexByte(line, '/'); i >= 0 {
+			path := line[i:]
+			name := filepath.Base(path)
+			if name == "libc.so.6" || (strings.HasPrefix(name, "libc-") && strings.HasSuffix(name, ".so")) {
+				return path
+			}
+		}
+	}
+	for _, pat := range []string{"/lib/*-linux-gnu/libc.so.6", "/usr/lib/libc.so.6", "/lib64/libc.so.6", "/usr/lib64/libc.so.6", "/lib/libc.so.6"} {
+		if m, _ := filepath.Glob(pat); len(m) > 0 {
+			return m[0]
+		}
+	}
+	return ""
+}
+
 // A library only LD_LIBRARY_PATH leads to is in none of the known places,
 // and the loader finds it.
 func TestLoaderFindsLibraryOnLibraryPath(t *testing.T) {
 	const soname = "libggui-probe-test.so.1"
-	libc := ""
-	for _, pat := range []string{"/lib/*-linux-gnu/libc.so.6", "/usr/lib/libc.so.6", "/lib64/libc.so.6", "/usr/lib64/libc.so.6", "/lib/libc.so.6"} {
-		if m, _ := filepath.Glob(pat); len(m) > 0 {
-			libc = m[0]
-			break
-		}
-	}
-	if libc == "" {
-		// Where the libraries are in no usual place: the one this process maps.
-		maps, _ := os.ReadFile("/proc/self/maps")
-		for _, line := range strings.Split(string(maps), "\n") {
-			if i := strings.Index(line, "/"); i >= 0 && strings.Contains(line[i:], "/libc.so") {
-				libc = line[i:]
-				break
-			}
-		}
-	}
+	libc := testLibc()
 	if libc == "" {
 		t.Skip("no shared library to stand in")
 	}
@@ -256,8 +261,12 @@ func TestLoaderFindsLibraryOnLibraryPath(t *testing.T) {
 	if loaderFinds(soname, 10*time.Second) {
 		t.Fatal("the loader finds the stand-in before it is on the path")
 	}
-	t.Setenv("LD_LIBRARY_PATH", dir)
+	path := dir
+	if old := os.Getenv("LD_LIBRARY_PATH"); old != "" {
+		path += ":" + old
+	}
+	t.Setenv("LD_LIBRARY_PATH", path)
 	if !loaderFinds(soname, 10*time.Second) {
-		t.Fatal("the loader does not find a library on LD_LIBRARY_PATH")
+		t.Fatalf("the loader did not find %s on LD_LIBRARY_PATH (%s -> %s)", soname, filepath.Join(dir, soname), libc)
 	}
 }

@@ -81,10 +81,10 @@ func TestSystemFontsCoverTerminalSymbols(t *testing.T) {
 // The italics of the interface fonts are found and are italic, and an
 // italic family keeps to italic faces.
 func TestSystemItalicFontsAreItalic(t *testing.T) {
+	serialFontConfig(t)
 	if runtime.GOOS != "darwin" {
 		t.Skip("SF's italics are only known to be installed on macOS")
 	}
-	t.Parallel()
 	sans, mono := SystemItalic()
 	if sans == nil || mono == nil {
 		t.Fatalf("italic interface font %v, mono %v: want both", sans, mono)

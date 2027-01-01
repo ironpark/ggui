@@ -12,11 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/inspect"
-	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/svgx"
@@ -917,50 +916,13 @@ func TestSVGTwoWidgetsSharingOneController(t *testing.T) {
 	}
 }
 
-// settleTextureGauge flushes svgTextures and runs GC + runtime.AddCleanup
-// barriers until the process-wide Images texture gauge stops changing, so
-// deferred cleanups from earlier tests (AsyncImage, AnimatedImage, svgSurface)
-// cannot fire mid-test and decrement the gauge under a delta assertion.
-func settleTextureGauge(t *testing.T) {
-	t.Helper()
-	svgTextures.drain()
-	prev := inspect.ReadTextureBytes().Images
-	stable := 0
-	for range 8 {
-		done := make(chan struct{})
-		func() {
-			// Allocate >=32 bytes so the sentinel bypasses Go's tiny allocator
-			// and is collected immediately on runtime.GC().
-			sentinel := new([64]byte)
-			runtime.AddCleanup(sentinel, func(ch chan struct{}) { close(ch) }, done)
-		}()
-		runtime.GC()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("settleTextureGauge: cleanup sentinel did not fire")
-		}
-		svgTextures.drain()
-		now := inspect.ReadTextureBytes().Images
-		if now == prev {
-			stable++
-			if stable >= 2 {
-				return
-			}
-		} else {
-			prev = now
-			stable = 0
-		}
-	}
-}
-
-// Not parallel: verifies process-wide svgTextures LRU budget and TextureImages gauge.
+// Keep serial because this test changes the shared SVG cache budget.
 func TestSVGVramAccountingAndLRUEviction(t *testing.T) {
-	settleTextureGauge(t)
-	defer svgTextures.drain()
-
-	base := inspect.ReadTextureBytes().Images
-	gauge := func() int64 { return inspect.ReadTextureBytes().Images - base }
+	gauge := imageTextureGauge(t)
+	if gauge == nil {
+		return
+	}
+	t.Cleanup(svgTextures.drain)
 
 	target := ggfx.NewImage(128, 128)
 	defer target.Deallocate()
@@ -991,13 +953,14 @@ func TestSVGVramAccountingAndLRUEviction(t *testing.T) {
 
 	one := int64(32 * 32 * 4)
 	svgTextures.mu.Lock()
+	budget := svgTextures.budget
 	svgTextures.budget = 2 * one
 	svgTextures.mu.Unlock()
-	defer func() {
+	t.Cleanup(func() {
 		svgTextures.mu.Lock()
-		svgTextures.budget = 0
+		svgTextures.budget = budget
 		svgTextures.mu.Unlock()
-	}()
+	})
 
 	d1 := mustParseSVG(t, testSquareSVG)
 	d2 := mustParseSVG(t, testSquareSVG)
@@ -1027,8 +990,18 @@ func TestSVGVramAccountingAndLRUEviction(t *testing.T) {
 	if got := gauge(); got != 2*one {
 		t.Fatalf("after LRU eviction: gauge = %d, want %d", got, 2*one)
 	}
-	if got := framestats.ReadTextures().Images - base; got != 2*one {
-		t.Fatalf("framestats gauge = %d, want %d", got, 2*one)
+	// The byte total alone cannot tell which of three equal images went.
+	if dyn.slot == nil || dyn.slot.surface == nil {
+		t.Fatal("the dynamic SVG owns no surface")
+	}
+	svgTextures.mu.Lock()
+	cache := svgTextures.cache
+	first := cache.OwnerLen(svgTextures.docIDs[weak.Make(d1)])
+	second := cache.OwnerLen(svgTextures.docIDs[weak.Make(d2)])
+	dynamic := cache.Has(svgPoolKey{owner: dyn.slot.surface.h})
+	svgTextures.mu.Unlock()
+	if first != 1 || second != 0 || !dynamic {
+		t.Fatalf("after eviction: d1=%d d2=%d dynamic=%v, want 1, 0, true", first, second, dynamic)
 	}
 	runtime.KeepAlive(d1)
 	runtime.KeepAlive(d2)

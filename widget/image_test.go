@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/inspect"
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/internal/widgetseal"
@@ -621,17 +623,42 @@ func TestAsyncImageUploadsRGBA(t *testing.T) {
 	}
 }
 
-// The Images gauge counts a texture while the cache keeps it. It runs
-// alone, as no parallel test can change the gauge meanwhile.
-func TestImageTexturesAreCounted(t *testing.T) {
-	settleTextureGauge(t)
+// imageTextureGauge runs a top-level test alone in a new process. Even
+// without t.Parallel, earlier tests' cleanups could change the gauge at
+// any time. Only the child gets a counter, scoped to its own uploads.
+func imageTextureGauge(t *testing.T) func() int64 {
+	t.Helper()
+	const marker = "GGUI_TEST_IMAGE_TEXTURES"
+	if os.Getenv(marker) != t.Name() {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), marker+"="+t.Name())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated image accounting: %v\n%s", err, out)
+		}
+		return nil
+	}
 	before := framestats.ReadTextures().Images
+	return func() int64 {
+		t.Helper()
+		got := framestats.ReadTextures().Images
+		if public := inspect.ReadTextureBytes().Images; public != got {
+			t.Fatalf("inspect reports %d image bytes, framestats reports %d", public, got)
+		}
+		return got - before
+	}
+}
+
+func TestImageTexturesAreCounted(t *testing.T) {
+	gauge := imageTextureGauge(t)
+	if gauge == nil {
+		return
+	}
 	img, n := uploadImage(image.NewRGBA(image.Rect(0, 0, 30, 20)))
-	if got := framestats.ReadTextures().Images - before; got != 30*20*4 || n != got {
+	if got := gauge(); got != 30*20*4 || n != got {
 		t.Fatalf("uploaded: gauge %+d, cost %d, want 2400", got, n)
 	}
 	freeImage(img)
-	if got := framestats.ReadTextures().Images - before; got != 0 {
+	if got := gauge(); got != 0 {
 		t.Fatalf("freed: gauge %+d, want 0", got)
 	}
 }

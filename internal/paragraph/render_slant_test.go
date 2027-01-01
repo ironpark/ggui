@@ -26,7 +26,7 @@ func rowInk(img *image.RGBA, y int) (float64, bool) {
 // Render leans the fallbacks of an italic as the paragraph painted by the
 // GPU does, leaves the italic's own glyphs as they are, and cuts nothing off.
 func TestRenderLeansAnItalicsFallbacks(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	cjk, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
 	if err != nil {
 		t.Fatal(err)
