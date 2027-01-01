@@ -23,6 +23,7 @@ type MenubarWidget struct {
 	sizes        []ggui.Size
 	rects        []ggui.Rect
 	theme        *theme.Theme
+	room         menuRoom
 	motion       controlkit.PointerMotion
 	compact      bool
 	naturalWidth float64
@@ -130,6 +131,7 @@ func (b *MenubarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	b.theme, b.env = themeOf(env), env
 	t := b.theme
 	b.popup.Gap(t.Space)
+	menuLookOf(t, env).place(b.popup, &b.room)
 	if len(b.menus) > 0 && (b.active < 0 || b.active >= len(b.menus) || b.menus[b.active].button.inter.IsInert()) {
 		b.hide()
 		b.active = controlkit.StepIndex(max(b.active, -1), 1, len(b.menus), b.enabled)

@@ -34,6 +34,7 @@ type MenuWidget struct {
 	width    float64
 	widthSet bool
 	theme    *theme.Theme
+	room     menuRoom
 
 	// fit sizes the panel to its entries, as a context menu, a menubar's
 	// menu and a submenu are; a dropdown takes the theme's MenuWidth
@@ -438,6 +439,7 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	m.theme = themeOf(env)
 	m.chrome(m.theme)
+	menuLookOf(m.theme, env).place(m.popup, &m.room)
 	return m.popup.Layout(c, env)
 }
 
@@ -877,10 +879,11 @@ type menuBody struct {
 	ctrl       widget.ScrollController
 	offset     *ggui.StateValue[float64]
 	env        ggui.Env
-	natural    float64 // the height of the whole column
-	lastH      float64 // viewport height of the last scrolling paint
-	revealed   int     // the row the keyboard last scrolled to, or -1
-	needReveal bool    // explicit keyboard movement asked to reveal m.current
+	pad        ggui.EdgeInsets // the panel's padding, which a scrolled column moves through
+	natural    float64         // the height of the whole column
+	lastH      float64         // viewport height of the last scrolling paint
+	revealed   int             // the row the keyboard last scrolled to, or -1
+	needReveal bool            // explicit keyboard movement asked to reveal m.current
 }
 
 // menuScrollContent keeps a scrolled menu column at the scroll viewport's
@@ -890,17 +893,22 @@ type menuBody struct {
 type menuScrollContent struct {
 	widgetseal.Impl
 	child ggui.Widget
+	pad   *ggui.EdgeInsets // the panel's, around child
 }
 
 func (w menuScrollContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if c.MaxW < ggui.Unbounded {
 		c.MinW = c.MaxW
 	}
-	return ggui.MeasureWidget(w.child, c, env)
+	h, v := w.pad.Horizontal(), w.pad.Vertical()
+	c.MinW, c.MaxW = max(0, c.MinW-h), max(0, c.MaxW-h)
+	c.MinH, c.MaxH = max(0, c.MinH-v), max(0, c.MaxH-v)
+	size := ggui.MeasureWidget(w.child, c, env)
+	return ggui.Sz(size.W+h, size.H+v)
 }
 
 func (w menuScrollContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(w.child, r)
+	dst.Paint(w.child, ggui.Rct(ggui.Pt(r.Origin.X+w.pad.Left, r.Origin.Y+w.pad.Top), ggui.Sz(r.Size.W-w.pad.Horizontal(), r.Size.H-w.pad.Vertical())))
 }
 
 // column returns the menuColumn backing b.content, unwrapping lazyEntries
@@ -948,7 +956,7 @@ func (b *menuBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	room := c
 	room.MaxH = ggui.Unbounded
 	size := ggui.MeasureWidget(b.content, room, env)
-	b.env, b.natural = env, size.H
+	b.env, b.natural, b.pad = env, size.H, themeOf(env).PanelPad
 	return c.Constrain(size)
 }
 
@@ -979,20 +987,23 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	default:
 		if b.scroll == nil || b.scrolled != b.content {
 			b.ctrl = widget.ScrollController{}
-			b.scroll = widget.Scroll(menuScrollContent{child: b.content}).BindOffset(b.offset).Controller(&b.ctrl)
+			b.scroll = widget.Scroll(menuScrollContent{child: b.content, pad: &b.pad}).BindOffset(b.offset).Controller(&b.ctrl)
 			b.scrolled = b.content
 		}
 		if dst.TakesInput() {
 			b.reveal(r.Size.H)
 		}
-		ggui.MeasureWidget(b.scroll, ggui.Tight(r.Size), b.env)
+		// The panel's padding scrolls too, so that rows go to its edges and
+		// the bar is beside them rather than over them.
+		outer := ggui.Rct(ggui.Pt(r.Origin.X-b.pad.Left, r.Origin.Y-b.pad.Top), ggui.Sz(r.Size.W+b.pad.Horizontal(), r.Size.H+b.pad.Vertical()))
+		ggui.MeasureWidget(b.scroll, ggui.Tight(outer.Size), menuLookOf(themeOf(b.env), b.env).bar(b.env))
 		if dst.TakesInput() && b.closeCulledSub(r.Size.H) {
 			shown = m.showing()
 			for i, it := range m.items {
 				it.active = i == m.current || it == shown
 			}
 		}
-		dst.Paint(b.scroll, r)
+		dst.Paint(b.scroll, outer)
 	}
 }
 
@@ -1018,7 +1029,7 @@ func (b *menuBody) closeCulledSub(height float64) bool {
 			continue
 		}
 		top, bottom := col.tops[i], col.tops[i]+col.sizes[i].H
-		if bottom <= off || top >= off+height {
+		if bottom <= off-b.pad.Top || top >= off+height+b.pad.Bottom {
 			m.closeSub()
 			return true
 		}

@@ -22,6 +22,7 @@ type ContextMenuWidget struct {
 	wasOpen   bool
 	theme     *theme.Theme
 	words     *Strings // the Strings of the last layout
+	room      menuRoom
 
 	// entries makes a ContextMenuAt or ContextMenuFunc's entries into lazy as the menu opens.
 	nativeEntries func(ggui.Point) []ggui.MenuItem
@@ -257,6 +258,7 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	c.words = stringsOf(env)
 	t := c.theme
 	c.menu.chrome(t)
+	menuLookOf(t, env).place(c.Popup(), &c.room)
 	return c.Popup().Layout(cs, env)
 }
 

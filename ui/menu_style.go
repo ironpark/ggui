@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/ui/theme"
+	"github.com/ironpark/ggui/widget"
 )
 
 // MenuMarks is how the checkable rows of a menu show whether they are
@@ -77,6 +78,15 @@ type MenuStyle struct {
 
 	// Marks is how checkable rows show their state.
 	Marks MenuMarks
+	// Bar is the scroll bar of a menu taller than its room. Left zero it is
+	// the one of what the menu opened in.
+	Bar ggui.ScrollStyle
+	// Edge is how far a menu keeps from the edges of the window,
+	// widget.PopupCollisionPadding unset.
+	Edge float64
+	// SpareHeight is how much of the window's height a menu leaves free at
+	// least. See widget.PopupWidget.SpareHeight.
+	SpareHeight float64
 	// SubmenuGap is the room between a row and the submenu it opens, none
 	// when negative.
 	SubmenuGap float64
@@ -102,6 +112,41 @@ type menuLook struct {
 func menuLookOf(t *theme.Theme, env ggui.Env) menuLook {
 	s, _ := t.Get(MenuStyleKey)
 	return s.look(t, env)
+}
+
+// bar is env with the scroll bar s has for menus.
+func (s MenuStyle) bar(env ggui.Env) ggui.Env {
+	if b := s.Bar; b.Color == nil && b.HoverColor == nil && b.Duration == 0 && b.Thickness == 0 && b.HoverThickness == 0 && b.Margin == 0 {
+		return env
+	}
+	return env.With(ggui.ScrollStyleKey, s.Bar)
+}
+
+// menuRoom records whether Edge or SpareHeight on a menu's popup came from a
+// theme's MenuStyle so switching back to a theme without them restores the
+// popup defaults without clobbering explicit Popup().CollisionPadding or
+// Popup().SpareHeight calls.
+type menuRoom struct {
+	edge  bool
+	spare bool
+}
+
+// place has p, a menu's popup, keep to what s says of its room.
+func (s MenuStyle) place(p *widget.PopupWidget, room *menuRoom) {
+	if s.Edge > 0 && !math.IsInf(s.Edge, 0) {
+		p.CollisionPadding(s.Edge)
+		room.edge = true
+	} else if room.edge {
+		p.CollisionPadding(widget.PopupCollisionPadding)
+		room.edge = false
+	}
+	if s.SpareHeight > 0 && !math.IsInf(s.SpareHeight, 0) {
+		p.SpareHeight(s.SpareHeight)
+		room.spare = true
+	} else if room.spare {
+		p.SpareHeight(0)
+		room.spare = false
+	}
 }
 
 // look is s with what it leaves unset taken from t. The zero MenuStyle's is
