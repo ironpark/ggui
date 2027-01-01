@@ -7,6 +7,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -42,8 +43,10 @@ func TestACollapsiblesHeaderIsNotHoveredOverItsBody(t *testing.T) {
 	applyTapped := 0
 	apply := widget.Within(ui.Button("Apply", func(ggui.UI) { applyTapped++ })).
 		OnHover(func(on bool) { applyHovered = on })
-	c := ui.Collapsible(open, "Filters", apply)
-	p := ggui.NewProbe(widget.Column(c), ggui.Sz(300, 300))
+	// Give the header and body different cursors to expose any overlap.
+	th := theme.Default().Set(ui.ControlCursorKey, ggui.CursorShapePointer)
+	c := ui.Collapsible(open, "Filters", theme.ProvideStatic(theme.Default(), apply))
+	p := ggui.NewProbe(theme.ProvideStatic(th, widget.Column(c)), ggui.Sz(300, 300))
 	defer p.Close()
 	p.Advance(time.Second)
 	h, ok := p.FindRole(ggui.RoleDisclosure, "Filters")

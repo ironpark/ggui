@@ -15,3 +15,7 @@
   Canceled audio scrubs resume following the playhead without seeking.
 - `HoverIsolator` lets a captured control keep its cursor and ancestor
   hover during a drag. Sliders, resize handles and scrollbar thumbs opt in.
+- Tappable cards, disclosure headers, tree and selectable table rows,
+  sidebars, calendar days, shortcut recorders, chat actions and chart
+  selections now follow `ui.ControlCursorKey`. They use the arrow by default.
+  Links still show the hand.

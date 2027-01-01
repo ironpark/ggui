@@ -240,7 +240,7 @@ func (r *listRow[T, K]) paintCurrent(dst *ggui.Canvas) {
 
 func (r *listRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	th, l := themeOrDefault(r.theme), r.list
-	r.Hit(dst, rc, r, controlCursor(th))
+	hitPressable(&r.Interactive, dst, rc, r, th)
 	chosen := r.chosen()
 	target := 0.0
 	if chosen {

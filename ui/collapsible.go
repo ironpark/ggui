@@ -197,16 +197,14 @@ func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	header := ggui.Rct(r.Origin, ggui.Sz(r.Size.W, c.headerH))
 	c.headerAt = header
+	// A control inside the trigger sits above the header and keeps its input.
+	hitPressable(&c.inter, dst, header, c, t)
 	if c.trigger != nil {
-		// The header's region first, so a control inside the trigger sits
-		// above it and keeps its input.
-		c.inter.Hit(dst, header, c, ggui.CursorShapePointer)
 		dst.Paint(c.trigger, header)
 		FocusRing(dst, &c.inter, Ring{Theme: t, Rect: header, Radius: t.RadiusSm, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
 		controlkit.PaintDisclosure(dst, c.content, controlkit.Disclosure{At: ggui.Pt(r.Origin.X, r.Origin.Y+c.headerH), Width: r.Size.W, Size: c.bodySize, Progress: c.progress, Open: open})
 		return
 	}
-	c.inter.Hit(dst, header, c, ggui.CursorShapePointer)
 	hover := controlkit.Ease(dst, t, c.inter.Anchor(header), disclosureHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
 	if hover > 0 {
 		dst.FillRoundRect(header, t.Radius, fade(t.Muted, hover))

@@ -102,3 +102,15 @@ func PaintShadows(dst *ggui.Canvas, r ggui.Rect, radius float64, layers ...ggui.
 		}
 	}
 }
+
+// ControlCursor looks up ui.ControlCursorKey for ui, chat and chart.
+// The caller supplies the key so controlkit need not import ui.
+func ControlCursor(t *theme.Theme, key ggui.EnvKey[ggui.CursorShape]) ggui.CursorShape {
+	if t == nil {
+		return ggui.CursorShapeDefault
+	}
+	if c, ok := t.Get(key); ok {
+		return c
+	}
+	return ggui.CursorShapeDefault
+}

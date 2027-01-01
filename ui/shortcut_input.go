@@ -6,6 +6,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -16,6 +17,7 @@ import (
 type ShortcutInputWidget struct {
 	widgetseal.Impl
 	inter          ggui.Interactive
+	theme          *theme.Theme
 	props          property.Owner
 	box            *widget.BoxWidget
 	recording      func() bool
@@ -161,6 +163,7 @@ func (r *ShortcutInputWidget) Act(a ggui.SemanticsAction) bool {
 func (r *ShortcutInputWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer r.props.Layout().EndLayout()
 	t := themeOf(env)
+	r.theme = t
 	if col := ggui.ResolveColor(r.hoverFillColor, env); col != nil {
 		r.hoverFill = col
 	} else {
@@ -183,7 +186,7 @@ func (r *ShortcutInputWidget) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 			r.box.Fill(color.Transparent)
 		}
 	}
-	r.inter.Hit(dst, rect, r, ggui.CursorShapePointer)
+	hitPressable(&r.inter, dst, rect, r, r.theme)
 	if r.isRecording() && !r.inter.Focused {
 		dst.RequestFocus(r)
 	}

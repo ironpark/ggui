@@ -200,7 +200,7 @@ func TestProgressLabelAndValueSitAboveTheBar(t *testing.T) {
 }
 
 // A card given OnTap is a button named by Name: it tints toward Muted under
-// the pointer, eased as an Item does, shows the pointer cursor, and runs
+// the pointer, eased as an Item does, shows the configured cursor, and runs
 // on a click or on Enter and Space, while a button inside it keeps its own
 // click. A card without OnTap is still a group that takes no input.
 func TestCardWithOnTapIsAButton(t *testing.T) {
@@ -209,7 +209,8 @@ func TestCardWithOnTapIsAButton(t *testing.T) {
 	plain := Card(widget.EmptyBox().Height(40)).Name("Notes")
 	tappable := Card(widget.Column(widget.EmptyBox().Height(40), Button("Run", func(ggui.UI) { runs++ }))).Name("Project").OnTap(func() { taps++ })
 	a, b := &placed{Widget: plain}, &placed{Widget: tappable}
-	p := ggui.NewProbe(widget.Column(a, b).Gap(10).Align(widget.AlignStretch), ggui.Sz(320, 400))
+	th := theme.Default().Set(ControlCursorKey, ggui.CursorShapePointer)
+	p := ggui.NewProbe(theme.ProvideStatic(th, widget.Column(a, b).Gap(10).Align(widget.AlignStretch)), ggui.Sz(320, 400))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleGroup, "Notes"); !ok {

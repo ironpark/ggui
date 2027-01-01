@@ -477,7 +477,7 @@ func (s *SidebarWidget) paintHeading(column sidebarColumn, n *sidebarNode, row g
 		column.dst.Describe(row, item)
 		if !s.inter.IsInert() && !n.e.disabled {
 			column.dst.HitPointer(row, item)
-			column.dst.HitCursor(row, ggui.CursorShapePointer)
+			column.dst.HitCursor(row, controlCursor(t))
 			if n.index == s.hover {
 				column.dst.FillRoundRect(row, t.RadiusSm, t.Accent)
 				col = t.AccentFg
@@ -561,7 +561,7 @@ func (s *SidebarWidget) paintRowSurface(dst *ggui.Canvas, n *sidebarNode, row gg
 	dst.Describe(row, item)
 	if !disabled {
 		dst.HitPointer(row, item)
-		dst.HitCursor(row, ggui.CursorShapePointer)
+		dst.HitCursor(row, controlCursor(t))
 	}
 	lit := n.index == s.cur || (!inert && n.index == s.hover)
 	// The highlight comes in and goes out over the theme's MotionFast, as

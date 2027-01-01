@@ -168,7 +168,7 @@ func (c *CardWidget) Clip() *CardWidget {
 
 // OnTap makes the whole card a button that runs fn on a click, or on Space
 // or Enter while it has the keyboard focus: the card tints toward the Muted
-// surface under the pointer, shows the pointer cursor and a focus ring, and
+// surface under the pointer, uses the control cursor and a focus ring, and
 // is a button named by Name. Controls inside the card still take the input
 // over themselves. A nil fn makes the card a plain group again.
 func (c *CardWidget) OnTap(fn func()) *CardWidget {
@@ -269,7 +269,7 @@ func (c *CardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.DescribeNode(r, c, func(dst *ggui.Canvas) {
 		// Registered before the content, which is painted over it and so
 		// keeps its own input.
-		c.inter.Hit(dst, r, c, ggui.CursorShapePointer)
+		hitPressable(&c.inter, dst, r, c, t)
 		dst.Paint(c.box, r)
 	})
 	FocusRing(dst, &c.inter, Ring{Theme: t, Rect: r, Radius: c.shownRadius, Color: t.Ring, Motion: 0})

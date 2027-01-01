@@ -619,10 +619,11 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 	}
 	if it.slider != nil {
 		dst.HitPointer(r, menuSliderHit{it})
+		dst.HitCursor(r, ggui.CursorShapeDefault)
 	} else {
 		dst.HitPointer(r, it)
+		dst.HitCursor(r, controlCursor(it.theme))
 	}
-	dst.HitCursor(r, controlCursor(it.theme))
 	if lit := it.active || (it.onHover == nil && it.inter.Hovered); !lit {
 		return false
 	}

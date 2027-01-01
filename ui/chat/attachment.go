@@ -421,7 +421,7 @@ func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: a.title, Description: attachmentState(a.words, state)}, func(dst *ggui.Canvas) {
 		// Register the full-card trigger before painting the independent actions.
 		if a.trigger != nil {
-			a.trigger.Hit(dst, r, a.trigger, ggui.CursorShapePointer)
+			a.trigger.Hit(dst, r, a.trigger, controlkit.ControlCursor(t, ui.ControlCursorKey))
 			// shadcn's focus-within:ring-1 ring-ring/50: a 1px ring just
 			// outside the border, which stays as it is.
 			if tr := &a.trigger.Interactive; tr.Focused && tr.FocusVisible {

@@ -1125,7 +1125,7 @@ func (r *treeRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 func (r *treeRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	th, t := themeOrDefault(r.theme), r.tree
 	e := reactive.Peek(r.entry)
-	r.Hit(dst, rc, r, ggui.CursorShapePointer)
+	hitPressable(&r.Interactive, dst, rc, r, th)
 	target := 0.0
 	if r.chosen() {
 		target = 1

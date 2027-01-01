@@ -886,7 +886,7 @@ func (b *CarouselNavigationWidget) activate() {
 }
 func (b *CarouselNavigationWidget) Paint(d *ggui.Canvas, r ggui.Rect) {
 	b.inter.SetInert(!b.enabled())
-	b.inter.Hit(d, r, b, controlCursor(b.theme))
+	hitPressable(&b.inter, d, r, b, b.theme)
 	t, st := themeOrDefault(b.theme), b.style
 	fill, col, border := st.Fill, st.Label, st.Border
 	hover := controlkit.Ease(d, t, ggui.Anchor{Rect: r, ID: b.HitID()}, carouselHoverSlot, pick(b.inter.Hovered && !b.inter.IsInert(), 1.0, 0.0), b.motion)

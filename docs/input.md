@@ -205,6 +205,16 @@ already present underneath cannot take it over. Non-comparable values,
 including functions, have only type and placement to distinguish them.
 Use unique keys when controls may move or replace one another.
 
+Pressable controls use the arrow by default. Set
+`th = th.Set(ui.ControlCursorKey, ggui.CursorShapePointer)` to show the hand
+on buttons, tappable cards, disclosure headers, selectable rows, calendar days,
+shortcut recorders, chat actions and chart selections. Links always show
+the hand, including actionable badges and items, breadcrumb links and
+`chat.Bubble(...).Link(...)`. Text fields keep the I-beam and resize handles
+keep their directional cursors. Sliders, empty charts, passive heatmaps,
+hover scroll strips and the backgrounds of hover cards, toasts and code
+blocks keep the arrow. Their child controls can set their own cursor.
+
 The region that took a press captures the pointer and gets `OnDrag` every frame until the release, wherever the
 cursor went, which is what a slider or a text selection needs. Clipping a
 region out of a scroll viewport preserves capture until it comes back.

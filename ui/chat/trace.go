@@ -516,7 +516,7 @@ func (r *traceRow) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 			dst.Leaf(header, ggui.SemanticsNode{Role: ggui.RoleStatus, Name: r.statusName})
 		}
 		if actionable {
-			r.Hit(dst, header, r, ggui.CursorShapePointer)
+			r.Hit(dst, header, r, controlkit.ControlCursor(t, ui.ControlCursorKey))
 		}
 		x := header.Origin.X
 		if r.lead > 0 {

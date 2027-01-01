@@ -1060,7 +1060,7 @@ func (r *tableRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	th := themeOrDefault(r.theme)
 	if r.table.selectable() {
-		r.Hit(dst, rc, r, ggui.CursorShapePointer)
+		hitPressable(&r.Interactive, dst, rc, r, th)
 		if r.table.nav.claim(r.key) {
 			dst.RequestFocus(r)
 		}

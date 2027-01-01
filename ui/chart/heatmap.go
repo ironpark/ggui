@@ -9,6 +9,8 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/ui/theme"
 )
 
@@ -240,18 +242,18 @@ func (h *HeatmapWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	h.gridCols = 0
 
 	dst.DescribeNode(r, h, func(dst *ggui.Canvas) {
-		cursor := ggui.CursorShapeDefault
-		if h.interactive {
-			cursor = ggui.CursorShapePointer
-		}
-		h.inter.Hit(dst, r, h, cursor)
-		dst.FillRoundRect(r, 8, h.colBg)
-
 		rows := len(h.rows)
 		cols := len(h.labels)
 		for _, row := range h.rows {
 			cols = max(cols, len(row.Values))
 		}
+		cursor := ggui.CursorShapeDefault
+		if h.interactive && rows > 0 && cols > 0 {
+			cursor = controlkit.ControlCursor(h.theme, ui.ControlCursorKey)
+		}
+		h.inter.Hit(dst, r, h, cursor)
+		dst.FillRoundRect(r, 8, h.colBg)
+
 		if rows == 0 || cols == 0 {
 			if h.emptyText != "" {
 				leafRect := r

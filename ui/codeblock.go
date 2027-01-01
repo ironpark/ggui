@@ -479,7 +479,7 @@ func (c *CodeBlockWidget) paintCopy(dst *ggui.Canvas, r ggui.Rect, line, shown f
 	at := ggui.Rct(r.Origin.Add(ggui.Pt(c.side(r, r.Size.W-inset-c.copySize.W, c.copySize.W), inset)), c.copySize)
 	if shown <= 0 {
 		// Out of sight it still takes Tab and a click, which bring it back.
-		c.copy.inter.Hit(dst, at, c.copy, controlCursor(t))
+		hitPressable(&c.copy.inter, dst, at, c.copy, t)
 		return
 	}
 	float := func(dst *ggui.Canvas) {

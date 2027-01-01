@@ -310,7 +310,7 @@ func (b *BubbleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	b.content.Color(fg)
 	b.box.Fill(fill).Outline(pick(border != nil, t.BorderWidth, 0.0), border)
 	if b.action != nil {
-		b.inter.Hit(dst, body, b, ggui.CursorShapePointer)
+		b.inter.Hit(dst, body, b, pick(b.inter.Role == ggui.RoleLink, ggui.CursorShapePointer, controlkit.ControlCursor(t, ui.ControlCursorKey)))
 	}
 	dst.Paint(b.box, body)
 	if b.action != nil {

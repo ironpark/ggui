@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/internal/controlkit"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -142,7 +143,13 @@ func chartDrawPath(dst *ggui.Canvas, path *ggui.Path, fill, stroke color.Color, 
 	dst.StrokePath(path, width, stroke)
 }
 func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	c.inter.Hit(dst, r, c, ggui.CursorShapeDefault)
+	n := c.dataLen()
+	hasData := n > 0 && len(c.config) > 0
+	cursor := ggui.CursorShapeDefault
+	if hasData {
+		cursor = controlkit.ControlCursor(c.theme, ui.ControlCursorKey)
+	}
+	c.inter.Hit(dst, r, c, cursor)
 	if c.customTip != nil && (r.Empty() || c.active < 0 || c.active >= c.dataLen() || c.tooltip.Disabled || len(c.config) == 0) {
 		c.clearCustomTooltip()
 	}
@@ -157,8 +164,7 @@ func (c *chartCore) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	progress := c.progress()
 	th := c.themeOrDefault()
-	n := c.dataLen()
-	if n == 0 || len(c.config) == 0 {
+	if !hasData {
 		c.text(dst, c.words.OrDefault().ChartNoData, r.Center().Add(ggui.Pt(0., -7.)), 12, th.MutedFg, .5)
 		return
 	}

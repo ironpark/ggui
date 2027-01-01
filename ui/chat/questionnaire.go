@@ -801,7 +801,13 @@ func (p *questionProgress) Paint(dst *ggui.Canvas, r ggui.Rect) {
 
 type questionButton struct {
 	*ui.ButtonWidget
-	q *QuestionnaireWidget
+	q      *QuestionnaireWidget
+	cursor ggui.CursorShape
+}
+
+func (b *questionButton) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	b.cursor = controlkit.ControlCursor(themeOf(env), ui.ControlCursorKey)
+	return b.ButtonWidget.Layout(c, env)
 }
 
 func (b *questionButton) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -809,7 +815,7 @@ func (b *questionButton) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !b.ButtonWidget.Describe().Disabled {
 		dst.HitPointer(r, b)
 		dst.HitKey(r, b)
-		dst.HitCursor(r, ggui.CursorShapePointer)
+		dst.HitCursor(r, b.cursor)
 	}
 	dst.Describe(r, b)
 }
@@ -941,7 +947,7 @@ func (c *questionChoice) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	tokens := t.Chat
 	dst.FillRoundRect(r, tokens.QuestionRadius, fade(fill, strength))
 	dst.StrokeRoundRect(r, tokens.QuestionRadius, t.BorderWidth, fade(border, strength))
-	c.Hit(dst, r, c, ggui.CursorShapePointer)
+	c.Hit(dst, r, c, controlkit.ControlCursor(t, ui.ControlCursorKey))
 	dst.Paint(c.body, r)
 	// The indicator is a checkbox's 4px-round square, or a radio's circle,
 	// with a 14px check or an 8px dot, as the Checkbox and RadioGroup draw.

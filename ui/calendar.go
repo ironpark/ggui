@@ -885,7 +885,7 @@ func (d *calendarDay) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	if !d.IsInert() {
 		dst.HitPointer(r, d)
-		dst.HitCursor(r, ggui.CursorShapePointer)
+		dst.HitCursor(r, controlCursor(c.theme))
 	}
 	hover := controlkit.Ease(dst, themeOrDefault(c.theme), d.Anchor(r), calendarDayHoverSlot, pick(d.Hovered && !d.IsInert(), 1.0, 0.0), c.motion)
 	if d.Pressed && d.Hovered && !d.IsInert() {

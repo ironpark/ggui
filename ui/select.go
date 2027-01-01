@@ -529,7 +529,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 	t := themeOrDefault(s.theme)
 	inert := s.inter.IsInert()
 	s.anchorRect = r
-	s.inter.Hit(dst, r, s, controlCursor(s.theme))
+	hitPressable(&s.inter, dst, r, s, s.theme)
 	s.positionList(dst, r)
 	radius := s.radius(t)
 	// On a dark theme the field lightens under the pointer.
