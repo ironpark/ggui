@@ -176,3 +176,56 @@ func TestMenuReopenReleasesOldRows(t *testing.T) {
 		p.Close()
 	}
 }
+
+func TestMenuDisabledRebuildKeepsPointerMotion(t *testing.T) {
+	disabled := ggui.State(false)
+	extra := ggui.State(true)
+	var picked []string
+
+	root := ggui.View(extra, func(showExtra bool) ggui.Widget {
+		entries := []MenuEntry{
+			MenuItem("Alpha", func(ggui.UI) { picked = append(picked, "Alpha") }),
+			MenuItem("Apricot", func(ggui.UI) { picked = append(picked, "Apricot") }),
+		}
+		if showExtra {
+			entries = append(entries, MenuItem("Extra", func(ggui.UI) { picked = append(picked, "Extra") }))
+		}
+		return widget.Column(Menu("Actions", entries...).BindDisabled(disabled))
+	})
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, root), ggui.Sz(400, 300))
+	defer p.Close()
+	p.Frame()
+
+	// Open by pointer and click the second row so the stationary pointer rests there.
+	p.Tap("Actions")
+	p.Frame()
+	p.Tap("Apricot")
+	p.Frame()
+
+	// Disable, rebuild while inert (skipping HitKey/Adopt), then re-enable.
+	p.Set(disabled, true)
+	p.Frame()
+	p.Set(extra, false)
+	p.Frame()
+	p.Frame()
+	p.Set(disabled, false)
+	p.Frame()
+
+	// Reopen from the keyboard: the stationary pointer on Apricot must not
+	// steal the first-row highlight from Alpha.
+	for range 4 {
+		if f, ok := p.Semantics().Focused(); ok && f.Name == "Actions" {
+			break
+		}
+		p.Type(ggui.Mods{}, ggui.KeyTab)
+		p.Frame()
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	p.Frame()
+
+	if len(picked) != 2 || picked[0] != "Apricot" || picked[1] != "Alpha" {
+		t.Fatalf("picked = %v, want [Apricot Alpha]", picked)
+	}
+}

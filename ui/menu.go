@@ -290,6 +290,8 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return m.popup.Layout(c, env)
 }
 
+var menuMotionSlot = ggui.NewSlot[*controlkit.PointerMotion]("menu motion")
+
 // Paint implements Widget.
 func (m *MenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	open := m.popup.IsOpen()
@@ -297,6 +299,16 @@ func (m *MenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		m.closeBranch()
 	}
 	m.trackOpen(open)
+	// Keep pointer motion across rebuilds even while the trigger is inert
+	// and skips HitKey/Adopt, so a stationary pointer cannot steal the
+	// first-row highlight when the re-enabled menu reopens from the keyboard.
+	anchor := ggui.Anchor{Rect: r, ID: m.HitID()}
+	if m.motion == (controlkit.PointerMotion{}) {
+		if prev, ok := dst.Retained(anchor, menuMotionSlot); ok && prev != nil {
+			m.motion = *prev
+		}
+	}
+	dst.Retain(anchor, menuMotionSlot, &m.motion)
 	dst.Paint(m.popup, r)
 }
 
