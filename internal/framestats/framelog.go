@@ -55,6 +55,9 @@ type Record struct {
 	// Movers is what moved in the last frame painted in part.
 	Movers []string `json:"movers,omitempty"`
 
+	Offloaded      int64            `json:"offloaded,omitempty"`
+	OffloadRefused map[string]int64 `json:"offloadRefused,omitempty"`
+
 	TextureBytes int64 `json:"textureBytes"`
 }
 
@@ -74,6 +77,7 @@ func ReadRecord() Record {
 		},
 		PartialArea: s.PartialArea[:], AreaShares: partialShares[:],
 		Refusals: r.Refusals, Dirtiers: r.Dirtiers, Moved: r.Moved, Lost: r.Lost, Movers: r.Movers,
+		Offloaded: s.Offloaded, OffloadRefused: OffloadRefusalCounts(),
 		TextureBytes: ReadTextures().Total(),
 	}
 }

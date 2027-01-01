@@ -249,10 +249,16 @@ func (c *Canvas) StrokePath(path *Path, width float64, col color.Color) {
 
 // StrokePathStyle is StrokePath with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyle(path *Path, s StrokeStyle, col color.Color) {
-	if c == nil || c.Image == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
+	if c == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
 		return
 	}
 	lineCap, reach := strokeCapAndReach(s)
+	if !path.outline.Empty() {
+		c.noteLoopCover(path.Bounds().Grow(reach), col)
+	}
+	if c.Image == nil {
+		return
+	}
 	c.drewPath(path, reach)
 	if c.Image.Bounds().Empty() || path.outline.Empty() {
 		return
@@ -273,7 +279,7 @@ func (c *Canvas) StrokePathAt(path *Path, origin Point, width float64, col color
 
 // StrokePathStyleAt is StrokePathAt with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyleAt(path *Path, origin Point, s StrokeStyle, col color.Color) {
-	if c == nil || c.Image == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
+	if c == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
 		return
 	}
 	scale := c.Scale()
@@ -286,6 +292,10 @@ func (c *Canvas) StrokePathStyleAt(path *Path, origin Point, s StrokeStyle, col 
 	}
 	b := path.Bounds()
 	shifted := Rct(b.Origin.Add(origin), b.Size)
+	c.noteLoopCover(shifted.Grow(reach), col)
+	if c.Image == nil {
+		return
+	}
 	if c.fs().partial {
 		c.drew(shifted, reach)
 	}

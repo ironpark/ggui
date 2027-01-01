@@ -390,6 +390,7 @@ func (c *Canvas) offloadCommit(vis Rect, id uint64, ownerScope int, armed bool, 
 		f.offloads = append(f.offloads, g)
 	}
 	f.addLoopWatch(loopWatch{id: id, rect: vis, ownerScope: ownerScope, armed: armed, accepted: true})
+	framestats.RecordOffload()
 	return true
 }
 

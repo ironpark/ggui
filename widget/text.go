@@ -866,6 +866,22 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		return
 	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
+		if dst != nil && t.value != "" && len(t.lines) > 0 {
+			align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
+			center := r.Center()
+			sp := t.spacing()
+			for i, line := range t.lines {
+				if line == "" || i >= len(t.widths) || !(t.widths[i] > 0) {
+					continue
+				}
+				x := r.Origin.X + (r.Size.W-t.widths[i])*align
+				lineBox := ggui.Rct(ggui.Pt(x, t.lineY(r, i)), ggui.Sz(t.widths[i], sp))
+				if radians != 0 {
+					lineBox = rotatedAABB(lineBox, center, radians)
+				}
+				dst.NoteLoopCover(lineBox, col)
+			}
+		}
 		return
 	}
 	t.drawLinesInto(dst, dst.Image, r, radians, col, text.GlyphsAll, 0)
@@ -932,6 +948,13 @@ func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rec
 		}
 		if line == "" {
 			continue
+		}
+		if lw > 0 {
+			lineBox := ggui.Rct(ggui.Pt(x, y), ggui.Sz(lw, t.spacing()))
+			if !upright {
+				lineBox = rotatedAABB(lineBox, center, radians)
+			}
+			dst.NoteLoopCover(lineBox, col)
 		}
 		if cachedGlyphs {
 			if len(t.glyphs[i]) > 0 {

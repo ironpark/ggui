@@ -836,6 +836,16 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		overrideColor = ggui.ResolveColor(readPaintSource(dst, r, t.colorSrc), t.colorEnv)
 	}
 	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
+		if dst != nil {
+			for i := range p.Lines {
+				ln := &p.Lines[i]
+				if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) {
+					top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
+					x := r.Origin.X + p.LineX(i, r.Size.W, align)
+					dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
+				}
+			}
+		}
 		// Record effect damage bounds even on headless canvases so partial
 		// paint tracking sees shadow/outline overhang.
 		if t.hasEffects && dst != nil {
@@ -884,6 +894,9 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
+		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) {
+			dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
+		}
 		var flags uint8
 		if i < len(t.lineFlags) {
 			flags = t.lineFlags[i]
@@ -942,6 +955,9 @@ func (t *RichTextWidget) paintWithEffects(dst *ggui.Canvas, r ggui.Rect, align, 
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
+		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) {
+			dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
+		}
 		col := func(style int) color.Color {
 			if overrideColor != nil {
 				return overrideColor

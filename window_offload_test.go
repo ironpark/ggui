@@ -13,6 +13,7 @@ import (
 
 	"github.com/ggstaxx/ggfx"
 	"github.com/ggstaxx/ggwd"
+	"github.com/ironpark/ggui/internal/reactive"
 )
 
 func TestOffloadReplacement(t *testing.T) {
@@ -1602,3 +1603,170 @@ func TestPartialPaintMultiDamageDoesNotSelfCoverOffload(t *testing.T) {
 			fr2.Painted, p.w.coveredLoops[loopID])
 	}
 }
+
+func TestOffloadCoverDetectsTextLinesAndStrokes(t *testing.T) {
+	red := color.NRGBA{R: 220, G: 40, B: 40, A: 255}
+	var strokePath Path
+	strokePath.MoveTo(10, 22)
+	strokePath.LineTo(60, 22)
+
+	var localPath Path
+	localPath.MoveTo(0, 0)
+	localPath.LineTo(50, 0)
+
+	cases := []struct {
+		name string
+		draw func(dst *Canvas)
+	}{
+		{"DrawText", func(dst *Canvas) { dst.DrawText("Overlay", nil, 14, Pt(14, 16), red) }},
+		{"DrawTextStyle", func(dst *Canvas) { dst.DrawTextStyle("Overlay", TextStyle{Size: 14, Color: red}, Pt(14, 16)) }},
+		{"DrawTextCells", func(dst *Canvas) { dst.DrawTextCells("Overlay", TextStyle{Size: 14, Color: red}, Pt(14, 16), 8) }},
+		{"StrokeLine", func(dst *Canvas) { dst.StrokeLine(Pt(10, 22), Pt(60, 22), 2, red) }},
+		{"StrokePath", func(dst *Canvas) { dst.StrokePath(&strokePath, 2, red) }},
+		{"StrokePathAt", func(dst *Canvas) { dst.StrokePathAt(&localPath, Pt(10, 22), 2, red) }},
+		{"StrokeRoundRect_crossing", func(dst *Canvas) { dst.StrokeRoundRect(Rct(Pt(20, 10), Sz(60, 40)), 4, 2, red) }},
+		{"StrokeCircle_crossing", func(dst *Canvas) { dst.StrokeCircle(Pt(40, 22), 14, 2, red) }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loopID := NextNativeLoopID()
+			covering := State(false)
+			p := NewWindowProbe(func() Widget {
+				return Reactive(func() Widget {
+					on := reactive.Get(covering)
+					loopWidget := FromFuncs(func(c Constraints, _ Env) Size {
+						return Sz(24, 24)
+					}, func(dst *Canvas, r Rect) {
+						if !dst.Offload(r, OffloadSpec{
+							ID: loopID,
+							Layers: []MotionLayer{{
+								ID:      loopID,
+								Content: MotionContent{Kind: MotionRect, Color: red},
+							}},
+						}) {
+							_ = Paced(16 * time.Millisecond)
+						}
+					})
+					return FromFuncs(func(c Constraints, env Env) Size {
+						MeasureWidget(loopWidget, Loose(c.Max()), env)
+						return c.Max()
+					}, func(dst *Canvas, _ Rect) {
+						dst.Paint(loopWidget, Rct(Pt(16, 12), Sz(24, 24)))
+						if on {
+							tc.draw(dst)
+						}
+					})
+				})
+			}, Sz(120, 80))
+			defer p.Close()
+
+			var last []MotionLayer
+			p.SetMotionHook(func(layers []MotionLayer) bool {
+				last = append(last[:0], layers...)
+				return true
+			})
+
+			p.Step(0)
+			if len(last) != 1 || p.w.coveredLoops[loopID] {
+				t.Fatalf("uncovered: layers=%d covered=%v, want 1 uncovered", len(last), p.w.coveredLoops[loopID])
+			}
+
+			reactive.Set(covering, true)
+			p.Step(16 * time.Millisecond)
+			if len(last) != 0 || !p.w.coveredLoops[loopID] {
+				t.Fatalf("covered by %s: layers=%d covered=%v, want 0 and covered", tc.name, len(last), p.w.coveredLoops[loopID])
+			}
+
+			reactive.Set(covering, false)
+			p.Step(16 * time.Millisecond)
+			p.Step(16 * time.Millisecond)
+			if len(last) != 1 || p.w.coveredLoops[loopID] {
+				t.Fatalf("after %s removed: layers=%d covered=%v, want re-promoted", tc.name, len(last), p.w.coveredLoops[loopID])
+			}
+		})
+	}
+}
+
+func TestOffloadHollowBorderAndRingDoNotCoverInteriorLoop(t *testing.T) {
+	red := color.NRGBA{R: 220, G: 40, B: 40, A: 255}
+	cases := []struct {
+		name string
+		draw func(dst *Canvas)
+	}{
+		{"StrokeRoundRect_around", func(dst *Canvas) { dst.StrokeRoundRect(Rct(Pt(4, 4), Sz(92, 92)), 8, 2, red) }},
+		{"StrokeCircle_around", func(dst *Canvas) { dst.StrokeCircle(Pt(50, 50), 40, 2, red) }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loopID := NextNativeLoopID()
+			p := NewWindowProbe(func() Widget {
+				loopWidget := FromFuncs(func(c Constraints, _ Env) Size {
+					return Sz(16, 16)
+				}, func(dst *Canvas, r Rect) {
+					dst.Offload(r, OffloadSpec{
+						ID: loopID,
+						Layers: []MotionLayer{{
+							ID:      loopID,
+							Content: MotionContent{Kind: MotionRect, Color: red},
+						}},
+					})
+				})
+				return FromFuncs(func(c Constraints, env Env) Size {
+					MeasureWidget(loopWidget, Loose(c.Max()), env)
+					return c.Max()
+				}, func(dst *Canvas, _ Rect) {
+					dst.Paint(loopWidget, Rct(Pt(42, 42), Sz(16, 16)))
+					tc.draw(dst)
+				})
+			}, Sz(100, 100))
+			defer p.Close()
+
+			var last []MotionLayer
+			p.SetMotionHook(func(layers []MotionLayer) bool {
+				last = append(last[:0], layers...)
+				return true
+			})
+
+			p.Step(0)
+			if len(last) != 1 || p.w.coveredLoops[loopID] {
+				t.Fatalf("%s falsely covered interior loop: layers=%d covered=%v", tc.name, len(last), p.w.coveredLoops[loopID])
+			}
+		})
+	}
+}
+
+func TestStrokeAndTextDoNotOccludeNativeViewPassThrough(t *testing.T) {
+	v := &fakeUnderlayView{}
+	host := NewNativeHost(v)
+	defer host.Close()
+
+	p := NewWindowProbe(func() Widget {
+		slot := Native(host)
+		return FromFuncs(func(c Constraints, env Env) Size {
+			MeasureWidget(slot, Tight(Sz(100, 80)), env)
+			return c.Max()
+		}, func(dst *Canvas, _ Rect) {
+			dst.Paint(slot, Rct(Pt(10, 10), Sz(100, 80)))
+			dst.StrokeRoundRect(Rct(Pt(10, 10), Sz(100, 80)), 6, 2, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+			dst.StrokeLine(Pt(10, 50), Pt(110, 50), 1, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+			dst.DrawText("Overlay", nil, 14, Pt(20, 20), color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+		})
+	}, Sz(140, 100))
+	defer p.Close()
+	p.SetSupportsUnderlay(true)
+
+	p.Step(0)
+	pt := p.WebViewPassThrough()
+	want := image.Rect(10, 10, 110, 90)
+	if len(pt) != 1 || pt[0] != want {
+		t.Fatalf("pass-through rects = %v, want [%v] (strokes/text must not punch out underlay hit region)", pt, want)
+	}
+}
+
+type fakeUnderlayView struct{}
+
+func (*fakeUnderlayView) Attach(NativeAttachment) error { return nil }
+func (*fakeUnderlayView) Place(NativePlacement)         {}
+func (*fakeUnderlayView) Detach()                       {}
