@@ -147,7 +147,7 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           cache: 'false'
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
 
       - id: cache-key
         env:
@@ -159,7 +159,7 @@ jobs:
           goversion=$(go env GOVERSION)
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
-          base_prefix="tia-v3-linux-amd64-${goversion}-cgo${cgo}-${goexp}-"
+          base_prefix="tia-v4-linux-amd64-${goversion}-cgo${cgo}-${goexp}-"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "exact_prefix=${base_prefix}${base_sha}-" >> "$GITHUB_OUTPUT"
@@ -217,7 +217,7 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
       - name: Warm cmd/ggui module cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: go -C cmd/ggui mod download
@@ -353,7 +353,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-go
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
       - id: race-cache
         run: |
           set -euo pipefail
@@ -463,7 +463,7 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
       - name: Workspace
         run: |
           go work init . ./examples/sqlite ./fonts/notoemoji ./icons/heroicons ./icons/lucide ./icons/tabler ./cmd/ggui
@@ -778,7 +778,7 @@ jobs:
           echo "GOARCH=${PLATFORM#*/}" >> "$GITHUB_ENV"
         env:
           PLATFORM: ${{ matrix.platform }}
-      - uses: ggstaxx/tools@v0.4.0
+      - uses: ggstaxx/tools@v0.5.0
         if: matrix.platform == 'linux/amd64'
       - name: gofmt, shard test, and testtools config
         if: matrix.platform == 'linux/amd64'

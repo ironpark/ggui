@@ -182,7 +182,7 @@ func (h *nativeInput) HandleKey(ev KeyEvent) {
 // texture: the OS has no focus of it to report (nativeLease.focusChanged).
 func (h *nativeInput) noteFocus(focused bool) {
 	if h.host.lastMode() == nativeTexture {
-		reactive.Set(h.host.focused, focused)
+		h.host.setFocusedState(focused)
 	}
 }
 

@@ -49,13 +49,14 @@ type ComponentWidget struct {
 	cw            CachedWidget
 	mount         func()                // runs setup at mount; nil while mounted, restored on scope cleanup
 	capturedOwner *reactive.Computation // owner active at construction, if any
+	filling       bool                  // what it holds is being asked what it fills; see InternalFillsIn
 	ephemeral     bool                  // mounted via a disposed ephemeral runtime during bare Layout
 
 	liveEnv    Env
 	hasLiveEnv bool
 
 	// For the inspector: how many times Reactive built the subtree, and in
-	// a ggui_debug build where the Reactive or View was made.
+	// a ggui_debug build where the component was made.
 	builds int
 	origin string
 	// made is the call to Reactive, which a report names for the layout
@@ -70,7 +71,7 @@ func Component(setup func(b Build) Widget) *ComponentWidget {
 	if setup == nil {
 		panic("ggui: Component requires a non-nil setup")
 	}
-	c := &ComponentWidget{capturedOwner: reactive.CurrentOwner()}
+	c := &ComponentWidget{origin: reactive.Origin(), capturedOwner: reactive.CurrentOwner()}
 	var mount func()
 	mount = func() {
 		owner, blocked := c.resolveOwner()
@@ -476,11 +477,25 @@ type filler interface {
 // size of its own there has it, unwrapping transparent wrappers under env
 // as RoleOfIn does. It is for this module's widgets.
 func InternalFillsIn(w Widget, env Env, token widgetseal.Token) Axes {
+	var within *ComponentWidget // the nearest component around the widget asked
 	axes, _ := findIn(w, env, func(w Widget, env Env) (Axes, bool) {
-		if f, ok := w.(filler); ok {
-			return f.GGUIFills(token, env), true
+		if c, ok := w.(*ComponentWidget); ok {
+			within = c
 		}
-		return AxisNone, false
+		f, ok := w.(filler)
+		if !ok {
+			return AxisNone, false
+		}
+		// A wrapper asks its own child in turn, and a flow asks before it
+		// measures, so a tree that holds itself is met here first.
+		if within != nil {
+			if within.filling {
+				reactive.PanicSelfNested(within, within.origin)
+			}
+			within.filling = true
+			defer func() { within.filling = false }()
+		}
+		return f.GGUIFills(token, env), true
 	})
 	return axes
 }
@@ -547,6 +562,12 @@ func (c *ComponentWidget) ensureMounted() {
 		m := c.mount
 		c.mount = nil
 		m()
+		// A component laid out without an owner keeps the child of that
+		// mount and its measurement. Mounted under one it has another child,
+		// which that measurement is not of: taken for its own, the child
+		// would be painted without ever being laid out.
+		c.cw.valid = false
+		c.cw.clearChecked()
 	}
 }
 
@@ -597,6 +618,9 @@ func (c *ComponentWidget) liveEnvOf() (Env, bool) {
 
 // Layout implements Widget.
 func (c *ComponentWidget) Layout(cs Constraints, env Env) Size {
+	if c.cw.measuring {
+		reactive.PanicSelfNested(c, c.origin)
+	}
 	c.cw.outer, _ = env.Get(cacheOwner)
 	c.liveEnv = env
 	c.hasLiveEnv = true
@@ -926,6 +950,9 @@ func (c *CachedWidget) invalidateDeep() {
 
 // Layout implements Widget.
 func (c *CachedWidget) Layout(cs Constraints, env Env) Size {
+	if c.measuring {
+		reactive.PanicSelfNested(c, "")
+	}
 	prevOuter := c.outer
 	c.outer, _ = env.Get(cacheOwner)
 	if prevOuter != nil && prevOuter != c.outer {

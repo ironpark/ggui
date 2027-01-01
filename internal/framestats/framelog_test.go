@@ -39,6 +39,8 @@ func TestTheLogsLinesGiveWhatWasPaintedBetweenThem(t *testing.T) {
 	}
 	FramePainted(Whole, 4*time.Millisecond)
 	Refuse("log test refusal")
+	RecordOffload()
+	RefuseOffload(0, 0, "log offload refusal")
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +54,12 @@ func TestTheLogsLinesGiveWhatWasPaintedBetweenThem(t *testing.T) {
 	}
 	if last.Refusals["log test refusal"]-first.Refusals["log test refusal"] != 1 {
 		t.Fatalf("refusals from %v to %v", first.Refusals, last.Refusals)
+	}
+	if last.Offloaded-first.Offloaded < 1 {
+		t.Fatalf("offloaded from %d to %d, want increase", first.Offloaded, last.Offloaded)
+	}
+	if last.OffloadRefused["log offload refusal ?"]-first.OffloadRefused["log offload refusal ?"] != 1 {
+		t.Fatalf("offloadRefused from %v to %v", first.OffloadRefused, last.OffloadRefused)
 	}
 	if last.PID != os.Getpid() || len(last.PartialArea) != len(last.AreaShares) {
 		t.Fatalf("record %+v", last)

@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"image/color"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -399,5 +400,308 @@ func TestNativeLoopInAFadedEndFadesInTheCompositor(t *testing.T) {
 				t.Fatalf("clip %v faded %+v, want the list's faded %+v", l.Clip, l.ClipFade, want)
 			}
 		})
+	}
+}
+
+func TestNativeLoopCoveredByTextAndRichTextWidgets(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	cases := []struct {
+		name  string
+		label func() ggui.Widget
+		spot  ggui.Rect
+		at    ggui.Rect
+		cover bool
+	}{
+		{"Text_over_spinner", func() ggui.Widget { return widget.Text("Busy label") }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_beside_spinner", func() ggui.Widget { return widget.Text("Hi") }, ggui.Rct(ggui.Pt(90, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(0, 12), ggui.Sz(120, 24)), false},
+		{"Text_bidi_over_spinner", func() ggui.Widget { return widget.Text("שלום Busy") }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_outlined_over_spinner", func() ggui.Widget { return widget.Text("Busy").Outline(1, color.Black) }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"Text_shadow_overhang_over_spinner", func() ggui.Widget {
+			return widget.Text("Hi").Shadow(ggui.ShadowStyle{Offset: ggui.Pt(25, 0), Blur: 4, Color: color.Black})
+		}, ggui.Rct(ggui.Pt(30, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(0, 12), ggui.Sz(120, 24)), true},
+		{"RichText_over_spinner", func() ggui.Widget { return widget.RichText(widget.Span("Busy rich")) }, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), true},
+		{"RichText_transparent_over_spinner", func() ggui.Widget {
+			return widget.RichText(widget.Span("Busy hidden").Color(color.Transparent))
+		}, ggui.Rct(ggui.Pt(10, 10), ggui.Sz(24, 24)), ggui.Rct(ggui.Pt(8, 12), ggui.Sz(120, 24)), false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spinner := ui.Spinner().Size(24)
+			lbl := tc.label()
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				return ggui.FromFuncs(
+					func(c ggui.Constraints, env ggui.Env) ggui.Size {
+						spinner.Layout(ggui.Loose(c.Max()), env)
+						ggui.MeasureWidget(lbl, ggui.Loose(tc.at.Size), env)
+						return c.Max()
+					},
+					func(dst *ggui.Canvas, _ ggui.Rect) {
+						dst.Paint(spinner, tc.spot)
+						dst.Paint(lbl, tc.at)
+					},
+				)
+			}, ggui.Sz(140, 60))
+			defer p.Close()
+
+			var latest []ggui.MotionLayer
+			p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+				latest = slices.Clone(loops)
+				return true
+			})
+
+			fr := p.Step(0)
+			if tc.cover {
+				if len(latest) != 0 || fr.Wake.IsZero() {
+					t.Fatalf("%s: loops=%d Wake=%v, want 0 loops (GPU fallback)", tc.name, len(latest), fr.Wake)
+				}
+			} else {
+				if len(latest) != 1 || fr.Next || !fr.Wake.IsZero() {
+					t.Fatalf("%s: loops=%d Next=%v Wake=%v, want 1 loop and idle", tc.name, len(latest), fr.Next, fr.Wake)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeLoopInputOTPCaretReachesIdle(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	code := ggui.State("")
+	reduced := ggui.State(false)
+	tick := ggui.State(0)
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = reactive.Get(tick)
+			return ggui.Provide(ggui.ReducedMotionKey, reactive.Get(reduced),
+				ui.InputOTP(code, 4),
+			)
+		})
+	}, ggui.Sz(240, 80))
+	defer p.Close()
+
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	p.Step(0)
+	if len(latest) != 0 {
+		t.Fatalf("unfocused InputOTP registered %d layers, want 0", len(latest))
+	}
+
+	// Focusing the OTP slot offloads the fade-blink caret; once the 150ms
+	// focus-ring ease settles, the blinking caret alone rests at 0 fps idle.
+	p.Click(ggui.Pt(16, 16))
+	fr := p.Step(16 * time.Millisecond)
+	for range 14 {
+		fr = p.Step(16 * time.Millisecond)
+	}
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("offloaded InputOTP caret asked Next=%v Wake=%v, want 0 fps idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 1 {
+		t.Fatalf("focused InputOTP registered %d layers, want 1", len(latest))
+	}
+	l := latest[0]
+	if l.Content.Kind != ggui.MotionRect || len(l.Tracks) != 1 {
+		t.Fatalf("OTP caret layer = %+v", l)
+	}
+	tr := l.Tracks[0]
+	if tr.Property != ggui.MotionOpacity ||
+		!slices.Equal(tr.Values, []float32{1, 0, 0, 1, 1}) ||
+		!slices.Equal(tr.Times, []float32{0, 0.2, 0.5, 0.7, 1}) ||
+		tr.Duration != time.Second || tr.Repeat != 10 || !tr.Hold {
+		t.Fatalf("OTP caret track = %+v", tr)
+	}
+	firstID := l.ID
+
+	// Reactive rebuild adopts the caret layer ID without hitching.
+	reactive.Set(tick, 1)
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("after rebuild asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 1 || latest[0].ID != firstID {
+		t.Fatalf("rebuild changed OTP caret layer ID: got %+v, want %d", latest, firstID)
+	}
+
+	// Window blur drops the blinking layer; once the focus ring fades out it stays idle.
+	p.SetFocused(false)
+	for range 15 {
+		fr = p.Step(16 * time.Millisecond)
+	}
+	if fr.Next || !fr.Wake.IsZero() || len(latest) != 0 {
+		t.Fatalf("blurred window: loops=%d Next=%v Wake=%v, want 0 loops and idle", len(latest), fr.Next, fr.Wake)
+	}
+
+	// Regaining window focus restarts the blink from the new frame time.
+	p.SetFocused(true)
+	frFocus := p.Step(500 * time.Millisecond)
+	for range 15 {
+		fr = p.Step(16 * time.Millisecond)
+	}
+	if fr.Next || !fr.Wake.IsZero() || len(latest) != 1 {
+		t.Fatalf("refocused window: loops=%d Next=%v Wake=%v, want 1 loop and idle", len(latest), fr.Next, fr.Wake)
+	}
+	if !latest[0].Tracks[0].Begin.Equal(frFocus.At) {
+		t.Fatalf("refocused caret Begin = %v, want %v", latest[0].Tracks[0].Begin, frFocus.At)
+	}
+
+	// Reduced motion disables the layer and stays idle.
+	reactive.Set(reduced, true)
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() || len(latest) != 0 {
+		t.Fatalf("reduced motion: loops=%d Next=%v Wake=%v, want 0 loops and idle", len(latest), fr.Next, fr.Wake)
+	}
+}
+
+func TestNativeLoopInputOTPCaretInLayerFallsBackToGPU(t *testing.T) {
+	code := ggui.State("")
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.Opacity(ui.InputOTP(code, 4), 0.8)
+	}, ggui.Sz(240, 80))
+	defer p.Close()
+
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+
+	p.Step(0)
+	p.Click(ggui.Pt(16, 16))
+	fr := p.Step(16 * time.Millisecond)
+	for range 14 {
+		fr = p.Step(16 * time.Millisecond)
+	}
+	if len(latest) != 0 {
+		t.Fatalf("InputOTP in Opacity layer registered %d motion layers, want 0", len(latest))
+	}
+	if fr.Wake.IsZero() {
+		t.Fatal("InputOTP GPU fallback did not schedule caret blink wake")
+	}
+}
+
+func TestNativeLoopToastLoadingAndCountdownReachIdle(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 250_000_000, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.EmptyBox().Size(500, 300)
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+	p.Step(0)
+
+	// 1. Loading toast offloads its spinner and reaches 0 fps idle.
+	var notice ui.ToastHandle
+	p.Window().Port().Post(func(u ggui.UI) {
+		notice = ui.Toast("Uploading", "0%").Loading().Show(u)
+	})
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("loading toast asked Next=%v Wake=%v, want 0 fps idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 1 || latest[0].Content.Kind != ggui.MotionSprite ||
+		len(latest[0].Tracks) != 1 || latest[0].Tracks[0].Property != ggui.MotionRotate ||
+		latest[0].Tracks[0].Duration != time.Second || !math.IsInf(latest[0].Tracks[0].Repeat, 1) {
+		t.Fatalf("loading toast layers = %+v", latest)
+	}
+	spinID := latest[0].ID
+
+	// 2. Updating a loading toast in place preserves the spinner layer ID.
+	p.Window().Port().Post(func(u ggui.UI) {
+		notice.Update(u, ui.Toast("Uploading", "42%").Loading())
+	})
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("updated loading toast asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 1 || latest[0].ID != spinID {
+		t.Fatalf("updated loading toast changed spinner ID: got %+v, want %d", latest, spinID)
+	}
+
+	// 3. Updating to a timed Countdown toast replaces the spinner with a
+	// two-layer clipped countdown bar that sleeps until expiry.
+	p.Window().Port().Post(func(u ggui.UI) {
+		notice.Update(u, ui.Toast("Uploaded", "Done").Success().Duration(4*time.Second).Countdown())
+	})
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Next {
+		t.Fatal("offloaded countdown toast asked for Next frame, want 0 intermediate frames")
+	}
+	if fr.Wake.IsZero() || fr.Wake.Sub(fr.At) < 3*time.Second {
+		t.Fatalf("offloaded countdown wake = %v (at %v), want expiry ~4s later", fr.Wake, fr.At)
+	}
+	if len(latest) != 2 {
+		t.Fatalf("countdown toast registered %d layers, want 2 (root + clipped bar)", len(latest))
+	}
+	root, bar := latest[0], latest[1]
+	if bar.Parent != root.ID || bar.Content.Kind != ggui.MotionRect || len(bar.Tracks) != 1 ||
+		bar.Tracks[0].Property != ggui.MotionTranslateX || bar.Tracks[0].Duration != 4*time.Second ||
+		bar.Tracks[0].Repeat != 1 || !bar.Tracks[0].Hold || bar.Tracks[0].Values[1] >= 0 {
+		t.Fatalf("countdown toast layers = %+v", latest)
+	}
+
+	// 4. Advancing to expiry dismisses the toast and clears all motion layers.
+	fr = p.Step(fr.Wake.Sub(fr.At) + time.Millisecond)
+	if len(latest) != 0 || fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("after expiry: loops=%d Next=%v Wake=%v, want 0 loops and idle", len(latest), fr.Next, fr.Wake)
+	}
+}
+
+func TestNativeLoopStackedLoadingToastsUseDistinctSpinnerIDs(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return widget.EmptyBox().Size(500, 300)
+	}, ggui.Sz(500, 300))
+	defer p.Close()
+
+	var latest []ggui.MotionLayer
+	p.SetMotionHook(func(loops []ggui.MotionLayer) bool {
+		latest = slices.Clone(loops)
+		return true
+	})
+	p.Step(0)
+
+	// Show first loading toast at offset 0.
+	p.Window().Port().Post(func(u ggui.UI) {
+		ui.Toast("Uploading A", "10%").Loading().Show(u)
+	})
+	p.Step(16 * time.Millisecond)
+	if len(latest) != 1 {
+		t.Fatalf("after first loading toast: got %d layers, want 1", len(latest))
+	}
+	firstID := latest[0].ID
+
+	// Show a second identical-height loading toast; it takes offset 0 while
+	// the first shifts up. Both spinners must stay offloaded with distinct IDs.
+	p.Window().Port().Post(func(u ggui.UI) {
+		ui.Toast("Uploading B", "20%").Loading().Show(u)
+	})
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Next || !fr.Wake.IsZero() {
+		t.Fatalf("stacked loading toasts asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+	if len(latest) != 2 {
+		t.Fatalf("after second loading toast: got %d layers (%+v), want 2", len(latest), latest)
+	}
+	if latest[0].ID == latest[1].ID {
+		t.Fatalf("stacked loading toasts collided on layer ID %d", latest[0].ID)
+	}
+	if latest[0].ID != firstID && latest[1].ID != firstID {
+		t.Fatalf("first toast lost its spinner ID %d: got %d and %d", firstID, latest[0].ID, latest[1].ID)
 	}
 }

@@ -60,7 +60,11 @@ var (
 	kindFrames    [kinds]atomic.Int64
 	kindNanos     [kinds]atomic.Int64
 	partialArea   [len(partialShares)]atomic.Int64
+	offloaded     atomic.Int64
 )
+
+// RecordOffload counts one motion group accepted by the OS compositor.
+func RecordOffload() { offloaded.Add(1) }
 
 // Frame counts a frame run, which took d, that painted nothing it can tell
 // apart: a window closed or hidden on the way, say.
@@ -162,6 +166,10 @@ type Stats struct {
 	// PartialArea counts the frames painted in part by how much of the
 	// window they painted: up to 5%, 15%, 30% and 60% of it.
 	PartialArea [4]int64
+
+	// Offloaded counts motion groups handed to the OS compositor instead of
+	// being painted by frames.
+	Offloaded int64
 }
 
 // Read reports the frames run so far.
@@ -186,6 +194,7 @@ func ReadAt(now time.Time) Stats {
 		WholeBusy: time.Duration(kindNanos[Whole].Load()), PartialBusy: time.Duration(kindNanos[Partial].Load()),
 		ContainedBusy: time.Duration(kindNanos[Contained].Load()), SkippedBusy: time.Duration(kindNanos[Skipped].Load()),
 		PartialArea: [4]int64{partialArea[0].Load(), partialArea[1].Load(), partialArea[2].Load(), partialArea[3].Load()},
+		Offloaded:   offloaded.Load(),
 	}
 }
 
@@ -797,6 +806,24 @@ func ReadOffloadRefusals() []OffloadRefusal {
 		}
 	}
 	slices.SortFunc(out, func(a, b OffloadRefusal) int { return cmp.Compare(b.Count, a.Count) })
+	return out
+}
+
+// OffloadRefusalCounts returns cumulative offload refusal counts formatted by
+// reason, call site, and enclosing layer (matching Dirtiers/Lost in Record).
+func OffloadRefusalCounts() map[string]int64 {
+	refs := ReadOffloadRefusals()
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make(map[string]int64, len(refs))
+	for _, r := range refs {
+		key := r.Reason + " " + r.Site
+		if r.Layer != "" {
+			key += " (in " + r.Layer + ")"
+		}
+		out[key] += r.Count
+	}
 	return out
 }
 
