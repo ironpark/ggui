@@ -383,7 +383,9 @@ func (it *menuItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	it.sub.chrome(it.theme).Shadow(layers[:]...)
 	// The submenu's first row lines up with this one: it rises by the
 	// panel's padding less its border, shadcn's alignOffset of -3.
-	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth)).Gap(menuLookOf(it.theme, env).SubmenuGap)
+	look := menuLookOf(it.theme, env)
+	it.subPopup.AlignOffset(-(it.theme.PanelPad.Top - it.theme.BorderWidth)).Gap(look.SubmenuGap)
+	look.place(it.subPopup)
 	if it.menu != nil {
 		root := it.menu.root()
 		it.sub.checkLeft = root.checkLeft

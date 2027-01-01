@@ -257,6 +257,7 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	c.words = stringsOf(env)
 	t := c.theme
 	c.menu.chrome(t)
+	menuLookOf(t, env).place(c.Popup())
 	return c.Popup().Layout(cs, env)
 }
 

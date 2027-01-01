@@ -43,6 +43,7 @@ type PopupWidget struct {
 	side            PopupSide
 	placed          PopupSide // side, once direction and collisions are settled
 	alignOffset     float64
+	spare           float64 // SpareHeight: how much of the window's height the content leaves
 	edge            float64 // CollisionPadding: how far the content keeps from the window's edges
 	still           bool    // Animated(false): no entrance or exit
 	ownWidth        bool    // MatchAnchorWidth(false): below or above, the content keeps its width
@@ -154,6 +155,17 @@ func (p *PopupWidget) Animated(v bool) *PopupWidget {
 // the writing direction applied, or its opposite when it had to flip. It is
 // one of PopupBottom, PopupTop, PopupLeft and PopupRight.
 func (p *PopupWidget) PlacedSide() PopupSide { return p.placed }
+
+// SpareHeight sets how much of the window's height the content leaves free
+// at least, however much there is beside the anchor: with 96 it is never
+// higher than the window less 96, and scrolls or is cut off past that. None
+// by default, where CollisionPadding alone limits it. Negative values are
+// clamped to zero.
+func (p *PopupWidget) SpareHeight(px float64) *PopupWidget {
+	defer property.Watch(&p.props, &p.spare)()
+	p.spare = max(px, 0)
+	return p
+}
 
 // Modal controls focus trapping and outside-click interception. The default
 // is true. A nonmodal popup focuses its content on opening, permits Tab to
@@ -572,6 +584,8 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 	if screen.H != ggui.Unbounded {
 		// Measure within the largest available vertical side so virtualized
 		// lists inside a scrolling popup never see an unbounded viewport.
+		most := max(screen.H-p.spare, 0)
+		room, other = min(room, most), min(other, most)
 		probeH = max(room, other, 0)
 	}
 	defer ggui.EndParentLayoutIn(p.env, &p.content)
@@ -604,7 +618,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	edge := p.edge
 	maxH := ggui.Unbounded
 	if screen.H != ggui.Unbounded {
-		maxH = max(screen.H-2*edge, 0)
+		maxH = max(screen.H-max(2*edge, p.spare), 0)
 	}
 	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	probeW := ggui.Unbounded
