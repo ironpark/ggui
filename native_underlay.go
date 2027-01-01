@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -177,11 +178,17 @@ func (h *NativeHost) Invalidate() {
 		return
 	}
 	h.h.syncRequested.Store(true)
-	owner, last := h.h.owners()
-	if owner == nil {
-		owner = last
+	owner, last, waiting := h.h.wakeTargets()
+	if owner != nil {
+		wakeWindow(owner)
+	} else if last != nil {
+		wakeWindow(last)
 	}
-	wakeWindow(owner)
+	for _, w := range waiting {
+		if w != owner && w != last {
+			wakeWindow(w)
+		}
+	}
 }
 
 // Focused reports whether the view has the keyboard.
@@ -189,21 +196,25 @@ func (h *NativeHost) Focused() Readable[bool] { return h.h.focused }
 
 // Detach ends the view's current window lease without closing the host: if
 // Native(h) stays mounted, the next frame calls Attach again (unless
-// NativeAttacher.CanAttach returns false). Use Detach for temporary teardown
-// such as suspending or recovering from an engine crash while keeping the same
-// NativeHost. Safe to call from any goroutine.
+// NativeAttacher.CanAttach returns false). Use Detach for caller-driven
+// temporary teardown such as suspending or recovering from an engine crash
+// while keeping the same NativeHost.
+//
+// Like Close, Detach does not invoke NativeView.Detach, NativeFocuser.SetFocused,
+// or a hiding NativeView.Place: a caller suspending a live OS view should hide
+// it and release OS keyboard focus before calling Detach. ggui drops any
+// DirectComposition visual, unregisters Windows UIA, and clears its own input
+// and Focused state. Safe to call from any goroutine.
 func (h *NativeHost) Detach() {
 	if h == nil || h.h.isReleased() {
 		return
 	}
-	owner, lastOwner := h.h.endLease()
-	h.u.attached.Store(false)
-	h.u.clearVisual()
-	h.u.unregisterUIA()
+	owner, lastOwner, endedGen := h.h.endLeaseGen()
+	h.u.detachGen(endedGen)
 	h.h.dispatchUI(owner, lastOwner, func() {
 		h.h.resetStaleInput()
 		if owner != nil {
-			owner.natives.forget(h.h)
+			owner.natives.forgetGen(h.h, endedGen)
 			owner.markDirty(dirtyOther)
 		}
 	})
@@ -212,10 +223,11 @@ func (h *NativeHost) Detach() {
 // Close has the window let go of the view for good, with no Detach and no
 // Place to hide it. Call it before the view is destroyed, on any goroutine.
 func (h *NativeHost) Close() {
+	if h == nil {
+		return
+	}
 	h.h.end()
-	h.u.attached.Store(false)
-	h.u.setVisual(nil)
-	h.u.unregisterUIA()
+	h.u.closeView()
 }
 
 var errNoUnderlay = errors.New("ggui: this window shows no native views")
@@ -226,12 +238,15 @@ type underlayView struct {
 	h *nativeHost
 	// attached is from Attach to Detach. The two may run on the UI
 	// goroutines of two windows.
-	attached atomic.Bool
-	hwnd     atomic.Uintptr
+	attached    atomic.Bool
+	attachedGen atomic.Uint64
+	hwnd        atomic.Uintptr
 
-	mu     sync.Mutex
-	visual *nativeVisual // on Windows, from Attach until the view is hidden
-	closed bool
+	mu        sync.Mutex
+	visual    *nativeVisual // on Windows, from Attach until the view is hidden
+	visualGen uint64
+	leaseGen  uint64
+	closed    bool
 
 	uiaMu       sync.Mutex
 	uiaID       uint64
@@ -243,31 +258,51 @@ type underlayView struct {
 	uiaHasState bool
 }
 
-// clearVisual drops the active DirectComposition visual without marking the
-// view permanently closed, so a subsequent Attach can allocate a fresh visual.
-func (u *underlayView) clearVisual() {
+// detachGen tears down visual, attached, and UIA state belonging to endedGen
+// (or earlier) without disturbing a newer lease that may have re-attached
+// concurrently after endLeaseGen released h.mu.
+func (u *underlayView) detachGen(endedGen uint64) {
 	u.mu.Lock()
-	old := u.visual
-	u.visual = nil
+	var old *nativeVisual
+	if u.visualGen <= endedGen {
+		old = u.visual
+		u.visual = nil
+	}
+	if u.leaseGen <= endedGen {
+		u.attached.Store(false)
+	}
 	u.mu.Unlock()
 	if old != nil {
 		old.drop()
 	}
+	u.unregisterUIAGen(endedGen)
 }
 
-// setVisual has the view shown in v instead of the visual it had, which goes.
-// It reports whether the view takes v: not once it is closed, which v nil does.
-func (u *underlayView) setVisual(v *nativeVisual) bool {
+func (u *underlayView) closeView() {
 	u.mu.Lock()
-	old, ok := u.visual, v == nil || !u.closed
-	if ok {
-		u.visual = v
-	}
-	u.closed = u.closed || v == nil
+	old := u.visual
+	u.visual = nil
+	u.closed = true
+	u.attached.Store(false)
 	u.mu.Unlock()
-	if !ok {
+	if old != nil {
+		old.drop()
+	}
+	u.unregisterUIA()
+}
+
+// setVisualForGen installs v for lease gen unless the view is closed or a
+// newer lease already took ownership.
+func (u *underlayView) setVisualForGen(v *nativeVisual, gen uint64) bool {
+	u.mu.Lock()
+	if u.closed || gen < u.visualGen {
+		u.mu.Unlock()
 		return false
 	}
+	old := u.visual
+	u.visual = v
+	u.visualGen = gen
+	u.mu.Unlock()
 	if old != nil {
 		old.drop()
 	}
@@ -307,11 +342,8 @@ func (u *underlayView) nativeCanAttach(w *Window, underlay bool) bool {
 }
 
 func (u *underlayView) nativeAttach(at nativeAttachment) (nativeMode, error) {
-	if !u.nativeCanAttach(at.lease.w, at.underlay) {
+	if !at.lease.live() || !u.nativeCanAttach(at.lease.w, at.underlay) {
 		return nativeNone, errNoUnderlay
-	}
-	if prevHwnd := u.hwnd.Swap(at.target.windowHandle); prevHwnd != 0 && prevHwnd != at.target.windowHandle {
-		u.unregisterUIA()
 	}
 	to := NativeAttachment{
 		Lease:       NativeLease{at.lease},
@@ -326,7 +358,7 @@ func (u *underlayView) nativeAttach(at nativeAttachment) (nativeMode, error) {
 		if visual, err = newNativeVisual(at.target, func() { u.lost(at.lease) }); err != nil {
 			return nativeNone, err
 		}
-		if !u.setVisual(visual) {
+		if !u.setVisualForGen(visual, at.lease.gen) {
 			visual.drop()
 			return nativeNone, errNoUnderlay
 		}
@@ -338,7 +370,22 @@ func (u *underlayView) nativeAttach(at nativeAttachment) (nativeMode, error) {
 		}
 		return nativeNone, err
 	}
+	u.mu.Lock()
+	if u.closed || !at.lease.live() || at.lease.gen < u.leaseGen {
+		u.mu.Unlock()
+		if visual != nil {
+			u.dropVisual(visual)
+		}
+		return nativeNone, errNoUnderlay
+	}
+	u.leaseGen = at.lease.gen
+	u.attachedGen.Store(at.lease.gen)
 	u.attached.Store(true)
+	prevHwnd := u.hwnd.Swap(at.target.windowHandle)
+	u.mu.Unlock()
+	if prevHwnd != 0 && prevHwnd != at.target.windowHandle {
+		u.unregisterUIA()
+	}
 	return nativeUnderlay, nil
 }
 
@@ -361,12 +408,12 @@ func (u *underlayView) nativePlace(p nativePlacement) {
 			Bounds:  p.bounds,
 			Clip:    p.clip,
 			Pixels:  devicePixels(p.bounds, p.scale),
-			Region:  p.region,
+			Region:  slices.Clone(p.region),
 			Scale:   p.scale,
 			Visible: p.visible,
 		})
 		if a, ok := u.v.(NativeAutomation); ok {
-			if !p.visible && (!u.attached.Load() || u.h.isReleased()) {
+			if !u.attached.Load() || u.h.isReleased() {
 				u.unregisterUIA()
 			} else {
 				u.syncUIA(a.AutomationProvider(), p)
@@ -388,7 +435,9 @@ func (u *underlayView) nativePlace(p nativePlacement) {
 }
 
 func (u *underlayView) nativeDetach() {
+	u.mu.Lock()
 	u.attached.Store(false)
+	u.mu.Unlock()
 	if v := u.nowIn(); v != nil {
 		v.leave()
 	}
@@ -412,21 +461,26 @@ func (u *underlayView) nativeFocusStateChanged(focused bool) {
 		return
 	}
 	u.uiaMu.Lock()
-	hwnd, id, registered := u.uiaHwnd, u.uiaID, u.uiaProvider != 0
-	u.uiaMu.Unlock()
-	if registered && hwnd != 0 && id != 0 {
-		ops.updateFocus(hwnd, id, focused)
+	if u.uiaProvider != 0 && u.uiaHwnd != 0 && u.uiaID != 0 {
+		ops.updateFocus(u.uiaHwnd, u.uiaID, focused)
 	}
+	u.uiaMu.Unlock()
+}
+
+func (u *underlayView) runUIACleanup(cleanup func()) {
+	if cleanup == nil {
+		return
+	}
+	if _, last := u.h.owners(); last == nil || last.window.Load() == nil {
+		cleanup()
+		return
+	}
+	ggwd.RunOnMainThread(cleanup)
 }
 
 func (u *underlayView) syncUIA(provider uintptr, p nativePlacement) {
 	ops := nativeUIABridge.Load()
 	if ops == nil {
-		return
-	}
-	hwnd := u.hwnd.Load()
-	if hwnd == 0 || provider == 0 {
-		u.unregisterUIA()
 		return
 	}
 	scale := p.scale
@@ -444,42 +498,39 @@ func (u *underlayView) syncUIA(provider uintptr, p nativePlacement) {
 	} else {
 		physRegion = []image.Rectangle{}
 	}
-	focused := u.h.focusedAtom.Load()
 
-	var (
-		unregHwnd uintptr
-		unregID   uint64
-		needReg   bool
-		id        uint64
-	)
+	var cleanup func()
 	u.uiaMu.Lock()
+	hwnd := u.hwnd.Load()
+	if !u.attached.Load() || u.h.isReleased() || hwnd == 0 || provider == 0 {
+		cleanup = u.unregisterUIALocked(ops)
+		u.uiaMu.Unlock()
+		u.runUIACleanup(cleanup)
+		return
+	}
 	if u.uiaID == 0 {
 		u.uiaID = nextNativeUIAID.Add(1)
 	}
-	id = u.uiaID
+	id := u.uiaID
 	if u.uiaHwnd != hwnd || u.uiaProvider != provider {
-		if u.uiaHwnd != 0 && u.uiaProvider != 0 {
-			unregHwnd, unregID = u.uiaHwnd, id
+		cleanup = u.unregisterUIALocked(ops)
+		if ops.register != nil && !ops.register(hwnd, id, provider) {
+			u.uiaMu.Unlock()
+			u.runUIACleanup(cleanup)
+			return
 		}
 		u.uiaHwnd = hwnd
 		u.uiaProvider = provider
-		needReg = true
 	}
 	u.uiaClip = physClip
 	u.uiaRegion = physRegion
 	u.uiaVisible = p.visible
 	u.uiaHasState = true
-	u.uiaMu.Unlock()
-
-	if unregHwnd != 0 && ops.unregister != nil {
-		ops.unregister(unregHwnd, unregID)
-	}
-	if needReg && ops.register != nil {
-		ops.register(hwnd, id, provider)
-	}
 	if ops.update != nil {
-		ops.update(hwnd, id, physClip, physRegion, p.visible, focused)
+		ops.update(hwnd, id, physClip, physRegion, p.visible, u.h.focusedAtom.Load())
 	}
+	u.uiaMu.Unlock()
+	u.runUIACleanup(cleanup)
 }
 
 func (u *underlayView) refreshUIAScreenRect() {
@@ -488,27 +539,42 @@ func (u *underlayView) refreshUIAScreenRect() {
 		return
 	}
 	u.uiaMu.Lock()
-	hwnd, id := u.uiaHwnd, u.uiaID
-	registered := u.uiaProvider != 0 && u.uiaHasState
-	clip, region, visible := u.uiaClip, u.uiaRegion, u.uiaVisible
-	u.uiaMu.Unlock()
-	if registered && hwnd != 0 && id != 0 {
-		ops.update(hwnd, id, clip, region, visible, u.h.focusedAtom.Load())
+	if u.uiaProvider != 0 && u.uiaHasState && u.uiaHwnd != 0 && u.uiaID != 0 {
+		ops.update(u.uiaHwnd, u.uiaID, u.uiaClip, u.uiaRegion, u.uiaVisible, u.h.focusedAtom.Load())
 	}
+	u.uiaMu.Unlock()
 }
 
-func (u *underlayView) unregisterUIA() {
-	ops := nativeUIABridge.Load()
-	u.uiaMu.Lock()
+func (u *underlayView) unregisterUIALocked(ops *nativeUIABridgeOps) func() {
 	hwnd, id, registered := u.uiaHwnd, u.uiaID, u.uiaProvider != 0
 	u.uiaHwnd = 0
 	u.uiaProvider = 0
 	u.uiaHasState = false
 	u.uiaRegion = nil
-	u.uiaMu.Unlock()
 	if registered && hwnd != 0 && id != 0 && ops != nil && ops.unregister != nil {
-		ops.unregister(hwnd, id)
+		return ops.unregister(hwnd, id)
 	}
+	return nil
+}
+
+func (u *underlayView) unregisterUIA() {
+	ops := nativeUIABridge.Load()
+	u.uiaMu.Lock()
+	cleanup := u.unregisterUIALocked(ops)
+	u.uiaMu.Unlock()
+	u.runUIACleanup(cleanup)
+}
+
+func (u *underlayView) unregisterUIAGen(endedGen uint64) {
+	ops := nativeUIABridge.Load()
+	u.uiaMu.Lock()
+	if u.attachedGen.Load() > endedGen {
+		u.uiaMu.Unlock()
+		return
+	}
+	cleanup := u.unregisterUIALocked(ops)
+	u.uiaMu.Unlock()
+	u.runUIACleanup(cleanup)
 }
 
 func (u *underlayView) nativePresentable() bool {

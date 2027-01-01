@@ -328,6 +328,15 @@ func (h *nativeWindowHost) forget(nh *nativeHost) {
 	}
 }
 
+func (h *nativeWindowHost) forgetGen(nh *nativeHost, gen uint64) {
+	if h.mounted != nil {
+		if m, ok := h.mounted[nh]; ok && m.gen == gen {
+			delete(h.mounted, nh)
+			h.needsSync = true
+		}
+	}
+}
+
 func (h *nativeWindowHost) pointInPassThrough(pt Point) bool {
 	if h.passThroughReg.Empty() {
 		return false
@@ -392,6 +401,13 @@ func (h *nativeWindowHost) detachAll(w *Window, sink underlaySink) {
 		for _, nh := range hosts {
 			nh.detachFrom(w)
 		}
+	}
+	if len(h.refused) > 0 {
+		for _, nh := range h.refused {
+			nh.clearRefused(w)
+		}
+		clear(h.refused)
+		h.refused = h.refused[:0]
 	}
 	// A hide queued for a present that has not run will not run now: the
 	// window is closing or hidden and presents nothing more, and the next
@@ -473,6 +489,7 @@ func (w *Window) nativeTarget(scale float64) nativeTarget {
 		t.contentView = native.ContentView(nw)
 		t.renderView = native.RenderView(nw)
 	} else if w.natives.testWindowHandle != 0 {
+		t.platform = native.PlatformUnknown
 		t.windowHandle = w.natives.testWindowHandle
 	}
 	return t
@@ -571,7 +588,8 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 	// drawn, and what the paint replaced can go.
 	w.natives.drainPainted(w, slots)
 
-	refused := w.natives.refused[:0:0]
+	prevRefused := w.natives.refused
+	refused := make([]*nativeHost, 0, len(prevRefused))
 	target := w.nativeTarget(scale)
 	// What is composed as a visual is no window that the OS could aim the
 	// pointer at: ggui keeps it.
@@ -734,6 +752,11 @@ func (w *Window) reconcileNativeViews(fs *frameState, scale float64, sink underl
 		})
 	}
 
+	for _, nh := range prevRefused {
+		if !slices.Contains(refused, nh) {
+			nh.clearRefused(w)
+		}
+	}
 	w.natives.refused = refused
 
 	// Drop any pending hides for views that were remounted in this window.

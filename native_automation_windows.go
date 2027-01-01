@@ -9,6 +9,12 @@ func init() {
 		register:    a11ybridge.RegisterNativeUIAProvider,
 		update:      a11ybridge.UpdateNativeUIAClientState,
 		updateFocus: a11ybridge.UpdateNativeUIAFocus,
-		unregister:  a11ybridge.UnregisterNativeUIAProvider,
+		unregister: func(hwnd uintptr, id uint64) func() {
+			cookie := a11ybridge.RemoveNativeUIAProvider(hwnd, id)
+			if cookie == 0 {
+				return nil
+			}
+			return func() { a11ybridge.RevokeNativeUIACookie(cookie) }
+		},
 	})
 }

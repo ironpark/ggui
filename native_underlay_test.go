@@ -308,11 +308,58 @@ func TestNativeHostDetachAndCanAttach(t *testing.T) {
 		t.Errorf("resumed slot state: opaque=%v pt=%v", p.Opaque(), p.PassThrough())
 	}
 
+	// Mutating NativePlacement.Region in place must not corrupt core's stored region.
+	v.placed.Region[0] = image.Rect(999, 999, 1000, 1000)
+	h.Invalidate()
+	rest(t, p)
+	if !slices.Equal(v.placed.Region, wantRegion) {
+		t.Errorf("mutating placement Region corrupted stored region on re-place: got %v, want %v", v.placed.Region, wantRegion)
+	}
+	if !slices.Equal(p.PassThrough(), wantRegion) {
+		t.Errorf("mutating placement Region altered pass-through: %v", p.PassThrough())
+	}
+
 	// Detach after Close is a harmless no-op and never re-attaches.
 	h.Close()
 	h.Detach()
 	paintAgain(t, p)
 	wantLog(t, "after Close+Detach", &log)
+}
+
+// A NativeHost created off-UI-thread whose CanAttach starts false must still
+// wake its mounted window when Invalidate is called once ready.
+func TestNativeHostInitialCanAttachFalseWakesOnInvalidate(t *testing.T) {
+	var log []string
+	v := &attacherView{osView: osView{log: &log}, canAttach: false}
+	var h *NativeHost
+	done := make(chan struct{})
+	go func() {
+		h = NewNativeHost(v)
+		close(done)
+	}()
+	<-done
+	defer h.Close()
+
+	at := Rct(Pt(10, 20), Sz(100, 80))
+	p := underlayProbe(t, h, &at)
+	rest(t, p)
+	wantLog(t, "initial refused", &log)
+	if !p.Opaque() {
+		t.Fatal("refused slot should remain opaque")
+	}
+
+	// Flip CanAttach and call Invalidate; the idle probe window must wake and attach.
+	v.canAttach = true
+	h.Invalidate()
+	fr := p.Step(16 * time.Millisecond)
+	if fr.Painted == FrameSkipped {
+		t.Fatal("Invalidate did not wake window that refused initial CanAttach")
+	}
+	rest(t, p)
+	wantLog(t, "attached after Invalidate", &log, "attach", "show")
+	if p.Opaque() {
+		t.Fatal("slot remained opaque after CanAttach became true and Invalidate ran")
+	}
 }
 
 // Deferred present hooks and pass-through queries work via the generic

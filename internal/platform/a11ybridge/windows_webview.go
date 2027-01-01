@@ -121,8 +121,13 @@ func gitGetInterface(cookie uint32, iid *winGUID) uintptr {
 	return out
 }
 
+type nativeUIAKey struct {
+	legacy bool
+	id     uint64
+}
+
 type nativeUIAEntry struct {
-	id           uint64
+	key          nativeUIAKey
 	gitCookie    uint32
 	screenRect   image.Rectangle
 	visibleRects []image.Rectangle // nil => fallback to screenRect; non-nil empty => fully occluded
@@ -131,7 +136,7 @@ type nativeUIAEntry struct {
 }
 
 type nativeUIASnapshot struct {
-	id           uint64
+	key          nativeUIAKey
 	gitCookie    uint32
 	screenRect   image.Rectangle
 	visibleRects []image.Rectangle
@@ -156,39 +161,44 @@ func (s nativeUIASnapshot) containsPoint(pt image.Point) bool {
 
 var (
 	nativeUIAMu sync.RWMutex
-	nativeUIA   = map[uintptr]map[uint64]*nativeUIAEntry{}
+	nativeUIA   = map[uintptr]map[nativeUIAKey]*nativeUIAEntry{}
 )
 
 // RegisterNativeUIAProvider registers a hosted native view's UI Automation
 // provider (for example a DirectComposition WebView2 provider) in COM's Global
 // Interface Table on the STA thread and stores ONLY the GIT DWORD cookie under
 // hwnd. UIA RPC worker threads unmarshal apartment-safe proxies on demand via
-// GetInterfaceFromGlobal.
-func RegisterNativeUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
-	if hwnd == 0 || id == 0 || provider == 0 {
-		return
+// GetInterfaceFromGlobal. It reports whether the provider was registered.
+func RegisterNativeUIAProvider(hwnd uintptr, id uint64, provider uintptr) bool {
+	return registerNativeUIA(hwnd, nativeUIAKey{id: id}, provider)
+}
+
+func registerNativeUIA(hwnd uintptr, key nativeUIAKey, provider uintptr) bool {
+	if hwnd == 0 || key.id == 0 || provider == 0 {
+		return false
 	}
 	cookie := gitRegisterUnknown(provider)
 	if cookie == 0 {
-		return
+		return false
 	}
 	var prevCookie uint32
 	nativeUIAMu.Lock()
 	m := nativeUIA[hwnd]
 	if m == nil {
-		m = make(map[uint64]*nativeUIAEntry)
+		m = make(map[nativeUIAKey]*nativeUIAEntry)
 		nativeUIA[hwnd] = m
 	}
-	if old, ok := m[id]; ok {
+	if old, ok := m[key]; ok {
 		prevCookie = old.gitCookie
 		old.gitCookie = cookie
 	} else {
-		m[id] = &nativeUIAEntry{id: id, gitCookie: cookie}
+		m[key] = &nativeUIAEntry{key: key, gitCookie: cookie}
 	}
 	nativeUIAMu.Unlock()
 	if prevCookie != 0 {
 		gitRevoke(prevCookie)
 	}
+	return true
 }
 
 // UpdateNativeUIAState updates a registered native view provider's physical
@@ -199,7 +209,11 @@ func RegisterNativeUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
 // covers the view), hit-testing checks visibleRects exclusively so points
 // occluded by ggui overlays never resolve to native view content.
 func UpdateNativeUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, visibleRects []image.Rectangle, visible, focused bool) {
-	if hwnd == 0 || id == 0 {
+	updateNativeUIAState(hwnd, nativeUIAKey{id: id}, screenRect, visibleRects, visible, focused)
+}
+
+func updateNativeUIAState(hwnd uintptr, key nativeUIAKey, screenRect image.Rectangle, visibleRects []image.Rectangle, visible, focused bool) {
+	if hwnd == 0 || key.id == 0 {
 		return
 	}
 	var rectsCopy []image.Rectangle
@@ -209,7 +223,7 @@ func UpdateNativeUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, v
 	}
 	nativeUIAMu.Lock()
 	if m := nativeUIA[hwnd]; m != nil {
-		if e := m[id]; e != nil {
+		if e := m[key]; e != nil {
 			e.screenRect = screenRect
 			e.visibleRects = rectsCopy
 			e.visible = visible
@@ -227,7 +241,9 @@ func UpdateNativeUIAClientState(hwnd uintptr, id uint64, physClip image.Rectangl
 		return
 	}
 	var origin struct{ X, Y int32 }
-	procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&origin)))
+	if ok, _, _ := procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&origin))); ok == 0 {
+		return
+	}
 	off := image.Pt(int(origin.X), int(origin.Y))
 	screenRect := physClip.Add(off)
 	var screenVisible []image.Rectangle
@@ -248,53 +264,73 @@ func UpdateNativeUIAFocus(hwnd uintptr, id uint64, focused bool) {
 	}
 	nativeUIAMu.Lock()
 	if m := nativeUIA[hwnd]; m != nil {
-		if e := m[id]; e != nil {
+		if e := m[nativeUIAKey{id: id}]; e != nil {
 			e.focused = focused
 		}
 	}
 	nativeUIAMu.Unlock()
 }
 
-// UnregisterNativeUIAProvider removes the native UIA entry registered under
-// (hwnd, id) and revokes its Global Interface Table cookie.
-func UnregisterNativeUIAProvider(hwnd uintptr, id uint64) {
-	if hwnd == 0 || id == 0 {
-		return
+// RemoveNativeUIAProvider removes the native UIA entry registered under
+// (hwnd, id) synchronously and returns its Global Interface Table cookie so
+// the caller can revoke it via RevokeNativeUIACookie on a COM-initialized STA
+// thread.
+func RemoveNativeUIAProvider(hwnd uintptr, id uint64) uint32 {
+	return removeNativeUIA(hwnd, nativeUIAKey{id: id})
+}
+
+func removeNativeUIA(hwnd uintptr, key nativeUIAKey) uint32 {
+	if hwnd == 0 || key.id == 0 {
+		return 0
 	}
 	var cookie uint32
 	nativeUIAMu.Lock()
 	if m := nativeUIA[hwnd]; m != nil {
-		if e, ok := m[id]; ok {
+		if e, ok := m[key]; ok {
 			cookie = e.gitCookie
-			delete(m, id)
+			delete(m, key)
 			if len(m) == 0 {
 				delete(nativeUIA, hwnd)
 			}
 		}
 	}
 	nativeUIAMu.Unlock()
+	return cookie
+}
+
+// RevokeNativeUIACookie revokes a Global Interface Table cookie returned by
+// RemoveNativeUIAProvider. Safe to call with cookie == 0.
+func RevokeNativeUIACookie(cookie uint32) {
 	if cookie != 0 {
 		gitRevoke(cookie)
 	}
 }
 
-// RegisterWebViewUIAProvider is a compatibility alias for RegisterNativeUIAProvider.
+// UnregisterNativeUIAProvider removes the native UIA entry registered under
+// (hwnd, id) and revokes its Global Interface Table cookie.
+func UnregisterNativeUIAProvider(hwnd uintptr, id uint64) {
+	RevokeNativeUIACookie(RemoveNativeUIAProvider(hwnd, id))
+}
+
+// RegisterWebViewUIAProvider is a compatibility wrapper for legacy WebView UIA
+// providers, namespaced separately from core NativeAutomation IDs so the two
+// registries never collide on the same HWND.
 func RegisterWebViewUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
-	RegisterNativeUIAProvider(hwnd, id, provider)
+	registerNativeUIA(hwnd, nativeUIAKey{legacy: true, id: id}, provider)
 }
 
-// UpdateWebViewUIAState is a compatibility alias for UpdateNativeUIAState.
+// UpdateWebViewUIAState is a compatibility wrapper for legacy WebView UIA providers.
 func UpdateWebViewUIAState(hwnd uintptr, id uint64, screenRect image.Rectangle, visibleRects []image.Rectangle, visible, focused bool) {
-	UpdateNativeUIAState(hwnd, id, screenRect, visibleRects, visible, focused)
+	updateNativeUIAState(hwnd, nativeUIAKey{legacy: true, id: id}, screenRect, visibleRects, visible, focused)
 }
 
-// UnregisterWebViewUIAProvider is a compatibility alias for UnregisterNativeUIAProvider.
+// UnregisterWebViewUIAProvider is a compatibility wrapper for legacy WebView UIA providers.
 func UnregisterWebViewUIAProvider(hwnd uintptr, id uint64) {
-	UnregisterNativeUIAProvider(hwnd, id)
+	RevokeNativeUIACookie(removeNativeUIA(hwnd, nativeUIAKey{legacy: true, id: id}))
 }
 
 // snapshotNativeUIA returns all visible entries for hwnd in deterministic
-// ascending view-ID order without holding nativeUIAMu across COM calls.
+// ascending key order without holding nativeUIAMu across COM calls.
 func snapshotNativeUIA(hwnd uintptr) []nativeUIASnapshot {
 	if hwnd == 0 {
 		return nil
@@ -309,7 +345,7 @@ func snapshotNativeUIA(hwnd uintptr) []nativeUIASnapshot {
 	for _, e := range m {
 		if e.gitCookie != 0 && e.visible {
 			snaps = append(snaps, nativeUIASnapshot{
-				id:           e.id,
+				key:          e.key,
 				gitCookie:    e.gitCookie,
 				screenRect:   e.screenRect,
 				visibleRects: e.visibleRects,
@@ -320,10 +356,16 @@ func snapshotNativeUIA(hwnd uintptr) []nativeUIASnapshot {
 	}
 	nativeUIAMu.RUnlock()
 	slices.SortFunc(snaps, func(a, b nativeUIASnapshot) int {
-		if a.id < b.id {
+		if a.key.legacy != b.key.legacy {
+			if a.key.legacy {
+				return -1
+			}
+			return 1
+		}
+		if a.key.id < b.key.id {
 			return -1
 		}
-		if a.id > b.id {
+		if a.key.id > b.key.id {
 			return 1
 		}
 		return 0

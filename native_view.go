@@ -2,6 +2,7 @@ package ggui
 
 import (
 	"image"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -272,8 +273,9 @@ type nativeHost struct {
 
 	mu        sync.Mutex
 	owner     *Window
-	lastOwner *Window // the window to tell when it has none
-	gen       uint64  // the lease's; every change of owner moves it on
+	lastOwner *Window   // the window to tell when it has none
+	refused   []*Window // windows currently mounting this host whose CanAttach returned false
+	gen       uint64    // the lease's; every change of owner moves it on
 	mode      nativeMode
 	released  bool
 	// inputStale is set when the lease ended off the window's UI goroutine,
@@ -418,6 +420,7 @@ func (h *nativeHost) attach(w *Window, target nativeTarget, underlay bool) (nati
 	// A view that would not attach here is not taken from the window that
 	// shows it.
 	if c, ok := h.view.(nativeAttachChecker); ok && !c.nativeCanAttach(w, underlay) {
+		h.noteRefused(w)
 		return nativeNone, 0, false, false
 	}
 
@@ -437,6 +440,7 @@ func (h *nativeHost) attach(w *Window, target nativeTarget, underlay bool) (nati
 	h.owner = w
 	if w != nil {
 		h.lastOwner = w
+		h.removeRefusedLocked(w)
 	}
 	// mode stays what it was until the view answers: letting go of the keys
 	// held in old goes by it.
@@ -520,13 +524,20 @@ func (h *nativeHost) detachFrom(w *Window) {
 // next to attach it, whichever comes first. It returns the window that had
 // the lease and the last to have one.
 func (h *nativeHost) endLease() (owner, lastOwner *Window) {
+	owner, lastOwner, _ = h.endLeaseGen()
+	return owner, lastOwner
+}
+
+// endLeaseGen ends h's lease like endLease and also returns the generation
+// that just ended so callers can tear down only state belonging to that lease.
+func (h *nativeHost) endLeaseGen() (owner, lastOwner *Window, endedGen uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	owner, lastOwner = h.owner, h.lastOwner
+	owner, lastOwner, endedGen = h.owner, h.lastOwner, h.gen
 	h.gen++
 	h.owner = nil
 	h.inputStale = true
-	return owner, lastOwner
+	return owner, lastOwner, endedGen
 }
 
 // endLeaseIf ends l, if it is h's lease still, on its window's UI goroutine.
@@ -594,6 +605,48 @@ func (h *nativeHost) owners() (owner, lastOwner *Window) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.owner, h.lastOwner
+}
+
+func (h *nativeHost) noteRefused(w *Window) {
+	if w == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.released || slices.Contains(h.refused, w) {
+		return
+	}
+	h.refused = append(h.refused, w)
+}
+
+func (h *nativeHost) clearRefused(w *Window) {
+	if w == nil {
+		return
+	}
+	h.mu.Lock()
+	h.removeRefusedLocked(w)
+	h.mu.Unlock()
+}
+
+func (h *nativeHost) removeRefusedLocked(w *Window) {
+	for i := 0; i < len(h.refused); i++ {
+		if h.refused[i] == w {
+			h.refused[i] = h.refused[len(h.refused)-1]
+			h.refused[len(h.refused)-1] = nil
+			h.refused = h.refused[:len(h.refused)-1]
+			return
+		}
+	}
+}
+
+func (h *nativeHost) wakeTargets() (owner, lastOwner *Window, waiting []*Window) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	owner, lastOwner = h.owner, h.lastOwner
+	if len(h.refused) > 0 {
+		waiting = slices.Clone(h.refused)
+	}
+	return owner, lastOwner, waiting
 }
 
 // isReleased reports whether h was released.

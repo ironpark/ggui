@@ -14,6 +14,7 @@ type fakeAutoView struct {
 	provider atomic.Uintptr
 	moved    atomic.Int32
 	lease    NativeLease
+	onPlace  func(NativePlacement)
 	mu       sync.Mutex
 }
 
@@ -24,7 +25,14 @@ func (v *fakeAutoView) Attach(at NativeAttachment) error {
 	return nil
 }
 
-func (v *fakeAutoView) Place(NativePlacement)       {}
+func (v *fakeAutoView) Place(p NativePlacement) {
+	v.mu.Lock()
+	fn := v.onPlace
+	v.mu.Unlock()
+	if fn != nil {
+		fn(p)
+	}
+}
 func (v *fakeAutoView) Detach()                     {}
 func (v *fakeAutoView) SetFocused(bool)             {}
 func (v *fakeAutoView) WindowMoved()                { v.moved.Add(1) }
@@ -53,11 +61,12 @@ func TestNativeAutomationLifecycleAndWindowMoved(t *testing.T) {
 		updCalls   int
 	)
 	prev := nativeUIABridge.Swap(&nativeUIABridgeOps{
-		register: func(hwnd uintptr, id uint64, provider uintptr) {
+		register: func(hwnd uintptr, id uint64, provider uintptr) bool {
 			mu.Lock()
 			regCalls++
 			entries[id] = &uiaRec{hwnd: hwnd, provider: provider}
 			mu.Unlock()
+			return true
 		},
 		update: func(hwnd uintptr, id uint64, physClip image.Rectangle, physRegion []image.Rectangle, visible, focused bool) {
 			mu.Lock()
@@ -77,13 +86,14 @@ func TestNativeAutomationLifecycleAndWindowMoved(t *testing.T) {
 			}
 			mu.Unlock()
 		},
-		unregister: func(hwnd uintptr, id uint64) {
+		unregister: func(hwnd uintptr, id uint64) func() {
 			mu.Lock()
 			unregCalls++
 			if e := entries[id]; e != nil && e.hwnd == hwnd {
 				delete(entries, id)
 			}
 			mu.Unlock()
+			return nil
 		},
 	})
 	defer nativeUIABridge.Store(prev)
@@ -215,6 +225,95 @@ func TestNativeAutomationLifecycleAndWindowMoved(t *testing.T) {
 	mu.Lock()
 	if len(entries) != 0 {
 		t.Fatalf("after Close: entries=%+v, want empty", entries)
+	}
+	mu.Unlock()
+}
+
+func TestNativeAutomationRetryAfterFailedRegisterAndNoReregisterOnCloseInPlace(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		entries    = map[uint64]uintptr{}
+		allowReg   bool
+		regCalls   int
+		unregCalls int
+	)
+	prev := nativeUIABridge.Swap(&nativeUIABridgeOps{
+		register: func(hwnd uintptr, id uint64, provider uintptr) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			regCalls++
+			if !allowReg {
+				return false
+			}
+			entries[id] = provider
+			return true
+		},
+		update:      func(uintptr, uint64, image.Rectangle, []image.Rectangle, bool, bool) {},
+		updateFocus: func(uintptr, uint64, bool) {},
+		unregister: func(hwnd uintptr, id uint64) func() {
+			mu.Lock()
+			unregCalls++
+			delete(entries, id)
+			mu.Unlock()
+			return nil
+		},
+	})
+	defer nativeUIABridge.Store(prev)
+
+	v := &fakeAutoView{}
+	v.provider.Store(0xCAFE)
+	h := NewNativeHost(v)
+	defer h.Close()
+
+	slot := Rct(Pt(10, 10), Sz(80, 60))
+	p := NewWindowProbe(func() Widget {
+		return FromFuncs(func(c Constraints, _ Env) Size { return c.Max() }, func(c *Canvas, r Rect) {
+			c.Clip(r).Paint(Native(h), slot)
+		})
+	}, Sz(120, 100))
+	defer p.Close()
+	p.w.natives.testWindowHandle = 0x3003
+	p.SetSupportsUnderlay(true)
+
+	// 1. First registration fails (e.g. transient GIT error): must NOT be cached.
+	for range 3 {
+		p.Step(16 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(entries) != 0 || regCalls == 0 {
+		t.Fatalf("failed register: entries=%d regCalls=%d", len(entries), regCalls)
+	}
+	mu.Unlock()
+
+	// 2. Once bridge succeeds, Invalidate retries with the same provider and registers.
+	mu.Lock()
+	allowReg = true
+	mu.Unlock()
+	h.Invalidate()
+	for range 3 {
+		p.Step(16 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(entries) != 1 {
+		t.Fatalf("after retry: entries=%d, want 1", len(entries))
+	}
+	mu.Unlock()
+
+	// 3. Calling h.Close() from inside a visible Place must NOT re-register UIA.
+	v.mu.Lock()
+	v.onPlace = func(pl NativePlacement) {
+		if pl.Visible {
+			h.Close()
+		}
+	}
+	v.mu.Unlock()
+	h.Invalidate()
+	for range 3 {
+		p.Step(16 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(entries) != 0 {
+		t.Fatalf("after Close inside visible Place: entries=%+v, want empty", entries)
 	}
 	mu.Unlock()
 }
