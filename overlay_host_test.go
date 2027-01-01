@@ -830,36 +830,84 @@ func TestOverlayHandleUpdateRefusals(t *testing.T) {
 	mustPanic("Update with an expired UI", func() { h.Update(expired, self) })
 }
 
-// scrimToken is an EnvColor that notes what it was resolved with.
+// scrimToken is an EnvColor that resolves from key and records the seen value.
 type scrimToken struct {
-	key  EnvKey[string]
-	seen *string
+	key    EnvKey[string]
+	colors map[string]color.Color
+	seen   *string
 }
 
 func (s scrimToken) RGBA() (r, g, b, a uint32) { return color.NRGBA{A: 1}.RGBA() }
 
 func (s scrimToken) Resolve(env Env) color.Color {
-	*s.seen, _ = env.Get(s.key)
-	return color.NRGBA{A: 120}
+	v, _ := env.Get(s.key)
+	*s.seen = v
+	return s.colors[v]
 }
 
 func TestScrimResolvesInPresenterEnv(t *testing.T) {
 	t.Parallel()
 
 	key, seen := NewEnvKey[string]("scrim test"), ""
+	mode := State("inner")
 	open := State(true)
+	innerCol := color.NRGBA{R: 10, G: 20, B: 30, A: 120}
+	altCol := color.NRGBA{R: 40, G: 50, B: 60, A: 180}
+	tok := scrimToken{
+		key:  key,
+		seen: &seen,
+		colors: map[string]color.Color{
+			"inner":       innerCol,
+			"alt":         altCol,
+			"transparent": color.NRGBA{R: 99, G: 99, B: 99, A: 0},
+		},
+	}
+
 	p := ProbeBuilder(func() Widget {
-		return WithEnv(func(env Env) Env { return env.With(key, "inner") }, Component(func(b Build) Widget {
+		return WithEnv(func(env Env) Env { return env.With(key, reactive.Get(mode)) }, Component(func(b Build) Widget {
 			b.Present(open, NewOverlay(OverlaySpec{
-				Layer: LayerModal, Modal: true, Scrim: scrimToken{key, &seen},
+				Layer: LayerModal, Modal: true, Scrim: tok,
 				Build: func(func()) Widget { return Empty() },
 			}))
 			return Empty()
 		}))
-	}, Sz(100, 100))
+	}, Sz(100, 100)).Strict()
 	defer p.Close()
+
+	findScrimFill := func() (uint64, bool) {
+		for _, op := range p.canvas.fs().strict.draws {
+			if op.kind == strictDrawFillRect && op.rect == Rct(Pt(0, 0), Sz(100, 100)) {
+				return op.rgba, true
+			}
+		}
+		return 0, false
+	}
+
 	p.Frame()
 	if seen != "inner" {
-		t.Fatalf("the scrim was resolved with %q, want the presenter's environment", seen)
+		t.Fatalf("the scrim was resolved with %q, want %q", seen, "inner")
+	}
+	if got, ok := findScrimFill(); !ok || got != packColorRGBA(innerCol) {
+		t.Fatalf("scrim FillRect = (%#x, %v), want resolved color %#x", got, ok, packColorRGBA(innerCol))
+	}
+
+	// Updating the presenter's environment live re-resolves and repaints the scrim.
+	p.Set(mode, "alt")
+	p.Frame()
+	if seen != "alt" {
+		t.Fatalf("after env update, scrim resolved with %q, want %q", seen, "alt")
+	}
+	if got, ok := findScrimFill(); !ok || got != packColorRGBA(altCol) {
+		t.Fatalf("updated scrim FillRect = (%#x, %v), want %#x", got, ok, packColorRGBA(altCol))
+	}
+
+	// A scrim that resolves to alpha == 0 skips emitting a viewport FillRect.
+	p.Set(mode, "transparent")
+	p.Frame()
+	if seen != "transparent" {
+		t.Fatalf("transparent scrim resolved with %q, want %q", seen, "transparent")
+	}
+	if got, ok := findScrimFill(); ok {
+		t.Fatalf("alpha=0 scrim unexpectedly emitted FillRect with rgba=%#x", got)
 	}
 }

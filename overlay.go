@@ -739,7 +739,11 @@ func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env 
 	e.paintContent = overlayContentRect(e.spec, e.size, viewport)
 
 	if e.spec.Scrim != nil {
-		c.FillRect(viewport, ResolveColor(e.spec.Scrim, env))
+		if scrim := ResolveColor(e.spec.Scrim, env); scrim != nil {
+			if _, _, _, a := scrim.RGBA(); a > 0 {
+				c.FillRect(viewport, scrim)
+			}
+		}
 	}
 	if e.spec.TrapFocus {
 		var onEsc func()
