@@ -532,6 +532,7 @@ type inputState struct {
 	focusAt     []int32
 
 	focusVisible bool        // focused moved there with the keyboard
+	pointerLast  bool        // the last press was a pointer's, not a key's
 	focusGen     uint64      // incremented on every focus transition to guard re-entrancy
 	cursor       CursorShape // what the hovered region asked for
 	dragTarget   *hitRegion  // the region files are being dragged over
@@ -789,6 +790,7 @@ func deletedByKey(events []frameEvent, i int) bool {
 // a press with the left button may pick up a drag, and focus moves to the
 // region under it.
 func (in *inputState) pointerDown(ev *frameEvent) {
+	in.pointerLast = true
 	pe := PointerEvent{Kind: PointerDown, Pos: ev.pos, Button: ev.button, Mods: ev.mods}
 	prevLeft := in.dispatchingLeftDown
 	prevStolen := in.pressStolen
@@ -886,7 +888,8 @@ func MoveFocus(dir int) {
 // before the frame's next event; if h has not been painted yet (for example,
 // a control mounting in response to the event), the request waits for the
 // next paint pass, and the keys and text that follow in the frame wait with
-// it rather than reach the widget focused before.
+// it rather than reach the widget focused before. Focus moved after a press of
+// the pointer shows no focus ring, as in browsers.
 func RequestFocus(h KeyHandler) {
 	if h == nil {
 		return

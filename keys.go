@@ -198,6 +198,7 @@ func (h *ShortcutHandle) Chord() Chord { return h.chord }
 //     the key) goes to the within handlers of a bare press, then a bare
 //     Escape dismisses or leaves a focus trap, then the bare shortcuts.
 func (in *inputState) keyPress(ev *frameEvent) {
+	in.pointerLast = false
 	kev := KeyEvent{Kind: KeyPress, Key: ev.key, Mods: ev.mods, IMEInputSource: ev.imeInputSource}
 	if ev.key == KeyEscape && in.cancelAppDrag() {
 		return
