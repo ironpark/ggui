@@ -106,6 +106,23 @@ type DragCapturer interface {
 	CaptureDrag() bool
 }
 
+// HoverIsolator optionally freezes the hovered region and its ancestors
+// while this handler holds a press. The cursor stays with the capture.
+// Once capture ends, hover resumes at the pointer's current position.
+// This is independent of DragCapturer: a custom drag can keep receiving
+// drags while the pointer enters potential drop targets.
+type HoverIsolator interface {
+	IsolatesHover() bool
+}
+
+func (in *inputState) isIsolatingHover() bool {
+	if in.pressed == nil {
+		return false
+	}
+	h, ok := in.pressed.pointer.(HoverIsolator)
+	return ok && h.IsolatesHover()
+}
+
 // PointerWithinHandler is the handler of a HitWithin region that is offered
 // each press and each scroll of the wheel headed for the region or for one
 // painted inside it, before any of those hears of it, and after the within
@@ -489,6 +506,7 @@ type inputState struct {
 	hoverPos         Point
 	hoverMods        Mods
 	hoverCacheValid  bool
+	hoverIsolated    bool
 	cursorGen        uint64
 	cursorBase       *hitRegion
 	cursorLen        int
@@ -641,11 +659,12 @@ func (in *inputState) dispatch(f frameInput) {
 		}
 	}
 	in.notifyObservers(f)
-	in.updateHover(f)
+	hoverPos := in.hoverStart(&f)
+	in.updateHover(frameInput{pos: hoverPos, mods: f.mods})
 	if loop != nil && loop.closed {
 		return
 	}
-	in.updateCursor(f.pos)
+	in.updateCursor(hoverPos)
 	in.updateDrag(f)
 	in.panTouch(&f)
 	hasDown, hasUp := false, false
@@ -708,6 +727,16 @@ func (in *inputState) dispatch(f frameInput) {
 		// targets the regions of the tree that was just disposed.
 		if loop != nil && loop.closed {
 			return
+		}
+		if (ev.kind == frameEventPointerDown && hoverPos != f.pos) || (in.hoverIsolated && in.pressed == nil) {
+			// Finish a batched move after Down, or restore hover after Up
+			// even if no further frame or pointer move is coming.
+			hoverPos = f.pos
+			in.updateHover(f)
+			if loop != nil && loop.closed {
+				return
+			}
+			in.updateCursor(f.pos)
 		}
 		if i == last {
 			in.updateAppDrag(f)
@@ -1056,6 +1085,10 @@ func (in *inputState) updateDrag(f frameInput) {
 // pointer it keeps the shape of a region beneath it, a text field's I-beam
 // under a menu say, from showing through.
 func (in *inputState) updateCursor(pos Point) {
+	if in.isIsolatingHover() {
+		in.cursor, in.cursorCacheValid = in.pressed.cursor, false
+		return
+	}
 	if !in.index().cursors {
 		in.cursor = CursorShapeDefault
 		in.cursorCacheValid = false

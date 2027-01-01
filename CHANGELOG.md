@@ -13,3 +13,5 @@
   Retained virtual rows preserve capture while offscreen.
 - Slider bindings can implement `EditCanceler` to discard previews.
   Canceled audio scrubs resume following the playhead without seeking.
+- `HoverIsolator` lets a captured control keep its cursor and ancestor
+  hover during a drag. Sliders, resize handles and scrollbar thumbs opt in.

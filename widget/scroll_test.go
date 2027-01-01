@@ -226,8 +226,8 @@ func TestScrollThumbHoverAndDragFeedback(t *testing.T) {
 	}
 	p.Press(at)
 	p.Move(ggui.Pt(200, 200))
-	if s.thumbHovered || !s.dragging {
-		t.Fatal("leaving thumb should retain drag feedback only")
+	if !s.thumbHovered || !s.dragging || p.Cursor() != ggui.CursorShapePointer {
+		t.Fatal("thumb capture should freeze hover and cursor until release")
 	}
 	p.Release(ggui.Pt(200, 200))
 	if s.thumbHovered || s.dragging {

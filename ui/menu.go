@@ -776,10 +776,20 @@ func (m *MenuWidget) pointLeft(it *menuItemWidget) {
 	}
 }
 
+// cancelSettle forgets pending switches along the open branch, even for
+// a short slider drag that starts and ends between two settle passes.
+func (m *MenuWidget) cancelSettle() {
+	m.hover = -1
+	if it := m.showing(); it != nil {
+		it.sub.cancelSettle()
+	}
+}
+
 // settle acts on a pointer that has rested on a row: the row's submenu
 // opens and any other closes.
 func (m *MenuWidget) settle() {
 	if m.root().sliding() {
+		m.hover = -1
 		return
 	}
 	if m.hover < 0 || m.hover >= len(m.items) {

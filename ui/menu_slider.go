@@ -129,6 +129,9 @@ type menuSliderHit struct{ *menuItemWidget }
 // CaptureDrag implements ggui.DragCapturer.
 func (h menuSliderHit) CaptureDrag() bool { return !h.inter.IsInert() && h.slider.inter.Pressed }
 
+// IsolatesHover implements ggui.HoverIsolator.
+func (h menuSliderHit) IsolatesHover() bool { return h.slider.inter.Pressed }
+
 // CaptureTouchDrag implements ggui.TouchDragCapturer.
 func (h menuSliderHit) CaptureTouchDrag() bool { return !h.inter.IsInert() && h.slider.inter.Pressed }
 
@@ -152,10 +155,21 @@ func (h menuSliderHit) HandlePointer(ev ggui.PointerEvent) bool {
 			s.inter.Pressed = false
 			return took
 		}
-		return s.HandlePointer(ev) || took
+		handled := s.HandlePointer(ev)
+		if s.inter.Pressed && h.menu != nil {
+			h.menu.root().cancelSettle()
+		}
+		return handled || took
 	case ggui.PointerDrag, ggui.PointerUp:
 		if !s.inter.Pressed {
 			return took
+		}
+		if ev.Kind == ggui.PointerUp && h.menu != nil {
+			// Restored hover lights the trigger under the release. Only
+			// a subsequent movement should switch the active menu.
+			if bar, ok := h.menu.root().keys.(*MenubarWidget); ok {
+				bar.motion.Moved(ev.Pos)
+			}
 		}
 		return s.HandlePointer(ev) || took
 	default:

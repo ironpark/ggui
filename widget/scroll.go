@@ -851,6 +851,10 @@ func (h scrollThumb) HandlePointer(ev ggui.PointerEvent) bool {
 }
 func (h scrollThumb) CaptureTouchDrag() bool { return h.scroll.dragging }
 func (h scrollThumb) CaptureDrag() bool      { return h.scroll.dragging }
+
+// IsolatesHover implements ggui.HoverIsolator.
+func (h scrollThumb) IsolatesHover() bool { return h.scroll.dragging }
+
 func (h scrollThumb) HitID() any {
 	s := h.scroll
 	// The ID is boxed once, not on each of the frame's calls, until the
@@ -882,6 +886,9 @@ func (s *ScrollWidget) CaptureTouchDrag() bool { return s.dragging }
 // CaptureDrag implements ggui.DragCapturer: a thumb dragged in a scroll
 // inside a drag source scrolls.
 func (s *ScrollWidget) CaptureDrag() bool { return s.dragging }
+
+// IsolatesHover implements ggui.HoverIsolator.
+func (s *ScrollWidget) IsolatesHover() bool { return s.dragging }
 
 // Reveal implements Revealer: the window moves the least it must for
 // target, in window coordinates, to be inside it. Focus moved by the

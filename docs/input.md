@@ -432,6 +432,15 @@ a text field's selection, a scrollbar's thumb, a `Resizable`'s divider, a
 carousel and a `Pointer` with `OnDrag` implement `DragCapturer`, and while
 `CaptureDrag` reports true the source never starts.
 
+A handler can separately implement `HoverIsolator` and return true from
+`IsolatesHover()` while it holds a drag. The hovered control and its
+ancestors stay hovered, the cursor follows the captured control, and other
+targets receive no moves or enters. Release or cancellation restores hover
+and the cursor at the current position, even if the pointer stays still.
+Sliders, menu sliders, range sliders, resize handles and scroll thumbs use
+this behavior. A `Pointer` with `OnDrag` or a custom node with `CaptureDrag`
+continues to hover potential drop targets.
+
 A source or a zone of your own is built on the same session. A widget that
 can be picked up registers `dst.HitDrag(r, d)` before painting what it
 wraps, whose regions stay on top and keep their clicks; `d` is a

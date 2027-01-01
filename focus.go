@@ -427,6 +427,9 @@ func (in *inputState) moveFocus(dir int) {
 
 // endPress relinquishes capture before calling a handler that may reenter.
 func (in *inputState) endPress() {
+	if in.hoverIsolated || in.isIsolatingHover() {
+		in.hoverCacheValid, in.cursorCacheValid = false, false
+	}
 	in.pressed, in.openingPress = nil, false
 	clear(in.pressParents)
 	in.pressParents = in.pressParents[:0]

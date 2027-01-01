@@ -343,6 +343,9 @@ func (s *SliderWidget) CaptureTouchDrag() bool { return !s.inter.IsInert() }
 // keeps its own drag.
 func (s *SliderWidget) CaptureDrag() bool { return !s.inter.IsInert() }
 
+// IsolatesHover implements ggui.HoverIsolator.
+func (s *SliderWidget) IsolatesHover() bool { return s.inter.Pressed }
+
 // MenuSlider delegates its pointer cancellation to the same control.
 func cancelSliderEdit(value any) {
 	if binding, ok := value.(ggui.EditCanceler); ok {

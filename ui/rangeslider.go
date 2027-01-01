@@ -341,6 +341,9 @@ func (s *RangeSliderWidget) CaptureTouchDrag() bool { return !s.inter.IsInert() 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
 func (s *RangeSliderWidget) CaptureDrag() bool { return !s.inter.IsInert() }
 
+// IsolatesHover implements ggui.HoverIsolator.
+func (s *RangeSliderWidget) IsolatesHover() bool { return s.inter.Pressed }
+
 func (s *RangeSliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerCancel {
 		s.inter.Pointer(ev, nil)
@@ -403,6 +406,10 @@ func (h *rangeSliderThumb) CaptureTouchDrag() bool { return !h.owner.inter.IsIne
 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
 func (h *rangeSliderThumb) CaptureDrag() bool { return !h.owner.inter.IsInert() }
+
+// IsolatesHover implements ggui.HoverIsolator.
+func (h *rangeSliderThumb) IsolatesHover() bool { return h.Pressed }
+
 func (h *rangeSliderThumb) Describe() ggui.SemanticsNode {
 	s, vs := h.owner, h.owner.values()
 	if h.index >= len(vs) {
