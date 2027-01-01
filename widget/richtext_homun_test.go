@@ -427,8 +427,8 @@ func richTextActions() []stateful.ActionSpec[*richTextSUT, richTextModel] {
 				return nil
 			}),
 
-		stateful.StaticRule("CopySelection", 4, gen.Const(struct{}{}),
-			func(s S, _ struct{}) rtOutcome {
+		stateful.NoArgRule("CopySelection", 4,
+			func(s S) rtOutcome {
 				var out rtOutcome
 				canHandle := s.canHandleKey()
 				wantSel := s.w.SelectedText()
@@ -447,7 +447,7 @@ func richTextActions() []stateful.ActionSpec[*richTextSUT, richTextModel] {
 				out.tapsAfter = s.linkTaps
 				return out
 			},
-			func(m *M, _ struct{}, out rtOutcome) error {
+			func(m *M, out rtOutcome) error {
 				if out.copyMismatch {
 					return fmt.Errorf("Cmd+C clipboard=%q, want SelectedText=%q", out.clipboardText, out.wantClipboard)
 				}

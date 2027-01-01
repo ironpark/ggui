@@ -221,21 +221,20 @@ var cursorKeys = []tiCursorKey{
 func tiActions() []stateful.ActionSpec[*tiSUT, tiModel] {
 	type S = *tiSUT
 	type M = tiModel
-	none := gen.Const(struct{}{})
 	ok := struct{}{}
 	return []stateful.ActionSpec[S, M]{
 		// Tab focuses the one field without moving its caret.
-		stateful.StaticRule("Focus", 3, none,
-			func(s S, _ struct{}) struct{} { s.p.Type(ggui.Mods{}, ggui.KeyTab); return ok },
-			func(m *M, _ struct{}, _ struct{}) error {
+		stateful.NoArgRule("Focus", 3,
+			func(s S) struct{} { s.p.Type(ggui.Mods{}, ggui.KeyTab); return ok },
+			func(m *M, _ struct{}) error {
 				m.settle()
 				m.focused = !m.disabled
 				return nil
 			},
-			stateful.RuleOpts[M, struct{}]{Pre: func(m M, _ struct{}) bool { return !m.focused }}),
-		stateful.StaticRule("Blur", 2, none,
-			func(s S, _ struct{}) struct{} { s.p.Click(outside); return ok },
-			func(m *M, _ struct{}, _ struct{}) error {
+			stateful.WithNoArgPre(func(m M) bool { return !m.focused })),
+		stateful.NoArgRule("Blur", 2,
+			func(s S) struct{} { s.p.Click(outside); return ok },
+			func(m *M, _ struct{}) error {
 				m.settle()
 				if m.focused {
 					m.blur()
@@ -384,9 +383,9 @@ func tiActions() []stateful.ActionSpec[*tiSUT, tiModel] {
 				return nil
 			}),
 		// ⌘S goes before the focused field, composing or not.
-		stateful.StaticRule("PressCmdShortcut", 2, none,
-			func(s S, _ struct{}) struct{} { s.p.Key(shortcutCmdS); return ok },
-			func(m *M, _ struct{}, _ struct{}) error {
+		stateful.NoArgRule("PressCmdShortcut", 2,
+			func(s S) struct{} { s.p.Key(shortcutCmdS); return ok },
+			func(m *M, _ struct{}) error {
 				m.settle()
 				m.cmdFocused = m.cmdFocused || m.focused
 				m.ran[shortcutCmdS]++
@@ -394,9 +393,9 @@ func tiActions() []stateful.ActionSpec[*tiSUT, tiModel] {
 			}),
 		// K types into a focused field and reaches the bare shortcut only
 		// when no field takes it.
-		stateful.StaticRule("PressBareShortcutKey", 3, none,
-			func(s S, _ struct{}) struct{} { s.p.TypeText(ggui.Mods{}, ggui.KeyK, "k"); return ok },
-			func(m *M, _ struct{}, _ struct{}) error {
+		stateful.NoArgRule("PressBareShortcutKey", 3,
+			func(s S) struct{} { s.p.TypeText(ggui.Mods{}, ggui.KeyK, "k"); return ok },
+			func(m *M, _ struct{}) error {
 				m.settle()
 				if m.live() {
 					m.confirm()

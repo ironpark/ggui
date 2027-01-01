@@ -180,7 +180,6 @@ func stepPointer(op string) func(*tableReference, int, struct{}) error {
 }
 
 func tableActions() []stateful.ActionSpec[*tableSUT, tableReference] {
-	none := gen.Const(struct{}{})
 	key := gen.IntRange(1, 4)
 	inRows := stateful.RuleOpts[tableReference, tableEdit]{Pre: func(m tableReference, a tableEdit) bool { return a.index < len(m.rows) }}
 	onRow := stateful.RuleOpts[tableReference, int]{Pre: func(m tableReference, i int) bool { return i < len(m.visible()) }}
@@ -271,9 +270,9 @@ func tableActions() []stateful.ActionSpec[*tableSUT, tableReference] {
 				m.singleMode, m.multi = false, map[int]bool{k: true, 2: true}
 				return nil
 			}),
-		stateful.StaticRule("Sort", 1, none,
-			func(s *tableSUT, _ struct{}) struct{} { s.sorted.ToggleSort("ID"); return struct{}{} },
-			func(m *tableReference, _ struct{}, _ struct{}) error { m.order = (m.order + 1) % 3; return nil }),
+		stateful.NoArgRule("Sort", 1,
+			func(s *tableSUT) struct{} { s.sorted.ToggleSort("ID"); return struct{}{} },
+			func(m *tableReference, _ struct{}) error { m.order = (m.order + 1) % 3; return nil }),
 	}
 	for _, op := range []string{"Click", "Down", "Space"} {
 		actions = append(actions, stateful.Rule(op, 1,

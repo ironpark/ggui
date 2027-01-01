@@ -707,24 +707,24 @@ func scrollActions() []stateful.ActionSpec[*scrollSUT, scrollModel] {
 				return nil
 			}),
 
-		stateful.StaticRule("RebuildScroll", 2, gen.Const(struct{}{}),
-			func(s S, _ struct{}) stepOutcome {
+		stateful.NoArgRule("RebuildScroll", 2,
+			func(s S) stepOutcome {
 				s.p.Update(s.rebuild, func(v int) int { return v + 1 })
 				s.tick(16 * time.Millisecond)
 				return stepOutcome{overscroll: s.anyOverscrolled()}
 			},
-			func(m *M, _ struct{}, out stepOutcome) error {
+			func(m *M, out stepOutcome) error {
 				m.hitOverscroll = m.hitOverscroll || out.overscroll
 				m.settled = false
 				return nil
 			}),
 
-		stateful.StaticRule("SettleClock", 3, gen.Const(struct{}{}),
-			func(s S, _ struct{}) stepOutcome {
+		stateful.NoArgRule("SettleClock", 3,
+			func(s S) stepOutcome {
 				s.settleAll()
 				return stepOutcome{settled: true}
 			},
-			func(m *M, _ struct{}, _ stepOutcome) error {
+			func(m *M, _ stepOutcome) error {
 				m.hitSettle = true
 				m.settled = true
 				return nil
