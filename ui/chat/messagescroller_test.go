@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ggstaxx/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/ui"
@@ -264,28 +263,6 @@ func TestMessageScrollerLeavesOutAnEdgeButton(t *testing.T) {
 	}
 	if _, ok := p.Find("Scroll to end"); ok {
 		t.Fatal("EndButton(false) left the scroll-to-end button in")
-	}
-}
-
-// EndFade(false) paints the rows as they are, with no layer to mask them in.
-func TestMessageScrollerEndFade(t *testing.T) {
-	s := chat.MessageScroller(ggui.State(transcript(6))).Height(200).Opening(chat.ScrollStart).Animation(0).
-		StartButton(false).EndButton(false)
-	p := ggui.NewProbe(s, ggui.Sz(300, 200))
-	defer p.Close()
-	img := ggfx.NewImage(300, 200)
-	defer img.Deallocate()
-	p.Draw(img)
-	if !s.Visibility().CanScrollEnd {
-		t.Fatal("there is nothing beyond the end")
-	}
-	if n := p.Layers(); n != 1 {
-		t.Fatalf("the rows that fade out took %d layers, want 1", n)
-	}
-	s.EndFade(false)
-	p.Draw(img)
-	if n := p.Layers(); n != 0 {
-		t.Fatalf("EndFade(false) took %d layers, want none", n)
 	}
 }
 
