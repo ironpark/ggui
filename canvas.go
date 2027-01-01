@@ -1104,15 +1104,19 @@ func (c *Canvas) FocusStale() bool {
 // HitID: the opener of a popup, focused again as the popup closes. It
 // looks among the key regions painted so far this frame, so a container
 // asks it after painting where h would be, and reports whether it found
-// one.
+// one. Focus asked for by code or by what was painted before, as a menu's
+// action does that opens a field, is not taken from where it goes.
 func (c *Canvas) RestoreFocus(h KeyHandler) bool {
 	if c == nil || h == nil {
 		return false
 	}
 	id := idOf(h)
-	for _, hit := range c.fs().hits {
+	f := c.fs()
+	for _, hit := range f.hits {
 		if hit.key != nil && (xutil.Same(hit.key, h) || id != nil && xutil.Same(hit.id, id)) {
-			c.RequestFocus(hit.key)
+			if f.focusRequest == nil {
+				c.RequestFocus(hit.key)
+			}
 			return true
 		}
 	}
@@ -1588,14 +1592,15 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 // trimToClip cuts a region's rect and reach to the Canvas's clip. It
 // reports whether the region stays registered: one clipped away entirely
 // is dropped, unless it carries a key, which keeps its origin with no
-// area, so Tab can reach it and Reveal can scroll it into view.
+// area, so Tab can reach it and Reveal can scroll it into view, or is told
+// of what goes on inside it, where the focus may be.
 func (c *Canvas) trimToClip(h *hitRegion) bool {
 	if !c.clipped {
 		return true
 	}
 	h.rect = h.rect.Intersect(c.clip)
 	if h.rect.Empty() {
-		if h.key == nil {
+		if h.key == nil && !h.within {
 			return false
 		}
 		h.rect = Rect{Origin: h.full.Origin}

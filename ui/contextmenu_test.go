@@ -6,6 +6,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -323,5 +324,127 @@ func TestNestedContextMenuTabStopAroundLinear(t *testing.T) {
 	p.Type(ggui.Mods{}, ggui.KeyTab)
 	if n, _ := p.Semantics().Focused(); n.Name != "Innermost" {
 		t.Fatalf("second Tab focused %q, want Innermost (only stop)", n.Name)
+	}
+}
+
+// What an action of the menu focuses keeps the focus, which the menu gives
+// back to where it was only if nothing else asked for it.
+func TestContextMenuActionMovesTheFocus(t *testing.T) {
+	t.Parallel()
+	field := widget.TextInput(ggui.State("")).Name("Field")
+	gone := widget.TextInput(ggui.State("")).Name("Not shown")
+	menu := ui.ContextMenu(ui.Button("One", nil),
+		ui.MenuItem("Rename", func(ggui.UI) { ggui.RequestFocus(field) }),
+		ui.MenuItem("Elsewhere", func(ggui.UI) { ggui.RequestFocus(gone) }))
+	p := ggui.NewProbe(widget.Column(menu, field), ggui.Sz(320, 300))
+	defer p.Close()
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	p.Settle(time.Second)
+	if got := focusedName(t, p); got != "Field" {
+		t.Fatalf("the focus went to %q, not to the field the action asked for", got)
+	}
+	p.Type(ggui.Mods{Shift: true}, ggui.KeyTab)
+	p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
+	p.Type(ggui.Mods{}, ggui.KeyArrowDown, ggui.KeyEnter)
+	p.Settle(time.Second)
+	p.Frame()
+	if got := focusedName(t, p); got != "One" {
+		t.Fatalf("with nothing to take the focus it went to %q, not back to the button", got)
+	}
+}
+
+// mirrored paints its child twice, first as a picture that takes no input.
+type mirrored struct {
+	widgetseal.Impl
+	child ggui.Widget
+}
+
+func (m mirrored) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	return ggui.MeasureWidget(m.child, c, env)
+}
+
+func (m mirrored) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Inert().Paint(m.child, r)
+	dst.Paint(m.child, r)
+}
+
+// A paint that takes no input leaves the focus to the one that does.
+func TestContextMenuPaintedWithNoInputKeepsItsOpener(t *testing.T) {
+	t.Parallel()
+	p := ggui.NewProbe(mirrored{child: ui.ContextMenu(ui.Button("One", nil), ui.MenuItem("Act", nil))}, ggui.Sz(320, 300))
+	defer p.Close()
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Settle(time.Second)
+	if got := focusedName(t, p); got != "One" {
+		t.Fatalf("the focus is on %q, not back on the button", got)
+	}
+}
+
+// A menu built again in the frame it closes gives the focus back.
+func TestContextMenuRebuiltAsItCloses(t *testing.T) {
+	t.Parallel()
+	for _, disabled := range []bool{false, true} {
+		n := ggui.State(0)
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return ggui.View(n, func(v int) ggui.Widget {
+				return ui.ContextMenu(ui.Button("One", nil).Key("one"),
+					ui.MenuItem("Act", func(u ggui.UI) { u.Set(n, v+1) })).Key("menu").Disabled(disabled && v > 0)
+			})
+		}, ggui.Sz(320, 300))
+		p.Type(ggui.Mods{}, ggui.KeyTab)
+		p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
+		p.Type(ggui.Mods{}, ggui.KeyEnter)
+		if reactive.Peek(n) != 1 {
+			t.Fatal("the action did not run")
+		}
+		p.Settle(time.Second)
+		if got := focusedName(t, p); got != "One" {
+			t.Errorf("disabled %v: the focus is on %q, not back on the button", disabled, got)
+		}
+		p.Close()
+	}
+}
+
+// Shift+F10 is the nearest menu's: at a control scrolled out of view, and
+// where that menu has no entries.
+func TestContextMenuKeysAreTheNearestMenus(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		scroll float64
+		inner  []ui.MenuEntry
+		want   string
+	}{
+		{"in view", 0, []ui.MenuEntry{ui.MenuItem("Act", nil)}, "inner"},
+		{"out of view", 400, []ui.MenuEntry{ui.MenuItem("Act", nil)}, "inner"},
+		{"no entries", 0, nil, ""},
+	} {
+		btn := ui.Button("One", nil)
+		inner := ui.ContextMenuFunc(btn, func() []ui.MenuEntry { return c.inner })
+		outer := ui.ContextMenu(widget.Scroll(widget.Column(inner, widget.EmptyBox().Height(600))), ui.MenuItem("New", nil))
+		p := ggui.NewProbe(outer, ggui.Sz(320, 200))
+		p.Do(func(ggui.UI) { ggui.RequestFocus(btn) })
+		p.Frame()
+		if got := focusedName(t, p); got != "One" {
+			t.Fatalf("%s: the focus is on %q", c.name, got)
+		}
+		p.ScrollPixels(ggui.Pt(100, 100), ggui.Pt(0, -c.scroll), ggui.Mods{})
+		p.Frame()
+		p.Type(ggui.Mods{Shift: true}, ggui.KeyF10)
+		got := ""
+		if inner.Popup().IsOpen() {
+			got = "inner"
+		}
+		if outer.Popup().IsOpen() {
+			got += "outer"
+		}
+		if got != c.want {
+			t.Errorf("%s: Shift+F10 opened %q, want %q", c.name, got, c.want)
+		}
+		p.Close()
 	}
 }
