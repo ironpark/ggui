@@ -173,6 +173,21 @@ const (
 	strictDrawText
 )
 
+// Check before RGBA: even a token whose fallback is transparent is a bug.
+// Origin skips internal helpers and forwarding methods to name the caller.
+func checkPaintColor(col color.Color) {
+	if reactive.Debug && IsEnvColor(col) {
+		panic(fmt.Sprintf("ggui: unresolved EnvColor %T at %s; use ResolveColor before drawing", col, reactive.Origin()))
+	}
+}
+
+// skipPaintColor applies only to source-over drawing. Copying a transparent
+// source (in particular clearing an underlay hole) still changes the target.
+func skipPaintColor(col color.Color) bool {
+	checkPaintColor(col)
+	return col == nil || isZeroAlpha(col)
+}
+
 func packColorRGBA(col color.Color) uint64 {
 	if col == nil {
 		return 0
@@ -186,7 +201,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 		return
 	}
 	f := c.fs()
-	if !f.strict.capture {
+	if !f.strict.capture || skipPaintColor(col) {
 		return
 	}
 	win := c.toWindow(r)

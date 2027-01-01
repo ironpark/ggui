@@ -207,15 +207,15 @@ func (c *Canvas) Shadow(r Rect, radius float64, s ShadowStyle) {
 
 // ShadowRounded is Shadow with a radius for each corner.
 func (c *Canvas) ShadowRounded(r Rect, k Corners, s ShadowStyle) {
-	if c == nil || c.Image == nil || s.Color == nil {
-		return
-	}
-	if _, _, _, alpha := s.Color.RGBA(); alpha == 0 {
+	if c == nil || skipPaintColor(s.Color) {
 		return
 	}
 	// Seen or not, the shadow is where the widget painting draws, as far
 	// past r as it spreads and blurs.
 	c.drew(Rct(r.Origin.Add(s.Offset), r.Size), max(s.Spread, 0)+max(s.Blur, 0)+1)
+	if c.Image == nil {
+		return
+	}
 	f, ok := c.shadowGeometry(r, k, s)
 	if !ok {
 		return

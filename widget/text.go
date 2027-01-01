@@ -85,42 +85,6 @@ func (t *TextWidget) lineStyles(line string) []paragraph.LineStyle {
 	return []paragraph.LineStyle{{Start: 0, End: len(line), Style: st}}
 }
 
-// paintBidi draws line i in visual order, aligned at align in r, and
-// reports whether it did; a line that needs no reordering is left to the
-// caller.
-func (t *TextWidget) paintBidi(batch *text.GlyphBatch, dst *ggui.Canvas, img *ggfx.Image, i int, r ggui.Rect, align float64, col color.Color, radians float64) bool {
-	if t.bidi == nil || i >= len(t.bidi.lines) || t.bidi.lines[i] == nil {
-		return false
-	}
-	ps, line := t.bidi.lines[i], t.lines[i]
-	bidiScale := sanitizeScale(t.bidi.key.scale)
-	scale := sanitizeScale(dst.Scale())
-	lw := paragraph.Width(ps) / bidiScale
-	x := r.Origin.X + (r.Size.W-lw)*align
-	y := t.lineY(r, i)
-	if line != "" && lw > 0 {
-		lineBox := ggui.Rct(ggui.Pt(x, y), ggui.Sz(lw, t.spacing()))
-		if radians != 0 {
-			lineBox = rotatedAABB(lineBox, r.Center(), radians)
-		}
-		dst.NoteLoopCover(lineBox, col)
-	}
-	baseline := t.faceAt(scale).Metrics().HAscent
-	placeFn := func(op *text.DrawOptions) { op.GeoM.Translate(x*scale, y*scale) }
-	if radians != 0 {
-		center := r.Center()
-		placeFn = func(op *text.DrawOptions) {
-			op.GeoM.Translate((x-center.X)*scale, (y-center.Y)*scale)
-			op.GeoM.Rotate(radians)
-			op.GeoM.Translate(center.X*scale, center.Y*scale)
-		}
-	}
-	paragraph.DrawBatch(batch, img, &t.bidi.pieceOp, paragraph.DrawSpec{
-		S: line, Pieces: ps, Styles: t.bidi.styles[i], Scale: scale / bidiScale, Baseline: baseline,
-	}, func(int) color.Color { return col }, placeFn)
-	return true
-}
-
 // PaintRotated paints already-laid-out text clockwise around the center of r.
 // It uses the regular glyph cache without allocating an intermediate image.
 // Layout is unchanged; the caller reserves space for the rotated bounds.
@@ -868,14 +832,24 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 	if col == nil {
 		col = xutil.Pick(t.style.Color != nil && !ggui.IsEnvColor(t.style.Color), t.style.Color, t.current().Color)
 	}
-	if t.value != "" {
-		dst.RecordStrictText(drawn, col, t.value)
+	if dst == nil || t.value == "" {
+		return
+	}
+	dst.RecordStrictText(drawn, col, t.value)
+	if t.rich != nil {
+		t.layoutLines(t.rich.maxW, t.rich.env, sanitizeScale(dst.Scale()))
 	}
 	eff := t.activeEffects()
-	if eff.active() && t.value != "" {
-		if t.rich != nil && dst != nil {
-			t.layoutLines(t.rich.maxW, t.rich.env, sanitizeScale(dst.Scale()))
-		}
+	// Transparent effects leave a plain fill. A transparent fill can
+	// still have a visible outline, gradient or shadow.
+	if !visibleTextColor(eff.outlineColor) {
+		eff.outlineColor = nil
+	}
+	if !visibleTextColor(eff.shadow.Color) {
+		eff.shadow = ggui.ShadowStyle{}
+	}
+	fill := visibleTextColor(col)
+	if eff.active() {
 		align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
 		gw, gh := t.natural.W, t.natural.H
 		if !(gw > 0) || !(gh > 0) {
@@ -890,6 +864,12 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 		}
 		overhang := max(4.0, t.current().Size*0.35)
 		extraCull := max(eff.outlineWidth, max(eff.shadow.Spread, 0)+1.5*max(eff.shadow.Blur, 0)) + max(math.Abs(eff.shadow.Offset.X), math.Abs(eff.shadow.Offset.Y))
+		var paintFill func(*ggfx.Image)
+		if fill {
+			paintFill = func(img *ggfx.Image) {
+				t.drawLinesInto(dst, img, r, radians, col, text.GlyphsAll, 0, true)
+			}
+		}
 		paintTextEffectsBridge(
 			dst,
 			bounds,
@@ -904,47 +884,30 @@ func (t *TextWidget) paintLines(dst *ggui.Canvas, r ggui.Rect, radians float64) 
 				if mono {
 					filter = text.GlyphsMonochrome
 				}
-				return t.drawLinesInto(dst, img, r, radians, color.White, filter, extraCull)
+				return t.drawLinesInto(dst, img, r, radians, color.White, filter, extraCull, true)
 			},
 			func(img *ggfx.Image) {
-				t.drawLinesInto(dst, img, r, radians, color.White, text.GlyphsColorOnly, extraCull)
+				t.drawLinesInto(dst, img, r, radians, color.White, text.GlyphsColorOnly, extraCull, true)
 			},
-			func(img *ggfx.Image) {
-				t.drawLinesInto(dst, img, r, radians, col, text.GlyphsAll, 0)
-			},
+			paintFill,
 		)
 		return
 	}
-	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
-		if dst != nil && t.value != "" && len(t.lines) > 0 {
-			align := xutil.Pick(t.alignSet, t.align, startAlign(t.dir()))
-			center := r.Center()
-			sp := t.spacing()
-			for i, line := range t.lines {
-				if line == "" || i >= len(t.widths) || !(t.widths[i] > 0) {
-					continue
-				}
-				x := r.Origin.X + (r.Size.W-t.widths[i])*align
-				lineBox := ggui.Rct(ggui.Pt(x, t.lineY(r, i)), ggui.Sz(t.widths[i], sp))
-				if radians != 0 {
-					lineBox = rotatedAABB(lineBox, center, radians)
-				}
-				dst.NoteLoopCover(lineBox, col)
-			}
-		}
-		return
+	if fill {
+		t.drawLinesInto(dst, dst.Image, r, radians, col, text.GlyphsAll, 0, false)
 	}
-	t.drawLinesInto(dst, dst.Image, r, radians, col, text.GlyphsAll, 0)
 }
 
-func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rect, radians float64, col color.Color, filter text.GlyphFilter, extraCull float64) bool {
-	if dst == nil || img == nil || img.Bounds().Empty() {
+func visibleTextColor(col color.Color) bool {
+	if col == nil {
 		return false
 	}
+	_, _, _, a := col.RGBA()
+	return a != 0
+}
+
+func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rect, radians float64, col color.Color, filter text.GlyphFilter, extraCull float64, effectPass bool) bool {
 	scale := sanitizeScale(dst.Scale())
-	if t.rich != nil {
-		t.layoutLines(t.rich.maxW, t.rich.env, scale)
-	}
 	st, gen := t.engine()
 	var face text.Face
 	cachedGlyphs := t.glyphScale == scale && t.glyphGen == gen && t.glyphFace != nil && len(t.glyphs) == len(t.lines)
@@ -971,8 +934,14 @@ func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rec
 	defer batch.Flush(img)
 	for i := firstLine; i < lastLine; i++ {
 		line := t.lines[i]
+		if line == "" {
+			continue
+		}
 		lw := t.widths[i]
-		if align != 0 && scale != t.wrapped.scale {
+		bidi := t.bidi != nil && i < len(t.bidi.lines) && t.bidi.lines[i] != nil
+		if bidi {
+			lw = paragraph.Width(t.bidi.lines[i]) / sanitizeScale(t.bidi.key.scale)
+		} else if align != 0 && scale != t.wrapped.scale {
 			if face == nil {
 				face = faceOf(st, scale)
 			}
@@ -980,13 +949,21 @@ func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rec
 		}
 		x := r.Origin.X + (r.Size.W-lw)*align
 		y := t.lineY(r, i)
-		// A line's glyphs can reach past its box, by an accent, a tall
-		// emoji or a long tail, by up to a line more (plus effect reach).
-		if upright && !dst.Draws(ggui.Rct(ggui.Pt(x, y), ggui.Sz(max(r.Size.W, lw), t.spacing())), t.spacing()+extraCull) {
-			continue
+		lineBox := ggui.Rct(ggui.Pt(x, y), ggui.Sz(lw, t.spacing()))
+		if !upright {
+			lineBox = rotatedAABB(lineBox, center, radians)
 		}
-		if t.paintBidi(&batch, dst, img, i, r, align, col, radians) {
-			continue
+		// An accent, tall emoji or long tail can reach a line beyond the
+		// box. Effect passes already accounted for the whole composite.
+		if effectPass {
+			if upright && !dst.Shows(lineBox.Grow(t.spacing()+extraCull+1/scale)) {
+				continue
+			}
+		} else {
+			dst.NoteLoopCover(lineBox, col)
+			if !dst.Draws(lineBox, t.spacing()) {
+				continue
+			}
 		}
 		op.GeoM.Reset()
 		if upright {
@@ -996,15 +973,14 @@ func (t *TextWidget) drawLinesInto(dst *ggui.Canvas, img *ggfx.Image, r ggui.Rec
 			op.GeoM.Rotate(radians)
 			op.GeoM.Translate(center.X*scale, center.Y*scale)
 		}
-		if line == "" {
+		if bidi {
+			paragraph.DrawBatch(&batch, img, &t.bidi.pieceOp, paragraph.DrawSpec{
+				S: line, Pieces: t.bidi.lines[i], Styles: t.bidi.styles[i],
+				Scale: scale / sanitizeScale(t.bidi.key.scale), Baseline: t.faceAt(scale).Metrics().HAscent,
+			}, func(int) color.Color { return col }, func(piece *text.DrawOptions) {
+				piece.GeoM.Concat(op.GeoM)
+			})
 			continue
-		}
-		if lw > 0 {
-			lineBox := ggui.Rct(ggui.Pt(x, y), ggui.Sz(lw, t.spacing()))
-			if !upright {
-				lineBox = rotatedAABB(lineBox, center, radians)
-			}
-			dst.NoteLoopCover(lineBox, col)
 		}
 		if cachedGlyphs {
 			if len(t.glyphs[i]) > 0 {

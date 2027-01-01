@@ -171,6 +171,21 @@ func (g Gradient) Resolve(env Env) Gradient {
 	return g
 }
 
+// visible checks every stop in debug builds, even after finding a visible
+// one. Only the non-nil stops that fit in the device gradient contribute.
+func (g Gradient) visible() bool {
+	visible := false
+	n := 0
+	for _, s := range g.stops {
+		checkPaintColor(s.Color)
+		if s.Color != nil && n < render.MaxStops {
+			visible = visible || !isZeroAlpha(s.Color)
+			n++
+		}
+	}
+	return visible
+}
+
 // device returns g placed over the logical Rect r on c, in Image pixels.
 func (g Gradient) device(c *Canvas, r Rect) render.Gradient {
 	out := render.Gradient{Kind: int(g.kind)}
@@ -210,11 +225,11 @@ func (c *Canvas) FillGradientRoundRect(r Rect, radius float64, g Gradient) {
 // FillGradientRounded is FillGradientRoundRect with a radius for each
 // corner.
 func (c *Canvas) FillGradientRounded(r Rect, k Corners, g Gradient) {
-	if c == nil || g.IsZero() || r.Empty() {
+	if c == nil || !g.visible() || r.Empty() {
 		return
 	}
 	c.noteCover(r, nil)
-	if c.Image == nil || !c.visiblePaintBounds(r, 0) {
+	if !c.visiblePaintBounds(r, 0) {
 		return
 	}
 	d := g.device(c, r)
@@ -228,10 +243,13 @@ func (c *Canvas) FillGradientRounded(r Rect, k Corners, g Gradient) {
 // FillPathGradient it fills through a coverage mask kept on the path, rebuilt
 // only when the path, bounds or scale change.
 func (c *Canvas) FillGradientPath(path *Path, bounds Rect, g Gradient) {
-	if c == nil || c.Image == nil || path == nil || g.IsZero() || bounds.Empty() || !c.visiblePaintBounds(bounds, 0) {
+	if c == nil || !g.visible() || path == nil || bounds.Empty() {
 		return
 	}
 	c.noteCover(bounds, nil)
+	if !c.visiblePaintBounds(bounds, 0) {
+		return
+	}
 	mask, at, ok := path.coverage(c, bounds)
 	if !ok {
 		return

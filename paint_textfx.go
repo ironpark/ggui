@@ -19,14 +19,6 @@ func init() {
 	bridge.PaintTextEffects = paintTextEffects
 }
 
-func colorAlpha(c color.Color) uint32 {
-	if c == nil {
-		return 0
-	}
-	_, _, _, a := c.RGBA()
-	return a
-}
-
 // paintTextEffects composites glyph-level shadow/glow, circular outline, and
 // gradient fill onto c using c's pooled offscreen layers and partial-paint
 // damage tracking.
@@ -43,14 +35,14 @@ func paintTextEffects(
 	paintColorOnly func(img *ggfx.Image),
 	paintFill func(img *ggfx.Image),
 ) {
-	hasOutline := outlineWidth > 0 && isFinite(outlineWidth) && outlineColor != nil && colorAlpha(outlineColor) > 0
+	hasOutline := outlineWidth > 0 && isFinite(outlineWidth) && !skipPaintColor(outlineColor)
 	if hasOutline {
 		outlineWidth = min(outlineWidth, maxTextOutlineLogical)
 	} else {
 		outlineWidth = 0
 	}
 
-	hasShadow := shadow.Color != nil && colorAlpha(shadow.Color) > 0 &&
+	hasShadow := !skipPaintColor(shadow.Color) &&
 		isFinite(shadow.Offset.X) && isFinite(shadow.Offset.Y) &&
 		isFinite(shadow.Blur) && isFinite(shadow.Spread)
 	var shadowBlur, shadowSpread float64
@@ -59,9 +51,13 @@ func paintTextEffects(
 		shadowSpread = min(max(shadow.Spread, 0), maxTextOutlineLogical)
 	}
 
-	hasGradient := !gradient.IsZero()
+	hasGradient := gradient.visible()
+	if !gradient.IsZero() {
+		// Even a transparent gradient replaces the solid fill.
+		paintFill = nil
+	}
 	if !hasGradient && !hasOutline && !hasShadow {
-		if c != nil && c.Image != nil && !c.Image.Bounds().Empty() && paintFill != nil {
+		if c != nil && paintFill != nil && c.visibleTextInk(bounds) {
 			paintFill(c.Image)
 		}
 		return
@@ -80,29 +76,23 @@ func paintTextEffects(
 		shadowReach = shadowSpread + 1.5*shadowBlur + 1
 	}
 
-	if c != nil {
-		c.drew(base, 0)
-		c.noteLoopCover(base, nil)
-		if hasOutline {
-			c.drew(base, outlineReach)
-			c.noteLoopCover(base.Grow(outlineReach), outlineColor)
-		}
-		if hasShadow {
-			shadowBox := Rct(base.Origin.Add(shadow.Offset), base.Size)
-			c.drew(shadowBox, shadowReach)
-			c.noteLoopCover(shadowBox.Grow(shadowReach), shadow.Color)
-		}
-	}
-
-	if c == nil || c.Image == nil || c.Image.Bounds().Empty() {
+	if c == nil {
 		return
 	}
-
-	visRect := base.Grow(outlineReach)
-	if hasShadow {
-		visRect = visRect.Union(Rct(base.Origin.Add(shadow.Offset), base.Size).Grow(shadowReach))
+	// Account for the composite once. Mask and fill passes only submit
+	// glyphs on the GPU, so they must not contribute additional coverage.
+	visible := false
+	if hasOutline || hasGradient || paintFill != nil {
+		visible = c.visibleTextInk(base.Grow(outlineReach))
 	}
-	if !c.visiblePaintBounds(visRect, 0) {
+	if hasShadow {
+		shadowBox := Rct(base.Origin.Add(shadow.Offset), base.Size)
+		// Record the shadow even if the fill is already visible.
+		if c.visibleTextInk(shadowBox.Grow(shadowReach)) {
+			visible = true
+		}
+	}
+	if !visible {
 		return
 	}
 
