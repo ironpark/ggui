@@ -66,6 +66,10 @@ func (s *SliderWidget) HitID() any { return s.inter.HitID() }
 func (s *SliderWidget) Adopt(prev any) {
 	if p, ok := prev.(*SliderWidget); ok {
 		s.inter.Adopt(&p.inter)
+		s.pointer = p.pointer
+		if !p.rect.Empty() {
+			s.rect = p.rect
+		}
 		return
 	}
 	s.inter.Adopt(prev)
@@ -116,17 +120,23 @@ func (s *SliderWidget) Vertical() *SliderWidget {
 // OnChange fires with the new value after a drag or key press moved it.
 func (s *SliderWidget) OnChange(fn func(float64)) *SliderWidget { s.onChange = fn; return s }
 
-// set stores v, clamped to the range, and reports the change.
-func (s *SliderWidget) set(v float64) {
+// set stores v, clamped to the range, and reports whether the value changed.
+func (s *SliderWidget) set(v float64) bool {
 	if math.IsNaN(v) {
-		return
+		return false
 	}
 	lo, hi := min(s.min, s.max), max(s.min, s.max)
 	v = clamp(v, lo, hi)
-	if s.step > 0 && v != s.min && v != s.max {
+	if s.step > 0 && !math.IsInf(s.step, 0) && !math.IsNaN(s.step) && v != s.min && v != s.max {
 		v = s.min + math.Round((v-s.min)/s.step)*s.step
 	}
-	setChanged(s.value, clamp(v, lo, hi), s.onChange)
+	if math.IsNaN(v) {
+		return false
+	}
+	v = clamp(v, lo, hi)
+	before := reactive.Peek(s.value)
+	setChanged(s.value, v, s.onChange)
+	return v != before
 }
 
 // OnCommit fires with the value when a drag ends or a key press moved it,
@@ -183,17 +193,20 @@ func (s *SliderWidget) Act(a ggui.SemanticsAction) bool {
 		return false
 	}
 	step := sliderKeyStep(s.step, s.min, s.max)
+	var moved bool
 	switch a.Kind {
 	case ggui.ActionIncrement:
-		s.set(reactive.Peek(s.value) + step)
+		moved = s.set(reactive.Peek(s.value) + step)
 	case ggui.ActionDecrement:
-		s.set(reactive.Peek(s.value) - step)
+		moved = s.set(reactive.Peek(s.value) - step)
 	case ggui.ActionSetValue:
-		s.set(a.Num)
+		moved = s.set(a.Num)
 	default:
 		return false
 	}
-	s.commit()
+	if moved {
+		s.commit()
+	}
 	return true
 }
 
@@ -290,12 +303,14 @@ func (s *SliderWidget) HandleKey(ev ggui.KeyEvent) {
 	ev = controlkit.DirectionalKey(ev, s.rtl && !s.vertical)
 	switch ev.Key {
 	case ggui.KeyHome:
-		s.set(s.min)
-		s.commit()
+		if s.set(s.min) {
+			s.commit()
+		}
 		return
 	case ggui.KeyEnd:
-		s.set(s.max)
-		s.commit()
+		if s.set(s.max) {
+			s.commit()
+		}
 		return
 	case ggui.KeyArrowLeft, ggui.KeyArrowDown, ggui.KeyPageDown:
 		step = -step
@@ -303,8 +318,20 @@ func (s *SliderWidget) HandleKey(ev ggui.KeyEvent) {
 	default:
 		return
 	}
-	s.set(reactive.Peek(s.value) + step)
-	s.commit()
+	if s.set(reactive.Peek(s.value) + step) {
+		s.commit()
+	}
+}
+
+// hitContains reports whether pos falls on the slider's track or extended thumb grab area.
+func (s *SliderWidget) hitContains(pos ggui.Point) bool {
+	if s.rect.Contains(pos) {
+		return true
+	}
+	if s.rect.Empty() {
+		return false
+	}
+	return s.geometry().knobReach(s.fraction(), themeOrDefault(s.theme).Space).Contains(pos)
 }
 
 // CaptureTouchDrag keeps slider gestures from being taken by a parent scroll.
@@ -446,7 +473,7 @@ func sliderTone(t *theme.Theme, c color.Color, inert bool) color.Color {
 // sliderKeyStep is the distance one arrow key moves: step, or a hundredth
 // of the range when there is none.
 func sliderKeyStep(step, lo, hi float64) float64 {
-	if step > 0 {
+	if step > 0 && !math.IsInf(step, 0) && !math.IsNaN(step) {
 		return step
 	}
 	return math.Abs(hi-lo) / 100

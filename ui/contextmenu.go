@@ -262,8 +262,11 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 // Paint implements ggui.Widget.
 func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	th := themeOrDefault(c.theme)
-	if !c.Popup().IsOpen() && c.menu.sub != nil {
-		c.menu.closeSub()
+	if !c.Popup().IsOpen() {
+		c.menu.releaseSliders()
+		if c.menu.sub != nil {
+			c.menu.closeSub()
+		}
 	}
 	c.rect = r
 	if !c.inter.IsInert() {

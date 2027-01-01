@@ -104,6 +104,7 @@ func (m *MenuWidget) Disabled(v bool) *MenuWidget {
 // hide closes any open submenus and hides m's popup.
 func (m *MenuWidget) hide() {
 	m.refocus = false
+	m.releaseSliders()
 	m.closeSub()
 	if m.popup != nil {
 		m.popup.Hide()
@@ -392,6 +393,7 @@ func (m *MenuWidget) toggle() {
 		m.hide()
 		return
 	}
+	m.releaseSliders()
 	m.closeSub()
 	m.current, m.hover = -1, -1
 	m.search.clear()
@@ -436,8 +438,11 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (m *MenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if !m.popup.IsOpen() && m.sub != nil {
-		m.closeSub()
+	if !m.popup.IsOpen() {
+		m.releaseSliders()
+		if m.sub != nil {
+			m.closeSub()
+		}
 	}
 	dst.Paint(m.popup, r)
 }
@@ -554,11 +559,15 @@ func (m *MenuWidget) jumpFirst() {
 // Owners that show the panel through their own popup call it in place of
 // toggle.
 func (m *MenuWidget) reopen(first bool) {
+	m.releaseSliders()
 	m.closeSub()
 	m.hover, m.current = -1, -1
 	m.search.clear()
 	for _, it := range m.items {
 		it.inter.Sync()
+		if it.slider != nil {
+			it.slider.inter.Sync()
+		}
 	}
 	if first {
 		m.jumpFirst()
@@ -606,6 +615,7 @@ func (m *MenuWidget) leaf() *MenuWidget {
 // closeSub closes the submenu m is showing, and the ones inside it.
 func (m *MenuWidget) closeSub() {
 	if it := m.sub; it != nil {
+		it.sub.releaseSliders()
 		it.sub.closeSub()
 		it.subPopup.Hide()
 	}
@@ -671,7 +681,9 @@ func (m *MenuWidget) key(ev ggui.KeyEvent) bool {
 	leaf := m.leaf()
 	switch {
 	case leaf.slides() && (ev.Key == ggui.KeyArrowLeft || ev.Key == ggui.KeyArrowRight):
+		leaf.pointed, leaf.hover = false, -1
 		leaf.items[leaf.current].slider.HandleKey(ev)
+		m.took = ggui.FrameTime()
 		return true
 	case ev.Key == ggui.KeyEscape, ev.Key == ggui.KeyArrowLeft:
 		if leaf == m {
@@ -700,6 +712,9 @@ func (m *MenuWidget) key(ev ggui.KeyEvent) bool {
 // pointAt moves the highlight to the row the pointer came to, and notes
 // when, for the submenu that opens or closes once it has rested there.
 func (m *MenuWidget) pointAt(i int) {
+	if m.root().sliding() {
+		return
+	}
 	m.current, m.pointed = i, true
 	if p := m.parent; p != nil && p.menu != nil {
 		// The pointer is inside this submenu: the row it opened from keeps
@@ -738,6 +753,9 @@ func (m *MenuWidget) pointLeft(it *menuItemWidget) {
 // settle acts on a pointer that has rested on a row: the row's submenu
 // opens and any other closes.
 func (m *MenuWidget) settle() {
+	if m.root().sliding() {
+		return
+	}
 	if m.hover < 0 || m.hover >= len(m.items) {
 		return
 	}
@@ -761,10 +779,23 @@ func (m *MenuWidget) settle() {
 // adoptState carries keyboard highlight, pointer motion, and any open submenu
 // chain from p onto a rebuilt menu m.
 func (m *MenuWidget) adoptState(p *MenuWidget) {
-	m.current = p.current
-	if m.current >= len(m.items) {
-		m.current = -1
+	if m == p {
+		return
 	}
+	cur := -1
+	if p.current >= 0 && p.current < len(p.items) {
+		if key := p.items[p.current].explicitKey; key != nil {
+			for i, it := range m.items {
+				if property.Same(it.explicitKey, key) {
+					cur = i
+					break
+				}
+			}
+		} else if p.current < len(m.items) {
+			cur = p.current
+		}
+	}
+	m.current = cur
 	m.pointed = p.pointed
 	m.search = p.search
 	m.motion = p.motion

@@ -671,6 +671,7 @@ func TestEntryTypesAreNotWidgets(t *testing.T) {
 		{"MenuCheckEntry", reflect.TypeFor[ui.MenuCheckEntry]()},
 		{"MenuRadioEntry", reflect.TypeFor[ui.MenuRadioEntry[int]]()},
 		{"MenuRadioGroupEntry", reflect.TypeFor[ui.MenuRadioGroupEntry[int]]()},
+		{"MenuSliderEntry", reflect.TypeFor[ui.MenuSliderEntry]()},
 		{"CommandEntry", reflect.TypeFor[ui.CommandEntry]()},
 		{"SidebarEntry", reflect.TypeFor[ui.SidebarEntry]()},
 		{"AccordionEntry", reflect.TypeFor[ui.AccordionEntry]()},
@@ -689,6 +690,7 @@ func TestEntryTypesAreNotWidgets(t *testing.T) {
 	// Verify every MenuEntry constructor produces a MenuEntry that is NOT a ggui.Widget.
 	checkState := ggui.State(false)
 	radioState := ggui.State("a")
+	sliderState := ggui.State(0.0)
 	menuConstructors := []struct {
 		name string
 		val  any
@@ -700,6 +702,7 @@ func TestEntryTypesAreNotWidgets(t *testing.T) {
 		{"MenuCheck", ui.MenuCheck("Grid", checkState)},
 		{"MenuRadio", ui.MenuRadio("Alpha", radioState, "a")},
 		{"MenuRadioGroup", ui.MenuRadioGroup(radioState, "a", "b")},
+		{"MenuSlider", ui.MenuSlider("Volume", sliderState, 0, 100)},
 	}
 	for _, tc := range menuConstructors {
 		rt := reflect.TypeOf(tc.val)
@@ -982,6 +985,7 @@ func TestFluentSettersReturnConcreteReceiver(t *testing.T) {
 		reflect.TypeFor[ui.MenuCheckEntry](),
 		reflect.TypeFor[ui.MenuRadioEntry[int]](),
 		reflect.TypeFor[ui.MenuRadioGroupEntry[int]](),
+		reflect.TypeFor[ui.MenuSliderEntry](),
 		reflect.TypeFor[ui.CommandEntry](),
 		reflect.TypeFor[ui.SidebarEntry](),
 		reflect.TypeFor[ui.AccordionEntry](),
@@ -1203,6 +1207,10 @@ func TestConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 		{"MenuRadio(typed-nil)", func() { _ = ui.MenuRadio("A", nilInt, 1) }},
 		{"MenuRadioGroup(nil)", func() { _ = ui.MenuRadioGroup[int](nil, 1, 2) }},
 		{"MenuRadioGroup(typed-nil)", func() { _ = ui.MenuRadioGroup[int](nilInt, 1, 2) }},
+		{"MenuSlider(nil)", func() { _ = ui.MenuSlider("Volume", nil, 0, 100) }},
+		{"MenuSlider(typed-nil)", func() { _ = ui.MenuSlider("Volume", nilFloat, 0, 100) }},
+		{"MenuSliderEntry.BindDisabled(nil)", func() { _ = ui.MenuSlider("Volume", ggui.State(0.0), 0, 100).BindDisabled(nil) }},
+		{"MenuSliderEntry.BindName(nil)", func() { _ = ui.MenuSlider("Volume", ggui.State(0.0), 0, 100).BindName(nil) }},
 	}
 
 	for _, tc := range cases {

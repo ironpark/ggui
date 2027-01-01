@@ -167,11 +167,17 @@ func (b *MenubarWidget) Adopt(prev any) {
 func (b *MenubarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	th := themeOrDefault(b.theme)
 	if !b.popup.IsOpen() {
-		if b.active >= 0 && b.active < len(b.menus) && b.menus[b.active].sub != nil {
-			b.menus[b.active].closeSub()
+		if b.active >= 0 && b.active < len(b.menus) {
+			b.menus[b.active].releaseSliders()
+			if b.menus[b.active].sub != nil {
+				b.menus[b.active].closeSub()
+			}
 		}
-		if b.shown >= 0 && b.shown < len(b.menus) && b.menus[b.shown].sub != nil {
-			b.menus[b.shown].closeSub()
+		if b.shown >= 0 && b.shown < len(b.menus) {
+			b.menus[b.shown].releaseSliders()
+			if b.menus[b.shown].sub != nil {
+				b.menus[b.shown].closeSub()
+			}
 		}
 	}
 	if b.compact {
@@ -440,6 +446,9 @@ func (t menubarTarget) HandlePointer(e ggui.PointerEvent) bool {
 		}
 		return true
 	case ggui.PointerMove:
+		if active := t.b.activeMenu(); active != nil && active.sliding() {
+			return true
+		}
 		if t.b.motion.Drifted(e.Pos) && t.b.popup.IsOpen() && t.b.active != t.i {
 			t.b.open(t.i, false)
 			t.b.hoverSwitched, t.b.hoverSwitchedAt = t.i, ggui.FrameTime()

@@ -112,6 +112,11 @@ func (e MenuSliderEntry) toMenuWidgets() []ggui.Widget {
 	it := newMenuItem(e.label, nil)
 	it.stay = true
 	it.slider = Slider(e.value, e.lo, e.hi).Step(e.step).LargeStep(e.largeStep).OnChange(e.onChange).OnCommit(e.onCommit)
+	if e.disabledBind != nil {
+		it.slider.BindDisabled(e.disabledBind)
+	} else if e.disabled {
+		it.slider.Disabled(true)
+	}
 	it.inter.Role = ggui.RoleSlider
 	applyMenuRowOpts(it, "", icons.Spec{}, nil, e.inset, false, e.disabled, e.disabledBind, e.name, e.nameSet, e.nameBind, e.key)
 	return []ggui.Widget{it}
@@ -122,19 +127,36 @@ func (e MenuSliderEntry) toMenuWidgets() []ggui.Widget {
 type menuSliderHit struct{ *menuItemWidget }
 
 // CaptureDrag implements ggui.DragCapturer.
-func (h menuSliderHit) CaptureDrag() bool { return h.slider.CaptureDrag() }
+func (h menuSliderHit) CaptureDrag() bool { return !h.inter.IsInert() && h.slider.inter.Pressed }
 
 // CaptureTouchDrag implements ggui.TouchDragCapturer.
-func (h menuSliderHit) CaptureTouchDrag() bool { return h.slider.CaptureTouchDrag() }
+func (h menuSliderHit) CaptureTouchDrag() bool { return !h.inter.IsInert() && h.slider.inter.Pressed }
 
 // HandlePointer implements ggui.PointerHandler: the row takes the highlight
 // as any other, and what is on the slider moves its value.
 func (h menuSliderHit) HandlePointer(ev ggui.PointerEvent) bool {
+	if h.inter.IsInert() {
+		h.slider.inter.Pressed = false
+		h.inter.Pressed = false
+		return false
+	}
 	took := h.menuItemWidget.HandlePointer(ev)
-	if s := h.slider; ev.Kind != ggui.PointerDown || s.rect.Contains(ev.Pos) {
+	s := h.slider
+	switch ev.Kind {
+	case ggui.PointerDown:
+		if !s.hitContains(ev.Pos) {
+			s.inter.Pressed = false
+			return took
+		}
+		return s.HandlePointer(ev) || took
+	case ggui.PointerDrag, ggui.PointerUp:
+		if !s.inter.Pressed {
+			return took
+		}
+		return s.HandlePointer(ev) || took
+	default:
 		return s.HandlePointer(ev) || took
 	}
-	return took
 }
 
 // Adopt implements ggui.Adopter.
@@ -148,7 +170,6 @@ func (h menuSliderHit) Adopt(prev any) {
 // layoutSlider measures the slider under a label w wide, in a row that has
 // inner for both.
 func (it *menuItemWidget) layoutSlider(w float64, inner ggui.Constraints, env ggui.Env) ggui.Size {
-	it.slider.inter.SetInert(it.inter.IsInert())
 	w = min(max(w, defaultStripe), inner.MaxW)
 	return it.slider.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, env)
 }
@@ -156,6 +177,33 @@ func (it *menuItemWidget) layoutSlider(w float64, inner ggui.Constraints, env gg
 // slides reports whether the highlighted row of m has a slider.
 func (m *MenuWidget) slides() bool {
 	return m.current >= 0 && m.current < len(m.items) && m.items[m.current].slider != nil && !m.items[m.current].inter.IsInert()
+}
+
+// sliding reports whether any slider in m or an open submenu is pressed.
+func (m *MenuWidget) sliding() bool {
+	for _, it := range m.items {
+		if it.slider != nil && it.slider.inter.Pressed {
+			return true
+		}
+	}
+	if shown := m.showing(); shown != nil {
+		return shown.sub.sliding()
+	}
+	return false
+}
+
+// releaseSliders clears active press state on all slider rows in m and its
+// submenus when a menu closes or reopens mid-drag.
+func (m *MenuWidget) releaseSliders() {
+	for _, it := range m.items {
+		it.inter.Pressed = false
+		if it.slider != nil {
+			it.slider.inter.Pressed = false
+		}
+		if it.sub != nil {
+			it.sub.releaseSliders()
+		}
+	}
 }
 
 // menuSliderGap is the space between a label and the slider under it.

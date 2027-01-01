@@ -284,7 +284,7 @@ the resulting `*ui.MenuWidget` triggers.
 | `ui.MenuCheck(label, checked)` | A row that toggles a `Binding[bool]` and shows a check at its right while it is true; choosing it leaves the menu open. |
 | `ui.MenuRadioGroup(value, options...)` | One row per option with a check on the one the binding holds; `.Format(fn)`, `.Inset()`. |
 | `ui.MenuSlider(label, value, lo, hi)` | A slider under its label, for a `Binding[float64]` such as a volume; Left and Right move the value of the highlighted row and the menu stays open. `.Step(s)`, `.LargeStep(s)`, `.OnCommit(fn)`. |
-| `ui.Submenu(label, entries...)` | A row that opens its entries as a submenu beside it, on hover, a click, or Right, Enter or Space; Left or Escape closes it alone. |
+| `ui.Submenu(label, entries...)` | A row that opens its entries as a submenu beside it, on hover, a click, or Right, Enter or Space; Left or Escape closes it alone (except Left on an active `MenuSlider` row, which adjusts the slider). |
 | `ui.MenuSeparator()` | A line between groups of entries. |
 
 Menus, selects and comboboxes draw in the theme's `Menu()`, which a Config's
@@ -336,7 +336,8 @@ passed to a bar belong to it and should not also be painted independently.
 Left/Right wrap across enabled menus. Enter/Space or Down opens the first enabled
 action; Up opens the last. Within an open menu, Up/Down move through enabled
 actions and Home/End go to the first/last. Left/Right switch menus without closing
-the popup. Hovering another trigger also switches menus. Escape and outside
+the popup (except when a `MenuSlider` row is highlighted, where Left/Right adjust
+its value). Hovering another trigger also switches menus. Escape and outside
 clicks dismiss it; selection runs the action and restores focus to the bar.
 Use a persistent instance or a stable `Key` across rebuilds. This is an in-window
 control, not the macOS system menu bar.

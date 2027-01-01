@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"slices"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
@@ -59,8 +60,9 @@ type menuItemWidget struct {
 	style       menuItemStyle
 	radius      float64 // the highlight's corner radius, or 0 for the style's own
 
-	slider     *SliderWidget // the slider under the label, if any
-	sliderSize ggui.Size
+	slider      *SliderWidget // the slider under the label, if any
+	sliderSize  ggui.Size
+	explicitKey any // key set via Key(), used to follow reordered rows across rebuilds
 
 	sub      *MenuWidget         // the submenu this row opens, if any
 	subPopup *widget.PopupWidget // the popup it opens in
@@ -171,7 +173,11 @@ func (it *menuItemWidget) BindName(r ggui.Readable[string]) *menuItemWidget {
 }
 
 // Key assigns an input identity.
-func (it *menuItemWidget) Key(k any) *menuItemWidget { it.inter.SetKey(k); return it }
+func (it *menuItemWidget) Key(k any) *menuItemWidget {
+	it.explicitKey = k
+	it.inter.SetKey(k)
+	return it
+}
 
 // HitID implements ggui.Identified.
 func (it *menuItemWidget) HitID() any { return it.inter.HitID() }
@@ -237,6 +243,19 @@ func (it *menuItemWidget) Describe() ggui.SemanticsNode {
 func (it *menuItemWidget) Act(a ggui.SemanticsAction) bool {
 	if it.inter.IsInert() {
 		return false
+	}
+	if a.Kind == ggui.ActionFocus {
+		if it.menu == nil {
+			return false
+		}
+		idx := slices.Index(it.menu.items, it)
+		if idx < 0 {
+			return false
+		}
+		it.menu.current, it.menu.hover, it.menu.pointed = idx, -1, false
+		it.menu.root().refocus = true
+		ggui.Invalidate(it.env)
+		return true
 	}
 	if it.slider != nil {
 		return it.slider.Act(a)
@@ -548,7 +567,7 @@ func (it *menuItemWidget) paintRow(dst *ggui.Canvas, r ggui.Rect) {
 		at := ggui.Pt(r.Origin.X+it.textX, r.Origin.Y+it.pad.Top)
 		text.Paint(it.text, ggui.Rct(at, it.textSize))
 		at.Y += it.textSize.H + menuSliderGap(t)
-		it.slider.paintFace(dst, ggui.Rct(at, ggui.Sz(max(0, right-at.X), it.sliderSize.H)), it.active && !it.menu.pointed)
+		it.slider.paintFace(dst, ggui.Rct(at, ggui.Sz(max(0, right-at.X), it.sliderSize.H)), it.active && (it.menu == nil || !it.menu.pointed))
 		return
 	}
 	top := r.Origin.Y + (r.Size.H-it.textSize.H-it.descSize.H)/2
