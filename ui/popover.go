@@ -279,10 +279,10 @@ func (b popoverBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p.heading != nil {
 		title := t.Text
 		title.Weight, title.Color = ggui.WeightMedium, t.PopoverFg
-		p.heading.Style(title)
+		setTextStyle(p.heading, title)
 	}
 	if p.text != nil {
-		p.text.Style(mutedText(t))
+		setTextStyle(p.text, mutedText(t))
 	}
 	if p.header != nil {
 		p.header.Gap(t.Space / 4)

@@ -189,14 +189,14 @@ func (b *BreadcrumbWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	t := themeOf(env)
 	for _, w := range b.muted {
-		w.Style(t.Text).Color(t.MutedFg)
+		setTextStyle(w, t.Text).Color(t.MutedFg)
 	}
 	turn := pick(env.Direction() == ggui.DirRTL, math.Pi, 0.0)
 	for _, w := range b.chevrons {
 		w.Color(t.MutedFg).Rotate(turn)
 	}
 	if b.current != nil {
-		b.current.Style(t.Text).Color(t.Fg)
+		setTextStyle(b.current, t.Text).Color(t.Fg)
 	}
 	return b.row.Layout(c, env)
 }

@@ -236,7 +236,7 @@ func (a *alertModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if a.lines != nil || a.tile != nil || a.beside != nil || a.stacked != nil || a.text != nil {
 		t := themeOf(env)
 		if a.text != nil {
-			a.text.Style(mutedText(t))
+			setTextStyle(a.text, mutedText(t))
 		}
 		if a.lines != nil {
 			a.lines.Gap(t.Space * .75)

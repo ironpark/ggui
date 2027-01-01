@@ -158,7 +158,7 @@ func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// shadcn's transition-colors duration-100, two thirds of the 150ms
 	// the theme's MotionFast stands for.
 	i.motion = env.Motion(t.MotionFast * 2 / 3)
-	pad, gap := i.style(t)
+	pad, gap, description := i.style(t)
 
 	inner := pad.Shrink(c).Loosen()
 	bounded := !math.IsInf(inner.MaxW, 1)
@@ -175,10 +175,10 @@ func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	left = max(0, left)
 	text := ggui.Loose(ggui.Sz(left, inner.MaxH))
-	i.titleSize = i.title.Layout(text, env)
+	i.titleSize = i.title.Color(t.Fg).Layout(text, env.WithText(t.Text.Merge(t.Label)))
 	textW, textH := i.titleSize.W, i.titleSize.H
 	if i.description != nil {
-		i.descriptionSize = i.description.Layout(text, env)
+		i.descriptionSize = i.description.Color(t.MutedFg).Layout(text, env.WithText(description))
 		textW, textH = max(textW, i.descriptionSize.W), textH+i.textGap+i.descriptionSize.H
 	}
 	if bounded {
@@ -224,25 +224,19 @@ func (i *ItemWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(width+pad.Left+pad.Right, y+pad.Bottom))
 }
 
-// style sets the text styles of the title and the description for the
-// row's size, and returns the row's padding and the gap between its parts.
-func (i *ItemWidget) style(t *theme.Theme) (pad ggui.EdgeInsets, gap float64) {
+// style returns the spacing and description style for the row's size.
+func (i *ItemWidget) style(t *theme.Theme) (pad ggui.EdgeInsets, gap float64, description ggui.TextStyle) {
 	// The padding counts the border every item keeps room for, drawn or
 	// not, so the three looks line up in one list.
 	pad, gap = ggui.Insets(t.Space*1.25+t.BorderWidth, t.Space*1.5+t.BorderWidth), t.Space*1.25
 	i.textGap = t.Space / 2
-	description := t.Text
+	description = t.Text
 	if i.size == itemExtraSmall {
 		pad, gap = ggui.Insets(t.Space+t.BorderWidth, t.Space*1.25+t.BorderWidth), t.Space
 		i.textGap = 0
 		description = t.Text.Merge(t.Caption)
 	}
-	i.title.Style(t.Text.Merge(t.Label)).Color(t.Fg)
-	if i.description != nil {
-		description.Color = t.MutedFg
-		i.description.Style(description)
-	}
-	return pad, gap
+	return pad, gap, description
 }
 
 // Paint implements ggui.Widget. A row groups what is inside it, so a screen

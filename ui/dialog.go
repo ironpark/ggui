@@ -266,10 +266,10 @@ func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 		w.resolvedScrim = t.Scrim
 	}
 	if w.title != nil {
-		w.title.Style(t.Heading).LineHeight(1).Color(t.PopoverFg)
+		w.title.LineHeight(1).Color(t.PopoverFg)
 	}
 	if w.desc != nil {
-		w.desc.Style(mutedText(t))
+		setTextStyle(w.desc, mutedText(t))
 	}
 	if w.header != nil {
 		w.header.Gap(t.Space)

@@ -73,8 +73,7 @@ func Combobox[T comparable](value ggui.Binding[T]) *ComboboxWidget[T] {
 	c.clear = &comboboxAddon{icon: icons.Close, onTap: c.clearValue}
 	c.clear.Role = ggui.RoleButton
 	c.field = &comboboxField{input: c.input, open: c.toggleFromInput}
-	c.search = Command(c.query).Height(comboboxListHeight)
-	c.search.menuRows, c.search.bare = true, true
+	c.search = newCommandList(c.query, comboboxListMode, nil).Height(comboboxListHeight)
 	c.content = widget.Box(c.search)
 	c.popup = widget.Popup(c.field, menuSurface(&comboboxList{input: c.input, content: c.content})).
 		Owner(c.input).Modal(false).FocusOnOpen(false)

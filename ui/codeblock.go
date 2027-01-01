@@ -86,7 +86,6 @@ type CodeBlockWidget struct {
 	appliedTextPropsVer    uint64
 	appliedTextCode        string
 	appliedTextDestructive bool
-	appliedTextStyle       ggui.TextStyle
 	appliedTextInk         color.Color
 }
 
@@ -325,18 +324,16 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		propsVer != c.appliedTextPropsVer ||
 		code != c.appliedTextCode ||
 		c.destructive != c.appliedTextDestructive ||
-		!c.codeStyle.Equal(c.appliedTextStyle) ||
 		!property.Equal(ink, c.appliedTextInk) {
 		if spans := c.spans.Get(); !c.destructive && len(spans) > 0 && code != "" {
-			c.text.Spans(spans...).Style(c.codeStyle).Color(ink)
+			c.text.Spans(spans...).Color(ink)
 		} else {
-			c.text.Spans(widget.Span(code)).Style(c.codeStyle).Color(ink)
+			c.text.Spans(widget.Span(code)).Color(ink)
 		}
 		c.appliedTextValid = true
 		c.appliedTextPropsVer = propsVer
 		c.appliedTextCode = code
 		c.appliedTextDestructive = c.destructive
-		c.appliedTextStyle = c.codeStyle
 		c.appliedTextInk = ink
 	}
 	c.pad = t.Space * pick(c.small, 1.25, 1.5)
@@ -353,8 +350,8 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	if c.hasHeader {
 		label := t.Text
 		label.Size *= scale
-		c.title.Content(c.header).Style(label.Merge(t.Label)).Size(label.Size).Color(c.ink())
-		c.lang.Content(c.language).Style(label).Color(pick(c.destructive, t.Destructive, t.MutedFg))
+		c.title.Content(c.header).Size(label.Size).Color(c.ink())
+		c.lang.Content(c.language).Color(pick(c.destructive, t.Destructive, t.MutedFg))
 		avail := innerW
 		if c.copyButton {
 			// The action hangs half a space into the padding.
@@ -365,11 +362,11 @@ func (c *CodeBlockWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			if c.header != "" {
 				share = avail / 2
 			}
-			c.langSize = c.lang.Layout(ggui.Loose(ggui.Sz(share, cs.MaxH)), env)
+			c.langSize = c.lang.Layout(ggui.Loose(ggui.Sz(share, cs.MaxH)), env.WithText(label))
 			avail = max(0, avail-c.langSize.W-t.Space)
 		}
 		if c.header != "" {
-			c.titleSize = c.title.Layout(ggui.Loose(ggui.Sz(avail, cs.MaxH)), env)
+			c.titleSize = c.title.Layout(ggui.Loose(ggui.Sz(avail, cs.MaxH)), env.WithText(label.Merge(t.Label)))
 		}
 		c.headerH = min(cs.MaxH, c.pad+max(c.titleSize.H, c.langSize.H))
 		c.padTop = t.Space * pick(c.small, .75, 1.0)
@@ -643,6 +640,7 @@ const (
 
 func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := b.owner
+	env = env.WithText(c.codeStyle)
 	b.env = env
 	sides, ends := 2*c.pad, c.padTop+c.padBottom
 	// Plain logs need no second pass over every source line for gutter geometry.
@@ -683,7 +681,6 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		return cs.Constrain(ggui.Sz(b.textSize.W+b.gutter+sides, b.textSize.H+ends))
 	}
 	b.laid = inputs
-	b.measure.Style(style)
 	loose := ggui.Loose(ggui.Sz(ggui.Unbounded, ggui.Unbounded))
 	b.lineH = b.measure.Spans(widget.Span("")).Layout(loose, env).H
 	// Every line uses the same font metrics. A paragraph omits the final line's
@@ -698,7 +695,7 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		n++
 	}
 	b.lineCount = n
-	b.layoutGutter(style, loose, env)
+	b.layoutGutter(loose, env)
 	if c.wrap {
 		textW = max(1, c.viewportW-b.gutter-sides)
 	}
@@ -784,7 +781,7 @@ func (b *codeBlockBody) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 
 // layoutGutter measures the gutter's max-digit width and the shared + / −
 // change markers once per layout change instead of shaping N line widgets.
-func (b *codeBlockBody) layoutGutter(style ggui.TextStyle, loose ggui.Constraints, env ggui.Env) {
+func (b *codeBlockBody) layoutGutter(loose ggui.Constraints, env ggui.Env) {
 	c := b.owner
 	th := themeOrDefault(c.theme)
 	b.gutter, b.numberW, b.markerW = 0, 0, 0
@@ -793,7 +790,7 @@ func (b *codeBlockBody) layoutGutter(style ggui.TextStyle, loose ggui.Constraint
 			b.numMeasure = widget.Text("").NoWrap().Align(1)
 		}
 		maxStr := strconv.Itoa(c.startLine + b.lineCount - 1)
-		b.numMeasure.Content(maxStr).Style(style).Color(th.MutedFg)
+		b.numMeasure.Content(maxStr).Color(th.MutedFg)
 		w := b.numMeasure.Layout(loose, env).W
 		if digits := strings.Repeat("8", len(maxStr)); digits != maxStr {
 			b.numMeasure.Content(digits)
@@ -821,14 +818,14 @@ func (b *codeBlockBody) layoutGutter(style ggui.TextStyle, loose ggui.Constraint
 			if b.plusMarker == nil {
 				b.plusMarker = widget.Text("+").NoWrap()
 			}
-			b.plusMarker.Style(style).Color(th.MutedFg)
+			b.plusMarker.Color(th.MutedFg)
 			b.markerW = max(b.markerW, b.plusMarker.Layout(loose, env).W)
 		}
 		if hasRemoved {
 			if b.minusMarker == nil {
 				b.minusMarker = widget.Text("−").NoWrap()
 			}
-			b.minusMarker.Style(style).Color(th.Destructive)
+			b.minusMarker.Color(th.Destructive)
 			b.markerW = max(b.markerW, b.minusMarker.Layout(loose, env).W)
 		}
 	}
@@ -941,7 +938,7 @@ func (b *codeBlockBody) paintLineMarks(dst, gutter *ggui.Canvas, r, visible ggui
 			}
 			num := c.startLine + i
 			if slot.num != num || slot.gen != b.numGen {
-				slot.widget.Content(strconv.Itoa(num)).Style(c.codeStyle).Color(th.MutedFg)
+				slot.widget.Content(strconv.Itoa(num)).Color(th.MutedFg)
 				slot.widget.Layout(loose, b.env)
 				slot.num, slot.gen = num, b.numGen
 			} else {

@@ -138,8 +138,7 @@ func (a *AvatarWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		style.Size = size.H * .35
 	}
 	style.Color = t.MutedFg
-	a.initials.Style(style).Align(.5)
-	a.textSize = a.initials.Layout(ggui.Loose(size), env)
+	a.textSize = a.initials.Align(.5).Layout(ggui.Loose(size), env.WithText(style))
 	return size
 }
 

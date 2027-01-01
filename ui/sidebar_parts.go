@@ -232,7 +232,7 @@ func (s *SidebarWidget) paintTip(dst *ggui.Canvas, right bool) {
 	if progress <= 0 {
 		return
 	}
-	tip.text.Content(tip.label).Style(ggui.TextStyle{Size: t.Caption.Size}).Color(t.Bg)
+	tip.text.Content(tip.label).Size(t.Caption.Size).Color(t.Bg)
 	// shadcn's Tooltip is bg-foreground text-background whatever it is
 	// in: the page's colors, not the sidebar's in their place.
 	tip.box.Padding(ggui.Insets(t.Space*.75, t.Space*1.5)).Fill(s.pageFg).Radius(t.RadiusSm)

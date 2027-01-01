@@ -81,8 +81,8 @@ func ComboboxMultiple[T comparable](values ggui.Binding[[]T]) *ComboboxMultipleW
 		reactive.Set(c.query, "")
 	})
 	c.input.OnDescribe(c.describe).OnAction(c.Act)
-	c.search = Command(c.query).Height(comboboxListHeight)
-	c.search.menuRows, c.search.keepOpen, c.search.bare = true, true, true
+	c.search = newCommandList(c.query, comboboxListMode, nil).Height(comboboxListHeight)
+	c.search.keepOpen = true
 	c.field = &comboboxChips[T]{c: c}
 	c.content = widget.Box(c.search)
 	c.popup = widget.Popup(c.field, menuSurface(&comboboxList{input: c.input, content: c.content})).

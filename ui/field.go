@@ -197,8 +197,8 @@ func (f *FieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	// The description and the error are body text, as shadcn's text-sm,
 	// and both show: the error does not take the description's place.
-	f.note.Content(f.help).Style(t.Text).Color(t.MutedFg)
-	f.alert.Content(e).Style(t.Text).Color(t.Destructive)
+	setTextStyle(f.note.Content(f.help), t.Text).Color(t.MutedFg)
+	setTextStyle(f.alert.Content(e), t.Text).Color(t.Destructive)
 	// The body is rebuilt only when a part comes or goes, so its layout
 	// cache and the caption's survive a relayout.
 	if shape := (fieldShape{f.help != "", len(errors) > 0, f.horizontal, f.controlFirst, len(errors) > 1, f.carded}); f.column == nil || shape != f.shape || (shape.carded && f.help != f.cardHelp) {
@@ -364,8 +364,8 @@ func (s *FieldSetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// quarter of a Space larger.
 	legend := t.Text.Merge(t.Label)
 	legend.Size = t.Text.Size + t.Space/4
-	s.title.Content(s.legend).Style(legend).Color(t.Fg)
-	s.note.Content(s.description).Style(t.Text).Color(t.MutedFg)
+	setTextStyle(s.title.Content(s.legend), legend).Color(t.Fg)
+	setTextStyle(s.note.Content(s.description), t.Text).Color(t.MutedFg)
 	if shape := (fieldShape{noted: s.description != "", alerted: s.legend != ""}); s.outer == nil || shape != s.shape {
 		s.shape = shape
 		parts := make([]ggui.Widget, 0, len(s.children)+1)
@@ -422,8 +422,8 @@ func (s *FieldSeparatorWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Siz
 	s.theme = t
 	s.size = ggui.Size{}
 	if s.content != "" {
-		s.text.Content(s.content).Style(t.Text).Color(t.MutedFg).NoWrap()
-		s.size = s.text.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-4*t.Space, 0), c.MaxH)), env)
+		s.text.Content(s.content).Color(t.MutedFg).NoWrap()
+		s.size = s.text.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-4*t.Space, 0), c.MaxH)), env.WithText(t.Text))
 	}
 	return c.Constrain(ggui.Sz(bounded(c.MaxW, s.size.W+4*t.Space), t.Space/2))
 }

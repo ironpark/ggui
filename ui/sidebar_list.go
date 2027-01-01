@@ -265,9 +265,8 @@ func (s *SidebarWidget) layoutGroup(n *sidebarNode, w float64, env ggui.Env, m s
 		_, medium := sidebarWeights(t)
 		st := t.Caption
 		st.Color, st.Weight = nil, medium
-		n.label.Style(st)
 		limit := n.trail(w, env, m)
-		n.labelSize = n.label.Layout(ggui.Loose(ggui.Sz(max(limit-m.pad, 0), m.row)), env)
+		n.labelSize = n.label.Layout(ggui.Loose(ggui.Sz(max(limit-m.pad, 0), m.row)), env.WithText(st))
 		n.rowH = m.row * s.labelProgress
 	}
 	n.openProgress = 1
@@ -305,7 +304,6 @@ func (s *SidebarWidget) layoutItem(n *sidebarNode, w float64, env ggui.Env, m si
 	if small {
 		st.Size = t.Caption.Size
 	}
-	n.label.Style(st)
 	lead := 0.0
 	n.leadSize = ggui.Size{}
 	switch {
@@ -319,15 +317,14 @@ func (s *SidebarWidget) layoutItem(n *sidebarNode, w float64, env ggui.Env, m si
 		lead = m.icon + m.gap
 	}
 	if n.badge != nil {
-		n.badge.Style(ggui.TextStyle{Size: t.Caption.Size, Weight: medium})
+		n.badge.Size(t.Caption.Size).Weight(medium)
 	}
 	limit := n.trail(w, env, m)
 	n.labelX = m.pad + lead
 	box := ggui.Loose(ggui.Sz(max(limit-n.labelX, 0), n.fullH))
-	n.labelSize = n.label.Layout(box, env)
+	n.labelSize = n.label.Layout(box, env.WithText(st))
 	if n.detail != nil {
-		n.detail.Style(caption)
-		n.detailSize = n.detail.Layout(box, env)
+		n.detailSize = n.detail.Layout(box, env.WithText(caption))
 	}
 	n.openProgress, n.progress, n.kidsH = 1, 0, 0
 	if len(n.kids) == 0 {

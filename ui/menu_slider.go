@@ -139,7 +139,7 @@ func (h menuSliderHit) CaptureTouchDrag() bool { return !h.inter.IsInert() && h.
 // as any other, and what is on the slider moves its value.
 func (h menuSliderHit) HandlePointer(ev ggui.PointerEvent) bool {
 	if ev.Kind == ggui.PointerCancel {
-		h.inter.Pointer(ev, nil)
+		h.menuItemWidget.HandlePointer(ev)
 		return h.slider.HandlePointer(ev)
 	}
 	if h.inter.IsInert() {
@@ -197,7 +197,8 @@ func (m *MenuWidget) slides() bool {
 	return m.current >= 0 && m.current < len(m.items) && m.items[m.current].slider != nil && !m.items[m.current].inter.IsInert()
 }
 
-// sliding reports whether any slider in m or an open submenu is pressed.
+// sliding includes the whole open branch. Hover isolation suppresses new
+// moves, but cannot stop a pending settle timer from firing during Paint.
 func (m *MenuWidget) sliding() bool {
 	for _, it := range m.items {
 		if it.slider != nil && it.slider.inter.Pressed {
@@ -210,18 +211,21 @@ func (m *MenuWidget) sliding() bool {
 	return false
 }
 
-// releaseSliders clears active press state on all slider rows in m and its
-// submenus when a menu closes or reopens mid-drag.
-func (m *MenuWidget) releaseSliders() {
+// closeBranch releases the rows here and follows only the open branch
+// through closeSub. Escape and PointerUp can arrive in one input batch,
+// even with a reopen between them. Clear both presses immediately because
+// the next paint may never see an unmount to trigger PointerCancel.
+func (m *MenuWidget) closeBranch() {
 	for _, it := range m.items {
-		it.inter.Pressed = false
+		if it.inter.Pressed {
+			it.inter.Pressed = false
+			it.pressCanceled = true
+		}
 		if it.slider != nil {
 			it.slider.inter.Pressed = false
 		}
-		if it.sub != nil {
-			it.sub.releaseSliders()
-		}
 	}
+	m.closeSub()
 }
 
 // menuSliderGap is the space between a label and the slider under it.

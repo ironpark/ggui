@@ -152,8 +152,7 @@ func (m *MenuWidget) leaf() *MenuWidget {
 // closeSub closes the submenu m is showing, and the ones inside it.
 func (m *MenuWidget) closeSub() {
 	if it := m.sub; it != nil {
-		it.sub.releaseSliders()
-		it.sub.closeSub()
+		it.sub.closeBranch()
 		it.subPopup.Hide()
 	}
 	m.sub = nil

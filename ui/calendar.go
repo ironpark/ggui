@@ -571,7 +571,7 @@ func (c *CalendarWidget) layoutCaptions(loose ggui.Constraints, env ggui.Env) fl
 			c.layoutDropdown(p, i, loose, env)
 			size = ggui.Sz(p.monthSize.W+calendarDropdownGap(t)+p.yearSize.W, max(p.monthSize.H, p.yearSize.H))
 		} else {
-			p.titleSize = p.title.Content(c.caption(c.addMonths(c.first, i))).Style(captionStyle).Layout(loose, env)
+			p.titleSize = p.title.Content(c.caption(c.addMonths(c.first, i))).Layout(loose, env.WithText(captionStyle))
 			size = p.titleSize
 		}
 		captionW, m.caption = max(captionW, size.W), max(m.caption, size.H)

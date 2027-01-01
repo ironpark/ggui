@@ -11,6 +11,13 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
+// menuRowsProvider exposes the row geometry needed for keyboard reveal
+// and submenu culling. A lazy context menu has no column until it opens.
+type menuRowsProvider interface {
+	ggui.Widget
+	menuColumn() *menuColumn
+}
+
 type menuColumnCacheKey struct {
 	minW, maxW       float64
 	fill             bool
@@ -45,6 +52,8 @@ type menuColumn struct {
 	laidSize  ggui.Size
 }
 
+func (col *menuColumn) menuColumn() *menuColumn { return col }
+
 func newMenuColumn(entries []ggui.Widget) *menuColumn {
 	return &menuColumn{entries: entries, groups: make(rowGroups, len(entries)), sizes: make([]ggui.Size, len(entries)), tops: make([]float64, len(entries))}
 }
@@ -67,17 +76,12 @@ func (col *menuColumn) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		envText := env.Text()
 		envText.Color = nil
 		key := menuColumnCacheKey{
-			minW:      c.MinW,
-			maxW:      c.MaxW,
-			fill:      col.fill,
-			inert:     env.Inert(),
-			theme:     themeOf(env),
-			envText:   envText,
-			scale:     ggui.CurrentScale(),
-			textScale: env.TextScale(),
-			fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
-			dir:       env.Direction(),
-			lang:      env.Language(),
+			minW: c.MinW, maxW: c.MaxW, fill: col.fill, inert: env.Inert(),
+			theme: themeOf(env), envText: envText,
+			scale: ggui.CurrentScale(), textScale: env.TextScale(),
+			fontGen: ggui.InternalFontGeneration(widgetseal.Token{}),
+			dir:     env.Direction(),
+			lang:    env.Language(),
 		}
 		if col.laidValid && key.same(col.laidKey) {
 			return c.Constrain(col.laidSize)
@@ -153,10 +157,10 @@ func (col *menuColumn) Paint(dst *ggui.Canvas, r ggui.Rect) {
 type menuBody struct {
 	widgetseal.Impl
 	m       *MenuWidget
-	content ggui.Widget
+	content menuRowsProvider
 
 	scroll     *widget.ScrollWidget // around scrolled
-	scrolled   ggui.Widget
+	scrolled   menuRowsProvider
 	ctrl       widget.ScrollController
 	offset     *ggui.StateValue[float64]
 	env        ggui.Env
@@ -173,7 +177,7 @@ type menuBody struct {
 // entry's natural width.
 type menuScrollContent struct {
 	widgetseal.Impl
-	child ggui.Widget
+	child menuRowsProvider
 	pad   *ggui.EdgeInsets // the panel's, around child
 }
 
@@ -190,20 +194,6 @@ func (w menuScrollContent) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (w menuScrollContent) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(w.child, ggui.Rct(ggui.Pt(r.Origin.X+w.pad.Left, r.Origin.Y+w.pad.Top), ggui.Sz(r.Size.W-w.pad.Horizontal(), r.Size.H-w.pad.Vertical())))
-}
-
-// column returns the menuColumn backing b.content, unwrapping lazyEntries
-// used by ContextMenuFunc, ContextMenuAt, and NativeContextMenu fallbacks.
-func (b *menuBody) column() *menuColumn {
-	switch c := b.content.(type) {
-	case *menuColumn:
-		return c
-	case *lazyEntries:
-		col, _ := c.col.(*menuColumn)
-		return col
-	default:
-		return nil
-	}
 }
 
 // rewind goes back to the first entry, for a menu that opens again.
@@ -254,10 +244,7 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if dst.TakesInput() {
 		m.settle()
 	}
-	shown := m.showing()
-	for i, it := range m.items {
-		it.active = i == m.current || it == shown
-	}
+	m.updateActiveRows()
 	switch {
 	case b.content == nil:
 	case b.natural <= r.Size.H+selectScrollTolerance, r.Size.H < themeOf(b.env).Space:
@@ -279,10 +266,7 @@ func (b *menuBody) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		outer := ggui.Rct(ggui.Pt(r.Origin.X-b.pad.Left, r.Origin.Y-b.pad.Top), ggui.Sz(r.Size.W+b.pad.Horizontal(), r.Size.H+b.pad.Vertical()))
 		dst.InternalMeasureChild(widgetseal.Token{}, b.scroll, ggui.Tight(outer.Size), menuLookOf(themeOf(b.env), b.env).bar(b.env))
 		if dst.TakesInput() && b.closeCulledSub(r.Size.H) {
-			shown = m.showing()
-			for i, it := range m.items {
-				it.active = i == m.current || it == shown
-			}
+			m.updateActiveRows()
 		}
 		dst.Paint(b.scroll, outer)
 	}
@@ -297,7 +281,7 @@ func (b *menuBody) closeCulledSub(height float64) bool {
 	if shown == nil {
 		return false
 	}
-	col := b.column()
+	col := b.content.menuColumn()
 	if col == nil {
 		return false
 	}
@@ -333,7 +317,7 @@ func (b *menuBody) reveal(height float64) {
 	b.lastH = height
 	if m.pointed || m.current < 0 || m.current >= len(m.items) {
 		b.revealed, b.needReveal = -1, false
-	} else if col := b.column(); col != nil && (m.current != b.revealed || b.needReveal || resized) {
+	} else if col := b.content.menuColumn(); col != nil && (m.current != b.revealed || b.needReveal || resized) {
 		b.revealed, b.needReveal = m.current, false
 		row := m.items[m.current]
 		for i, e := range col.entries {
@@ -368,7 +352,14 @@ func (b *menuBody) reveal(height float64) {
 // lazyEntries is a ContextMenuFunc's panel content, nothing until built.
 type lazyEntries struct {
 	widgetseal.Impl
-	col ggui.Widget
+	col menuRowsProvider
+}
+
+func (e *lazyEntries) menuColumn() *menuColumn {
+	if e.col == nil {
+		return nil
+	}
+	return e.col.menuColumn()
 }
 
 func (e *lazyEntries) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {

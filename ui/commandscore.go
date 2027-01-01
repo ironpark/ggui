@@ -171,7 +171,6 @@ type commandSearchIndex struct {
 	lsArena    []rune
 	lowerArena string
 	groupNames []string
-	menuRows   bool
 	valid      bool
 }
 
@@ -205,7 +204,7 @@ type commandRankScratch struct {
 	buckets      []commandHit
 }
 
-func (idx *commandSearchIndex) rebuild(entries []CommandEntry, menuRows bool) {
+func (idx *commandSearchIndex) rebuild(entries []CommandEntry, substring bool) {
 	n := len(entries)
 	if cap(idx.spans) < n {
 		idx.spans = make([]commandEntrySpan, n)
@@ -217,14 +216,13 @@ func (idx *commandSearchIndex) rebuild(entries []CommandEntry, menuRows bool) {
 	idx.lsArena = idx.lsArena[:0]
 	idx.lowerArena = ""
 	idx.groupNames = idx.groupNames[:0]
-	idx.menuRows = menuRows
 	idx.valid = true
 
 	if n == 0 {
 		return
 	}
 
-	if menuRows {
+	if substring {
 		var totalBytes int
 		for _, e := range entries {
 			if e.line {

@@ -253,8 +253,7 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		fg := pick(item.disabled, t.Disabled(t.Fg), t.Fg)
 		room := ggui.Loose(ggui.Sz(max(c.MaxW-chevron, 0), ggui.Unbounded))
 		if h.text != nil {
-			h.text.Style(t.Label).Color(fg)
-			h.size = h.text.Layout(room, env)
+			h.size = h.text.Color(fg).Layout(room, env.WithText(t.Label))
 			h.room = room
 			h.fg = fg
 			h.linedReady = false
@@ -351,8 +350,7 @@ func (a *AccordionWidget) ensureLined(h *accordionHeader) {
 	if fg == nil {
 		fg = pick(a.items[h.index].disabled, t.Disabled(t.Fg), t.Fg)
 	}
-	h.lined.Style(t.Label).Color(fg)
-	h.linedSize = h.lined.Layout(h.room, a.env)
+	h.linedSize = h.lined.Color(fg).Layout(h.room, a.env.WithText(t.Label))
 	h.linedReady = true
 }
 

@@ -53,7 +53,7 @@ type MenuWidget struct {
 	wasOpen    bool                     // whether the owning popup was open on the last paint
 	needRewind bool                     // rewind scroll on the next open, including direct Popup().Show()
 	search     typeahead                // the search by typing under way
-	motion     controlkit.PointerMotion // last pointer position seen by this menu tree
+	motion     controlkit.PointerMotion // shared by the tree, preserved across reopen and adoption
 }
 
 // Menu creates a secondary button labelled label that opens entries below
@@ -101,8 +101,7 @@ func (m *MenuWidget) Disabled(v bool) *MenuWidget {
 // hide closes any open submenus and hides m's popup.
 func (m *MenuWidget) hide() {
 	m.refocus = false
-	m.releaseSliders()
-	m.closeSub()
+	m.closeBranch()
 	if m.popup != nil {
 		m.popup.Hide()
 	}
@@ -218,7 +217,7 @@ func (m *MenuWidget) adopt(entries []ggui.Widget) {
 }
 
 // column makes m's items of entries and lays them out as its panel does.
-func (m *MenuWidget) column(entries []ggui.Widget) ggui.Widget {
+func (m *MenuWidget) column(entries []ggui.Widget) menuRowsProvider {
 	m.adopt(entries)
 	return newMenuColumn(entries)
 }
@@ -246,8 +245,7 @@ func (m *MenuWidget) toggle() {
 		m.hide()
 		return
 	}
-	m.releaseSliders()
-	m.closeSub()
+	m.closeBranch()
 	m.current, m.hover = -1, -1
 	m.search.clear()
 	m.body.rewind()
@@ -265,7 +263,7 @@ func (m *MenuWidget) Act(a ggui.SemanticsAction) bool {
 		// An assistive technology's open is not a pointer's: like Base
 		// UI's virtual click, and like the keyboard, it starts the menu
 		// on its first row.
-		m.closeSub()
+		m.closeBranch()
 		m.current, m.hover = -1, -1
 		m.search.clear()
 		m.body.rewind()
@@ -296,13 +294,17 @@ func (m *MenuWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 func (m *MenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	open := m.popup.IsOpen()
 	if !open {
-		m.releaseSliders()
-		if m.sub != nil {
-			m.closeSub()
-		}
+		m.closeBranch()
 	}
 	m.trackOpen(open)
 	dst.Paint(m.popup, r)
+}
+
+func (m *MenuWidget) updateActiveRows() {
+	shown := m.showing()
+	for i, it := range m.items {
+		it.active = i == m.current || it == shown
+	}
 }
 
 // trackOpen rewinds a menu's scroll position when its popup reopens after
@@ -323,8 +325,7 @@ func (m *MenuWidget) trackOpen(open bool) {
 // Owners that show the panel through their own popup call it in place of
 // toggle.
 func (m *MenuWidget) reopen(first bool) {
-	m.releaseSliders()
-	m.closeSub()
+	m.closeBranch()
 	m.hover, m.current = -1, -1
 	m.search.clear()
 	m.body.rewind()

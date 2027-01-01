@@ -377,9 +377,9 @@ func (h *CardHeaderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if ctx.small {
 		title.Size = t.Text.Size
 	}
-	h.title.Style(title).Color(t.CardFg)
+	setTextStyle(h.title, title).Color(t.CardFg)
 	if h.description != nil {
-		h.description.Style(t.Text).Color(t.MutedFg)
+		setTextStyle(h.description, t.Text).Color(t.MutedFg)
 	}
 	// shadcn's grid gap-1 is between the rows and the columns alike.
 	h.column.Gap(t.Space / 2)
@@ -682,10 +682,10 @@ func (b *BadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		b.pad.Right = t.Space * .75
 		extra += b.iconSide + b.gap
 	}
-	b.text.Style(t.Caption.Merge(t.Label)).Color(b.style.Label)
+	b.text.Color(b.style.Label)
 	inner := b.pad.Shrink(c).Loosen()
 	inner.MaxW = max(0, inner.MaxW-extra)
-	b.size = b.text.Layout(inner, env)
+	b.size = b.text.Layout(inner, env.WithText(t.Caption.Merge(t.Label)))
 	size := b.pad.Inflate(ggui.Sz(b.size.W+extra, b.size.H))
 	if env.TextScale() <= 1 && b.size.H <= 20 {
 		size.H = 20
@@ -895,15 +895,15 @@ func (p *ProgressWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	width := bounded(c.MaxW, defaultStripe)
 	p.head, p.gap = 0, 0
 	if p.label != nil {
-		p.label.Style(t.Text.Merge(t.Label)).Color(t.Fg)
-		p.labelSize = p.label.Layout(ggui.Loose(ggui.Sz(width, math.Inf(1))), env)
+		p.label.Color(t.Fg)
+		p.labelSize = p.label.Layout(ggui.Loose(ggui.Sz(width, math.Inf(1))), env.WithText(t.Text.Merge(t.Label)))
 		p.head = p.labelSize.H
 	}
 	if p.shows {
 		if p.reading == nil {
 			p.reading = widget.Text("").NoWrap()
 		}
-		p.reading.Style(t.Text).Color(t.MutedFg)
+		p.reading.Color(t.MutedFg)
 		// Subscribe in Layout when ShowValue is active so text re-measurement
 		// happens during Layout rather than inside Paint.
 		p.read(clamp(reactive.Get(p.value), 0, 1), true)
@@ -929,7 +929,7 @@ func (p *ProgressWidget) read(v float64, relayout bool) {
 		p.readFor, p.readOK, relayout = v, true, true
 	}
 	if relayout {
-		p.readSize = p.reading.Layout(ggui.Loose(ggui.Sz(math.Inf(1), math.Inf(1))), p.env)
+		p.readSize = p.reading.Layout(ggui.Loose(ggui.Sz(math.Inf(1), math.Inf(1))), p.env.WithText(p.theme.Text))
 	}
 }
 

@@ -356,9 +356,9 @@ func (w *toastOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	w.env = env
 	w.theme = themeOf(env)
 	t := w.theme
-	w.title.Style(t.Text.Merge(t.Label)).Color(t.PopoverFg)
+	setTextStyle(w.title, t.Text.Merge(t.Label)).Color(t.PopoverFg)
 	if w.desc != nil {
-		w.desc.Style(t.Text).Color(t.MutedFg)
+		setTextStyle(w.desc, t.Text).Color(t.MutedFg)
 	}
 	w.closeIcon.Size(t.IconSize)
 	w.column.Gap(t.Space / 2)

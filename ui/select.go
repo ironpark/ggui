@@ -176,10 +176,10 @@ func (s *SelectWidget[T]) build() {
 		if s.group != nil {
 			group := s.group(value)
 			if i > 0 && group != previous {
-				rows = append(rows, &menuDivider{plain: true})
+				rows = append(rows, newMenuDivider(chromeList))
 			}
 			if group != "" && (i == 0 || group != previous) {
-				rows = append(rows, &menuLabelWidget{text: Caption(group).NoWrap(), plain: true})
+				rows = append(rows, newMenuLabel(group, chromeList))
 			}
 			previous = group
 		}

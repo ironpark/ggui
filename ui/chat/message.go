@@ -32,14 +32,14 @@ func (m *MessageWidget) Avatar(w ggui.Widget) *MessageWidget { m.avatar = w; ret
 // Header sets a row above the content, such as the sender's name, in small
 // medium muted text, inset to line up with a bubble's text.
 func (m *MessageWidget) Header(w ggui.Widget) *MessageWidget {
-	m.headerView = widget.Styled(w)
+	m.headerView = widget.Styled(w).Weight(ggui.WeightMedium)
 	return m
 }
 
 // Footer sets a row under the content, such as a delivery status or
 // actions, styled and inset as the header is.
 func (m *MessageWidget) Footer(w ggui.Widget) *MessageWidget {
-	m.footerView = widget.Styled(w)
+	m.footerView = widget.Styled(w).Weight(ggui.WeightMedium)
 	return m
 }
 
@@ -81,12 +81,10 @@ func (m *MessageWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	m.headerSize, m.footerSize = ggui.Size{}, ggui.Size{}
 	row := ggui.Loose(ggui.Sz(max(0, width-2*m.inset), c.MaxH))
 	if m.headerView != nil {
-		m.headerView.Style(t.Caption).Weight(ggui.WeightMedium)
-		m.headerSize = m.headerView.Layout(row, env)
+		m.headerSize = m.headerView.Layout(row, env.WithText(t.Caption))
 	}
 	if m.footerView != nil {
-		m.footerView.Style(t.Caption).Weight(ggui.WeightMedium)
-		m.footerSize = m.footerView.Layout(row, env)
+		m.footerSize = m.footerView.Layout(row, env.WithText(t.Caption))
 	}
 	h := m.bodySize.H
 	if m.headerView != nil {

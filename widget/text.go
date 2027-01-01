@@ -208,12 +208,15 @@ func Text(s string) *TextWidget {
 // An optional fallback is used when the environment has no value for key.
 func (t *TextWidget) StyleKey(key ggui.EnvKey[ggui.TextStyle], fallback ...ggui.TextStyle) *TextWidget {
 	o := t.options()
-	defer property.Watch(&t.props, &o.styleKey)()
-	defer property.Watch(&t.props, &o.styleFallback)()
-	o.styleKey = key
-	o.styleFallback = ggui.TextStyle{}
+	var style ggui.TextStyle
 	if len(fallback) > 0 {
-		o.styleFallback = fallback[0]
+		style = fallback[0]
+	}
+	// Retained controls refresh the fallback every layout. Compare the
+	// key directly to avoid walking its fields through reflection.
+	if o.styleKey != key || !sameTextStyleValue(o.styleFallback, style) {
+		o.styleKey, o.styleFallback = key, style
+		t.props.Changed()
 	}
 	return t
 }

@@ -36,7 +36,8 @@ func (k *KbdWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if inverse, _ := env.Get(KbdInverseKey); inverse {
 		fill, ink = fade(t.Bg, pick(controlkit.IsDark(t.Bg), .1, .2)), t.Bg
 	}
-	k.text.Style(t.Caption.Merge(t.Label)).Color(ink)
+	env = env.WithText(t.Caption.Merge(t.Label))
+	k.text.Color(ink)
 	// shadcn's h-5 min-w-5 px-1 rounded-sm: two and a half Spaces square at
 	// the least, and taller only when the text is scaled up.
 	side := t.Space * 2.5

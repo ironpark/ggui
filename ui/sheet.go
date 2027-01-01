@@ -377,10 +377,10 @@ func (w *dockedOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	w.theme = themeOf(env)
 	t := w.theme
 	if w.title != nil {
-		w.title.Style(t.Heading).LineHeight(1.5).Color(t.PopoverFg)
+		w.title.LineHeight(1.5).Color(t.PopoverFg)
 	}
 	if w.desc != nil {
-		w.desc.Style(mutedText(t))
+		setTextStyle(w.desc, mutedText(t))
 	}
 	if w.header != nil {
 		w.header.Gap(t.Space / 4)

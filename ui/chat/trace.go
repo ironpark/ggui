@@ -450,14 +450,16 @@ func (r *traceRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		r.lead = t.IconSize + r.gap
 	}
 	avail := max(0, cs.MaxW-r.chevron-r.lead)
-	r.title.Style(t.Text)
-	r.run.Style(t.Text)
+	// Give both texts a concrete color before Paint starts tinting them.
+	r.title.Color(t.MutedFg)
+	r.run.Color(t.MutedFg)
+	textEnv := env.WithText(t.Text)
 	r.runSize = ggui.Size{}
 	if r.shown != "" {
-		r.runSize = r.run.Layout(ggui.Loose(ggui.Sz(max(0, avail*2/3-r.gap), ggui.Unbounded)), env)
+		r.runSize = r.run.Layout(ggui.Loose(ggui.Sz(max(0, avail*2/3-r.gap), ggui.Unbounded)), textEnv)
 		avail = max(0, avail-r.runSize.W-r.gap)
 	}
-	r.titleSize = r.title.Layout(ggui.Loose(ggui.Sz(avail, ggui.Unbounded)), env)
+	r.titleSize = r.title.Layout(ggui.Loose(ggui.Sz(avail, ggui.Unbounded)), textEnv)
 	r.line = ggui.Sz(r.lead+r.titleSize.W+r.chevron, max(r.titleSize.H, r.runSize.H))
 	if r.shown != "" {
 		r.line.W += r.gap + r.runSize.W

@@ -128,8 +128,7 @@ func (l *FormLabelWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if l.disabled() {
 		col = l.theme.Disabled(col)
 	}
-	l.text.Style(l.theme.Text.Merge(l.theme.Label)).Color(col)
-	return l.text.Layout(c, env)
+	return l.text.Color(col).Layout(c, env.WithText(l.theme.Text.Merge(l.theme.Label)))
 }
 
 // Baseline implements ggui.Baseliner.

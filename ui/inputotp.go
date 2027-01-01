@@ -430,8 +430,8 @@ func (o *InputOTPWidget) relabel(runes []rune, fg color.Color) {
 		} else if i < len(o.placeholder) {
 			s = string(o.placeholder[i])
 		}
-		l.Content(s).Style(t.Text).Color(fg)
-		o.sizes[i] = l.Layout(ggui.Loose(ggui.Sz(o.slot, o.slot)), o.env)
+		l.Content(s).Color(fg)
+		o.sizes[i] = l.Layout(ggui.Loose(ggui.Sz(o.slot, o.slot)), o.env.WithText(t.Text))
 	}
 }
 

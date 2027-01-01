@@ -260,7 +260,7 @@ func (f *FieldTitleWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if off, _ := env.Get(fieldDisabled); off {
 		col = t.Disabled(col)
 	}
-	return f.text.Style(style).Color(col).Layout(c, env)
+	return f.text.Color(col).Layout(c, env.WithText(style))
 }
 
 // Paint implements ggui.Widget.
@@ -288,7 +288,7 @@ func (f *FieldDescriptionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.S
 	t := themeOf(env)
 	style := t.Text
 	style.LineHeight = fieldNormal
-	return f.text.Style(style).Color(t.MutedFg).Layout(c, env)
+	return f.text.Color(t.MutedFg).Layout(c, env.WithText(style))
 }
 
 // Paint implements ggui.Widget.
@@ -321,8 +321,8 @@ func (l *fieldErrorList) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	indent, gap := 2*t.Space, t.Space/2
 	size := ggui.Size{}
 	for i, row := range l.rows {
-		row.Content(l.messages[i]).Style(t.Text).Color(t.Destructive)
-		l.sizes[i] = row.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-indent, 0), ggui.Unbounded)), env)
+		row.Content(l.messages[i]).Color(t.Destructive)
+		l.sizes[i] = row.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-indent, 0), ggui.Unbounded)), env.WithText(t.Text))
 		size.W = max(size.W, indent+l.sizes[i].W)
 		size.H += l.sizes[i].H
 		if i > 0 {

@@ -70,9 +70,9 @@ func (a *AlertWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if a.destructive {
 		fg = t.Destructive
 	}
-	a.title.Style(t.Text.Merge(t.Label)).Color(fg)
+	setTextStyle(a.title, t.Text.Merge(t.Label)).Color(fg)
 	if a.description != nil {
-		a.description.Style(t.Text).Color(pick(a.destructive, fade(t.Destructive, .9), t.MutedFg))
+		setTextStyle(a.description, t.Text).Color(pick(a.destructive, fade(t.Destructive, .9), t.MutedFg))
 	}
 	// The box, row and column are built once, and again only after Icon
 	// or Action changes what they hold, so their layout caches survive a

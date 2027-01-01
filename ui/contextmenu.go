@@ -185,10 +185,12 @@ func (c *ContextMenuWidget) open(at, localAt ggui.Point, first bool) bool {
 			return true
 		}
 		// Rebuild the fallback from this invocation's snapshot.
+		c.menu.closeBranch()
 		c.menu.items = nil
 		c.lazy.col = c.menu.column(menuEntriesToWidgets(menuEntries(entries)))
 	} else if c.entries != nil {
 		c.lazy.col = nil
+		c.menu.closeBranch()
 		c.menu.items = nil
 		entries := menuEntriesToWidgets(c.entries(localAt))
 		if len(entries) == 0 {
@@ -248,10 +250,7 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	th := themeOrDefault(c.theme)
 	open := c.Popup().IsOpen()
 	if !open {
-		c.menu.releaseSliders()
-		if c.menu.sub != nil {
-			c.menu.closeSub()
-		}
+		c.menu.closeBranch()
 	}
 	c.menu.trackOpen(open)
 	c.rect = r

@@ -91,7 +91,7 @@ func (b *MenubarWidget) open(i int, first bool) {
 		// The menu left goes out where it is as the other comes in.
 		now, d := ggui.FrameTime(), b.env.Motion(b.env.PopupDuration())
 		b.left, b.leftAt = b.shown, b.popup.Rect()
-		b.menus[b.left].closeSub()
+		b.menus[b.left].closeBranch()
 		b.depart, b.arrive, b.arriving = ggui.Motion{}, ggui.Motion{}, true
 		b.depart.MoveTo(1, now, 0)
 		b.depart.MoveTo(0, now, d)
@@ -106,14 +106,19 @@ func (b *MenubarWidget) open(i int, first bool) {
 }
 func (b *MenubarWidget) hide() {
 	b.hoverSwitched = -1
-	if b.active >= 0 && b.active < len(b.menus) {
-		b.menus[b.active].closeSub()
-	}
-	if b.shown >= 0 && b.shown < len(b.menus) {
-		b.menus[b.shown].closeSub()
-	}
+	b.closeBranches()
 	b.popup.Hide()
 }
+
+func (b *MenubarWidget) closeBranches() {
+	if m := b.activeMenu(); m != nil {
+		m.closeBranch()
+	}
+	if b.shown != b.active && b.shown >= 0 && b.shown < len(b.menus) {
+		b.menus[b.shown].closeBranch()
+	}
+}
+
 func (b *MenubarWidget) toggle(i int, first bool) {
 	if b.popup.IsOpen() && i == b.active {
 		b.hide()
@@ -169,18 +174,7 @@ func (b *MenubarWidget) Adopt(prev any) {
 func (b *MenubarWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	th := themeOrDefault(b.theme)
 	if !b.popup.IsOpen() {
-		if b.active >= 0 && b.active < len(b.menus) {
-			b.menus[b.active].releaseSliders()
-			if b.menus[b.active].sub != nil {
-				b.menus[b.active].closeSub()
-			}
-		}
-		if b.shown >= 0 && b.shown < len(b.menus) {
-			b.menus[b.shown].releaseSliders()
-			if b.menus[b.shown].sub != nil {
-				b.menus[b.shown].closeSub()
-			}
-		}
+		b.closeBranches()
 	}
 	if b.compact {
 		r.Size.W = min(r.Size.W, b.naturalWidth)

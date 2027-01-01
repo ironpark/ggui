@@ -37,7 +37,7 @@ const emptyTitleTracking = -0.025
 // EmptyState creates a centered empty-state panel. An empty description is
 // left out.
 func EmptyState(title, description string) *EmptyWidget {
-	e := &EmptyWidget{title: widget.Text(title).Align(.5).Tracking(emptyTitleTracking)}
+	e := &EmptyWidget{title: widget.Text(title).Align(.5)}
 	if description != "" {
 		e.description = widget.Text(description).Align(.5)
 	}
@@ -75,11 +75,12 @@ func (e *EmptyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer e.props.Layout().EndLayout()
 	t := themeOf(env)
 	e.theme = t
-	e.title.Style(t.Text.Merge(t.Label)).Color(t.Fg)
+	title := ggui.TextStyle{Tracking: emptyTitleTracking}.Merge(t.Text).Merge(t.Label)
+	setTextStyle(e.title, title).Color(t.Fg)
 	if e.description != nil {
 		relaxed := t.Text
 		relaxed.LineHeight, relaxed.Color = 1.625, t.MutedFg
-		e.description.Style(relaxed)
+		setTextStyle(e.description, relaxed)
 	}
 	// Built once, and again only after Media or Action changes what it
 	// holds, so the panel's layout caches survive a relayout.

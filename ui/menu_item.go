@@ -24,24 +24,32 @@ const (
 	commandStyle               // taller, with a muted highlight
 )
 
+func (s menuItemStyle) chrome() listChromeKind {
+	if s == menuStyle {
+		return chromeMenu
+	}
+	return chromeList
+}
+
 // menuItemWidget is one internal rendering row in a Menu: an action, a
 // checkable action or the trigger of a submenu. Constructed from MenuEntry
 // values inside menuPanel, or internally by CommandWidget.
 type menuItemWidget struct {
 	widgetseal.Impl
-	props        property.Owner
-	inter        ggui.Interactive
-	text         *widget.TextWidget
-	label        string
-	onTap        ggui.Action
-	menu         *MenuWidget
-	active       bool
-	shortcut     *widget.TextWidget
-	shortcutSize ggui.Size
-	onHover      func()
-	motion       controlkit.PointerMotion
-	hoverMotion  *controlkit.PointerMotion
-	hoverDrift   *bool
+	props         property.Owner
+	inter         ggui.Interactive
+	text          *widget.TextWidget
+	label         string
+	onTap         ggui.Action
+	menu          *MenuWidget
+	active        bool
+	pressCanceled bool // a close interrupted this row's press before PointerUp
+	shortcut      *widget.TextWidget
+	shortcutSize  ggui.Size
+	onHover       func()
+	motion        controlkit.PointerMotion
+	hoverMotion   *controlkit.PointerMotion
+	hoverDrift    *bool
 
 	desc     *widget.TextWidget // the line under the label, if any
 	descText string
@@ -191,6 +199,7 @@ func (it *menuItemWidget) HitID() any { return it.inter.HitID() }
 func (it *menuItemWidget) Adopt(prev any) {
 	if p, ok := prev.(*menuItemWidget); ok {
 		it.inter.Adopt(&p.inter)
+		it.pressCanceled = p.pressCanceled
 		it.motion = p.motion
 		if it.slider != nil && p.slider != nil {
 			it.slider.Adopt(p.slider)
@@ -284,7 +293,7 @@ func (it *menuItemWidget) Act(a ggui.SemanticsAction) bool {
 func (it *menuItemWidget) dismiss() {
 	for it != nil {
 		if it.menu != nil {
-			it.menu.closeSub()
+			it.menu.closeBranch()
 		}
 		if it.popup != nil {
 			it.popup.Hide()
@@ -328,7 +337,7 @@ func (it *menuItemWidget) openSub(first bool) {
 		it.menu.sub = it
 		it.menu.hover = -1
 	}
-	it.sub.closeSub()
+	it.sub.closeBranch()
 	it.sub.current, it.sub.hover = -1, -1
 	it.sub.search.clear()
 	it.sub.body.rewind()
@@ -350,7 +359,7 @@ func (it *menuItemWidget) placeSub() {
 	}
 	// A submenu goes with the menu it is in.
 	if it.popup != nil && !it.popup.IsOpen() || it.inter.IsInert() {
-		it.sub.closeSub()
+		it.sub.closeBranch()
 		it.subPopup.Hide()
 		return
 	}
@@ -433,14 +442,9 @@ func (it *menuItemWidget) iconInk(lit bool) color.Color {
 // a shortcut, a check mark or a submenu's chevron at the right edge.
 func (it *menuItemWidget) layoutRow(c ggui.Constraints, env ggui.Env) ggui.Size {
 	t := themeOrDefault(it.theme)
-	switch it.style {
-	case commandStyle:
-		it.look = MenuStyle{}.look(t, env)
+	it.look = entryLook(t, env, it.style.chrome())
+	if it.style == commandStyle {
 		it.look.pad, it.look.gap = ggui.Insets(t.Space*.75, t.Space), t.Space
-	case listStyle:
-		it.look = MenuStyle{}.look(t, env)
-	default:
-		it.look = menuLookOf(t, env)
 	}
 	it.pad = it.look.pad
 	look := it.look
@@ -639,6 +643,17 @@ func (it *menuItemWidget) paintHighlight(dst *ggui.Canvas, r ggui.Rect) bool {
 
 // HandlePointer implements PointerHandler.
 func (it *menuItemWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	switch ev.Kind {
+	case ggui.PointerDown, ggui.PointerCancel:
+		it.pressCanceled = false
+	case ggui.PointerTap:
+		// A tap can follow the release in the same batch as Escape.
+		// Standalone accessibility taps have no preceding press.
+		if it.pressCanceled {
+			it.pressCanceled = false
+			return true
+		}
+	}
 	if ev.Kind == ggui.PointerDown && ev.Button == ggui.MouseButtonLeft && !it.inter.IsInert() {
 		if it.onHover != nil {
 			it.onHover()
