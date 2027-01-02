@@ -787,6 +787,7 @@ func (l *frameLoop) tick(exact bool) error {
 	reactive.CheckStores()
 	l.world().fireTimers(clk.raw())
 	l.overlays.expire(clk.raw())
+	l.overlays.expireLeaving(now)
 	if exp := l.overlays.nextExpiry(); !exp.IsZero() {
 		clk.requestWake(exp)
 	}

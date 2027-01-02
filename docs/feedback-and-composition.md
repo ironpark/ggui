@@ -123,9 +123,12 @@ reports whether it is still up, and `Update(u, overlay)` replaces it in
 place and starts its `Duration` again, as `ui.ToastHandle.Update` does.
 Update disposes what the old content built without running its
 `OnDismiss`; the new overlay's `OnDismiss` runs when it is dismissed.
-`OverlaySpec.Leave` has a dismissed overlay fade out, and shrink where its
-`Scale` says so, rather than go at once: it takes no input by then, and has
-gone for everything but the eye.
+`OverlaySpec.Leave` has an overlay that is dismissed, or whose `Build.Present`
+binding becomes false, fade out, and shrink where its `Scale` says so, rather
+than go at once: it takes no input by then, and has gone for everything but the
+eye. What it showed is held as it was laid out last, so `OnDismiss` may clear
+the state its effects and builders read. Only a custom widget's `Paint` still
+runs, and its cleanups wait until the fade is over.
 
 ## Grouped actions and choices
 

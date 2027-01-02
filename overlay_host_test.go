@@ -949,6 +949,7 @@ func TestOverlayLeave(t *testing.T) {
 		if reduced {
 			want = 0
 		}
+		p.Advance(0) // the fade starts with the first frame that shows it
 		p.Advance(100 * time.Millisecond)
 		if got := len(p.overlays.leaving); got != want || disposed != 1-want {
 			t.Errorf("reduced %v: %d leave, disposed %d times", reduced, got, disposed)

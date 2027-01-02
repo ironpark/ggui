@@ -85,6 +85,7 @@ func (w *Window) scheduleHiddenOverlayExpiry() {
 	if w.closed {
 		return
 	}
+	w.overlays.dropUnseen()
 	if exp := w.overlays.nextExpiry(); !exp.IsZero() {
 		w.wakeTimer = time.AfterFunc(max(exp.Sub(w.world().frame.raw()), 0), w.expireHiddenOverlays)
 	}

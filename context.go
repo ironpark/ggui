@@ -686,8 +686,9 @@ func (b Build) resolveLoop() *frameLoop {
 
 // Present declaratively mounts o onto the active window or probe's built-in
 // 5-layer OverlayHost while open is true. The overlay inherits b's live Env,
-// closes immediately when open becomes false or b unmounts, and sets
-// open.Set(false) when dismissed via Esc, scrim click, or close callback.
+// closes when open becomes false, as its OverlaySpec.Leave says, and at once
+// when b unmounts, and sets open.Set(false) when dismissed via Esc, scrim
+// click, or close callback.
 func (b Build) Present(open Binding[bool], o Overlay) {
 	b.tok.mustValid("Build")
 	if open == nil {
@@ -716,12 +717,16 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 		}
 	}
 	reactive.WithOwner(owner, func() {
-		var active *overlayEntry
+		// last is the overlay presented last, which may still be leaving.
+		var active, last *overlayEntry
 		reactive.OnCleanup(func() {
 			if active != nil {
 				cur := active
 				active = nil
-				cur.host.remove(cur, false, false)
+				cur.host.remove(cur, false, false, false)
+			}
+			if last != nil {
+				last.host.finishLeaving(last)
 			}
 		})
 		reactive.Observe(func() {
@@ -731,7 +736,7 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 					if active != nil {
 						cur := active
 						active = nil
-						cur.host.remove(cur, false, false)
+						cur.host.remove(cur, false, false, true)
 					}
 					return
 				}
@@ -748,6 +753,11 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 				if l == nil || l.closed {
 					return
 				}
+				// Both may show the same widgets, which are mounted in one
+				// overlay at a time.
+				if last != nil {
+					last.host.finishLeaving(last)
+				}
 				var entry *overlayEntry
 				entry = l.overlays.push(spec, envFn, fallbackEnv, hasFallback, func() {
 					if active == entry {
@@ -757,7 +767,8 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 						reactive.Set(open, false)
 					}
 				})
-				active = entry
+				entry.presenter = owner
+				active, last = entry, entry
 			})
 		})
 	})
