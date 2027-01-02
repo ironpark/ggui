@@ -151,7 +151,7 @@ func TestControlCursorExceptions(t *testing.T) {
 		"chart/paint.go chartCore.Paint":                   {arrow, 1, "no chart data to select"},
 		"codeblock.go CodeBlockWidget.Paint":               {arrow, 1, "empty viewport around selectable text"},
 		"hovercard.go HoverCardWidget.Paint":               {arrow, 1, "panel masks the cursor below"},
-		"toast.go toastOverlayWidget.Paint":                {arrow, 1, "toast surface behind its actions"},
+		"toast.go toastOverlayWidget.paintCard":            {arrow, 1, "toast surface behind its actions"},
 		"select_list.go selectScrollArrow.paint":           {arrow, 1, "hover scroll strip"},
 		"menu_item.go menuItemWidget.paintHighlight":       {arrow, 1, "draggable menu slider row"},
 		"slider.go SliderWidget.Paint":                     {arrow, 1, "draggable slider"},

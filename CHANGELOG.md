@@ -4,12 +4,20 @@
 
 - Added Svelte-inspired declarative transitions (`ggui.Transition`,
   `ggui.TransitionFrame`, presets in `github.com/ironpark/ggui/transition`,
-  and `widget.Transition(child).In(...).Out(...).InOut(...)`) with an
-  owner-chain local outro protocol. `OverlayHost` now coordinates exit
-  transitions on the unified `FrameClock` (preserving original `(layer, order)`
-  z-order, scaling `OverlaySpec.Scrim` alpha directly without a full-window
-  offscreen layer, halting leaving subtrees' computations/posts/timers/listeners,
-  and keeping queued `Canvas.Overlay` portals inert during exit).
+  and `.In(...)` / `.Out(...)` / `.InOut(...)` on `widget.Transition`,
+  `widget.Switcher`, `widget.Popup`, and `ui.Popover`, plus declarative
+  transition support in `widget.Presence`) with an owner-chain local outro
+  protocol across `OverlayHost`, `ggui.If` / `ggui.Remount`, and
+  `widget.EachKeyed` / `widget.Each`. Leaving subtrees halt their
+  computations/posts/timers/listeners immediately, stay inert in their
+  original z-order/layout slots on the unified `FrameClock` (with
+  `LayerNotice` stack-slot reservation and `Canvas.Overlay` inert
+  propagation), and dispose on completion.
+- `ui.Dialog`, `ui.AlertDialog`, `ui.Sheet`, and `ui.Drawer` now paint their
+  backdrop scrim through `OverlaySpec.Scrim` (scaling alpha directly on exit
+  without a full-window offscreen layer) and expose opt-in `.Animated()`,
+  `.In(...)`, `.Out(...)`, `.InOut(...)`, and `.ScrimOut(...)` setters
+  (with `.Animated()`, `.In(...)`, `.Out(...)`, `.InOut(...)` on `ui.Toast`).
 - `Scope.Mount`, `Scope.MountAs`, and `Scope.MountBuildAs` now propagate their
   mounted reactive scope through layout, paint, and proxy inspection, so
   `Custom` nodes, `Mount.Keep` entries, `ScopeIn(env)` lookups, and ownerless

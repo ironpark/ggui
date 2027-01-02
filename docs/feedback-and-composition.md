@@ -126,41 +126,46 @@ Update disposes what the old content built without running its
 
 ## Declarative transitions
 
-Wrap any widget inside an overlay with `widget.Transition(child)` and attach
-`.In(...)`, `.Out(...)`, or `.InOut(...)` using presets from package
+Wrap any widget inside an outro host (`Overlay`, `ggui.If`, `ggui.Remount`,
+`widget.EachKeyed`, or `widget.Each`) with `widget.Transition(child)` and
+attach `.In(...)`, `.Out(...)`, or `.InOut(...)` using presets from package
 `github.com/ironpark/ggui/transition` (`Fade`, `Fly`, `FlyPercent`, `Slide`,
 `SlidePercent`, `Scale`, `ScaleAt`, `Blur`) or a custom `ggui.Transition`
-value.
+value. `widget.Presence`, `widget.Switcher`, `widget.Popup`, and `ui.Popover`
+also accept `ggui.Transition` via `.In(...)`, `.Out(...)`, and `.InOut(...)`.
+
+For built-in overlays (`ui.Dialog`, `ui.AlertDialog`, `ui.Sheet`,
+`ui.Drawer`, and `ui.Toast`), call `.Animated()` for tuned defaults
+(scale/fade for dialogs, edge-matched `SlidePercent` for sheets and drawers,
+and fly/fade for toasts) or configure `.In(...)`, `.Out(...)`, `.InOut(...)`,
+and `.ScrimOut(...)` directly. Transitions are opt-in so existing overlays
+keep synchronous dismissal unless animated.
 
 ```go
-b.Present(open, ggui.NewOverlay(ggui.OverlaySpec{
-    Layer:          ggui.LayerModal,
-    Modal:          true,
-    DismissOnEsc:   true,
-    DismissOnScrim: true,
-    Scrim:          scrimColor,
-    ScrimOut:       transition.Fade(150 * time.Millisecond),
-    Build: func(close func()) ggui.Widget {
-        return widget.Transition(card).
-            In(transition.Scale(0.94, 200*time.Millisecond)).
-            Out(transition.Fade(150 * time.Millisecond))
-    },
-}))
+b.Present(open, ui.Sheet(ui.SheetRight, filterForm).Title("Filters").Extent(320).Animated())
+b.Present(confirm, ui.Dialog("Delete item", body).
+    In(transition.Scale(0.94, 180*time.Millisecond)).
+    Out(transition.Fade(140*time.Millisecond)).
+    ScrimOut(transition.Fade(140*time.Millisecond)))
 ```
 
-When an overlay is dismissed with one or more `.Out(...)` participants (or a
-`ScrimOut`), it enters a halted leaving state immediately: its reactive
+Transitions are **local by default**: an `.Out(...)` participates in its
+nearest enclosing host (`If`/`Remount`, `EachKeyed`/`Each`, or `Overlay`).
+When a host begins leaving with one or more `.Out(...)` participants (or an
+overlay `ScrimOut`), the leaving subtree is halted immediately: its reactive
 effects, watches, timers, posted callbacks, and input/focus handling stop
-right away, `OnDismiss` runs immediately, and the subtree stays frozen in its
-original `(layer, order)` z-order until the longest exit transition finishes
-on the unified `FrameClock`, at which point `OnCleanup` and full disposal run.
-Setting `.Out(...)` alone does not add an implicit fade entrance. If
-`OverlaySpec.Scrim` is set without `ScrimOut`, the scrim fades out over the
-content's exit duration by scaling its alpha directly (no full-screen layer).
-Under `ReducedMotion`, when the presenting owner unmounts, or when the window
-resizes or hides, leaving overlays dispose immediately. For glass panels using
-`Canvas.BackdropBlur`, prefer offset-only `transition.Slide` / `SlidePercent`,
-since `Fade` and `Scale` isolate the subtree into an offscreen `Canvas.Layer`.
+right away, `OnDismiss` runs immediately, and the subtree stays frozen and
+inert in its original z-order/layout slot until the longest exit transition
+finishes on the unified `FrameClock`, at which point `OnCleanup` and full
+disposal run. Setting `.Out(...)` alone does not add an implicit fade
+entrance. If `OverlaySpec.Scrim` is set without `ScrimOut`, the scrim fades
+out over the panel's exit duration by scaling its alpha directly (no
+full-screen layer). Under `ReducedMotion`, when the presenting owner
+unmounts, when a virtualized list (`VirtualList`) removes rows, or when the
+window resizes or hides, leaving transitions dispose immediately. For glass
+panels using `Canvas.BackdropBlur`, prefer offset-only `transition.Slide` /
+`SlidePercent`, since `Fade` and `Scale` isolate the subtree into an
+offscreen `Canvas.Layer`.
 
 ## Grouped actions and choices
 

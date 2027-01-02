@@ -46,6 +46,7 @@ type PopupWidget struct {
 	spare           float64 // SpareHeight: how much of the window's height the content leaves
 	edge            float64 // CollisionPadding: how far the content keeps from the window's edges
 	still           bool    // Animated(false): no entrance or exit
+	customMotion    bool    // In/Out/InOut: explicit ggui.Transition overrides PopIn
 	ownWidth        bool    // MatchAnchorWidth(false): below or above, the content keeps its width
 	keepFocus       bool    // FocusOnOpen(false): opening leaves focus where it is
 	anchorRect      ggui.Rect
@@ -149,6 +150,31 @@ func (p *PopupWidget) MatchAnchorWidth(v bool) *PopupWidget {
 func (p *PopupWidget) Animated(v bool) *PopupWidget {
 	defer property.Watch(&p.props, &p.still)()
 	p.still = !v
+	return p
+}
+
+// In overrides the popup's enter transition with a declarative ggui.Transition.
+func (p *PopupWidget) In(tr ggui.Transition) *PopupWidget {
+	p.customMotion = true
+	p.effect.In(tr)
+	p.props.Changed()
+	return p
+}
+
+// Out overrides the popup's exit transition with a declarative ggui.Transition.
+func (p *PopupWidget) Out(tr ggui.Transition) *PopupWidget {
+	p.customMotion = true
+	p.effect.Out(tr)
+	p.props.Changed()
+	return p
+}
+
+// InOut overrides both the popup's enter and exit transitions symmetrically
+// with a declarative ggui.Transition.
+func (p *PopupWidget) InOut(tr ggui.Transition) *PopupWidget {
+	p.customMotion = true
+	p.effect.InOut(tr)
+	p.props.Changed()
 	return p
 }
 
@@ -449,6 +475,13 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	now := ggui.FrameTime()
 	duration := p.env.Motion(p.env.PopupDuration())
+	if p.customMotion {
+		if open {
+			duration = p.env.Motion(p.effect.enterDuration())
+		} else {
+			duration = p.env.Motion(p.effect.exitDuration())
+		}
+	}
 	if p.still {
 		duration = 0
 	}
@@ -535,7 +568,9 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 	p.placed = side
 	p.contentSize = size
 	p.rect = ggui.Rct(at, size)
-	p.effect.PopFrom(side, along)
+	if !p.customMotion {
+		p.effect.PopFrom(side, along)
+	}
 
 	if !p.nonmodal {
 		dst.InternalModalScrim(widgetseal.Token{}, p.modalScrimID())

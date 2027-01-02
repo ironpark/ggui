@@ -45,6 +45,7 @@ type SheetOverlay struct {
 	dismissible bool
 	hideClose   bool
 	onDismiss   func()
+	motion      overlayMotion
 }
 
 // Sheet creates a non-Widget ggui.Overlay hosted on LayerSheet (20) with
@@ -111,6 +112,38 @@ func (s SheetOverlay) OnDismiss(fn func()) SheetOverlay {
 	return s
 }
 
+// Animated enables edge-matched SlidePercent enter/exit transitions for the
+// sheet panel and a direct alpha fade for the backdrop scrim.
+func (s SheetOverlay) Animated() SheetOverlay {
+	s.motion = dockDefaultMotion(sheetSideToInternal(s.side))
+	return s
+}
+
+// In sets the declarative enter transition for the sheet panel.
+func (s SheetOverlay) In(tr ggui.Transition) SheetOverlay {
+	s.motion = s.motion.withIn(tr)
+	return s
+}
+
+// Out sets the declarative exit transition for the sheet panel.
+func (s SheetOverlay) Out(tr ggui.Transition) SheetOverlay {
+	s.motion = s.motion.withOut(tr)
+	return s
+}
+
+// InOut sets the same declarative transition for both enter and exit of the
+// sheet panel.
+func (s SheetOverlay) InOut(tr ggui.Transition) SheetOverlay {
+	s.motion = s.motion.withInOut(tr)
+	return s
+}
+
+// ScrimOut overrides the exit transition used to fade the sheet backdrop scrim.
+func (s SheetOverlay) ScrimOut(tr ggui.Transition) SheetOverlay {
+	s.motion = s.motion.withScrimOut(tr)
+	return s
+}
+
 // OverlaySpec implements ggui.Overlay.
 func (s SheetOverlay) OverlaySpec() ggui.OverlaySpec {
 	spec := s
@@ -120,6 +153,8 @@ func (s SheetOverlay) OverlaySpec() ggui.OverlaySpec {
 		TrapFocus:      true,
 		DismissOnEsc:   true,
 		DismissOnScrim: spec.dismissible,
+		Scrim:          themeScrimColor{},
+		ScrimOut:       spec.motion.scrimOut,
 		OnDismiss:      spec.onDismiss,
 		Build: func(close func()) ggui.Widget {
 			return newDockedOverlayWidget(dockSpec{
@@ -133,6 +168,7 @@ func (s SheetOverlay) OverlaySpec() ggui.OverlaySpec {
 				compact:     spec.compact,
 				hideClose:   spec.hideClose,
 				drawer:      false,
+				motion:      spec.motion,
 			}, close)
 		},
 	}
@@ -155,6 +191,7 @@ type DrawerOverlay struct {
 	hideClose   bool
 	handleBar   bool
 	onDismiss   func()
+	motion      overlayMotion
 }
 
 // Drawer creates a non-Widget ggui.Overlay hosted on LayerSheet (20) with
@@ -229,6 +266,38 @@ func (d DrawerOverlay) OnDismiss(fn func()) DrawerOverlay {
 	return d
 }
 
+// Animated enables edge-matched SlidePercent enter/exit transitions for the
+// drawer panel and a direct alpha fade for the backdrop scrim.
+func (d DrawerOverlay) Animated() DrawerOverlay {
+	d.motion = dockDefaultMotion(drawerSideToInternal(d.side))
+	return d
+}
+
+// In sets the declarative enter transition for the drawer panel.
+func (d DrawerOverlay) In(tr ggui.Transition) DrawerOverlay {
+	d.motion = d.motion.withIn(tr)
+	return d
+}
+
+// Out sets the declarative exit transition for the drawer panel.
+func (d DrawerOverlay) Out(tr ggui.Transition) DrawerOverlay {
+	d.motion = d.motion.withOut(tr)
+	return d
+}
+
+// InOut sets the same declarative transition for both enter and exit of the
+// drawer panel.
+func (d DrawerOverlay) InOut(tr ggui.Transition) DrawerOverlay {
+	d.motion = d.motion.withInOut(tr)
+	return d
+}
+
+// ScrimOut overrides the exit transition used to fade the drawer backdrop scrim.
+func (d DrawerOverlay) ScrimOut(tr ggui.Transition) DrawerOverlay {
+	d.motion = d.motion.withScrimOut(tr)
+	return d
+}
+
 // OverlaySpec implements ggui.Overlay.
 func (d DrawerOverlay) OverlaySpec() ggui.OverlaySpec {
 	spec := d
@@ -238,6 +307,8 @@ func (d DrawerOverlay) OverlaySpec() ggui.OverlaySpec {
 		TrapFocus:      true,
 		DismissOnEsc:   true,
 		DismissOnScrim: spec.dismissible,
+		Scrim:          themeScrimColor{},
+		ScrimOut:       spec.motion.scrimOut,
 		OnDismiss:      spec.onDismiss,
 		Build: func(close func()) ggui.Widget {
 			return newDockedOverlayWidget(dockSpec{
@@ -252,6 +323,7 @@ func (d DrawerOverlay) OverlaySpec() ggui.OverlaySpec {
 				hideClose:   spec.hideClose,
 				handleBar:   spec.handleBar,
 				drawer:      true,
+				motion:      spec.motion,
 			}, close)
 		},
 	}
@@ -295,6 +367,7 @@ type dockSpec struct {
 	hideClose   bool
 	handleBar   bool
 	drawer      bool
+	motion      overlayMotion
 }
 
 type dockedOverlayWidget struct {
@@ -308,9 +381,23 @@ type dockedOverlayWidget struct {
 	footerCol *widget.ColumnWidget
 	col       *widget.ColumnWidget
 	panel     *widget.BoxWidget
+	surface   ggui.Widget
 	panelSize ggui.Size
 	closeSize ggui.Size
 	env       ggui.Env
+}
+
+type dockedPanelWidget struct {
+	widgetseal.Impl
+	w *dockedOverlayWidget
+}
+
+func (p *dockedPanelWidget) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+	return c.Constrain(p.w.panelSize)
+}
+
+func (p *dockedPanelWidget) Paint(dst *ggui.Canvas, panelRect ggui.Rect) {
+	p.w.paintPanel(dst, panelRect)
 }
 
 func newDockedOverlayWidget(spec dockSpec, close func()) *dockedOverlayWidget {
@@ -353,6 +440,7 @@ func newDockedOverlayWidget(spec dockSpec, close func()) *dockedOverlayWidget {
 		w.closeBtn.defaultWords = func(s *Strings) string { return s.Close }
 	}
 	w.panel = widget.Box(w.col)
+	w.surface = spec.motion.wrap(&dockedPanelWidget{w: w})
 	return w
 }
 
@@ -441,6 +529,7 @@ func (w *dockedOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	if w.closeBtn != nil {
 		w.closeSize = w.closeBtn.Layout(ggui.Loose(w.panelSize), env)
 	}
+	ggui.MeasureWidget(w.surface, ggui.Tight(w.panelSize), env)
 	if hasViewport {
 		return c.Constrain(screen)
 	}
@@ -448,10 +537,6 @@ func (w *dockedOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 }
 
 func (w *dockedOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := theme.Of(w.env)
-	if t.Scrim != nil {
-		dst.FillRect(r, t.Scrim)
-	}
 	var at ggui.Point
 	switch w.spec.side {
 	case sheetRight:
@@ -464,6 +549,11 @@ func (w *dockedOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		at = ggui.Pt(r.Origin.X, r.Origin.Y+max(0, r.Size.H-w.panelSize.H))
 	}
 	panelRect := ggui.Rct(at, w.panelSize)
+	dst.Paint(w.surface, panelRect)
+}
+
+func (w *dockedOverlayWidget) paintPanel(dst *ggui.Canvas, panelRect ggui.Rect) {
+	t := theme.Of(w.env)
 	controlkit.PaintShadows(dst, panelRect, 0, t.OverlayShadow, t.OverlayContact)
 	space, muted := t.Space, t.Muted
 	dst.DescribeNode(panelRect, w, func(dst *ggui.Canvas) {

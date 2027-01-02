@@ -7,6 +7,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/transition"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -284,5 +285,106 @@ func TestOverlayAsymmetricMidEnterInterruptBlendsSmoothly(t *testing.T) {
 	p.Step(120 * time.Millisecond)
 	if at(95) != 0 || at(50) != 0 {
 		t.Fatalf("after asymmetric leave finished: x=50 -> %d, x=95 -> %d, want 0", at(50), at(95))
+	}
+}
+
+// ui.Dialog separates its scrim onto OverlaySpec.Scrim and wraps only the
+// panel in TransitionWidget, so ScrimOut and panel Out fade independently.
+func TestUIDialogAnimatedScrimAndPanelFadeIndependently(t *testing.T) {
+	size := ggui.Sz(360, 240)
+	open := ggui.State(true)
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
+			b.Present(open, ui.Dialog("Save", widget.EmptyBox().Size(120, 40)).
+				Scrim(color.Black).
+				CloseButton(false).
+				Out(transition.Fade(240*time.Millisecond).WithEasing(ggui.EaseLinear)).
+				ScrimOut(transition.Fade(100*time.Millisecond).WithEasing(ggui.EaseLinear)))
+			return widget.EmptyBox().Size(size.W, size.H).Fill(color.NRGBA{G: 200, A: 255})
+		})
+	}, size)
+	defer p.Close()
+	p.Run(16*time.Millisecond, 5)
+
+	at := func(x, y int) [3]int {
+		px := pixels(p.Screen())[4*(y*int(size.W)+x):]
+		return [3]int{int(px[0]), int(px[1]), int(px[2])}
+	}
+	if corner := at(10, 10); corner != [3]int{0, 0, 0} {
+		t.Fatalf("open dialog corner = %v, want black scrim", corner)
+	}
+	if center := at(180, 120); center == [3]int{0, 200, 0} || center == [3]int{0, 0, 0} {
+		t.Fatalf("open dialog center = %v, want dialog panel surface", center)
+	}
+
+	p.Window().Port().Post(func(u ggui.UI) { u.Set(open, false) })
+	p.Step(16 * time.Millisecond) // t = 0ms
+	p.Step(60 * time.Millisecond) // t = 60ms
+	p.Step(60 * time.Millisecond) // t = 120ms: scrim done (100ms), panel at 50% (120/240ms)
+
+	if corner := at(10, 10); corner != [3]int{0, 200, 0} {
+		t.Fatalf("at 120ms scrim should be gone: corner=%v, want [0 200 0]", corner)
+	}
+	// Panel is still visibly fading at 50% over green [0, 200, 0].
+	if center := at(180, 120); center == [3]int{0, 200, 0} {
+		t.Fatalf("at 120ms panel vanished early: center=%v", center)
+	}
+
+	p.Step(70 * time.Millisecond) // t = 190ms
+	p.Step(70 * time.Millisecond) // t = 260ms: panel finished
+	if center := at(180, 120); center != [3]int{0, 200, 0} {
+		t.Fatalf("at 260ms panel should be gone: center=%v, want [0 200 0]", center)
+	}
+	if frames := p.Idle(16*time.Millisecond, time.Second); len(frames) > 2 {
+		t.Fatalf("window did not settle idle after ui.Dialog exit: %d frames", len(frames))
+	}
+}
+
+// ui.Sheet.Animated uses SlidePercent against the sheet's own laid-out width
+// (not the full viewport width), sliding cleanly off the right edge.
+func TestUISheetAnimatedSlidesOwnWidth(t *testing.T) {
+	size := ggui.Sz(320, 160)
+	open := ggui.State(true)
+
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.Component(func(b ggui.Build) ggui.Widget {
+			b.Present(open, ui.Sheet(ui.SheetRight, widget.EmptyBox().Size(80, 40)).
+				Extent(120).
+				CloseButton(false).
+				Out(transition.SlidePercent(1, 0, 200*time.Millisecond).WithEasing(ggui.EaseLinear)).
+				ScrimOut(transition.Fade(200*time.Millisecond).WithEasing(ggui.EaseLinear)))
+			return widget.EmptyBox().Size(size.W, size.H).Fill(color.NRGBA{G: 200, A: 255})
+		})
+	}, size)
+	defer p.Close()
+	p.Run(16*time.Millisecond, 5)
+
+	at := func(x int) [3]int {
+		px := pixels(p.Screen())[4*(80*int(size.W)+x):]
+		return [3]int{int(px[0]), int(px[1]), int(px[2])}
+	}
+	// Sheet occupies x in [200..320]. At x=210 it is panel surface; at x=300 it is panel surface.
+	openPanel := at(300)
+	if openPanel == [3]int{0, 200, 0} {
+		t.Fatalf("open sheet at x=300 unexpectedly green: %v", openPanel)
+	}
+
+	p.Window().Port().Post(func(u ggui.UI) { u.Set(open, false) })
+	p.Step(16 * time.Millisecond)  // t = 0ms
+	p.Step(100 * time.Millisecond) // t = 100ms: shifted +60px -> covers [260..320]
+	// x=210 is now outside the sheet (showing faded scrim over green, NOT the panel).
+	// x=300 is STILL inside the sheet panel!
+	if at(300) != openPanel {
+		t.Fatalf("at 100ms x=300 should still show sheet panel %v, got %v", openPanel, at(300))
+	}
+	if at(210) == openPanel {
+		t.Fatalf("at 100ms x=210 should have slid past the sheet left edge, still panel %v", at(210))
+	}
+
+	p.Step(60 * time.Millisecond)
+	p.Step(60 * time.Millisecond) // t = 220ms: gone
+	if at(300) != [3]int{0, 200, 0} {
+		t.Fatalf("after sheet exit x=300 = %v, want background green [0 200 0]", at(300))
 	}
 }

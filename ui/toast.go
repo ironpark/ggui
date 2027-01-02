@@ -102,6 +102,8 @@ type ToastEntry struct {
 	countdown          bool
 	actionLabel        string
 	action             ggui.Action
+	motion             overlayMotion
+	defaultAnimated    bool
 }
 
 // ToastMessage is an alias for ToastEntry kept for compatibility.
@@ -155,10 +157,43 @@ func (t ToastEntry) Action(label string, fn ggui.Action) ToastEntry {
 	return t
 }
 
+// Animated enables default enter and exit transitions (subtle edge-directed
+// fly-in and fade-out) for this toast notification.
+func (t ToastEntry) Animated() ToastEntry {
+	t.defaultAnimated = true
+	t.motion = toastDefaultMotion(t.position)
+	return t
+}
+
+// In sets the declarative enter transition for the toast card.
+func (t ToastEntry) In(tr ggui.Transition) ToastEntry {
+	t.defaultAnimated = false
+	t.motion = t.motion.withIn(tr)
+	return t
+}
+
+// Out sets the declarative exit transition for the toast card.
+func (t ToastEntry) Out(tr ggui.Transition) ToastEntry {
+	t.defaultAnimated = false
+	t.motion = t.motion.withOut(tr)
+	return t
+}
+
+// InOut sets the same declarative transition for both enter and exit of the
+// toast card.
+func (t ToastEntry) InOut(tr ggui.Transition) ToastEntry {
+	t.defaultAnimated = false
+	t.motion = t.motion.withInOut(tr)
+	return t
+}
+
 // Overlay returns a non-Widget ggui.Overlay hosted on LayerNotice (40) with
 // FrameClock-driven auto-expiration when Duration > 0.
 func (t ToastEntry) Overlay() ggui.Overlay {
 	msg := t
+	if msg.defaultAnimated {
+		msg.motion = toastDefaultMotion(msg.position)
+	}
 	return ggui.NewOverlay(ggui.OverlaySpec{
 		Layer:          ggui.LayerNotice,
 		Modal:          false,
@@ -250,10 +285,24 @@ type toastOverlayWidget struct {
 	body           *widget.BoxWidget
 	rowFlow        *widget.RowWidget
 	column         *widget.ColumnWidget
+	surface        ggui.Widget
 	cardSize       ggui.Size
 	env            ggui.Env
 	countdownID    uint64
 	countdownBarID uint64
+}
+
+type toastCardWidget struct {
+	widgetseal.Impl
+	w *toastOverlayWidget
+}
+
+func (c *toastCardWidget) Layout(cs ggui.Constraints, _ ggui.Env) ggui.Size {
+	return cs.Constrain(c.w.cardSize)
+}
+
+func (c *toastCardWidget) Paint(dst *ggui.Canvas, card ggui.Rect) {
+	c.w.paintCard(dst, card)
 }
 
 func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
@@ -292,6 +341,7 @@ func newToastOverlayWidget(msg ToastEntry, close func()) *toastOverlayWidget {
 	parts = append(parts, w.dismissBtn)
 	w.rowFlow = widget.Row(parts...).Align(widget.AlignCenter)
 	w.body = widget.Box(w.rowFlow)
+	w.surface = msg.motion.wrap(&toastCardWidget{w: w})
 	w.keyParts()
 	return w
 }
@@ -330,6 +380,11 @@ func (w *toastOverlayWidget) Adopt(prev any) {
 	w.dismissBtn.Adopt(p.dismissBtn)
 	if w.actionBtn != nil && p.actionBtn != nil {
 		w.actionBtn.Adopt(p.actionBtn)
+	}
+	// An in-place Update keeps the toast where it stands instead of replaying
+	// its enter transition, while preserving any configured exit transition.
+	if tr, ok := w.surface.(*widget.TransitionWidget); ok {
+		tr.In(ggui.Transition{})
 	}
 }
 
@@ -373,6 +428,7 @@ func (w *toastOverlayWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size 
 	}
 	cs := ggui.Constraints{MinW: maxW, MaxW: maxW, MaxH: maxH}
 	w.cardSize = w.body.Layout(cs, env.WithText(ggui.TextStyle{Color: t.PopoverFg}))
+	ggui.MeasureWidget(w.surface, ggui.Tight(w.cardSize), env)
 	if hasViewport {
 		return c.Constrain(c.Max())
 	}
@@ -400,6 +456,12 @@ func (w *toastOverlayWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	}
 	card := ggui.Rct(ggui.Pt(x, y), w.cardSize)
+	dst.Paint(w.surface, card)
+}
+
+func (w *toastOverlayWidget) paintCard(dst *ggui.Canvas, card ggui.Rect) {
+	t := theme.Of(w.env)
+	curEnv := dst.Env()
 	controlkit.PaintShadows(dst, card, t.RadiusXl, t.OverlayShadow, t.OverlayContact)
 	dst.FillRoundRect(card, t.RadiusXl, t.Popover)
 	dst.StrokeRoundRect(card, t.RadiusXl, t.BorderWidth, t.Border)

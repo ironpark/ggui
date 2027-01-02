@@ -175,6 +175,15 @@ func (p *PopoverWidget) Toggle() {
 // OnClose runs after the popup closes through its API or user input.
 func (p *PopoverWidget) OnClose(fn func()) *PopoverWidget { p.popup.OnClose(fn); return p }
 
+// In overrides the popover panel's enter transition.
+func (p *PopoverWidget) In(tr ggui.Transition) *PopoverWidget { p.popup.In(tr); return p }
+
+// Out overrides the popover panel's exit transition.
+func (p *PopoverWidget) Out(tr ggui.Transition) *PopoverWidget { p.popup.Out(tr); return p }
+
+// InOut overrides both the popover panel's enter and exit transitions.
+func (p *PopoverWidget) InOut(tr ggui.Transition) *PopoverWidget { p.popup.InOut(tr); return p }
+
 // Disabled disables the trigger and closes the panel.
 func (p *PopoverWidget) Disabled(v bool) *PopoverWidget {
 	p.button.Disabled(v)

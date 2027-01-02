@@ -29,6 +29,7 @@ type AlertDialogOverlay struct {
 	width          float64
 	widthSet       bool
 	onDismiss      func()
+	motion         overlayMotion
 }
 
 // AlertDialog creates a non-Widget ggui.Overlay hosted on LayerModal (30) with
@@ -109,6 +110,37 @@ func (a AlertDialogOverlay) OnDismiss(fn func()) AlertDialogOverlay {
 	return a
 }
 
+// Animated enables the default alert modal enter and exit transitions.
+func (a AlertDialogOverlay) Animated() AlertDialogOverlay {
+	a.motion = dialogDefaultMotion()
+	return a
+}
+
+// In sets the declarative enter transition for the alert dialog panel.
+func (a AlertDialogOverlay) In(tr ggui.Transition) AlertDialogOverlay {
+	a.motion = a.motion.withIn(tr)
+	return a
+}
+
+// Out sets the declarative exit transition for the alert dialog panel.
+func (a AlertDialogOverlay) Out(tr ggui.Transition) AlertDialogOverlay {
+	a.motion = a.motion.withOut(tr)
+	return a
+}
+
+// InOut sets the same declarative transition for both enter and exit of the
+// alert dialog panel.
+func (a AlertDialogOverlay) InOut(tr ggui.Transition) AlertDialogOverlay {
+	a.motion = a.motion.withInOut(tr)
+	return a
+}
+
+// ScrimOut overrides the exit transition used to fade the alert backdrop scrim.
+func (a AlertDialogOverlay) ScrimOut(tr ggui.Transition) AlertDialogOverlay {
+	a.motion = a.motion.withScrimOut(tr)
+	return a
+}
+
 // OverlaySpec implements ggui.Overlay.
 func (a AlertDialogOverlay) OverlaySpec() ggui.OverlaySpec {
 	spec := a
@@ -119,6 +151,8 @@ func (a AlertDialogOverlay) OverlaySpec() ggui.OverlaySpec {
 		TrapFocus:      true,
 		DismissOnEsc:   true,
 		DismissOnScrim: false,
+		Scrim:          themeScrimColor{},
+		ScrimOut:       spec.motion.scrimOut,
 		OnDismiss: func() {
 			if !answered && spec.onCancel != nil {
 				ggui.RunAction(spec.onCancel)
@@ -195,6 +229,7 @@ func newAlertModalWidget(spec AlertDialogOverlay, close func(), onCancel ggui.Ac
 		width:       spec.width,
 		dismissible: false,
 		hideClose:   true,
+		motion:      spec.motion,
 	}
 
 	heading := Heading(spec.title).LineHeight(1.5)

@@ -988,11 +988,14 @@ func (h *overlayHost) paintLeavingEntry(c *Canvas, e *overlayEntry, viewport Rec
 	if e.spec.Scrim != nil {
 		fade := e.scrimLeaveFade(FrameTime())
 		if fade < 1 {
-			col := ResolveColor(e.spec.Scrim, e.leaveEnv)
-			if fade > 0 {
-				col = scaleColorAlpha(col, 1-fade)
+			if col := ResolveColor(e.spec.Scrim, e.leaveEnv); col != nil {
+				if fade > 0 {
+					col = scaleColorAlpha(col, 1-fade)
+				}
+				if _, _, _, a := col.RGBA(); a > 0 {
+					c.FillRect(viewport, col)
+				}
 			}
-			c.FillRect(viewport, col)
 		}
 	}
 	inert := c.Inert()
@@ -1027,7 +1030,11 @@ func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env 
 	e.paintContent = overlayContentRect(e.spec, e.size, viewport)
 
 	if e.spec.Scrim != nil {
-		c.FillRect(viewport, ResolveColor(e.spec.Scrim, env))
+		if col := ResolveColor(e.spec.Scrim, env); col != nil {
+			if _, _, _, a := col.RGBA(); a > 0 {
+				c.FillRect(viewport, col)
+			}
+		}
 	}
 	if e.spec.TrapFocus {
 		var onEsc func()

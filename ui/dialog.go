@@ -35,6 +35,7 @@ type DialogOverlay struct {
 	hideClose     bool
 	onDismiss     func()
 	onBuild       func(close func())
+	motion        overlayMotion
 }
 
 // Dialog creates a non-Widget ggui.Overlay hosted on LayerModal (30) with
@@ -138,6 +139,47 @@ func (d DialogOverlay) OnDismiss(fn func()) DialogOverlay {
 	return d
 }
 
+// Animated enables the default modal enter and exit transitions (subtle scale
+// and fade for the panel, direct alpha fade for the scrim).
+func (d DialogOverlay) Animated() DialogOverlay {
+	d.motion = dialogDefaultMotion()
+	return d
+}
+
+// In sets the declarative enter transition for the dialog panel.
+func (d DialogOverlay) In(tr ggui.Transition) DialogOverlay {
+	d.motion = d.motion.withIn(tr)
+	return d
+}
+
+// Out sets the declarative exit transition for the dialog panel.
+func (d DialogOverlay) Out(tr ggui.Transition) DialogOverlay {
+	d.motion = d.motion.withOut(tr)
+	return d
+}
+
+// InOut sets the same declarative transition for both enter and exit of the
+// dialog panel.
+func (d DialogOverlay) InOut(tr ggui.Transition) DialogOverlay {
+	d.motion = d.motion.withInOut(tr)
+	return d
+}
+
+// ScrimOut overrides the exit transition used to fade the dialog backdrop
+// scrim. When unset and an Out transition is active, the scrim fades over the
+// panel's exit duration.
+func (d DialogOverlay) ScrimOut(tr ggui.Transition) DialogOverlay {
+	d.motion = d.motion.withScrimOut(tr)
+	return d
+}
+
+func (d DialogOverlay) overlayScrim() color.Color {
+	if d.scrimSet {
+		return d.scrim
+	}
+	return themeScrimColor{}
+}
+
 // OverlaySpec implements ggui.Overlay.
 func (d DialogOverlay) OverlaySpec() ggui.OverlaySpec {
 	spec := d
@@ -147,6 +189,8 @@ func (d DialogOverlay) OverlaySpec() ggui.OverlaySpec {
 		TrapFocus:      true,
 		DismissOnEsc:   spec.escapeDismiss,
 		DismissOnScrim: spec.dismissible,
+		Scrim:          spec.overlayScrim(),
+		ScrimOut:       spec.motion.scrimOut,
 		OnDismiss:      spec.onDismiss,
 		Build: func(close func()) ggui.Widget {
 			if spec.onBuild != nil {
@@ -159,29 +203,40 @@ func (d DialogOverlay) OverlaySpec() ggui.OverlaySpec {
 
 type centeredModalWidget struct {
 	widgetseal.Impl
-	name          string
-	defaultName   func(*Strings) string
-	width         float64
-	top           float64
-	topAt         float64
-	compact       bool
-	title         *widget.TextWidget
-	desc          *widget.TextWidget
-	customHeader  ggui.Widget
-	closeBtn      *ButtonWidget
-	hideClose     bool
-	scrim         color.Color
-	scrimSet      bool
-	resolvedScrim color.Color
-	body          ggui.Widget
-	footer        []ggui.Widget
-	panel         *widget.BoxWidget
-	col           *widget.ColumnWidget
-	header        *widget.ColumnWidget
-	footerRow     *widget.RowWidget
-	panelSize     ggui.Size
-	closeSize     ggui.Size
-	env           ggui.Env
+	name         string
+	defaultName  func(*Strings) string
+	width        float64
+	top          float64
+	topAt        float64
+	compact      bool
+	title        *widget.TextWidget
+	desc         *widget.TextWidget
+	customHeader ggui.Widget
+	closeBtn     *ButtonWidget
+	hideClose    bool
+	body         ggui.Widget
+	footer       []ggui.Widget
+	panel        *widget.BoxWidget
+	col          *widget.ColumnWidget
+	header       *widget.ColumnWidget
+	footerRow    *widget.RowWidget
+	surface      ggui.Widget
+	panelSize    ggui.Size
+	closeSize    ggui.Size
+	env          ggui.Env
+}
+
+type modalPanelWidget struct {
+	widgetseal.Impl
+	w *centeredModalWidget
+}
+
+func (p *modalPanelWidget) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+	return c.Constrain(p.w.panelSize)
+}
+
+func (p *modalPanelWidget) Paint(dst *ggui.Canvas, panelRect ggui.Rect) {
+	p.w.paintPanel(dst, panelRect)
 }
 
 func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidget {
@@ -196,8 +251,6 @@ func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidg
 		top:         spec.top,
 		topAt:       spec.topAt,
 		compact:     spec.compact,
-		scrim:       spec.scrim,
-		scrimSet:    spec.scrimSet,
 		body:        spec.body,
 		footer:      spec.footer,
 		hideClose:   spec.hideClose,
@@ -245,6 +298,7 @@ func newCenteredModalWidget(spec DialogOverlay, close func()) *centeredModalWidg
 	}
 	w.col = widget.Column(sections...).Align(widget.AlignStretch)
 	w.panel = widget.Box(w.col)
+	w.surface = spec.motion.wrap(&modalPanelWidget{w: w})
 	return w
 }
 
@@ -258,11 +312,6 @@ func (w *centeredModalWidget) Semantics() (ggui.Role, string) {
 func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	w.env = env
 	t := theme.Of(env)
-	if w.scrimSet {
-		w.resolvedScrim = ggui.ResolveColor(w.scrim, env)
-	} else {
-		w.resolvedScrim = t.Scrim
-	}
 	if w.title != nil {
 		w.title.LineHeight(1).Color(t.PopoverFg)
 	}
@@ -295,6 +344,7 @@ func (w *centeredModalWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size
 	if w.closeBtn != nil {
 		w.closeSize = w.closeBtn.Layout(ggui.Loose(w.panelSize), env)
 	}
+	ggui.MeasureWidget(w.surface, ggui.Tight(w.panelSize), env)
 	if hasViewport {
 		return c.Constrain(c.Max())
 	}
@@ -313,18 +363,6 @@ func (w *centeredModalWidget) fixedTop(viewportH float64) float64 {
 
 func (w *centeredModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t := theme.Of(w.env)
-	scrim := t.Scrim
-	if w.scrimSet {
-		scrim = w.resolvedScrim
-		if scrim == nil && w.scrim != nil {
-			scrim = ggui.ResolveColor(w.scrim, w.env)
-		}
-	}
-	if scrim != nil {
-		if _, _, _, a := scrim.RGBA(); a > 0 {
-			dst.FillRect(r, scrim)
-		}
-	}
 	margin := t.Space * 2
 	y := r.Origin.Y + max(0, (r.Size.H-w.panelSize.H)/2)
 	if fixed := w.fixedTop(r.Size.H); fixed > 0 {
@@ -336,6 +374,11 @@ func (w *centeredModalWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		y,
 	)
 	panelRect := ggui.Rct(at, w.panelSize)
+	dst.Paint(w.surface, panelRect)
+}
+
+func (w *centeredModalWidget) paintPanel(dst *ggui.Canvas, panelRect ggui.Rect) {
+	t := theme.Of(w.env)
 	controlkit.PaintShadows(dst, panelRect, t.RadiusLg, t.OverlayShadow, t.OverlayContact)
 	inset := t.Space
 	dst.DescribeNode(panelRect, w, func(dst *ggui.Canvas) {
