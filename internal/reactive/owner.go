@@ -54,6 +54,7 @@ const (
 	flagPathReady   // path has been materialized into its full "/..." form
 	flagHasCleanups // at least one cleanup was registered since the last reset
 	flagHasTicket   // at least one OnCleanupTicket was registered (requires cleanupsMu)
+	flagHalted      // never runs again, though it is not disposed yet; see Halt
 )
 
 type Computation struct {
@@ -232,6 +233,7 @@ func (e *Computation) attach(owner *Computation) {
 		owner.firstChild = e
 	}
 	owner.lastChild = e
+	e.flags |= owner.flags & flagHalted
 	if owner.disposedAtomic.Load() {
 		e.disposedAtomic.Store(true)
 	}
@@ -277,6 +279,16 @@ func (e *Computation) markSubtreeDisposedAtomic() {
 	e.disposedAtomic.Store(true)
 	for c := e.firstChild; c != nil; c = c.nextSibling {
 		c.markSubtreeDisposedAtomic()
+	}
+}
+
+// Halt keeps e, what it owns and what is made under it from running again,
+// while all of it stays as it is: nothing is cleaned up before e is disposed.
+// It is for a subtree that is still painted after it has gone for the app.
+func (e *Computation) Halt() {
+	e.flags |= flagHalted
+	for c := e.firstChild; c != nil; c = c.nextSibling {
+		c.Halt()
 	}
 }
 

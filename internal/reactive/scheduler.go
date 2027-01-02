@@ -170,7 +170,7 @@ func Refresh(e *Computation) (ran bool) {
 }
 
 func refreshIn(sc *Scope, e *Computation) (ran bool) {
-	if e.isDisposed() || e.isRunning() || e.state == stateClean {
+	if e.flags&(flagDisposed|flagHalted) != 0 || e.isRunning() || e.state == stateClean {
 		return false
 	}
 	if e.state == stateCheck {
