@@ -200,7 +200,7 @@ func TestProgressLabelAndValueSitAboveTheBar(t *testing.T) {
 }
 
 // A card given OnTap is a button named by Name: it tints toward Muted under
-// the pointer, eased as an Item does, shows the pointer cursor, and runs
+// the pointer, eased as an Item does, shows the configured cursor, and runs
 // on a click or on Enter and Space, while a button inside it keeps its own
 // click. A card without OnTap is still a group that takes no input.
 func TestCardWithOnTapIsAButton(t *testing.T) {
@@ -209,7 +209,8 @@ func TestCardWithOnTapIsAButton(t *testing.T) {
 	plain := Card(widget.EmptyBox().Height(40)).Name("Notes")
 	tappable := Card(widget.Column(widget.EmptyBox().Height(40), Button("Run", func(ggui.UI) { runs++ }))).Name("Project").OnTap(func() { taps++ })
 	a, b := &placed{Widget: plain}, &placed{Widget: tappable}
-	p := ggui.NewProbe(widget.Column(a, b).Gap(10).Align(widget.AlignStretch), ggui.Sz(320, 400))
+	th := theme.Default().Set(ControlCursorKey, ggui.CursorShapePointer)
+	p := ggui.NewProbe(theme.ProvideStatic(th, widget.Column(a, b).Gap(10).Align(widget.AlignStretch)), ggui.Sz(320, 400))
 	defer p.Close()
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleGroup, "Notes"); !ok {
@@ -226,12 +227,12 @@ func TestCardWithOnTapIsAButton(t *testing.T) {
 	at := ggui.Pt(b.at.Origin.X+20, b.at.Origin.Y+30)
 	p.Move(at)
 	p.Frame()
-	p.Advance(tappable.theme.MotionFast / 3)
+	p.Advance(theme.Of(tappable.env).MotionFast / 3)
 	p.Frame()
 	if k := tappable.hover; !(k > 0 && k < 1) || p.Cursor() != ggui.CursorShapePointer {
 		t.Fatalf("50ms in the card is %v onto its hover tint with cursor %v, want it easing under a pointer cursor", k, p.Cursor())
 	}
-	p.Advance(tappable.theme.MotionFast)
+	p.Advance(theme.Of(tappable.env).MotionFast)
 	p.Frame()
 	if tappable.hover != 1 {
 		t.Fatalf("the settled card is %v onto its hover tint", tappable.hover)

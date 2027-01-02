@@ -28,7 +28,6 @@ type RangeSliderWidget struct {
 	active              int
 	focusThumb          bool
 	onChange, onCommit  func([]float64)
-	theme               *theme.Theme
 	env                 ggui.Env
 	rect                ggui.Rect
 	invalidProp         property.Value[bool]
@@ -231,7 +230,8 @@ func (s *RangeSliderWidget) keyStep() float64 {
 func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
 	s.inter.Sync()
-	s.env, s.theme = env, themeOf(env)
+	s.env = env
+	t := theme.Of(env)
 	s.rtl = env.Direction() == ggui.DirRTL
 	s.fieldInvalid, _ = env.Get(fieldInvalid)
 	n := len(reactive.Get(s.value))
@@ -267,13 +267,13 @@ func (s *RangeSliderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		s.inter.Pressed = false
 	}
 	if s.vertical {
-		return c.Constrain(ggui.Sz(s.theme.ControlSize+4, bounded(c.MaxH, defaultStripe)))
+		return c.Constrain(ggui.Sz(t.ControlSize+4, bounded(c.MaxH, defaultStripe)))
 	}
-	return c.Constrain(ggui.Sz(bounded(c.MaxW, defaultStripe), s.theme.ControlSize+4))
+	return c.Constrain(ggui.Sz(bounded(c.MaxW, defaultStripe), t.ControlSize+4))
 }
 
 func (s *RangeSliderWidget) geometry() sliderGeometry {
-	return newSliderGeometry(s.rect, themeOrDefault(s.theme).ControlSize*.375, s.vertical, s.rtl)
+	return newSliderGeometry(s.rect, theme.Of(s.env).ControlSize*.375, s.vertical, s.rtl)
 }
 func (s *RangeSliderWidget) fraction(v float64) float64 {
 	if s.max == s.min {
@@ -292,24 +292,23 @@ func (s *RangeSliderWidget) Describe() ggui.SemanticsNode {
 }
 
 func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(s.theme)
 	s.rect = r
 	dst.DescribeNode(r, s, func(dst *ggui.Canvas) {
 		if !s.inter.IsInert() {
 			dst.HitPointer(r, s)
 			dst.HitCursor(r, ggui.CursorShapeDefault)
 		}
-		t, vs := th, s.values()
-		g := s.geometry()
+		t, vs := theme.Of(s.env), s.values()
+		g := newSliderGeometry(s.rect, t.ControlSize*.375, s.vertical, s.rtl)
 		inert := s.inter.IsInert()
 		invalid := s.invalidProp.Get() || s.fieldInvalid
-		dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(t, t.Muted, inert))
+		dst.FillRoundRect(g.track(0, 1), g.thick/2, sliderTone(&t, t.Muted, inert))
 		if len(vs) > 0 {
 			start := 0.0
 			if len(vs) > 1 {
 				start = s.fraction(vs[0])
 			}
-			dst.FillRoundRect(g.track(start, s.fraction(vs[len(vs)-1])), g.thick/2, sliderTone(t, pick(invalid, invalidBorder(t), t.Primary), inert))
+			dst.FillRoundRect(g.track(start, s.fraction(vs[len(vs)-1])), g.thick/2, sliderTone(&t, pick(invalid, invalidBorder(&t), t.Primary), inert))
 		}
 		for i, h := range s.thumbs {
 			group := s.HitID()
@@ -326,7 +325,7 @@ func (s *RangeSliderWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			f := s.fraction(vs[i])
 			h.HitReach(dst, g.thumb(f), g.knobReach(f, t.Space), h, ggui.CursorShapeDefault)
 			active := !inert && (h.Hovered || h.Pressed || (h.Focused && h.FocusVisible))
-			g.paintThumbInvalid(dst, t, f, inert, controlkit.Ease(dst, th, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)), invalid)
+			g.paintThumbInvalid(dst, &t, f, inert, controlkit.Ease(dst, &t, h.Anchor(g.thumb(f)), sliderHaloSlot, pick(active, 1.0, 0.0), s.env.Motion(t.MotionFast)), invalid)
 		}
 		if s.focusThumb && s.active >= 0 && s.active < len(s.thumbs) {
 			dst.RequestFocus(s.thumbs[s.active])
@@ -341,7 +340,15 @@ func (s *RangeSliderWidget) CaptureTouchDrag() bool { return !s.inter.IsInert() 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
 func (s *RangeSliderWidget) CaptureDrag() bool { return !s.inter.IsInert() }
 
+// IsolatesHover implements ggui.HoverIsolator.
+func (s *RangeSliderWidget) IsolatesHover() bool { return s.inter.Pressed }
+
 func (s *RangeSliderWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		s.inter.Pointer(ev, nil)
+		cancelSliderEdit(s.value)
+		return true
+	}
 	if s.inter.IsInert() {
 		s.inter.Pressed = false
 		return false
@@ -398,6 +405,10 @@ func (h *rangeSliderThumb) CaptureTouchDrag() bool { return !h.owner.inter.IsIne
 
 // CaptureDrag implements ggui.DragCapturer, as CaptureTouchDrag.
 func (h *rangeSliderThumb) CaptureDrag() bool { return !h.owner.inter.IsInert() }
+
+// IsolatesHover implements ggui.HoverIsolator.
+func (h *rangeSliderThumb) IsolatesHover() bool { return h.Pressed }
+
 func (h *rangeSliderThumb) Describe() ggui.SemanticsNode {
 	s, vs := h.owner, h.owner.values()
 	if h.index >= len(vs) {
@@ -458,6 +469,11 @@ func (h *rangeSliderThumb) Act(a ggui.SemanticsAction) bool {
 	return true
 }
 func (h *rangeSliderThumb) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		h.Pointer(ev, nil)
+		cancelSliderEdit(h.owner.value)
+		return true
+	}
 	s := h.owner
 	if s.inter.IsInert() {
 		h.Pressed = false

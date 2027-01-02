@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
+	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -20,7 +21,7 @@ type ContextMenuWidget struct {
 	tookPress bool
 	opener    ggui.KeyHandler // what had the focus when the menu opened, if not the menu
 	wasOpen   bool
-	theme     *theme.Theme
+	env       ggui.Env
 	words     *Strings // the Strings of the last layout
 	room      menuRoom
 
@@ -34,8 +35,10 @@ type ContextMenuWidget struct {
 	inner []ggui.Rect
 }
 
-// ContextMenu opens entries at the right-click position. Tab focuses the
-// wrapper; Shift+F10, Enter or Space opens it from the keyboard. Entries are
+// ContextMenu opens entries at the right-click position. Shift+F10 and the
+// menu key open it from whatever inside content has the focus, which gets it
+// back as the menu closes. Around content that Tab does not stop at, the
+// wrapper is a stop itself, where Enter and Space open it too. Entries are
 // those of Menu, with the same arrow navigation and submenus.
 func ContextMenu(content ggui.Widget, entries ...MenuEntry) *ContextMenuWidget {
 	m := panelMenu()
@@ -146,25 +149,6 @@ func (c *ContextMenuWidget) build() {
 	c.lazy.col = c.menu.column(entries)
 }
 
-// lazyEntries is a ContextMenuFunc's panel content, nothing until built.
-type lazyEntries struct {
-	widgetseal.Impl
-	col ggui.Widget
-}
-
-func (e *lazyEntries) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	if e.col == nil {
-		return cs.Constrain(ggui.Size{})
-	}
-	return ggui.MeasureWidget(e.col, cs, env)
-}
-
-func (e *lazyEntries) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if e.col != nil {
-		dst.Paint(e.col, r)
-	}
-}
-
 // Name sets the accessible name of the context-menu target.
 func (c *ContextMenuWidget) Name(name string) *ContextMenuWidget { c.inter.SetName(name); return c }
 
@@ -204,10 +188,12 @@ func (c *ContextMenuWidget) open(at, localAt ggui.Point, first bool) bool {
 			return true
 		}
 		// Rebuild the fallback from this invocation's snapshot.
+		c.menu.closeBranch()
 		c.menu.items = nil
 		c.lazy.col = c.menu.column(menuEntriesToWidgets(menuEntries(entries)))
 	} else if c.entries != nil {
 		c.lazy.col = nil
+		c.menu.closeBranch()
 		c.menu.items = nil
 		entries := menuEntriesToWidgets(c.entries(localAt))
 		if len(entries) == 0 {
@@ -254,30 +240,27 @@ func (c *ContextMenuWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 	if c.Popup().IsOpen() {
 		c.build()
 	}
-	c.theme = themeOf(env)
+	c.env = env
 	c.words = stringsOf(env)
-	t := c.theme
-	c.menu.chrome(t)
-	menuLookOf(t, env).place(c.Popup(), &c.room)
+	t := theme.Of(env)
+	c.menu.chrome(env)
+	menuLookOf(&t, env).place(c.Popup(), &c.room)
 	return c.Popup().Layout(cs, env)
 }
 
 // Paint implements ggui.Widget.
 func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(c.theme)
+	th := theme.Of(c.env)
 	open := c.Popup().IsOpen()
 	if !open {
-		c.menu.releaseSliders()
-		if c.menu.sub != nil {
-			c.menu.closeSub()
-		}
+		c.menu.closeBranch()
 	}
 	c.menu.trackOpen(open)
 	c.rect = r
 	if !c.inter.IsInert() {
 		dst.HitKey(r, c)
 		dst.HitWithin(r, c)
-		if open && !c.wasOpen && !dst.HasFocus(c) {
+		if dst.TakesInput() && open && !c.wasOpen && !c.hasFocus(dst) {
 			c.opener = dst.Focused()
 		}
 	}
@@ -291,15 +274,14 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		c.inner = c.inner[:0]
 	}
 	dst.Enclose(c, func() { dst.Paint(c.Popup(), r) })
-	if !open && c.opener != nil {
+	if dst.TakesInput() {
 		// The menu took the keys from what is inside, which has them back
-		// unless they went elsewhere.
-		if c.wasOpen && dst.HasFocus(c) {
-			dst.RestoreFocus(c.opener)
+		// unless they went elsewhere. It is kept until they have left.
+		if !open && c.opener != nil && !(c.hasFocus(dst) && dst.RestoreFocus(c.opener)) {
+			c.opener = nil
 		}
-		c.opener = nil
+		c.wasOpen = open
 	}
-	c.wasOpen = open
 	// Secondary clicks take precedence over child controls, though not over
 	// a context menu inside this one, as a row's in a list that has its own;
 	// other events pass on.
@@ -313,8 +295,22 @@ func (c *ContextMenuWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
+// hasFocus reports whether c has the focus, or what c was before it was built
+// again in this frame.
+func (c *ContextMenuWidget) hasFocus(dst *ggui.Canvas) bool {
+	if dst.HasFocus(c) {
+		return true
+	}
+	was, ok := dst.Focused().(*ContextMenuWidget)
+	return ok && c.HitID() != nil && property.Same(was.HitID(), c.HitID())
+}
+
 // HandlePointer implements ggui.PointerHandler.
 func (c *ContextMenuWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		c.tookPress = false
+		return true
+	}
 	if c.inter.IsInert() || ev.Button != ggui.MouseButtonRight {
 		return false
 	}
@@ -356,12 +352,17 @@ func opensMenu(ev ggui.KeyEvent) bool {
 }
 
 // HandleKeyWithin implements ggui.KeyWithinHandler: Shift+F10 and the menu key
-// open the menu from what is inside.
+// open the menu from what is inside. They are this menu's even where it is
+// open already or has no entries, and not those of one around it, as a
+// secondary click is.
 func (c *ContextMenuWidget) HandleKeyWithin(ev ggui.KeyEvent) bool {
-	if c.inter.IsInert() || ev.Kind != ggui.KeyPress || c.Popup().IsOpen() || !opensMenu(ev) {
+	if c.inter.IsInert() || ev.Kind != ggui.KeyPress || !opensMenu(ev) {
 		return false
 	}
-	return c.openAtFoot()
+	if !c.Popup().IsOpen() {
+		c.openAtFoot()
+	}
+	return true
 }
 
 // openAtFoot opens the menu under the content, its first row chosen.

@@ -5,7 +5,8 @@ import (
 	"image"
 	"image/color"
 	"math/rand"
-	"runtime"
+	"os"
+	"os/exec"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -268,14 +269,22 @@ func TestTextureViewPaintsItsSlotAlone(t *testing.T) {
 // Pictures of one size, however many, take a few images and no more, and
 // Close gives them all back.
 func TestTextureViewReusesItsImages(t *testing.T) {
-	// Drain pending GC cleanups on images left behind by earlier tests in the
-	// same binary (e.g. cached SVG images) so the global ReadTextureBytes
-	// baseline does not dip mid-test.
-	runtime.GC()
-	runtime.GC()
+	// ShowPixels keeps its handles private. Run this test alone in a fresh
+	// process so only this view contributes to the Images delta. Even a
+	// serial test can otherwise see cleanups from earlier tests.
+	const marker = "GGUI_TEST_TEXTURE_VIEW"
+	if os.Getenv(marker) != t.Name() {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), marker+"="+t.Name())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated texture view: %v\n%s", err, out)
+		}
+		return
+	}
 	at, show := State(Rct(Pt(10, 10), Sz(80, 60))), State(true)
 	before := inspect.ReadTextureBytes().Images
 	ctrl := NewTextureViewController(TextureViewConfig{})
+	t.Cleanup(ctrl.Close)
 	p := NewWindowProbe(viewAt(ctrl, at, show), Sz(200, 150))
 	defer p.Close()
 	const one = 80 * 60 * 4
@@ -284,8 +293,8 @@ func TestTextureViewReusesItsImages(t *testing.T) {
 			ctrl.ShowPixels(solid(80, 60, color.RGBA{A: 255}))
 		}
 		p.Step(tick)
-		if held := (inspect.ReadTextureBytes().Images - before) / one; held > 5 {
-			t.Fatalf("frame %d: the view holds %d images", i, held)
+		if held := inspect.ReadTextureBytes().Images - before; i > 0 && (held < one || held > 5*one || held%one != 0) {
+			t.Fatalf("frame %d: the view holds %d bytes, want 1 to 5 images of %d bytes", i, held, one)
 		}
 	}
 	for i := range 20 {

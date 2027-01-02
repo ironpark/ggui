@@ -187,6 +187,30 @@ func (in *inputState) regionsBase() *hitRegion {
 	return &in.regions[0]
 }
 
+// hoverStart accounts for a down and a later move batched into one frame.
+// Start on the control that may freeze hover, before the last position
+// can activate a different menu. Other drags keep the usual single move.
+func (in *inputState) hoverStart(f *frameInput) Point {
+	if in.pressed != nil || len(f.down) == 0 {
+		return f.pos
+	}
+	for _, ev := range f.events {
+		if ev.kind != frameEventPointerDown {
+			continue
+		}
+		if ev.pos != f.pos {
+			r := in.topmostAt(ev.pos, regionMaskPointer, func(r *hitRegion) bool { return r.pointer != nil })
+			if r != nil {
+				if _, ok := r.pointer.(HoverIsolator); ok {
+					return ev.pos
+				}
+			}
+		}
+		break
+	}
+	return f.pos
+}
+
 // updateHover finds the hover path and tells the regions that joined it
 // and left it. The topmost region that claims PointerMove is the hot one;
 // each region it is inside is offered the move in turn, with Inner set,
@@ -195,6 +219,15 @@ func (in *inputState) regionsBase() *hitRegion {
 func (in *inputState) updateHover(f frameInput) {
 	in.moved = !in.movedOnce || f.pos != in.lastMove
 	in.lastMove, in.movedOnce = f.pos, true
+	isolated := in.isIsolatingHover()
+	if isolated != in.hoverIsolated {
+		in.hoverIsolated, in.hoverCacheValid = isolated, false
+	}
+	if isolated {
+		// Keep the entire path that claimed the move at press time.
+		// Even an exit to an ancestor could close the captured submenu.
+		return
+	}
 	base := in.regionsBase()
 	if !in.moved && in.hoverCacheValid && f.mods == in.hoverMods &&
 		in.hoverGen == in.regionsGen && in.hoverBase == base && in.hoverLen == len(in.regions) {
@@ -325,6 +358,17 @@ func (in *inputState) hoverChanged(path []int32, pos Point) {
 			}
 		} else if cur := in.findPointer(left); cur != nil {
 			left = cur
+		}
+		if left != &last[j] && !xutil.Same(left.pointer, last[j].pointer) {
+			// A removed control and its wrapper can have identical bounds.
+			// The wrapper already has its own entry on the frozen path and
+			// must not also receive the missing child's exit.
+			for i := range last {
+				if i != j && xutil.Same(left.pointer, last[i].pointer) {
+					left = &last[j]
+					break
+				}
+			}
 		}
 		in.deliver(left, PointerEvent{Kind: PointerExit, Pos: pos})
 	}

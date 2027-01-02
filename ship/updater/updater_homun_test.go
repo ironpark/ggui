@@ -557,14 +557,14 @@ func runControllerStateful(t *homun.T) {
 		},
 	)
 
-	cancelRule := stateful.StaticRule("CancelDownload", 3, gen.Const(struct{}{}),
-		func(sut *ctrlSUT, _ struct{}) Phase {
+	cancelRule := stateful.NoArgRule("CancelDownload", 3,
+		func(sut *ctrlSUT) Phase {
 			sut.ctrl.CancelDownload()
 			sut.tr.releaseGates()
 			sut.settleBubble()
 			return reactive.Peek(sut.ctrl.Phase)
 		},
-		func(m *ctrlModel, _ struct{}, got Phase) error {
+		func(m *ctrlModel, got Phase) error {
 			m.steps++
 			if got == PhaseDownloading {
 				return errors.New("still in PhaseDownloading after CancelDownload + settle")
@@ -614,8 +614,8 @@ func runControllerStateful(t *homun.T) {
 		afterPhase  Phase
 		invoked     bool
 	}
-	proceedDeferredRule := stateful.StaticRule("ProceedDeferredInstall", 3, gen.Const(struct{}{}),
-		func(sut *ctrlSUT, _ struct{}) proceedRes {
+	proceedDeferredRule := stateful.NoArgRule("ProceedDeferredInstall", 3,
+		func(sut *ctrlSUT) proceedRes {
 			before := reactive.Peek(sut.ctrl.Phase)
 			invoked := false
 			if sut.deferredProc != nil {
@@ -627,7 +627,7 @@ func runControllerStateful(t *homun.T) {
 			}
 			return proceedRes{beforePhase: before, afterPhase: reactive.Peek(sut.ctrl.Phase), invoked: invoked}
 		},
-		func(m *ctrlModel, _ struct{}, r proceedRes) error {
+		func(m *ctrlModel, r proceedRes) error {
 			m.steps++
 			if r.invoked && r.beforePhase != PhaseReadyToInstall && r.beforePhase != PhaseError && r.beforePhase != PhaseInstalling && r.afterPhase == PhaseInstalling {
 				return fmt.Errorf("stale BeforeInstall proceed() hijacked phase %v -> PhaseInstalling", r.beforePhase)
@@ -664,14 +664,14 @@ func runControllerStateful(t *homun.T) {
 		},
 	)
 
-	skipRule := stateful.StaticRule("Skip", 3, gen.Const(struct{}{}),
-		func(sut *ctrlSUT, _ struct{}) Phase {
+	skipRule := stateful.NoArgRule("Skip", 3,
+		func(sut *ctrlSUT) Phase {
 			sut.ctrl.Skip()
 			sut.tr.releaseGates()
 			sut.settleBubble()
 			return reactive.Peek(sut.ctrl.Phase)
 		},
-		func(m *ctrlModel, _ struct{}, got Phase) error {
+		func(m *ctrlModel, got Phase) error {
 			m.steps++
 			if m.installingInFlight && got != PhaseInstalling && got != PhaseError {
 				return fmt.Errorf("Skip disrupted active PhaseInstalling -> %v", got)

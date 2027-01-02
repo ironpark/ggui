@@ -1,0 +1,98 @@
+name: Nightly Explore
+
+on:
+  schedule:
+    - cron: '47 4 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Library exploration strategy
+        type: choice
+        options: [adaptive, mixed, coverage, swarm, default]
+        default: adaptive
+      duration:
+        description: Library exploration time budget
+        type: string
+        default: '10m'
+      rounds:
+        description: Optional round limit within the library time budget
+        type: string
+        default: ''
+      packages:
+        description: Space-separated library package patterns (empty uses the nightly set)
+        type: string
+        default: ''
+      inject:
+        description: Optional library overlay targets, such as sched,os,time
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-explore-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  explore-lib:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      # Keep viewer, recording and pixel tests out of the property runs.
+      LIB_PACKAGES: >-
+        . ./audio ./bvh ./hangul ./i18n ./internal/a11y ./internal/devstate
+        ./internal/grapheme ./internal/idlemem ./internal/placement ./internal/platform/webview
+        ./internal/reactive ./internal/robustio ./internal/textedit ./internal/textlayout
+        ./internal/unicodeprop ./region ./router ./ship/installer ./ship/updater ./sumtree
+        ./ui ./ui/chart ./ui/internal/markdown ./wcache ./widget ./widget/internal/imgcache
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+      - name: Install test fonts and Mesa
+        run: sudo apt-get update && sudo apt-get install -y fonts-nanum libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
+      - uses: ironpark/homun/.github/actions/explore@v0.18.0
+        with:
+          version: v0.18.0
+          packages: ${{ inputs.packages || env.LIB_PACKAGES }}
+          run: Homun
+          mode: ${{ inputs.mode || 'adaptive' }}
+          duration: ${{ inputs.duration || '10m' }}
+          # An explicit empty value disables the action's default ten-round cap.
+          rounds: ${{ inputs.rounds || '' }}
+          inject: ${{ inputs.inject || '' }}
+          parallel: "2"
+          frontier-dir: .homun-frontier
+          cache-frontier: "true"
+          out-dir: homun-explore-artifacts
+          sarif: homun-explore-artifacts/report.sarif
+          # Keep SARIF in the artifact. Code Scanning is disabled in this repository.
+          upload-sarif: "false"
+          upload-artifacts: "true"
+          artifact-name: homun-explore-lib-artifacts
+          summary: github
+
+  explore-cmd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-go
+      - uses: ironpark/homun/.github/actions/explore@v0.18.0
+        with:
+          version: v0.18.0
+          working-directory: cmd/ggui
+          packages: >-
+            ./internal/config ./internal/i18n ./internal/icns ./internal/ico
+            ./internal/machosign ./internal/vet ./internal/windows
+          run: Homun
+          mode: adaptive
+          rounds: "6"
+          parallel: "2"
+          frontier-dir: .homun-frontier-cmd
+          frontier-cache-key-prefix: homun-frontier-cmd
+          cache-frontier: "true"
+          upload-sarif: "false"
+          upload-artifacts: "true"
+          artifact-name: homun-explore-cmd-artifacts
+          summary: github

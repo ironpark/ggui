@@ -45,6 +45,23 @@ func HaloStroke(dst *ggui.Canvas, r ggui.Rect, radius float64, col color.Color) 
 	dst.StrokeRoundRect(ggui.Rct(r.Origin.Add(ggui.Pt(-2, -2)), ggui.Sz(r.Size.W+4, r.Size.H+4)), radius+2, 3, col)
 }
 
+// FocusRingSlot retains the eased focus-ring motion shared across ui, chat,
+// and chart controls.
+var FocusRingSlot = ggui.NewSlot[*ggui.Motion]("focus ring")
+
+// FocusRing draws the eased keyboard focus ring and halo around r. Taking t as
+// its own parameter (separate from col) lets escape analysis keep a caller's
+// stack-allocated theme.Theme from moving to the heap.
+func FocusRing(dst *ggui.Canvas, state *ggui.Interactive, t *theme.Theme, r ggui.Rect, radius float64, col color.Color, motion time.Duration) {
+	on := state.Focused && state.FocusVisible && !state.IsInert()
+	k := Ease(dst, t, state.Anchor(r), FocusRingSlot, Pick(on, 1.0, 0.0), motion)
+	if k <= 0 {
+		return
+	}
+	dst.StrokeRoundRect(r, radius, t.BorderWidth, theme.Fade(col, k))
+	HaloStroke(dst, r, radius, theme.Fade(t.Halo(col), k))
+}
+
 // FieldHalo draws the focus ring just outside a text field, at the theme's
 // halo opacity.
 func FieldHalo(dst *ggui.Canvas, t *theme.Theme, r ggui.Rect, radius float64, ring color.Color) {
@@ -101,4 +118,16 @@ func PaintShadows(dst *ggui.Canvas, r ggui.Rect, radius float64, layers ...ggui.
 			dst.Shadow(r, radius, s)
 		}
 	}
+}
+
+// ControlCursor looks up ui.ControlCursorKey for ui, chat and chart.
+// The caller supplies the key so controlkit need not import ui.
+func ControlCursor(t *theme.Theme, key ggui.EnvKey[ggui.CursorShape]) ggui.CursorShape {
+	if t == nil {
+		return ggui.CursorShapeDefault
+	}
+	if c, ok := t.Get(key); ok {
+		return c
+	}
+	return ggui.CursorShapeDefault
 }

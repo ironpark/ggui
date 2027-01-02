@@ -61,6 +61,7 @@ type ScrollWidget struct {
 	horizontal       bool
 	gutter           bool // the bar has a lane of its own beside the content
 	lane             float64
+	grab             float64 // how far from its edge the thumb is grabbed at most, where set
 	speed            float64
 	bar              color.Color
 	barSet           bool
@@ -79,6 +80,7 @@ type ScrollWidget struct {
 	// at paint, so it leaves the decision to Paint.
 	laidOut, decideAtPaint bool
 	adoptedAtEnd           *bool // whether the scroll it adopted was at its end
+	pauseFollow            bool  // an external move away from the end wins until paint
 
 	childSize   ggui.Size
 	viewport    ggui.Size
@@ -142,12 +144,7 @@ func (s *ScrollWidget) Adopt(prev any) {
 		s.autoHideHovered = p.autoHideHovered
 		s.autoHideLastOff = p.autoHideLastOff
 		s.autoHideInit = p.autoHideInit
-		s.phys.adopt(&p.phys)
-		if s.phys.ctrl != nil {
-			s.phys.autoCtrl = nil
-		} else if s.phys.autoCtrl != nil {
-			s.phys.autoCtrl.scroll = s
-		}
+		s.phys.adopt(s, p)
 		if s.laidOut {
 			s.clampOver()
 		} else if s.phys.mode == OverscrollClamp {
@@ -155,7 +152,7 @@ func (s *ScrollWidget) Adopt(prev any) {
 			s.phys.relaxing = false
 		}
 		defer s.phys.reapply(s) // once the offset is adopted too
-		atEnd := p.laidOut && !p.phys.animating && p.atEnd()
+		atEnd := p.laidOut && !s.phys.animating && p.atEnd()
 		s.adoptedAtEnd = &atEnd
 		if s.bound != nil {
 			return
@@ -230,6 +227,25 @@ func (s *ScrollWidget) Gutter() *ScrollWidget {
 	return s
 }
 
+// ScrollLane reports how wide the scrollbar lane is for a vertical scroll
+// under env beside content that keeps pad free on the scrollbar edge: pad
+// where the bar fits inside it, otherwise the thumb's grab width.
+func ScrollLane(env ggui.Env, pad float64) float64 {
+	s := env.ScrollStyle()
+	if pad >= max(s.Thickness, s.HoverThickness)+2*s.Margin {
+		return pad
+	}
+	return thumbGrabWidth(s)
+}
+
+// BarLane caps how far from the scrollbar edge the vertical thumb can be
+// grabbed, matching ScrollLane so the bar does not overlap adjacent content.
+// Zero or negative values restore the default grab width.
+func (s *ScrollWidget) BarLane(px float64) *ScrollWidget {
+	s.grab = xutil.NonNegFinite(px)
+	return s
+}
+
 // Speed sets how many pixels one unit of a wheel moves, in place of what
 // the platform scrolls for it, which is the default and what its other
 // applications do: see PointerEvent.ScrollBy. Zero is that default again.
@@ -265,7 +281,7 @@ func (s *ScrollWidget) AutoHide() *ScrollWidget {
 // scroll programmatically.
 func (s *ScrollWidget) BindOffset(sig ggui.Binding[float64]) *ScrollWidget {
 	property.Require(sig, "BindOffset")
-	if !property.Same(s.bound, sig) {
+	if s.bound == nil || reactive.BindingKey(s.bound) != reactive.BindingKey(sig) {
 		s.bound = sig
 		s.props.Changed()
 	}
@@ -352,6 +368,7 @@ func (s *ScrollWidget) scrollTo(v float64) {
 		if s.bound != nil {
 			if math.IsNaN(raw) || v != raw {
 				reactive.Set(s.bound, v)
+				s.phys.recordSelfWrite(s)
 			}
 		} else if math.IsNaN(s.offset) || v != s.offset {
 			s.offset = v
@@ -412,6 +429,7 @@ func (s *ScrollWidget) moved() {
 // lies beside it, and the frame is painted whole; the next layout held is
 // the business of the boundary around this one.
 func (s *ScrollWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
+	s.phys.syncExternalBound(s)
 	inner, check := s.hold.Begin(env)
 	s.movedSinceLayout = false
 	var size ggui.Size
@@ -439,7 +457,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 		style := env.ScrollStyle()
 		// As wide as the thumb is grabbed across, so that no press on
 		// the content lands on the bar; see thumbRects.
-		s.lane = max(10, max(style.Thickness, style.HoverThickness)+2*style.Margin)
+		s.lane = thumbGrabWidth(style)
 	}
 	s.unboundedAxis = ""
 	if s.horizontal {
@@ -466,7 +484,7 @@ func (s *ScrollWidget) layout(c ggui.Constraints, env, within ggui.Env) ggui.Siz
 	// active scroll animation (such as a discrete wheel notch or ScrollTo
 	// leaving the end) must not be snapped back to the end.
 	prevMax := s.maxOffset()
-	follow := s.follow && s.laidOut && !s.phys.animating && s.atEnd()
+	follow := s.follow && s.laidOut && !s.pauseFollow && !s.phys.animating && s.atEnd()
 	if s.follow && !s.laidOut {
 		s.decideAtPaint = true
 	}
@@ -596,6 +614,10 @@ func (s *ScrollWidget) keepInView(d float64) { s.anchorShift += d }
 // has had its chance: a new scroll starts at the end, and one that
 // replaces another follows if that one was at its end.
 func (s *ScrollWidget) followFirst() {
+	if s.pauseFollow {
+		s.pauseFollow, s.decideAtPaint = false, false
+		return
+	}
 	if !s.decideAtPaint {
 		return
 	}
@@ -611,6 +633,7 @@ func (s *ScrollWidget) atEnd() bool { return s.position() >= s.maxOffset()-0.5 }
 
 // Paint implements Widget.
 func (s *ScrollWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	s.phys.syncExternalBound(s)
 	if reactive.Debug && s.unboundedAxis != "" {
 		dir, parent := "vertical", "Column"
 		if s.horizontal {
@@ -789,6 +812,10 @@ func (s *ScrollWidget) paintBar(dst *ggui.Canvas, r ggui.Rect) {
 	at := (track - thumb) * s.position() / maxOff
 	var visual ggui.Rect
 	visual, s.thumbHit = thumbRects(style, r, s.horizontal, at, thumb, amount)
+	if over := s.thumbHit.Size.W - s.grab; s.grab > 0 && !s.horizontal && over > 0 {
+		s.thumbHit.Origin.X += over
+		s.thumbHit.Size.W -= over
+	}
 	// Register after the content so grabbing the thumb never activates a row.
 	dst.HitPointer(s.thumbHit, scrollThumb{s})
 	dst.HitCursor(s.thumbHit, ggui.CursorShapePointer)
@@ -802,7 +829,7 @@ func (s *ScrollWidget) paintBar(dst *ggui.Canvas, r ggui.Rect) {
 // style as Env.ScrollStyle returns it.
 func thumbRects(s ggui.ScrollStyle, r ggui.Rect, horizontal bool, at, thumb, amount float64) (visual, hit ggui.Rect) {
 	thickness := s.Thickness + (s.HoverThickness-s.Thickness)*amount
-	hitWidth := max(10, max(s.Thickness, s.HoverThickness)+2*s.Margin)
+	hitWidth := thumbGrabWidth(s)
 	if horizontal {
 		visual = ggui.Rct(ggui.Pt(r.Origin.X+at, r.Origin.Y+r.Size.H-thickness-s.Margin), ggui.Sz(thumb, thickness))
 		hit = ggui.Rct(ggui.Pt(r.Origin.X+at, r.Origin.Y+max(0, r.Size.H-hitWidth)), ggui.Sz(thumb, min(hitWidth, r.Size.H)))
@@ -811,6 +838,11 @@ func thumbRects(s ggui.ScrollStyle, r ggui.Rect, horizontal bool, at, thumb, amo
 	visual = ggui.Rct(ggui.Pt(r.Origin.X+r.Size.W-thickness-s.Margin, r.Origin.Y+at), ggui.Sz(thickness, thumb))
 	hit = ggui.Rct(ggui.Pt(r.Origin.X+max(0, r.Size.W-hitWidth), r.Origin.Y+at), ggui.Sz(min(hitWidth, r.Size.W), thumb))
 	return visual, hit
+}
+
+// thumbGrabWidth is how far across a thumb is grabbed with s, a resolved style.
+func thumbGrabWidth(s ggui.ScrollStyle) float64 {
+	return max(10, max(s.Thickness, s.HoverThickness)+2*s.Margin)
 }
 
 // A separate handler keeps the thumb from being treated as a second scroll
@@ -848,6 +880,10 @@ func (h scrollThumb) HandlePointer(ev ggui.PointerEvent) bool {
 }
 func (h scrollThumb) CaptureTouchDrag() bool { return h.scroll.dragging }
 func (h scrollThumb) CaptureDrag() bool      { return h.scroll.dragging }
+
+// IsolatesHover implements ggui.HoverIsolator.
+func (h scrollThumb) IsolatesHover() bool { return h.scroll.dragging }
+
 func (h scrollThumb) HitID() any {
 	s := h.scroll
 	// The ID is boxed once, not on each of the frame's calls, until the
@@ -880,10 +916,14 @@ func (s *ScrollWidget) CaptureTouchDrag() bool { return s.dragging }
 // inside a drag source scrolls.
 func (s *ScrollWidget) CaptureDrag() bool { return s.dragging }
 
+// IsolatesHover implements ggui.HoverIsolator.
+func (s *ScrollWidget) IsolatesHover() bool { return s.dragging }
+
 // Reveal implements Revealer: the window moves the least it must for
 // target, in window coordinates, to be inside it. Focus moved by the
 // keyboard calls it.
 func (s *ScrollWidget) Reveal(target ggui.Rect) {
+	s.phys.syncExternalBound(s)
 	// Only a target inside the content, which may lie beyond the window
 	// along the axis but not across it.
 	content := ggui.Rct(s.rect.Origin, s.childSize)
@@ -905,10 +945,10 @@ func (s *ScrollWidget) Reveal(target ggui.Rect) {
 	}
 	switch {
 	case lo < 0:
-		s.phys.animating = false // the reveal wins over an eased scroll
+		s.pauseFollow, s.phys.animating = false, false // the reveal wins over an eased scroll
 		s.scrollTo(s.position() + lo)
 	case hi > extent:
-		s.phys.animating = false
+		s.pauseFollow, s.phys.animating = false, false
 		s.scrollTo(s.position() + hi - extent)
 	}
 }
@@ -917,17 +957,22 @@ func (s *ScrollWidget) Reveal(target ggui.Rect) {
 // axis moves the window, and a drag of the thumb does.
 func (s *ScrollWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
+	case ggui.PointerScroll:
+		return s.scrollWheel(ev)
 	case ggui.PointerDown:
+		s.phys.syncExternalBound(s)
 		return s.thumbGrab(ev)
 	case ggui.PointerDrag:
+		s.phys.syncExternalBound(s)
 		return s.thumbDrag(ev)
+	case ggui.PointerCancel:
+		s.dragging, s.thumbHovered = false, false
+		return true
 	case ggui.PointerUp:
+		s.phys.syncExternalBound(s)
 		return s.thumbRelease(ev)
 	}
-	if ev.Kind != ggui.PointerScroll {
-		return false
-	}
-	return s.scrollWheel(ev)
+	return false
 }
 
 // thumbGrab takes a left press on the thumb as the start of a drag, when
@@ -1010,6 +1055,7 @@ func (s *ScrollWidget) scrollWheel(ev ggui.PointerEvent) bool {
 // scroll to settle.
 func (s *ScrollWidget) lift(momentumEnded bool) bool {
 	p := &s.phys
+	p.syncExternalBound(s)
 	if !p.settle {
 		return false
 	}
@@ -1030,6 +1076,7 @@ func (s *ScrollWidget) lift(momentumEnded bool) bool {
 // Under reduced motion, and where the content is pulled past an end or the
 // notch would pull it there, the move is the wheel's plain one.
 func (s *ScrollWidget) wheelStep(d float64) bool {
+	s.phys.syncExternalBound(s)
 	if math.IsNaN(d) || math.IsInf(d, 0) {
 		return false
 	}
@@ -1117,6 +1164,7 @@ func (s *ScrollWidget) Paging() *ScrollWidget {
 // painted for it: what it writes is contained, and the viewport is noted
 // once something moved, by contain or here.
 func (s *ScrollWidget) wheel(d float64, momentum, gesture bool) bool {
+	s.phys.syncExternalBound(s)
 	if !s.hold.Placed() {
 		return s.wheelBy(d, momentum, gesture)
 	}
@@ -1192,6 +1240,8 @@ func (s *ScrollWidget) animateTo(v float64, animate bool) {
 // animateToAt is animateTo anchored at startedAt, used when a deferred
 // ScrollToKey starts an animation from the frame that placed its target.
 func (s *ScrollWidget) animateToAt(v float64, animate bool, startedAt time.Time) {
+	s.phys.syncExternalBound(s)
+	s.pauseFollow = false
 	if math.IsNaN(v) {
 		v = 0
 	}
@@ -1224,6 +1274,7 @@ func (s *ScrollWidget) jumpTo(v float64) {
 	}
 	if s.bound != nil {
 		reactive.Set(s.bound, v)
+		s.phys.recordSelfWrite(s)
 	} else {
 		s.offset = v
 	}

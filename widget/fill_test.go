@@ -203,7 +203,7 @@ func TestFillWidgetPassesThrough(t *testing.T) {
 		{"FillY(Box)", FillY(Box(&filler{axes: ggui.AxisX})), ggui.AxisX},
 		{"plain", FillX(Text("a")), ggui.AxisNone},
 	} {
-		if got := ggui.InternalFillsIn(tc.w, ggui.Env{}, widgetseal.Token{}); got != tc.want {
+		if got := ggui.FillsIn(tc.w, ggui.Env{}); got != tc.want {
 			t.Errorf("%s: fills %v, want %v", tc.name, got, tc.want)
 		}
 	}

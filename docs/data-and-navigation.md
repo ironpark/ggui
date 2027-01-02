@@ -315,6 +315,7 @@ name; `.Disabled(true)` disables the menu while keeping the content usable.
 Shift+F10 and the menu key open the menu from whatever inside the content has
 the focus, which gets it back as the menu closes. Around content that Tab does
 not stop at, the wrapper is a stop itself, where Enter and Space open it too.
+So is one around rows that have menus of their own, whose keys are theirs.
 Up/Down wrap
 through enabled items, Home/End jump to the first/last enabled item, and
 Enter/Space runs the highlighted action. Escape or an outside click closes it.

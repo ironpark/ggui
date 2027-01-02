@@ -20,7 +20,7 @@ type EmptyWidget struct {
 	title, description *widget.TextWidget
 	media, action      ggui.Widget
 	outline            bool
-	theme              *theme.Theme
+	env                ggui.Env
 	box                *widget.BoxWidget
 	stale              bool // Media or Action changed what box should hold
 	row                *widget.RowWidget
@@ -37,7 +37,7 @@ const emptyTitleTracking = -0.025
 // EmptyState creates a centered empty-state panel. An empty description is
 // left out.
 func EmptyState(title, description string) *EmptyWidget {
-	e := &EmptyWidget{title: widget.Text(title).Align(.5).Tracking(emptyTitleTracking)}
+	e := &EmptyWidget{title: widget.Text(title).Align(.5)}
 	if description != "" {
 		e.description = widget.Text(description).Align(.5)
 	}
@@ -73,13 +73,14 @@ func (e *EmptyWidget) Outline() *EmptyWidget {
 // Layout implements ggui.Widget.
 func (e *EmptyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer e.props.Layout().EndLayout()
-	t := themeOf(env)
-	e.theme = t
-	e.title.Style(t.Text.Merge(t.Label)).Color(t.Fg)
+	t := theme.Of(env)
+	e.env = env
+	title := ggui.TextStyle{Tracking: emptyTitleTracking}.Merge(t.Text).Merge(t.Label)
+	setTextStyle(e.title, title).Color(t.Fg)
 	if e.description != nil {
 		relaxed := t.Text
 		relaxed.LineHeight, relaxed.Color = 1.625, t.MutedFg
-		e.description.Style(relaxed)
+		setTextStyle(e.description, relaxed)
 	}
 	// Built once, and again only after Media or Action changes what it
 	// holds, so the panel's layout caches survive a relayout.
@@ -122,7 +123,7 @@ func (e *EmptyWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (e *EmptyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(e.theme)
+	th := theme.Of(e.env)
 	if e.outline {
 		DashedBorder(dst, r, th.RadiusLg, th.BorderWidth, th.Border)
 	}
@@ -132,21 +133,21 @@ func (e *EmptyWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // emptyIcon is an empty state's media drawn as an icon on a muted tile.
 type emptyIcon struct {
 	widgetseal.Impl
-	icon  *icons.Widget
-	theme *theme.Theme
-	size  ggui.Size
+	icon *icons.Widget
+	env  ggui.Env
+	size ggui.Size
 }
 
 func (m *emptyIcon) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
-	m.theme = t
+	t := theme.Of(env)
+	m.env = env
 	m.icon.Size(t.IconSize).Color(t.Fg)
 	m.size = m.icon.Layout(ggui.Loose(ggui.Sz(t.Space*4, t.Space*4)), env)
 	return c.Constrain(ggui.Sz(t.Space*4, t.Space*4))
 }
 
 func (m *emptyIcon) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(m.theme)
+	th := theme.Of(m.env)
 	dst.FillRoundRect(r, th.Radius, th.Muted)
 	dst.Paint(m.icon, ggui.Rct(r.Origin.Add(ggui.Pt((r.Size.W-m.size.W)/2, (r.Size.H-m.size.H)/2)), m.size))
 }

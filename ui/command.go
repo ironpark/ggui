@@ -98,6 +98,19 @@ func (e CommandEntry) BindDisabled(r ggui.Readable[bool]) CommandEntry {
 // way.
 func (e CommandEntry) Checked(v bool) CommandEntry { e.checks, e.checked = true, v; return e }
 
+// commandListMode determines how the list filters, handles keys and
+// labels its search. Both row styles use list chrome.
+type commandListMode uint8
+
+const (
+	commandMode commandListMode = iota
+	comboboxListMode
+)
+
+func (m commandListMode) rowStyle() menuItemStyle {
+	return pick(m == comboboxListMode, listStyle, commandStyle)
+}
+
 // CommandWidget is an inline search field and scrollable action list. Put it in
 // Dialog for a command palette. Query state belongs to the caller.
 type CommandWidget struct {
@@ -144,22 +157,17 @@ type CommandWidget struct {
 	itemStyleGen       uint64   // bumped whenever item styling/labels change
 	appliedItemsReady  bool
 	appliedItemRadius  float64
-	appliedItemMenu    bool
 	appliedItemStay    bool
-	// menuRows draws the list as a combobox's: a menu's rows, padding and
-	// panel, and a muted empty line.
-	menuRows      bool
-	keepOpen      bool                     // choosing leaves the popup open, as a multiple combobox does
-	loop          bool                     // the arrows wrap past the ends of the list
-	bare          bool                     // no search pill: a combobox's input above the list filters it
-	onKey         func(ggui.KeyEvent) bool // sees a key before the list does, set by its owner
-	theme         *theme.Theme
-	env           ggui.Env
-	rects         []ggui.Rect
-	revealPending bool
-	motion        controlkit.PointerMotion
-	lastRect      ggui.Rect
-	requireDrift  bool
+	mode               commandListMode
+	keepOpen           bool                     // choosing leaves the popup open, as a multiple combobox does
+	loop               bool                     // the arrows wrap past the ends of the list
+	onKey              func(ggui.KeyEvent) bool // sees a key before the list does, set by its owner
+	env                ggui.Env
+	rects              []ggui.Rect
+	revealPending      bool
+	motion             controlkit.PointerMotion
+	lastRect           ggui.Rect
+	requireDrift       bool
 }
 
 // commandListHeight is the most a command list's rows take before the
@@ -174,8 +182,12 @@ const commandListHeight = 276
 // and End go to the first and last, and Enter runs the highlighted action.
 // IME composition and the other editing keys stay with widget.TextInput.
 func Command(query ggui.Binding[string], entries ...CommandEntry) *CommandWidget {
+	return newCommandList(query, commandMode, entries)
+}
+
+func newCommandList(query ggui.Binding[string], mode commandListMode, entries []CommandEntry) *CommandWidget {
 	property.Require(query, "Command")
-	c := &CommandWidget{query: query, highlight: -1, height: commandListHeight, offset: ggui.State(0.0)}
+	c := &CommandWidget{mode: mode, query: query, highlight: -1, height: commandListHeight, offset: ggui.State(0.0)}
 	// The search field's name and placeholder come from the Strings at
 	// layout, unless Name and Placeholder set them.
 	c.field = TextField(query).OnKey(c.key)
@@ -226,7 +238,8 @@ func (c *CommandWidget) setEntries(entries []CommandEntry) {
 			e.disabled = c.entries[i].disabled
 		}
 		item := newMenuItem(e.label, func(ggui.UI) { c.choose(i) }).Disabled(e.disabled)
-		item.style = commandStyle
+		item.commandIndex = i
+		item.style = c.mode.rowStyle()
 		item.Key(item)
 		if e.shortcut != "" {
 			item.Shortcut(e.shortcut)
@@ -332,7 +345,7 @@ func (c *CommandWidget) emptyLabel() string {
 	if c.emptySet {
 		return c.emptyText
 	}
-	return pick(c.menuRows, c.words.orDefault().NoItemsFound, c.words.orDefault().NoResults)
+	return pick(c.mode == comboboxListMode, c.words.orDefault().NoItemsFound, c.words.orDefault().NoResults)
 }
 
 // localize words the search field and the hints in the Strings of env,
@@ -341,7 +354,7 @@ func (c *CommandWidget) emptyLabel() string {
 func (c *CommandWidget) localize(env ggui.Env) {
 	c.words = stringsOf(env)
 	if !c.nameSet {
-		c.field.Name(pick(c.menuRows, c.words.SearchOptions, c.words.SearchCommands))
+		c.field.Name(pick(c.mode == comboboxListMode, c.words.SearchOptions, c.words.SearchCommands))
 	}
 	if !c.placeholderSet {
 		c.field.Placeholder(c.words.SearchCommandsHint)
@@ -387,13 +400,13 @@ func (c *CommandWidget) Height(h float64) *CommandWidget {
 	return c
 }
 
-// ensureSearchEntries refreshes cached flat search arenas lazily when entries
-// or menuRows changed.
+// ensureSearchEntries refreshes the flat search arenas after entries change.
+// The search strategy is fixed when the list is built.
 func (c *CommandWidget) ensureSearchEntries() {
-	if c.searchIdx.valid && c.searchIdx.menuRows == c.menuRows && len(c.searchIdx.spans) == len(c.entries) {
+	if c.searchIdx.valid && len(c.searchIdx.spans) == len(c.entries) {
 		return
 	}
-	c.searchIdx.rebuild(c.entries, c.menuRows)
+	c.searchIdx.rebuild(c.entries, c.mode == comboboxListMode)
 }
 
 // updateEntrySearch marks the cached search arenas dirty after an in-place
@@ -426,7 +439,7 @@ func (c *CommandWidget) filter() {
 		reactive.Set(c.offset, 0)
 		return
 	}
-	if !c.menuRows {
+	if c.mode == commandMode {
 		// A palette finds what the query abbreviates, best match first; a
 		// combobox's list, below, keeps what contains it, in its order.
 		c.matched = c.rankInto(c.matched[:0], rawQuery)
@@ -486,7 +499,7 @@ func (c *CommandWidget) key(ev ggui.KeyEvent) bool {
 		c.choose(c.highlight)
 		return true
 	case ggui.KeyHome, ggui.KeyEnd:
-		if c.menuRows {
+		if c.mode == comboboxListMode {
 			// In a combobox these move the caret in its input.
 			return false
 		}
@@ -504,7 +517,7 @@ func (c *CommandWidget) moveHighlight(ev ggui.KeyEvent) {
 	c.filter()
 	at := slices.Index(c.matched, c.highlight)
 	next, _ := navIndex(ev, navVertical, at, len(c.matched), func(j int) bool { return !c.entries[c.matched[j]].disabled })
-	if !c.loop && !c.menuRows && at >= 0 && (ev.Key == ggui.KeyArrowDown && next < at || ev.Key == ggui.KeyArrowUp && next > at) {
+	if !c.loop && c.mode == commandMode && at >= 0 && (ev.Key == ggui.KeyArrowDown && next < at || ev.Key == ggui.KeyArrowUp && next > at) {
 		// Past either end the highlight stays where it is.
 		next = at
 	}
@@ -541,15 +554,14 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			}
 		}
 	}
-	t := themeOf(env)
-	c.theme = t
+	t := theme.Of(env)
 	// The rows sit a panel's padding inside their group, which sits another
 	// inside the panel; the search pill is inset as far. The padding is
 	// inside the scroll, so a separator can reach the panel's edges.
 	// A combobox's rows sit only in the panel's padding, as a menu's do.
 	edge := t.PanelPad.Left + t.PanelPad.Right
 	listPad := ggui.Insets(t.PanelPad.Top, edge, t.PanelPad.Top+t.PanelPad.Bottom, edge)
-	if c.menuRows {
+	if c.mode == comboboxListMode {
 		edge, listPad = t.PanelPad.Left, t.PanelPad
 	}
 	c.list.Padding(listPad)
@@ -557,16 +569,13 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	if c.inDialog {
 		radius = t.Radius
 	}
-	if !c.appliedItemsReady || c.appliedItemRadius != radius || c.appliedItemMenu != c.menuRows || c.appliedItemStay != c.keepOpen {
-		style := pick(c.menuRows, listStyle, commandStyle)
+	if !c.appliedItemsReady || c.appliedItemRadius != radius || c.appliedItemStay != c.keepOpen {
 		for _, item := range c.items {
 			item.radius = radius
-			item.style = style
 			item.stay = c.keepOpen
 		}
 		c.appliedItemsReady = true
 		c.appliedItemRadius = radius
-		c.appliedItemMenu = c.menuRows
 		c.appliedItemStay = c.keepOpen
 		c.itemStyleGen++
 	}
@@ -584,7 +593,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		c.buildPanel()
 	}
 	c.resultsBox.Height(height)
-	if !c.bare {
+	if c.mode == commandMode {
 		c.searchWrap.Padding(ggui.Insets(edge, edge, 0, edge))
 		// The pill is a field's height with a fainter fill and border than one.
 		pill := fade(t.InputBorder, .3)
@@ -600,7 +609,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		c.hintBox.Padding(ggui.Insets(t.Space, t.Space*1.5))
 	}
 	c.styled.Color(t.PopoverFg)
-	if c.menuRows {
+	if c.mode == comboboxListMode {
 		c.panel.Fill(t.Popover).Outline(t.BorderWidth, fade(t.Fg, .1)).Radius(t.Radius)
 	} else {
 		c.panel.Fill(t.Popover).Outline(t.BorderWidth, t.Border).Radius(t.RadiusLg)
@@ -609,7 +618,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		c.panel.Outline(0, nil)
 	}
 	if _, ok := widget.PopupOf(env); ok {
-		panelShadow(c.panel, t)
+		panelShadow(c.panel, &t)
 	} else {
 		c.panel.Shadow()
 	}
@@ -621,7 +630,7 @@ func (c *CommandWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 func (c *CommandWidget) buildPanel() {
 	c.resultsBox = widget.Box(c.scroll)
 	parts := []ggui.Widget{c.resultsBox}
-	if !c.bare {
+	if c.mode == commandMode {
 		c.searchRow = &commandSearchRow{c: c}
 		c.searchBox = widget.Box(c.searchRow)
 		c.searchWrap = widget.Box(&commandSearch{c: c})
@@ -673,6 +682,8 @@ func (c *CommandWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(c.panel, r)
 }
 
+func (it *menuItemWidget) GroupKey() any { return it.commandIndex }
+
 // commandRow is one matched entry, with the group heading above it when the
 // group changes. Keeping the three together stops them drifting out of step.
 type commandRow struct {
@@ -687,7 +698,7 @@ type commandResultsCacheKey struct {
 	maxW                                float64
 	popup                               *widget.PopupWidget
 	inert                               bool
-	theme                               *theme.Theme
+	themeID                             uint64
 	envText                             ggui.TextStyle
 	scale, textScale                    float64
 	fontGen                             uint64
@@ -697,7 +708,7 @@ type commandResultsCacheKey struct {
 
 func (k commandResultsCacheKey) same(o commandResultsCacheKey) bool {
 	return k.matchGen == o.matchGen && k.disabledGen == o.disabledGen && k.itemStyleGen == o.itemStyleGen &&
-		k.maxW == o.maxW && k.popup == o.popup && k.inert == o.inert && k.theme == o.theme &&
+		k.maxW == o.maxW && k.popup == o.popup && k.inert == o.inert && k.themeID == o.themeID &&
 		k.envText.Equal(o.envText) && k.scale == o.scale && k.textScale == o.textScale &&
 		k.fontGen == o.fontGen && k.dir == o.dir && k.lang == o.lang
 }
@@ -731,7 +742,7 @@ func (r *commandResults) heading(group string, t *theme.Theme) *widget.BoxWidget
 
 func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c := r.owner
-	t := themeOf(env)
+	t := theme.Of(env)
 	actions := 0
 	for _, i := range c.matched {
 		if !c.entries[i].line {
@@ -742,7 +753,7 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		r.rows = r.rows[:0]
 		r.tops = r.tops[:0]
 		r.laidValid = false
-		return r.layoutEmpty(cs, env, t)
+		return r.layoutEmpty(cs, env, &t)
 	}
 	var cacheKey commandResultsCacheKey
 	canCache := !c.hasCustomLeading
@@ -757,11 +768,11 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			maxW:         cs.MaxW,
 			popup:        popup,
 			inert:        env.Inert(),
-			theme:        t,
+			themeID:      t.ID(),
 			envText:      envText,
 			scale:        ggui.CurrentScale(),
 			textScale:    env.TextScale(),
-			fontGen:      ggui.InternalFontGeneration(widgetseal.Token{}),
+			fontGen:      ggui.FontGeneration(),
 			dir:          env.Direction(),
 			lang:         env.Language(),
 		}
@@ -795,10 +806,11 @@ func (r *commandResults) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 			gap = t.PanelPad.Vertical()
 		}
 		if group != "" && (j == 0 || group != previous || afterLine) {
-			heading = r.heading(group, t)
+			heading = r.heading(group, &t)
 			hs = ggui.MeasureWidget(heading, ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		}
 		previous, afterLine = group, false
+		c.items[i].commandRow = j
 		sz := c.items[i].Layout(ggui.Loose(ggui.Sz(cs.MaxW, ggui.Unbounded)), env)
 		r.rows = append(r.rows, commandRow{gap: gap, heading: heading, headingSize: hs, size: sz})
 		w = max(w, hs.W, sz.W)
@@ -825,7 +837,7 @@ func (r *commandResults) layoutEmpty(cs ggui.Constraints, env ggui.Env, t *theme
 	}
 	r.empty.Content(c.emptyLabel())
 	room := t.Space * 6
-	if c.menuRows {
+	if c.mode == comboboxListMode {
 		r.empty.Color(t.MutedFg)
 		room = t.Space * 2
 	}
@@ -861,7 +873,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	visBot := math.Inf(1)
 	if visible.Empty() {
 		if dst != nil && dst.Image != nil {
-			return
+			first = n
 		}
 	} else {
 		visTop := visible.Origin.Y - rect.Origin.Y
@@ -873,7 +885,13 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 			})
 		}
 	}
-	t := themeOrDefault(c.theme)
+	if item, ok := dst.PressedGroup().(*menuItemWidget); ok {
+		j := item.commandRow
+		if j < n && c.items[c.matched[j]] == item && (j < first || r.tops[j] >= visBot) {
+			dst.PreservePressedGroup(item)
+		}
+	}
+	t := theme.Of(c.env)
 	for j := first; j < n; j++ {
 		if r.tops[j] >= visBot {
 			break
@@ -895,7 +913,7 @@ func (r *commandResults) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 		at := ggui.Rct(ggui.Pt(rect.Origin.X, y), ggui.Sz(rect.Size.W, row.size.H))
 		c.rects[i] = at
 		c.items[i].active = i == c.highlight
-		dst.Paint(c.items[i], at)
+		dst.Group(c.items[i], func() { dst.Paint(c.items[i], at) })
 	}
 }
 
@@ -912,7 +930,7 @@ type commandSearchRow struct {
 }
 
 func (w *commandSearchRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	w.rtl = env.Direction() == ggui.DirRTL
 	lead := t.IconSize + t.Space*.75
 	inner := cs
@@ -925,7 +943,7 @@ func (w *commandSearchRow) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (w *commandSearchRow) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(w.c.theme)
+	t := theme.Of(w.c.env)
 	lead := t.IconSize + t.Space*.75
 	w.icon = ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-t.IconSize)/2), ggui.Sz(t.IconSize, t.IconSize))
 	at := ggui.Rct(ggui.Pt(r.Origin.X+lead, r.Origin.Y+(r.Size.H-w.input.H)/2), ggui.Sz(max(0, r.Size.W-lead), w.input.H))

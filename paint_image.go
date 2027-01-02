@@ -62,7 +62,7 @@ type ImageOptions struct {
 
 // DrawImage draws img in the logical Rect r, as o says.
 func (c *Canvas) DrawImage(img *ggfx.Image, r Rect, o ImageOptions) {
-	if c == nil || img == nil || o.Fade >= 1 {
+	if c == nil || (o.Tint != nil && skipPaintColor(o.Tint)) || img == nil || o.Fade >= 1 {
 		return
 	}
 	b := img.Bounds()
@@ -70,9 +70,6 @@ func (c *Canvas) DrawImage(img *ggfx.Image, r Rect, o ImageOptions) {
 		return
 	}
 	c.noteCover(r, nil)
-	if c.Image == nil {
-		return
-	}
 	at := o.Fit.Place(Sz(float64(b.Dx()), float64(b.Dy())), r)
 	if o.Radius > 0 {
 		c.shadeImage(img, r, at, o)

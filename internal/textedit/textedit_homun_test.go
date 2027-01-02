@@ -220,8 +220,6 @@ type moveArgs struct {
 	Left, Extend bool
 }
 
-var noArgs = gen.Const(struct{}{})
-
 func moveArgsGen() homun.Gen[moveArgs] {
 	return homun.Custom(func(s *homun.Source) moveArgs {
 		return moveArgs{Left: s.Draw(gen.Bool()), Extend: s.Draw(gen.Bool())}
@@ -285,9 +283,9 @@ func editorActions() []stateful.ActionSpec[*editorSUT, editorModel] {
 			func(m *M, a moveArgs, got editorState) error {
 				return motionStep(m, "HomeEnd", xutil.Pick(a.Left, 0, len(m.cur.text)), a.Extend, got)
 			}),
-		stateful.StaticRule("SelectAll", 1, noArgs,
-			func(s S, _ struct{}) editorState { s.e.SelectAll(); return stateOf(&s.e) },
-			func(m *M, _ struct{}, got editorState) error {
+		stateful.NoArgRule("SelectAll", 1,
+			func(s S) editorState { s.e.SelectAll(); return stateOf(&s.e) },
+			func(m *M, got editorState) error {
 				want := homunUndoState{m.cur.text, 0, len(m.cur.text)}
 				m.cur = want
 				return expectState("SelectAll", got, want)
@@ -298,9 +296,9 @@ func editorActions() []stateful.ActionSpec[*editorSUT, editorModel] {
 			gen.OneOf(time.Duration(0), 100*time.Millisecond, undoCoalesce-time.Millisecond, undoCoalesce, undoCoalesce+time.Millisecond, 3*time.Second),
 			func(s S, d time.Duration) struct{} { s.now = s.now.Add(d); return struct{}{} },
 			func(m *M, d time.Duration, _ struct{}) error { m.now = m.now.Add(d); return nil }),
-		stateful.StaticRule("Undo", 4, noArgs,
-			func(s S, _ struct{}) editRes { ok := s.e.Undo(); return editRes{stateOf(&s.e), ok} },
-			func(m *M, _ struct{}, got editRes) error {
+		stateful.NoArgRule("Undo", 4,
+			func(s S) editRes { ok := s.e.Undo(); return editRes{stateOf(&s.e), ok} },
+			func(m *M, got editRes) error {
 				if len(m.undo) == 0 {
 					if got.OK {
 						return fmt.Errorf("Undo with an empty history reported a step")
@@ -317,9 +315,9 @@ func editorActions() []stateful.ActionSpec[*editorSUT, editorModel] {
 				m.lastInsert = false
 				return expectState("Undo", got.St, m.cur)
 			}),
-		stateful.StaticRule("Redo", 3, noArgs,
-			func(s S, _ struct{}) editRes { ok := s.e.Redo(); return editRes{stateOf(&s.e), ok} },
-			func(m *M, _ struct{}, got editRes) error {
+		stateful.NoArgRule("Redo", 3,
+			func(s S) editRes { ok := s.e.Redo(); return editRes{stateOf(&s.e), ok} },
+			func(m *M, got editRes) error {
 				if len(m.redo) == 0 {
 					if got.OK {
 						return fmt.Errorf("Redo with nothing undone reported a step")

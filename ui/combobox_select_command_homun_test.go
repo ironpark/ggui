@@ -315,7 +315,6 @@ func (m cbxModel) clearTarget() string {
 }
 
 func comboboxActions() []stateful.ActionSpec[*cbxSUT, cbxModel] {
-	none := gen.Const(struct{}{})
 	return []stateful.ActionSpec[*cbxSUT, cbxModel]{
 		stateful.NoArgRule("FocusInput", 3,
 			func(s *cbxSUT) struct{} {
@@ -561,8 +560,8 @@ func comboboxActions() []stateful.ActionSpec[*cbxSUT, cbxModel] {
 			},
 			func(*cbxModel, int, struct{}) error { return nil }),
 
-		stateful.StaticRule("SemanticsToggle", 1, none,
-			func(s *cbxSUT, _ struct{}) struct{} {
+		stateful.NoArgRule("SemanticsToggle", 1,
+			func(s *cbxSUT) struct{} {
 				kind := ggui.ActionExpand
 				if s.c.Popup().IsOpen() {
 					kind = ggui.ActionCollapse
@@ -571,7 +570,7 @@ func comboboxActions() []stateful.ActionSpec[*cbxSUT, cbxModel] {
 				s.p.Frame()
 				return struct{}{}
 			},
-			func(*cbxModel, struct{}, struct{}) error { return nil }),
+			func(*cbxModel, struct{}) error { return nil }),
 	}
 }
 

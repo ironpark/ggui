@@ -610,7 +610,6 @@ func checkOv(s *ovSUT, m ovModel) error {
 // ---- rules ----
 
 func ovActions() []stateful.ActionSpec[*ovSUT, ovModel] {
-	none := gen.Const(struct{}{})
 	live := func(m ovModel) stateful.Bundle[int] { return m.Live }
 	dead := func(m ovModel) stateful.Bundle[int] { return m.Dead }
 
@@ -799,13 +798,13 @@ func ovActions() []stateful.ActionSpec[*ovSUT, ovModel] {
 				return nil
 			}),
 
-		stateful.StaticRule("Escape", 2, none,
-			func(s *ovSUT, _ struct{}) struct{} {
+		stateful.NoArgRule("Escape", 2,
+			func(s *ovSUT) struct{} {
 				s.p.Key("escape")
 				s.frame()
 				return struct{}{}
 			},
-			func(m *ovModel, _ struct{}, _ struct{}) error {
+			func(m *ovModel, _ struct{}) error {
 				if m.dialogOpen {
 					m.dialogOpen = false
 					m.dialogDism++

@@ -5,7 +5,6 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/reactive"
-	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // key holds the applied theme by an unexported internal pointer. Themes
@@ -34,29 +33,15 @@ func From(env ggui.Env) *Theme { return ofPtr(env).Clone() }
 // mutate the shared theme stored in env or the default singleton.
 func Of(env ggui.Env) Theme { return *ofPtr(env) }
 
-// InternalOf borrows the immutable theme for built-in controls only.
-func InternalOf(env ggui.Env, token widgetseal.Token) *Theme {
-	token.CheckBorrow()
-	return ofPtr(env)
-}
-
-// InternalDefault borrows the immutable default for controls painted before layout.
-func InternalDefault(token widgetseal.Token) *Theme {
-	token.CheckBorrow()
-	return defaultTheme()
-}
-
-// InternalMenu borrows the immutable menu theme without applying it to an Env.
-func (t *Theme) InternalMenu(token widgetseal.Token) *Theme {
-	token.CheckBorrow()
-
-	if t == nil {
-		return defaultTheme()
-	}
+// MenuOf returns an immutable value copy of the menu theme inherited by env,
+// or the default light theme, without allocating. It returns the inverted or
+// WithMenu theme when configured; otherwise Of(env).
+func MenuOf(env ggui.Env) Theme {
+	t := ofPtr(env)
 	if t.menu != nil {
-		return t.menu
+		return *t.menu
 	}
-	return t
+	return *t
 }
 
 // ofPtr returns the internal resolved *Theme stored in env, or defaultTheme.

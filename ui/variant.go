@@ -15,6 +15,7 @@ type Variant[S any] struct {
 	name    string
 	key     ggui.EnvKey[func(*theme.Theme) S]
 	base    func(*theme.Theme) S
+	baseVal func(theme.Theme) S
 }
 
 // NewVariant makes a variant called name whose look under a theme is
@@ -86,11 +87,13 @@ func (v *Variant[S]) Patch(t *theme.Theme, patch func(*theme.Theme, *S)) *theme.
 // String returns the variant's name.
 func (v *Variant[S]) String() string { return v.name }
 
-// Only built-in styles can borrow a shared theme. A user variant or a
-// Restyle/Patch callback may keep or mutate its argument.
-func builtinVariant[S any](name string, style func(*theme.Theme) S) *Variant[S] {
-	v := NewVariant(name, style)
+// Built-in styles take theme.Theme by value so resolving them never escapes
+// the caller's stack copy to the heap. User variants and Restyle/Patch
+// callbacks still receive an isolated *theme.Theme copy.
+func builtinVariant[S any](name string, style func(theme.Theme) S) *Variant[S] {
+	v := NewVariant(name, func(t *theme.Theme) S { return style(*t) })
 	v.builtin = true
+	v.baseVal = style
 	return v
 }
 
@@ -99,9 +102,9 @@ func (v *Variant[S]) controlStyle(t *theme.Theme) S {
 		private := *t
 		return style(&private)
 	}
-	if !v.builtin {
-		private := *t
-		return v.base(&private)
+	if v.baseVal != nil {
+		return v.baseVal(*t)
 	}
-	return v.base(t)
+	private := *t
+	return v.base(&private)
 }

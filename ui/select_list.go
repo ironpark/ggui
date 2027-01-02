@@ -45,17 +45,17 @@ type selectItem[T comparable] struct {
 
 	pad      ggui.EdgeInsets
 	textSize ggui.Size
-	theme    *theme.Theme // the list's, which may be the menus' own
+	env      ggui.Env // the list's, which may be the menus' own
 }
 
 func (it *selectItem[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	it.Sync()
-	it.theme = themeOf(env)
-	t := it.theme
+	it.env = env
+	t := theme.Of(env)
 	// The label starts at the row's padding, and the room at the right is
 	// the check mark's.
 	it.pad = t.ItemPad
-	it.pad.Right = menuMarkRoom(t)
+	it.pad.Right = menuMarkRoom(&t)
 	it.text.Color(pick(it.IsInert(), t.Disabled(t.PopoverFg), t.PopoverFg)) // Paint swaps in AccentFg under the highlight
 	it.textSize = it.text.Layout(it.pad.Shrink(c).Loosen(), env)
 	return c.Constrain(it.pad.Inflate(it.textSize))
@@ -73,12 +73,12 @@ func (it *selectItem[T]) Describe() ggui.SemanticsNode {
 }
 
 func (it *selectItem[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(it.theme)
+	t := theme.Of(it.env)
 	dst.Describe(r, it)
 	ink := t.Disabled(t.PopoverFg)
 	if !it.IsInert() {
 		dst.HitPointer(r, it)
-		dst.HitCursor(r, controlCursor(t))
+		dst.HitCursor(r, controlCursor(&t))
 		lit := it.Hovered || it.index == it.owner.highlight
 		if lit {
 			dst.FillRoundRect(r, t.RadiusSm, t.Accent)
@@ -105,7 +105,7 @@ func (it *selectItem[T]) Act(a ggui.SemanticsAction) bool {
 }
 
 func (it *selectItem[T]) HandlePointer(ev ggui.PointerEvent) bool {
-	if it.IsInert() {
+	if ev.Kind != ggui.PointerCancel && it.IsInert() {
 		return ev.Kind != ggui.PointerScroll
 	}
 	if ev.Kind == ggui.PointerMove && it.owner.pointer.Moved(ev.Pos) {
@@ -137,10 +137,10 @@ func (v *selectViewport[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOf(v.env)
+	t := theme.Of(v.env)
 	// What a scroll arrow covers of the viewport: its strip starts at the
 	// panel's edge, in the padding around the list.
-	coverTop, coverBottom := selectArrowHeight(t)-t.PanelPad.Top, selectArrowHeight(t)-t.PanelPad.Bottom
+	coverTop, coverBottom := selectArrowHeight(&t)-t.PanelPad.Top, selectArrowHeight(&t)-t.PanelPad.Bottom
 	limit := max(0, v.natural-r.Size.H)
 	if limit <= selectScrollTolerance {
 		limit = 0
@@ -168,10 +168,12 @@ func (v *selectViewport[T]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 		}
 	}
+	// The list contains internal text rows and dividers. The user-supplied
+	// trigger is laid out separately in the anchor.
 	v.scroll.Layout(ggui.Constraints{MinW: r.Size.W, MaxW: r.Size.W, MinH: r.Size.H, MaxH: r.Size.H}, v.env)
 	dst.Paint(v.scroll, r)
-	v.up.paint(dst, t, r, offset > 0)
-	v.down.paint(dst, t, r, offset < limit)
+	v.up.paint(dst, &t, r, offset > 0)
+	v.down.paint(dst, &t, r, offset < limit)
 }
 
 // selectArrowHeight is the height of a scroll arrow: shadcn's py-1 around

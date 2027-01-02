@@ -259,8 +259,8 @@ func (g LayoutSlotGuard) Leave() {
 	}
 }
 
-func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) LayoutSlotGuard {
-	h := w.slotParentHash(id)
+func (w *world) enterScopeLayoutSlot(parent any, outerCache *CachedWidget) LayoutSlotGuard {
+	h := w.slotParentHash(parent)
 	n := len(w.layoutSlots)
 	if n > 0 {
 		h ^= uint64(w.layoutSlots[n-1].hash) << 32
@@ -271,21 +271,21 @@ func (w *world) enterStableLayoutSlot(id *stableID, outerCache *CachedWidget) La
 		w.layoutSlots = w.layoutSlots[:n+1]
 		s := &w.layoutSlots[n]
 		s.hash = hash
-		s.parent = id
+		s.parent = parent
 		s.slot = 0
 		s.isStable = true
 		s.outerCache = outerCache
 	} else {
 		w.layoutSlots = append(w.layoutSlots, activeSlot{
 			hash:       hash,
-			parent:     id,
+			parent:     parent,
 			slot:       0,
 			isStable:   true,
 			outerCache: outerCache,
 		})
 	}
 	if r := w.custom; r != nil && r.slottedParents > 0 {
-		r.markVisitedSlot(id, 0)
+		r.markVisitedSlot(parent, 0)
 	}
 	return LayoutSlotGuard{w}
 }
@@ -400,6 +400,35 @@ func (w *world) endLayoutPass() {
 			m.sweepOrphans()
 		}
 		clear(batch)
+	}
+	// Pop before disposing. A panic in user cleanup leaves the remaining
+	// orphans queued for the next pass.
+	for len(w.orphanSlots) != 0 {
+		i := len(w.orphanSlots) - 1
+		slot := w.orphanSlots[i]
+		w.orphanSlots[i] = nil
+		w.orphanSlots = w.orphanSlots[:i]
+		slot.queued = false
+		if !slot.pinned && len(slot.holders) == 0 && !slot.owner.Disposed() {
+			slot.dispose()
+		}
+	}
+	if w.sweepSpanCaches {
+		w.sweepSpanCaches = false
+		for key, slots := range w.cachedSlots {
+			out := slots[:0]
+			for _, slot := range slots {
+				if !slot.owner.Disposed() {
+					out = append(out, slot)
+				}
+			}
+			clear(slots[len(out):])
+			if len(out) == 0 || key.Value() == nil {
+				delete(w.cachedSlots, key)
+			} else {
+				w.cachedSlots[key] = out
+			}
+		}
 	}
 }
 
@@ -523,17 +552,13 @@ func (w *world) lookupCustom(bpID uint64, userKey any) *customMount {
 
 func (w *world) resolveScopeOwner(env Env) (*CachedWidget, *reactive.Computation) {
 	curCache, _ := env.Get(cacheOwner)
-	if st, ok := env.Get(stableEnvKey); ok && st.id != nil {
-		if owner := curCache.scopeWithin(st.outerCache); owner != nil {
+	if until, boundary := resolveScopeBoundary(env); boundary != nil {
+		if owner := curCache.scopeWithin(until); owner != nil {
 			return curCache, owner
 		}
-		return curCache, st.owner
-	}
-	if ov, ok := env.Get(overlayMountKey); ok && ov.entry != nil {
-		if owner := curCache.scopeWithin(ov.outerCache); owner != nil {
-			return curCache, owner
+		if !boundary.Disposed() {
+			return curCache, boundary
 		}
-		return curCache, ov.owner
 	}
 	if owner := curCache.scopeWithin(nil); owner != nil {
 		return curCache, owner
@@ -544,12 +569,12 @@ func (w *world) resolveScopeOwner(env Env) (*CachedWidget, *reactive.Computation
 	return curCache, reactive.CurrentOwner()
 }
 
-// scopeWithin returns the owner of the innermost scope around what c lays
+// scopeWithin returns the owner of the innermost live scope around what c lays
 // out, looking no further out than until: a plain Cached has none of its
 // own, so what mounts under it lives as long as the component around it.
 func (c *CachedWidget) scopeWithin(until *CachedWidget) *reactive.Computation {
 	for ; c != nil && c != until; c = c.outer {
-		if c.scopeOwner != nil {
+		if c.scopeOwner != nil && !c.scopeOwner.Disposed() {
 			return c.scopeOwner
 		}
 	}
@@ -607,7 +632,18 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 	}
 
 	if existing, ok := r.mounts[key]; ok {
+		if len(w.spanSlots) != 0 && existing.bpID == bpID {
+			if owner := w.spanOwner(env, spanKey{custom: existing}, false); owner != nil {
+				scopeOwner = owner
+			}
+		}
 		if existing.bpID == bpID && existing.scopeOwner == scopeOwner {
+			if existing.lastSlot != slotIdx {
+				oldSK := slotBPKey{parent: existing.key.parent, slot: existing.lastSlot, bpID: existing.bpID, userKey: existing.key.userKey}
+				if r.lastBySlot[oldSK] == existing {
+					delete(r.lastBySlot, oldSK)
+				}
+			}
 			existing.ownerCache = curCache
 			existing.left = false
 			existing.lastSlot = slotIdx
@@ -644,8 +680,15 @@ func (w *world) resolveCustomMountForLayout(bp customMountable, env Env) *custom
 		lastEnv:    env,
 		hasEnv:     true,
 	}
+	// A Custom blueprint can have several independent placements. Keep
+	// the actual mount alive only while its own placement is visited.
+	if w.spanCollector != nil {
+		if owner := w.spanOwner(env, spanKey{custom: cm}, true); owner != nil {
+			cm.scopeOwner = owner
+		}
+	}
 	r.mounts[key] = cm
-	w.watchScope(scopeOwner)
+	w.watchScope(cm.scopeOwner)
 	r.linkMount(cm, slotted)
 	if slotted && cm.bucket != nil {
 		cm.bucket.markVisited(slotIdx)

@@ -295,31 +295,31 @@ func TestDebouncedRearmRightBeforeExpiry(t *testing.T) {
 			}
 		}
 
-		// Trigger, wait briefly, then re-arm via real.Reset before expiry. On a
-		// busy machine the wait may last until after it, when 1 is delivered
-		// rightly: try again then.
+		// A slow attempt may expire before real.Reset. Use fresh values on
+		// each retry so Watch sees a change even if the last attempt settled.
 		for try := 1; ; try++ {
+			want := 2 * try
 			delivered = nil
 			start := time.Now()
-			reactive.Set(src, 1)
+			reactive.Set(src, want-1)
 			p.Frame()
 			time.Sleep(wait / 3)
-			reactive.Set(src, 2)
+			reactive.Set(src, want)
 			p.Frame()
 			inTime := time.Since(start) < wait
 			settle()
 			if inTime {
-				break
+				if got := reactive.Peek[int](q); got != want {
+					t.Fatalf("value = %d, want %d", got, want)
+				}
+				if !slices.Equal(delivered, []int{want}) {
+					t.Fatalf("delivered = %v, want [%d]", delivered, want)
+				}
+				return
 			}
 			if try == 50 {
 				t.Skip("the machine is too busy to re-arm a timer in time")
 			}
-		}
-		if got := reactive.Peek[int](q); got != 2 {
-			t.Fatalf("value = %d, want 2", got)
-		}
-		if !slices.Equal(delivered, []int{2}) {
-			t.Fatalf("delivered = %v, want [2]", delivered)
 		}
 	})
 }

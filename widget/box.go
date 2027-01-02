@@ -206,10 +206,10 @@ func (b *BoxWidget) GGUISlotScope(widgetseal.Token) *ggui.SlotScope {
 	return &b.extras().slots
 }
 
-// GGUIFills tells a Row or Column a box fills what its child fills, so
-// that Padding(Divider(), ...) is as long as a bare divider is, but for an
-// axis it sets its own Width, Height or a minimum on.
-func (b *BoxWidget) GGUIFills(token widgetseal.Token, env ggui.Env) ggui.Axes {
+// Fills implements ggui.Filler: a box fills what its child fills, so that
+// Padding(Divider(), ...) is as long as a bare divider is, except on axes
+// where the box sets its own Width, Height, or a positive minimum.
+func (b *BoxWidget) Fills(env ggui.Env) ggui.Axes {
 	own := b.ownAxes()
 	if b.child == nil || own == ggui.AxisBoth {
 		return ggui.AxisNone

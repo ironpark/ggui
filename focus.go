@@ -1,6 +1,10 @@
 package ggui
 
-import "github.com/ironpark/ggui/internal/xutil"
+import (
+	"reflect"
+
+	"github.com/ironpark/ggui/internal/xutil"
+)
 
 // sameScope reports whether a and b belong to the same focus trap owner.
 func sameScope(a, b *focusScope) bool {
@@ -308,8 +312,15 @@ func (in *inputState) reveal(target Rect) {
 
 // tabStops reports which region indices in in.regions are Tab stops in scope.
 // It returns nil when no in-scope key region implements TabStopAround, so the
-// common case allocates nothing; otherwise a single bottom-up pass resolves
-// arbitrarily nested TabStopAround wrappers in O(len(in.regions)) time.
+// common case allocates nothing; otherwise one pass down and one back up
+// resolve arbitrarily nested TabStopAround wrappers in O(len(in.regions))
+// time.
+//
+// A wrapper is a stop where nothing of its own is one. What is inside a
+// wrapper within it is that one's, unless that one covers it whole: the keys
+// pressed there are the inner wrapper's, and the outer would be out of their
+// reach. A TabStopper that is not the stop now, while another of its type is,
+// counts too, as the arrows reach it: the options of a radio group.
 func (in *inputState) tabStops(keys []int32, scope *focusScope) []bool {
 	hasAround := false
 	for _, idx := range keys {
@@ -326,25 +337,43 @@ func (in *inputState) tabStops(keys []int32, scope *focusScope) []bool {
 		return nil
 	}
 	n := len(in.regions)
-	stops := make([]bool, n)
-	hasInner := make([]bool, n)
-	for i := n - 1; i >= 0; i-- {
+	stops, wraps, inner := make([]bool, n), make([]bool, n), make([]bool, n)
+	// around is the nearest wrapper each region is inside, and roving the
+	// types of the TabStoppers that have a stop.
+	around := make([]int32, n)
+	roving := map[reflect.Type]bool{}
+	for i := range in.regions {
 		r := &in.regions[i]
-		isStop := false
-		if r.key != nil && r.inScope(scope) {
-			if t, ok := r.key.(TabStopper); ok && !t.TabStop() {
-				isStop = false
-			} else if t, ok := r.key.(TabStopAround); ok && t.TabStopAround() {
-				isStop = !hasInner[i]
-			} else {
-				isStop = true
+		around[i] = -1
+		if p := int(r.parent) - 1; p >= 0 && p < i {
+			around[i] = around[p]
+			if wraps[p] {
+				around[i] = int32(p)
 			}
-			stops[i] = isStop
 		}
-		if isStop || hasInner[i] {
-			if p := int(r.parent) - 1; p >= 0 && p < i {
-				hasInner[p] = true
+		if r.key == nil || !r.inScope(scope) {
+			continue
+		}
+		stops[i] = true
+		if t, ok := r.key.(TabStopper); ok {
+			stops[i] = t.TabStop()
+			if stops[i] {
+				roving[reflect.TypeOf(r.key)] = true
 			}
+		}
+		if t, ok := r.key.(TabStopAround); ok && stops[i] {
+			wraps[i] = t.TabStopAround()
+		}
+	}
+	for i := n - 1; i >= 0; i-- {
+		r, out := &in.regions[i], around[i]
+		own := stops[i] || r.key != nil && r.inScope(scope) && roving[reflect.TypeOf(r.key)]
+		if wraps[i] {
+			stops[i] = !inner[i]
+			own = out >= 0 && covers(r.full, in.regions[out].full)
+		}
+		if own && out >= 0 {
+			inner[out] = true
 		}
 	}
 	return stops
@@ -425,17 +454,45 @@ func (in *inputState) moveFocus(dir int) {
 	in.focus(target, true)
 }
 
-// releasePress takes the press away from the widget under it when a drag
-// or a pan takes over: it gets a PointerUp without a tap.
+// endPress relinquishes capture before calling a handler that may reenter.
+func (in *inputState) endPress() {
+	if in.hoverIsolated || in.isIsolatingHover() {
+		in.hoverCacheValid, in.cursorCacheValid = false, false
+	}
+	in.pressed, in.openingPress = nil, false
+	clear(in.pressParents)
+	in.pressParents = in.pressParents[:0]
+	clear(in.pressAllowedScrims)
+	in.pressAllowedScrims = in.pressAllowedScrims[:0]
+}
+
+// releasePress preserves the PointerUp (without tap) promised to app drag
+// sources and to OS menu and file drag handoffs. Blur, pan takeover and
+// disappearing or blocked controls instead use cancelPress.
 func (in *inputState) releasePress(pos Point, mods Mods) {
 	in.pressStolen = true
 	if in.pressed == nil {
 		return
 	}
-	if cur := in.findPointer(in.pressed); cur != nil {
-		in.deliver(cur, PointerEvent{Kind: PointerUp, Pos: pos, Button: in.pressedBtn, Mods: mods})
+	p := in.pressed
+	in.endPress()
+	in.deliver(p, PointerEvent{Kind: PointerUp, Pos: pos, Button: in.pressedBtn, Mods: mods})
+}
+
+// cancelPress ends the capture before calling out. The retained handler
+// can still clean up after unmount, when a hit test might find a different
+// widget at the very same rectangle.
+func (in *inputState) cancelPress(pos Point, mods Mods) {
+	p := in.pressed
+	if p == nil {
+		return
 	}
-	in.pressed = nil
+	in.endPress()
+	in.canceledBtns |= 1 << uint(in.pressedBtn)
+	if in.drag != nil && in.drag.source == nil {
+		in.drag = nil // the canceled down cannot start an app drag later
+	}
+	in.deliver(p, PointerEvent{Kind: PointerCancel, Pos: pos, Button: in.pressedBtn, Mods: mods})
 }
 
 // applyRevealRequests runs the Canvas.RequestReveal calls this paint made.
@@ -488,11 +545,18 @@ func (in *inputState) applyPendingFocusNow() (awaiting bool) {
 
 func (in *inputState) applyFocusRequest(f *frameState) {
 	h := f.focusRequest
+	fallback := f.fallbackFocusRequest
 	f.focusRequest = nil
-	if h == nil {
-		return
+	f.fallbackFocusRequest = nil
+	if h != nil {
+		if r := in.findKeyInScope(h, in.activeScope()); r != nil {
+			in.focus(r, !in.pointerLast)
+			return
+		}
 	}
-	if r := in.findKeyInScope(h, in.activeScope()); r != nil {
-		in.focus(r, !in.pointerLast)
+	if fallback != nil {
+		if r := in.findKeyInScope(fallback, in.activeScope()); r != nil {
+			in.focus(r, !in.pointerLast)
+		}
 	}
 }

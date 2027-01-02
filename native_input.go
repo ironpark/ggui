@@ -279,6 +279,12 @@ func (h *nativeInput) HandlePointer(ev PointerEvent) bool {
 	if h.outlived() {
 		return false
 	}
+	if ev.Kind == PointerCancel {
+		// The native protocol has no cancel. Balance held buttons and
+		// leave the original sink, even if it is no longer routed.
+		h.leavePointer()
+		return true
+	}
 	ps := h.host.pointerSink(currentInputWindow())
 	if ps == nil {
 		return false

@@ -22,9 +22,12 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/internal/gfxtest"
 	"github.com/ironpark/ggui/internal/reactive"
 	"github.com/ironpark/ggui/widget"
 )
+
+func TestMain(m *testing.M) { gfxtest.MainHeadless(m) }
 
 type uiTestApplier struct {
 	mu      sync.Mutex
@@ -148,11 +151,22 @@ func newTestFeedServer(t *testing.T, buildFeed func(baseURL, sig, sha string, si
 
 func waitFor(t *testing.T, probe *ggui.Probe, timeout time.Duration, desc string, cond func() bool) {
 	t.Helper()
+	// Pump once before starting the wait budget so one-time process
+	// initialization (such as Windows system font discovery under parallel
+	// CI shards) cannot consume the entire timeout before posted callbacks
+	// get a chance to drain.
+	probe.Advance(30 * time.Millisecond)
+	if cond() {
+		return
+	}
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	for {
 		probe.Advance(30 * time.Millisecond)
 		if cond() {
 			return
+		}
+		if !time.Now().Before(deadline) {
+			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

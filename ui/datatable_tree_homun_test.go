@@ -1648,8 +1648,8 @@ func treeActions2() []stateful.ActionSpec[*treeSUT2, treeModel] {
 				return nil
 			}),
 
-		stateful.StaticRule("TabStopCheck", 2, gen.Const(struct{}{}),
-			func(s *treeSUT2, _ struct{}) bool {
+		stateful.NoArgRule("TabStopCheck", 2,
+			func(s *treeSUT2) bool {
 				s.p.Frame()
 				// Move focus out first if needed by focusing AfterTree via Tab until AfterTree.
 				for range 3 {
@@ -1668,7 +1668,7 @@ func treeActions2() []stateful.ActionSpec[*treeSUT2, treeModel] {
 				}
 				return true
 			},
-			func(m *treeModel, _ struct{}, ok bool) error {
+			func(m *treeModel, ok bool) error {
 				if !ok {
 					return failID("tree_tab_stop", "second Tab did not exit tree to AfterTree")
 				}

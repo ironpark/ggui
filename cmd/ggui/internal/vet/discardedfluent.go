@@ -90,6 +90,7 @@ var themeFluentMethods = map[string]bool{
 	"Derive":   true,
 	"Set":      true,
 	"SetColor": true,
+	"WithMenu": true,
 	"Clone":    true,
 	"Resolve":  true,
 	"Apply":    true,
@@ -477,7 +478,7 @@ func stepFluentMethod(recv fluentKind, method string) fluentKind {
 			return fluentThemeTokens
 		case "Apply":
 			return fluentEnv
-		case "Derive", "Set", "SetColor", "Clone", "Resolve", "Menu":
+		case "Derive", "Set", "SetColor", "WithMenu", "Clone", "Resolve", "Menu":
 			return fluentTheme
 		default:
 			return fluentNone

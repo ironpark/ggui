@@ -5,6 +5,7 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/icons"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -65,14 +66,14 @@ func (a *AlertWidget) Action(w ggui.Widget) *AlertWidget {
 // Layout implements ggui.Widget.
 func (a *AlertWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	t := themeOf(env)
+	t := theme.Of(env)
 	fg := t.CardFg
 	if a.destructive {
 		fg = t.Destructive
 	}
-	a.title.Style(t.Text.Merge(t.Label)).Color(fg)
+	setTextStyle(a.title, t.Text.Merge(t.Label)).Color(fg)
 	if a.description != nil {
-		a.description.Style(t.Text).Color(pick(a.destructive, fade(t.Destructive, .9), t.MutedFg))
+		setTextStyle(a.description, t.Text).Color(pick(a.destructive, fade(t.Destructive, .9), t.MutedFg))
 	}
 	// The box, row and column are built once, and again only after Icon
 	// or Action changes what they hold, so their layout caches survive a

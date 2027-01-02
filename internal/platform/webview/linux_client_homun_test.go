@@ -1179,9 +1179,8 @@ func linuxStatefulConfig() stateful.Config[*linuxHomunSUT, linuxModel] {
 		func(m *linuxModel, _ int, _ bool, sn linuxSyncSnap) error { applyLinuxSnap(m, sn); return nil },
 	)
 
-	disconnectRule := stateful.Rule("Disconnect", 3,
-		func(_ linuxModel) homun.Gen[struct{}] { return gen.Const(struct{}{}) },
-		func(sut *linuxHomunSUT, _ struct{}) linuxSyncSnap {
+	disconnectRule := stateful.NoArgRule("Disconnect", 3,
+		func(sut *linuxHomunSUT) linuxSyncSnap {
 			if ps := sut.activePeer(); ps != nil {
 				ps.closePeer()
 				sut.driver.mu.Lock()
@@ -1199,14 +1198,12 @@ func linuxStatefulConfig() stateful.Config[*linuxHomunSUT, linuxModel] {
 			}
 			return sut.snap()
 		},
-		func(m *linuxModel, _ struct{}, sn linuxSyncSnap) error {
+		func(m *linuxModel, sn linuxSyncSnap) error {
 			m.ReachedDisconn = true
 			applyLinuxSnap(m, sn)
 			return nil
 		},
-		stateful.RuleOpts[linuxModel, struct{}]{
-			Pre: func(m linuxModel, _ struct{}) bool { return m.HasHelper },
-		},
+		stateful.WithNoArgPre(func(m linuxModel) bool { return m.HasHelper }),
 	)
 
 	return stateful.Config[*linuxHomunSUT, linuxModel]{

@@ -73,9 +73,11 @@ type NativeWindowMover interface{ WindowMoved() }
 // own Windows UI Automation provider (such as a DirectComposition-hosted
 // WebView2's IRawElementProviderSimple/FragmentRoot). AutomationProvider is
 // called on the platform main thread during Place and returns a borrowed
-// IUnknown* pointer (or 0 when not ready yet). Call NativeHost.Invalidate once
-// a provider becomes available. ggui registers it with the accessibility bridge
-// and keeps its screen bounds, unoccluded region, visibility, and focus in sync.
+// IUnknown* pointer (or 0 when not ready yet). The view must release its
+// provider on the main thread so it stays valid while ggui registers it.
+// Call NativeHost.Invalidate once a provider becomes available. ggui registers
+// it with the accessibility bridge and keeps its screen bounds, unoccluded
+// region, visibility, and focus in sync.
 type NativeAutomation interface{ AutomationProvider() uintptr }
 
 // NativeAttachment is the window a NativeView is put in.
@@ -238,17 +240,21 @@ type underlayView struct {
 	h *nativeHost
 	// attached is from Attach to Detach. The two may run on the UI
 	// goroutines of two windows.
-	attached    atomic.Bool
-	attachedGen atomic.Uint64
-	hwnd        atomic.Uintptr
+	attached atomic.Bool
 
+	// When nested, acquire h.mu, mu, then uiaMu. A visual can exist
+	// before Attach returns and survive Detach until the hiding Place.
 	mu        sync.Mutex
 	visual    *nativeVisual // on Windows, from Attach until the view is hidden
 	visualGen uint64
 	leaseGen  uint64
+	hwnd      uintptr
 	closed    bool
 
 	uiaMu       sync.Mutex
+	uiaGen      uint64 // lease owning the published provider
+	uiaEndedGen uint64 // highest generation retired, even if never published
+	uiaRevision uint64 // invalidates in-flight registrations within a lease
 	uiaID       uint64
 	uiaHwnd     uintptr
 	uiaProvider uintptr
@@ -282,13 +288,14 @@ func (u *underlayView) closeView() {
 	u.mu.Lock()
 	old := u.visual
 	u.visual = nil
+	ended := u.leaseGen
 	u.closed = true
 	u.attached.Store(false)
 	u.mu.Unlock()
 	if old != nil {
 		old.drop()
 	}
-	u.unregisterUIA()
+	u.unregisterUIAGen(ended)
 }
 
 // setVisualForGen installs v for lease gen unless the view is closed or a
@@ -317,12 +324,6 @@ func (u *underlayView) dropVisual(v *nativeVisual) {
 	}
 	u.mu.Unlock()
 	v.drop()
-}
-
-func (u *underlayView) nowIn() *nativeVisual {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.visual
 }
 
 // showsUnderlays reports whether a NativeView can be shown in w, which has an
@@ -370,21 +371,25 @@ func (u *underlayView) nativeAttach(at nativeAttachment) (nativeMode, error) {
 		}
 		return nativeNone, err
 	}
+	u.h.mu.Lock()
 	u.mu.Lock()
-	if u.closed || !at.lease.live() || at.lease.gen < u.leaseGen {
+	if u.closed || u.h.released || u.h.gen != at.lease.gen || u.h.owner != at.lease.w {
 		u.mu.Unlock()
+		u.h.mu.Unlock()
 		if visual != nil {
 			u.dropVisual(visual)
 		}
 		return nativeNone, errNoUnderlay
 	}
 	u.leaseGen = at.lease.gen
-	u.attachedGen.Store(at.lease.gen)
 	u.attached.Store(true)
-	prevHwnd := u.hwnd.Swap(at.target.windowHandle)
+	prevHwnd := u.hwnd
+	u.hwnd = at.target.windowHandle
 	u.mu.Unlock()
+	u.h.mu.Unlock()
 	if prevHwnd != 0 && prevHwnd != at.target.windowHandle {
-		u.unregisterUIA()
+		// A later Attach may already have published its own provider.
+		u.unregisterUIAGen(at.lease.gen - 1)
 	}
 	return nativeUnderlay, nil
 }
@@ -398,9 +403,51 @@ func (u *underlayView) lost(l nativeLease) {
 	})
 }
 
+// withLivePlacement checks the lease and runs a short state change atomically
+// with respect to transfers, detach and close. fn must not call the view or COM.
+func (u *underlayView) withLivePlacement(gen uint64, hwnd uintptr, fn func()) bool {
+	u.h.mu.Lock()
+	defer u.h.mu.Unlock()
+	if u.h.released || u.h.owner == nil || u.h.gen != gen {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.closed || !u.attached.Load() || u.leaseGen != gen || u.hwnd != hwnd {
+		return false
+	}
+	u.uiaMu.Lock()
+	defer u.uiaMu.Unlock()
+	if gen <= u.uiaEndedGen {
+		return false
+	}
+	if fn != nil {
+		fn()
+	}
+	return true
+}
+
 func (u *underlayView) nativePlace(p nativePlacement) {
+	u.mu.Lock()
+	hwnd, gen := u.hwnd, p.gen
+	u.mu.Unlock()
 	place := func() {
-		v := u.nowIn()
+		var v *nativeVisual
+		if gen == 0 {
+			// Another window may have claimed the host during nativeDetach
+			// and failed to attach. The previous view still needs its hide.
+			u.h.mu.Lock()
+			u.mu.Lock()
+			hide := !u.closed && u.h.owner == nil
+			v = u.visual
+			u.mu.Unlock()
+			u.h.mu.Unlock()
+			if !hide {
+				return
+			}
+		} else if !u.withLivePlacement(gen, hwnd, func() { v = u.visual }) {
+			return
+		}
 		if v != nil {
 			v.place(p)
 		}
@@ -412,12 +459,11 @@ func (u *underlayView) nativePlace(p nativePlacement) {
 			Scale:   p.scale,
 			Visible: p.visible,
 		})
-		if a, ok := u.v.(NativeAutomation); ok {
-			if !u.attached.Load() || u.h.isReleased() {
-				u.unregisterUIA()
-			} else {
-				u.syncUIA(a.AutomationProvider(), p)
-			}
+		if gen != 0 && !u.withLivePlacement(gen, hwnd, nil) {
+			return
+		}
+		if a, ok := u.v.(NativeAutomation); ok && gen != 0 && hwnd != 0 {
+			u.syncUIA(gen, hwnd, a.AutomationProvider(), p)
 		}
 		switch {
 		case v == nil:
@@ -435,14 +481,34 @@ func (u *underlayView) nativePlace(p nativePlacement) {
 }
 
 func (u *underlayView) nativeDetach() {
+	u.h.mu.Lock()
+	if u.h.released {
+		u.h.mu.Unlock()
+		return
+	}
 	u.mu.Lock()
-	u.attached.Store(false)
+	ended, v := u.leaseGen, u.visual
+	transferred := u.h.owner != nil
+	if transferred {
+		// The new owner's Attach may still fail. Mark the old visual for
+		// removal on hide, leaving any replacement visual alone.
+		ended = u.h.gen - 1
+	}
+	if u.visualGen > ended {
+		v = nil
+	}
+	if u.leaseGen <= ended {
+		u.attached.Store(false)
+	}
 	u.mu.Unlock()
-	if v := u.nowIn(); v != nil {
+	u.h.mu.Unlock()
+	if v != nil {
 		v.leave()
 	}
-	u.unregisterUIA()
-	u.v.Detach()
+	u.unregisterUIAGen(ended)
+	if !transferred {
+		u.v.Detach()
+	}
 }
 
 func (u *underlayView) nativeWindowMoved() {
@@ -478,7 +544,7 @@ func (u *underlayView) runUIACleanup(cleanup func()) {
 	ggwd.RunOnMainThread(cleanup)
 }
 
-func (u *underlayView) syncUIA(provider uintptr, p nativePlacement) {
+func (u *underlayView) syncUIA(gen uint64, hwnd, provider uintptr, p nativePlacement) {
 	ops := nativeUIABridge.Load()
 	if ops == nil {
 		return
@@ -499,38 +565,60 @@ func (u *underlayView) syncUIA(provider uintptr, p nativePlacement) {
 		physRegion = []image.Rectangle{}
 	}
 
-	var cleanup func()
-	u.uiaMu.Lock()
-	hwnd := u.hwnd.Load()
-	if !u.attached.Load() || u.h.isReleased() || hwnd == 0 || provider == 0 {
-		cleanup = u.unregisterUIALocked(ops)
-		u.uiaMu.Unlock()
-		u.runUIACleanup(cleanup)
-		return
+	update := func() {
+		u.uiaClip = physClip
+		u.uiaRegion = physRegion
+		u.uiaVisible = p.visible
+		u.uiaHasState = true
+		if ops.update != nil {
+			ops.update(hwnd, u.uiaID, physClip, physRegion, p.visible, u.h.focusedAtom.Load())
+		}
 	}
-	if u.uiaID == 0 {
-		u.uiaID = nextNativeUIAID.Add(1)
-	}
-	id := u.uiaID
-	if u.uiaHwnd != hwnd || u.uiaProvider != provider {
-		cleanup = u.unregisterUIALocked(ops)
-		if ops.register != nil && !ops.register(hwnd, id, provider) {
-			u.uiaMu.Unlock()
-			u.runUIACleanup(cleanup)
+
+	var revision uint64
+	var old uint32
+	var register bool
+	if !u.withLivePlacement(gen, hwnd, func() {
+		u.uiaRevision++
+		revision = u.uiaRevision
+		if provider != 0 && u.uiaGen == gen && u.uiaHwnd == hwnd && u.uiaProvider == provider {
+			update()
 			return
 		}
+		old = u.unregisterUIALocked(ops)
+		register = hwnd != 0 && provider != 0
+	}) {
+		return
+	}
+	// Already on the main thread. Both COM calls can re-enter the host.
+	if old != 0 {
+		defer ops.revoke(old)
+	}
+	if !register {
+		return
+	}
+	cookie := ops.register(provider)
+	if cookie == 0 {
+		return
+	}
+	// Keep the cookie private until we recheck the lease and request.
+	// Removing by (hwnd, id) on rollback could remove a newer provider.
+	u.withLivePlacement(gen, hwnd, func() {
+		if revision != u.uiaRevision {
+			return
+		}
+		if u.uiaID == 0 {
+			u.uiaID = nextNativeUIAID.Add(1)
+		}
+		cookie = ops.publish(hwnd, u.uiaID, cookie)
+		u.uiaGen = gen
 		u.uiaHwnd = hwnd
 		u.uiaProvider = provider
+		update()
+	})
+	if cookie != 0 {
+		ops.revoke(cookie)
 	}
-	u.uiaClip = physClip
-	u.uiaRegion = physRegion
-	u.uiaVisible = p.visible
-	u.uiaHasState = true
-	if ops.update != nil {
-		ops.update(hwnd, id, physClip, physRegion, p.visible, u.h.focusedAtom.Load())
-	}
-	u.uiaMu.Unlock()
-	u.runUIACleanup(cleanup)
 }
 
 func (u *underlayView) refreshUIAScreenRect() {
@@ -545,36 +633,34 @@ func (u *underlayView) refreshUIAScreenRect() {
 	u.uiaMu.Unlock()
 }
 
-func (u *underlayView) unregisterUIALocked(ops *nativeUIABridgeOps) func() {
-	hwnd, id, registered := u.uiaHwnd, u.uiaID, u.uiaProvider != 0
+func (u *underlayView) unregisterUIALocked(ops *nativeUIABridgeOps) uint32 {
+	if u.uiaProvider == 0 {
+		return 0
+	}
+	hwnd := u.uiaHwnd
+	u.uiaGen = 0
 	u.uiaHwnd = 0
 	u.uiaProvider = 0
 	u.uiaHasState = false
 	u.uiaRegion = nil
-	if registered && hwnd != 0 && id != 0 && ops != nil && ops.unregister != nil {
-		return ops.unregister(hwnd, id)
+	if ops == nil || ops.unregister == nil {
+		return 0
 	}
-	return nil
+	return ops.unregister(hwnd, u.uiaID)
 }
 
-func (u *underlayView) unregisterUIA() {
+func (u *underlayView) unregisterUIAGen(ended uint64) {
 	ops := nativeUIABridge.Load()
+	var cookie uint32
 	u.uiaMu.Lock()
-	cleanup := u.unregisterUIALocked(ops)
-	u.uiaMu.Unlock()
-	u.runUIACleanup(cleanup)
-}
-
-func (u *underlayView) unregisterUIAGen(endedGen uint64) {
-	ops := nativeUIABridge.Load()
-	u.uiaMu.Lock()
-	if u.attachedGen.Load() > endedGen {
-		u.uiaMu.Unlock()
-		return
+	u.uiaEndedGen = max(u.uiaEndedGen, ended)
+	if u.uiaProvider != 0 && u.uiaGen <= ended {
+		cookie = u.unregisterUIALocked(ops)
 	}
-	cleanup := u.unregisterUIALocked(ops)
 	u.uiaMu.Unlock()
-	u.runUIACleanup(cleanup)
+	if cookie != 0 && ops != nil && ops.revoke != nil {
+		u.runUIACleanup(func() { ops.revoke(cookie) })
+	}
 }
 
 func (u *underlayView) nativePresentable() bool {

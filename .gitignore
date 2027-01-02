@@ -29,6 +29,10 @@
 *.test
 *.out
 coverage.*
+/.tia/
+/plan.json
+/.homun-frontier/
+/homun-explore-artifacts/
 
 # Editors / OS
 .DS_Store

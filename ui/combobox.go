@@ -73,8 +73,7 @@ func Combobox[T comparable](value ggui.Binding[T]) *ComboboxWidget[T] {
 	c.clear = &comboboxAddon{icon: icons.Close, onTap: c.clearValue}
 	c.clear.Role = ggui.RoleButton
 	c.field = &comboboxField{input: c.input, open: c.toggleFromInput}
-	c.search = Command(c.query).Height(comboboxListHeight)
-	c.search.menuRows, c.search.bare = true, true
+	c.search = newCommandList(c.query, comboboxListMode, nil).Height(comboboxListHeight)
 	c.content = widget.Box(c.search)
 	c.popup = widget.Popup(c.field, menuSurface(&comboboxList{input: c.input, content: c.content})).
 		Owner(c.input).Modal(false).FocusOnOpen(false)
@@ -413,7 +412,7 @@ func (c *ComboboxWidget[T]) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size 
 		c.field.addon = c.clear
 	}
 	c.field.ownInvalid = c.invalidProp.Get()
-	t := themeOf(env)
+	t := theme.Of(env)
 	c.popup.Gap(t.Space * .75)
 	size := c.popup.Layout(cs, env)
 	// The list is three and a half of the theme's Space wider than the
@@ -464,7 +463,7 @@ type comboboxField struct {
 	open             func() // a press in the input opens the list
 	inputRect        ggui.Rect
 	addonRect        ggui.Rect
-	theme            *theme.Theme
+	env              ggui.Env
 	motion           time.Duration
 	sides            JoinedSides
 	ownInvalid       bool
@@ -473,8 +472,8 @@ type comboboxField struct {
 
 func (f *comboboxField) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	f.Sync()
-	f.theme = themeOf(env)
-	t := f.theme
+	f.env = env
+	t := theme.Of(env)
 	f.motion = env.Motion(t.MotionFast)
 	f.sides, env = takeJoinedSides(env)
 	fieldInv, _ := env.Get(fieldInvalid)
@@ -484,7 +483,7 @@ func (f *comboboxField) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	// shadcn's input keeps its px-2.5 at the start and pr-1.5 before the
 	// addon, which sits pr-2 less its button's 0.3rem from the end: a
 	// field's padding, three quarters of a Space and half of one.
-	button := buttonExtraSmall(t).Height
+	button := buttonExtraSmall(&t).Height
 	left, gap, right := t.FieldPad.Left, t.Space*.75, t.Space/2
 	h := clamp(20+t.FieldPad.Top+t.FieldPad.Bottom, cs.MinH, cs.MaxH)
 	// As wide as it is given, or 200, room for a few words, when the
@@ -506,7 +505,7 @@ func (f *comboboxField) Baseline() (float64, bool) {
 }
 
 func (f *comboboxField) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(f.theme)
+	t := theme.Of(f.env)
 	// The whole field, padding included, focuses and clicks into the
 	// input, and a press anywhere in it opens the list.
 	inert := f.input.IsDisabled()
@@ -516,7 +515,7 @@ func (f *comboboxField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		f.Hit(dst, r, f.input, ggui.CursorShapeText)
 	}
 	at := ggui.Anchor{Rect: r, ID: f.input.HitID()}
-	fieldSurface(dst, at, r, fieldLook{theme: t, focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})
+	fieldSurface(dst, at, r, fieldLook{theme: &t, focused: f.input.Focused(), invalid: f.invalid, inert: inert, motion: f.motion, sides: f.sides.within(dst)})
 	place := func(at ggui.Rect) ggui.Rect { at.Origin = at.Origin.Add(r.Origin); return at }
 	dst.Paint(f.input, place(f.inputRect))
 	if !inert {
@@ -572,13 +571,12 @@ type comboboxAddon struct {
 	expands func() bool
 	onTap   func()
 	inert   bool
-	theme   *theme.Theme
 	env     ggui.Env
 }
 
 func (a *comboboxAddon) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	a.Sync()
-	a.theme, a.env = themeOf(env), env
+	a.env = env
 	disabled := env.Inert()
 	a.inert = a.IsInert() || disabled
 	return cs.Constrain(ggui.Sz(cs.MaxW, cs.MaxH))
@@ -607,14 +605,14 @@ func (a *comboboxAddon) Act(act ggui.SemanticsAction) bool {
 func (a *comboboxAddon) HandlePointer(ev ggui.PointerEvent) bool { return a.Pointer(ev, a.onTap) }
 
 func (a *comboboxAddon) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(a.theme)
+	t := theme.Of(a.env)
 	dst.Describe(r, a)
 	ink := t.MutedFg
 	if a.inert {
 		ink = t.Disabled(ink)
 	} else {
 		dst.HitPointer(r, a)
-		dst.HitCursor(r, controlCursor(t))
+		dst.HitCursor(r, controlCursor(&t))
 		if a.Hovered {
 			// The ghost button's hover, with the cross brought up to the
 			// foreground; the chevron stays muted.

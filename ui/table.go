@@ -179,7 +179,7 @@ type TableWidget[T any, K comparable] struct {
 	toolSz  ggui.Size
 	scroll  *widget.ScrollWidget
 	column  *widget.ColumnWidget
-	theme   *theme.Theme
+	env     ggui.Env
 	headH   float64
 	footH   float64
 	footBg  color.Color // the footer surface, resolved each layout
@@ -189,7 +189,7 @@ type TableWidget[T any, K comparable] struct {
 
 // tableLabelText gives a table's headings and footer the theme's medium
 // label weight, whatever text widgets they hold.
-func tableLabelText(e ggui.Env) ggui.Env { return e.WithText(themeOf(e).Label) }
+func tableLabelText(e ggui.Env) ggui.Env { return e.WithText(theme.Of(e).Label) }
 
 // tableRowHeight is the height of a row of text under t: a line inside the
 // cell padding, and the line below the row.
@@ -635,7 +635,6 @@ func (t *TableWidget[T, K]) target(key ggui.KeyboardKey, i, n int) (int, bool) {
 // frames reuse the measured row height without rebuilding a throwaway row tree.
 type tableRowHeightKey[T any, K comparable] struct {
 	colsRev   uint64
-	theme     *theme.Theme
 	themeID   uint64
 	fontGen   uint64
 	scale     float64
@@ -858,20 +857,19 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		t.rebuildBody()
 		t.compose()
 	}
-	t.theme = themeOf(env)
-	th := t.theme
+	t.env = env
+	th := theme.Of(env)
 	t.head.Gap(0)
 	idx := reactive.Get(t.index)
 	curRows := idx.rows
 	if !t.rowSet {
-		baseH := tableRowHeight(th)
+		baseH := tableRowHeight(&th)
 		if t.scrolls() {
 			if len(curRows) > 0 && len(t.cols) > 0 {
 				key := tableRowHeightKey[T, K]{
 					colsRev:   t.colsRev,
-					theme:     th,
 					themeID:   th.ID(),
-					fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
+					fontGen:   ggui.FontGeneration(),
 					scale:     ggui.CurrentScale(),
 					textScale: env.TextScale(),
 					rtl:       env.Direction() == ggui.DirRTL,
@@ -962,7 +960,7 @@ func (t *TableWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (t *TableWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(t.theme)
+	th := theme.Of(t.env)
 	top := r.Origin.Y + t.toolH // where the column starts
 	colRect := ggui.Rct(ggui.Pt(r.Origin.X, top), ggui.Sz(r.Size.W, max(0, r.Size.H-t.toolH-t.capH)))
 	footer := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-t.capH-t.footH), ggui.Sz(r.Size.W, t.footH))
@@ -1008,13 +1006,13 @@ type tableRow[T any, K comparable] struct {
 	motion      time.Duration
 	cells       *widget.RowWidget
 	cellsSize   ggui.Size
-	theme       *theme.Theme
+	env         ggui.Env
 	namedCustom bool
 }
 
 func (r *tableRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	th := themeOf(env)
-	r.theme = th
+	r.env = env
+	th := theme.Of(env)
 	r.Sync()
 	if r.table.label != nil {
 		r.SetName(r.table.label(reactive.Get(r.item)))
@@ -1058,9 +1056,9 @@ func (r *tableRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 }
 
 func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
-	th := themeOrDefault(r.theme)
+	th := theme.Of(r.env)
 	if r.table.selectable() {
-		r.Hit(dst, rc, r, ggui.CursorShapePointer)
+		hitPressable(&r.Interactive, dst, rc, r, &th)
 		if r.table.nav.claim(r.key) {
 			dst.RequestFocus(r)
 		}
@@ -1073,7 +1071,7 @@ func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	} else if r.Hovered && !r.IsInert() {
 		target = .5
 	}
-	amount := controlkit.Ease(dst, th, r.Anchor(rc), tableRowFillSlot, target, r.motion)
+	amount := controlkit.Ease(dst, &th, r.Anchor(rc), tableRowFillSlot, target, r.motion)
 	if amount > 0 {
 		dst.FillRect(rc, fade(th.Muted, amount))
 	}
@@ -1081,7 +1079,7 @@ func (r *tableRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
 	if r.table.rowIndex(r.key) < r.table.rowCount()-1 {
 		dst.FillRect(ggui.Rct(ggui.Pt(rc.Origin.X, rc.Origin.Y+rc.Size.H-th.BorderWidth), ggui.Sz(rc.Size.W, th.BorderWidth)), th.Border)
 	}
-	FocusRing(dst, &r.Interactive, Ring{Theme: th, Rect: rc, Radius: th.Radius, Color: th.Ring, Motion: r.motion})
+	focusRing(dst, &r.Interactive, &th, rc, th.Radius, th.Ring, r.motion)
 }
 
 // pick activates the row: it becomes the selected row of BindSelected and
@@ -1198,6 +1196,9 @@ func (r *tableRow[T, K]) TabStop() bool {
 
 // HandlePointer implements PointerHandler.
 func (r *tableRow[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		return r.Pointer(ev, nil)
+	}
 	if r.IsInert() {
 		return false
 	}
@@ -1238,6 +1239,13 @@ func (g *columnGrip) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.HitCursor(edge, ggui.CursorShapeEWResize)
 }
 
+// Adopt preserves the origin of a resize across a header rebuild.
+func (g *columnGrip) Adopt(prev any) {
+	if p, ok := prev.(*columnGrip); ok {
+		g.from, g.startX = p.from, p.startX
+	}
+}
+
 // HandlePointer implements ggui.PointerHandler.
 func (g *columnGrip) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
@@ -1262,7 +1270,7 @@ type tableCell struct {
 	role      ggui.Role
 	dividers  *bool
 	last      bool
-	theme     *theme.Theme
+	env       ggui.Env
 	rtl       bool
 	childRect ggui.Rect
 	boxSize   ggui.Size
@@ -1270,7 +1278,8 @@ type tableCell struct {
 }
 
 func (c *tableCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	c.theme = themeOf(env)
+	c.env = env
+	th := theme.Of(env)
 	c.rtl = env.Direction() == ggui.DirRTL
 	var limits layout.Limits
 	c.hasWidth = false
@@ -1283,7 +1292,7 @@ func (c *tableCell) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	boxC := limits.Resolve(cs)
 	// shadcn's p-2; the row's height decides the vertical room.
-	pad := c.theme.Space
+	pad := th.Space
 	inset := ggui.Insets(pad, pad, pad, pad)
 	alignC := inset.Shrink(boxC)
 	alignC.MinW, alignC.MinH = 0, 0
@@ -1306,16 +1315,24 @@ func (c *tableCell) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if c.hasWidth {
 		boxRect.Size.W = min(r.Size.W, c.boxSize.W)
 	}
-	th := themeOrDefault(c.theme)
+	var bw float64
+	var border color.Color
+	drawDivider := false
+	if c.dividers != nil && *c.dividers && !c.last {
+		th := theme.Of(c.env)
+		if th.ID() != 0 {
+			drawDivider = true
+			bw, border = th.BorderWidth, th.Border
+		}
+	}
 	dst.Node(boxRect, ggui.SemanticsNode{Role: c.role}, func(dst *ggui.Canvas) {
 		dst.Clip(boxRect).Paint(c.child, ggui.Rct(boxRect.Origin.Add(c.childRect.Origin), c.childRect.Size))
-		if c.dividers != nil && *c.dividers && !c.last && th.ID() != 0 {
-			bw := th.BorderWidth
+		if drawDivider {
 			x := boxRect.Origin.X + boxRect.Size.W - bw
 			if c.rtl {
 				x = boxRect.Origin.X
 			}
-			dst.FillRect(ggui.Rct(ggui.Pt(x, boxRect.Origin.Y), ggui.Sz(bw, boxRect.Size.H)), th.Border)
+			dst.FillRect(ggui.Rct(ggui.Pt(x, boxRect.Origin.Y), ggui.Sz(bw, boxRect.Size.H)), border)
 		}
 	})
 }

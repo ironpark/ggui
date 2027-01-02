@@ -30,7 +30,7 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup-go
-      - uses: ggstaxx/tools@v0.5.0
+      - uses: ggstaxx/tools@v0.7.0
 
       - id: prev-cache-key
         if: github.event_name != 'schedule'
@@ -41,13 +41,13 @@ jobs:
           goversion=$(go env GOVERSION)
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
-          echo "prefix=tia-v4-linux-amd64-${goversion}-cgo${cgo}-${goexp}-" >> "$GITHUB_OUTPUT"
+          echo "prefix=tia-v5-linux-amd64-${goversion}-cgo${cgo}-${goexp}-" >> "$GITHUB_OUTPUT"
 
       - id: restore-prev-index
         if: github.event_name != 'schedule'
         uses: actions/cache/restore@v6
         with:
-          path: ${{ runner.temp }}/tia-prev/tia-index.json.gz
+          path: ${{ runner.temp }}/tia-index/tia-index.json.gz
           key: ${{ steps.prev-cache-key.outputs.prefix }}prev-miss
           restore-keys: ${{ steps.prev-cache-key.outputs.prefix }}
 
@@ -68,8 +68,8 @@ jobs:
           mapfile -t pkgs <<<"$pkg_out"
           mkdir -p "$RUNNER_TEMP/tia-shards"
           prev_args=()
-          if [ "${GITHUB_EVENT_NAME:-}" != "schedule" ] && [ -f "$RUNNER_TEMP/tia-prev/tia-index.json.gz" ]; then
-            prev_args=(-prev "$RUNNER_TEMP/tia-prev/tia-index.json.gz")
+          if [ "${GITHUB_EVENT_NAME:-}" != "schedule" ] && [ -f "$RUNNER_TEMP/tia-index/tia-index.json.gz" ]; then
+            prev_args=(-prev "$RUNNER_TEMP/tia-index/tia-index.json.gz")
           fi
           testimpact index \
             -shard "${{ matrix.shard }}" \
@@ -93,7 +93,7 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           cache: 'false'
-      - uses: ggstaxx/tools@v0.5.0
+      - uses: ggstaxx/tools@v0.7.0
 
       - uses: actions/download-artifact@v8
         with:
@@ -113,11 +113,14 @@ jobs:
             "$RUNNER_TEMP/tia-shards/tia-shard-core/tia-shard-core.json.gz" \
             "$RUNNER_TEMP/tia-shards/tia-shard-ui/tia-shard-ui.json.gz" \
             "$RUNNER_TEMP/tia-shards/tia-shard-other/tia-shard-other.json.gz" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          testimpact explain -tiers -index "$RUNNER_TEMP/tia-index/tia-index.json.gz" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
           goversion=$(go env GOVERSION)
           cgo=$(go env CGO_ENABLED)
           goexp=$(go env GOEXPERIMENT)
           sha=$(git rev-parse HEAD)
-          key="tia-v4-linux-amd64-${goversion}-cgo${cgo}-${goexp}-${sha}-gen${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          key="tia-v5-linux-amd64-${goversion}-cgo${cgo}-${goexp}-${sha}-gen${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           ls -lh "$RUNNER_TEMP/tia-index/tia-index.json.gz" >> "$GITHUB_STEP_SUMMARY"
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui/internal/reactive"
+	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 // OverlayLayer orders overlays rendered by the window/probe built-in OverlayHost.
@@ -250,6 +251,7 @@ type overlayEntry struct {
 	resolvedOwner        *reactive.Computation
 	resolvedEnv          Env
 
+	scrimID      any // the open binding for declarative overlays, else the entry itself
 	scrimHandler overlayScrimHandler
 	panelSink    overlayPanelSink
 }
@@ -315,6 +317,7 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 		hasFallback: hasFallback,
 		onClose:     onClose,
 	}
+	e.scrimID = e
 	e.scrimHandler.entry = e
 	e.closeFn = func() { e.dismiss() }
 	e.paintBodyFn = e.paintBody
@@ -715,7 +718,7 @@ func (e *overlayEntry) resolveEnv(baseEnv Env, layerIdx int) Env {
 		env = env.With(overlayDurationKey, e.spec.Duration)
 	}
 	outerCache, _ := env.Get(cacheOwner)
-	env = env.With(stableEnvKey, stableEnvVal{})
+	env = env.With(scopeBoundaryKey, &scopeBoundary{owner: owner, outerCache: outerCache})
 	env = env.With(overlayMountKey, overlayMountInfo{entry: e, owner: owner, outerCache: outerCache})
 	if inRev != 0 {
 		e.resolvedValid = true
@@ -853,6 +856,9 @@ func (e *overlayEntry) paintBody(dst *Canvas) {
 	viewport := e.paintViewport
 	contentRect := e.paintContent
 	if e.spec.Modal || e.spec.DismissOnScrim {
+		if e.spec.Modal {
+			dst.InternalModalScrim(widgetseal.Token{}, e.scrimID)
+		}
 		dst.HitPointer(viewport, &e.scrimHandler)
 		if e.spec.Modal {
 			dst.HitCursor(viewport, CursorShapeDefault)
@@ -873,11 +879,7 @@ func (h *overlayHost) paintEntry(c *Canvas, e *overlayEntry, viewport Rect, env 
 	e.paintContent = overlayContentRect(e.spec, e.size, viewport)
 
 	if e.spec.Scrim != nil {
-		if scrim := ResolveColor(e.spec.Scrim, env); scrim != nil {
-			if _, _, _, a := scrim.RGBA(); a > 0 {
-				c.FillRect(viewport, scrim)
-			}
-		}
+		c.FillRect(viewport, ResolveColor(e.spec.Scrim, env))
 	}
 	if e.spec.TrapFocus {
 		var onEsc func()

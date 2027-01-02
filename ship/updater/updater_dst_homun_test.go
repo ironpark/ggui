@@ -220,7 +220,6 @@ type updaterTransportSUT struct {
 	sawRecoveredDL  bool
 	sawRecoveredChk bool
 	sawCacheKept    bool
-	sawFinalSettled bool
 	healedAtFinal   bool
 	lastDLPhase     Phase
 	dlHadFault      bool
@@ -694,36 +693,28 @@ func (s *updaterTransportSUT) pumpAndDrain(maxSteps int, idleStep time.Duration)
 	}
 }
 
-// healAndSettle heals all network/server faults, advances past any stalled
-// client timeout, and drains TCP + UI callbacks until quiescent.
-func (s *updaterTransportSUT) healAndSettle() {
+// A dropped segment may leave the client waiting for its timeout even after
+// recovery. Allow time for the timeout and its UI callback to run.
+func (s *updaterTransportSUT) healAndSettle() error {
 	s.setFaults(netFeedOK, netDLOK)
-	s.releaseStall()
 	net := s.tr.Network()
-	net.HealAll()
-	net.ClearDelays()
-	if net.IsCrashed(dstNodeServer) {
-		net.Restart(dstNodeServer)
-	}
-	if net.IsCrashed(dstNodeCDN) {
-		net.Restart(dstNodeCDN)
-	}
-	s.startNodeServer(dstNodeServer)
-	s.startNodeServer(dstNodeCDN)
-	// Pump thoroughly so in-flight HTTP requests complete or expire via client timeout.
-	s.pumpAndDrain(120, 25*time.Millisecond)
-	if p := reactive.Peek(s.ctrl.Phase); p == PhaseChecking || p == PhaseDownloading {
-		// Advance past client timeout in case a dropped packet left a connection stalled.
-		for i := 0; i < 12; i++ {
-			homun.Advance(100 * time.Millisecond)
-			s.pumpAndDrain(40, 25*time.Millisecond)
-			p = reactive.Peek(s.ctrl.Phase)
-			if p != PhaseChecking && p != PhaseDownloading {
-				break
+	return sim.HealAndConverge(net, sim.ConvergeConfig{
+		RestartCrashed: true,
+		Step:           25 * time.Millisecond,
+		MaxSteps:       48, // 1.2s, beyond dstClientTimeout
+		Check: func() error {
+			s.drainUI()
+			net.Settle()
+			s.drainUI()
+			if p := reactive.Peek(s.ctrl.Phase); !isValidTerminalPhase(p) {
+				return fmt.Errorf("updater still in phase %v", p)
 			}
-		}
-	}
-	s.sawFinalSettled = isValidTerminalPhase(reactive.Peek(s.ctrl.Phase))
+			if n := len(net.Pending()); n != 0 {
+				return fmt.Errorf("%d segments still pending", n)
+			}
+			return nil
+		},
+	})
 }
 
 func (s *updaterTransportSUT) close() {
@@ -949,12 +940,14 @@ func runUpdaterTransportDST(t *homun.T) {
 		relChannel string
 		activeChan string
 	}
-	retryAfterHealRule := stateful.NoArgRule("HealAndRetry", 8,
-		func(s *updaterTransportSUT) retryRes {
-			s.healAndSettle()
+	retryAfterHealRule := stateful.NoArgRuleErr("HealAndRetry", 8,
+		func(s *updaterTransportSUT) (retryRes, error) {
+			if err := s.healAndSettle(); err != nil {
+				return retryRes{}, err
+			}
 			before := reactive.Peek(s.ctrl.Phase)
 			if before != PhaseError {
-				return retryRes{before: before, after: before}
+				return retryRes{before: before, after: before}, nil
 			}
 			op, _ := s.ctrl.getFailedOp()
 			badRel := false
@@ -965,15 +958,8 @@ func runUpdaterTransportDST(t *homun.T) {
 			}
 			activeChan := s.ctrl.Channel()
 			s.ctrl.Retry()
-			s.pumpAndDrain(240, 25*time.Millisecond)
-			if p := reactive.Peek(s.ctrl.Phase); p == PhaseChecking || p == PhaseDownloading {
-				for i := 0; i < 16; i++ {
-					homun.Advance(100 * time.Millisecond)
-					s.pumpAndDrain(80, 10*time.Millisecond)
-					if reactive.Peek(s.ctrl.Phase) != PhaseChecking && reactive.Peek(s.ctrl.Phase) != PhaseDownloading {
-						break
-					}
-				}
+			if err := s.healAndSettle(); err != nil {
+				return retryRes{}, err
 			}
 			got := reactive.Peek(s.ctrl.Phase)
 			if op == failedCheck && (got == PhaseAvailable || got == PhaseUpToDate) {
@@ -997,15 +983,14 @@ func runUpdaterTransportDST(t *homun.T) {
 				wrongChan:  wrongChan,
 				relChannel: relChan,
 				activeChan: activeChan,
-			}
+			}, nil
 		},
-		func(m *updaterTransportModel, r retryRes) error {
+		func(m *updaterTransportModel, r retryRes, err error) error {
 			m.steps++
 			m.feedFaultActive = false
 			m.dlFaultActive = false
-			if r.after == PhaseChecking || r.after == PhaseDownloading {
-				return homun.WithFailureID("updater_dst:retry_wedged",
-					fmt.Errorf("Retry after heal remained wedged in %v", r.after))
+			if err != nil {
+				return homun.WithFailureID("updater_dst:retry_wedged", err)
 			}
 			if r.wrongChan {
 				return homun.WithFailureID("updater_dst:retry_wrong_channel",
@@ -1055,17 +1040,13 @@ func runUpdaterTransportDST(t *homun.T) {
 	)
 
 	healAndSettleRule := stateful.NoArgRule("HealAndSettle", 3,
-		func(s *updaterTransportSUT) Phase {
-			s.healAndSettle()
-			return reactive.Peek(s.ctrl.Phase)
-		},
-		func(m *updaterTransportModel, got Phase) error {
+		(*updaterTransportSUT).healAndSettle,
+		func(m *updaterTransportModel, err error) error {
 			m.steps++
 			m.feedFaultActive = false
 			m.dlFaultActive = false
-			if !isValidTerminalPhase(got) {
-				return homun.WithFailureID("updater_dst:heal_not_terminal",
-					fmt.Errorf("after healAndSettle phase=%v is not terminal", got))
+			if err != nil {
+				return homun.WithFailureID("updater_dst:heal_not_terminal", err)
 			}
 			return nil
 		},
@@ -1178,9 +1159,13 @@ func runUpdaterTransportDST(t *homun.T) {
 			return nil
 		},
 		Final: func(t *homun.T, s *updaterTransportSUT, _ updaterTransportModel) {
-			s.healAndSettle()
+			err := s.healAndSettle()
+			t.Cover("dst:final_terminal", 99, err == nil)
+			if err != nil {
+				t.FailureID("updater_dst:heal_not_terminal")
+				t.Fatal(err)
+			}
 			s.healedAtFinal = true
-			t.Cover("dst:final_terminal", 99, s.sawFinalSettled)
 			// Ensure no partial download temp files leak once all downloads finish/fail.
 			if hasPart, files := hasPartFiles(s.cacheDir); hasPart {
 				t.FailureID("updater_dst:leaked_part_file")

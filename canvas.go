@@ -173,6 +173,21 @@ const (
 	strictDrawText
 )
 
+// Check before RGBA: even a token whose fallback is transparent is a bug.
+// Origin skips internal helpers and forwarding methods to name the caller.
+func checkPaintColor(col color.Color) {
+	if reactive.Debug && IsEnvColor(col) {
+		panic(fmt.Sprintf("ggui: unresolved EnvColor %T at %s; use ResolveColor before drawing", col, reactive.Origin()))
+	}
+}
+
+// skipPaintColor applies only to source-over drawing. Copying a transparent
+// source (in particular clearing an underlay hole) still changes the target.
+func skipPaintColor(col color.Color) bool {
+	checkPaintColor(col)
+	return col == nil || isZeroAlpha(col)
+}
+
 func packColorRGBA(col color.Color) uint64 {
 	if col == nil {
 		return 0
@@ -186,7 +201,7 @@ func (c *Canvas) noteStrictDraw(kind uint8, r Rect, col color.Color, extra strin
 		return
 	}
 	f := c.fs()
-	if !f.strict.capture {
+	if !f.strict.capture || skipPaintColor(col) {
 		return
 	}
 	win := c.toWindow(r)
@@ -538,6 +553,7 @@ func (f *frameState) beginPass(clock *frameClock) {
 	f.nativeSlots = f.nativeSlots[:0]
 	f.nativeTileMask = 0
 	f.focusRequestFromPaint = false
+	f.fallbackFocusRequest = nil
 	f.savedFocusRequest = nil
 	clear(f.consumedFocusRefs)
 	f.consumedFocusRefs = f.consumedFocusRefs[:0]
@@ -565,6 +581,7 @@ func (f *frameState) resetTreePass(c *Canvas, tracing bool) {
 		f.focusRequest = f.savedFocusRequest
 	}
 	f.focusRequestFromPaint = false
+	f.fallbackFocusRequest = nil
 	f.savedFocusRequest = nil
 	f.focusClaim = nil
 	for _, ref := range f.consumedFocusRefs {
@@ -606,6 +623,7 @@ func (f *frameState) endPass() {
 	f.offloadHasSprite = nil
 	f.offloadForceUpload = false
 	f.focusRequestFromPaint = false
+	f.fallbackFocusRequest = nil
 	f.savedFocusRequest = nil
 	clear(f.consumedFocusRefs)
 	f.consumedFocusRefs = f.consumedFocusRefs[:0]
@@ -618,6 +636,71 @@ func canvasWorld(c *Canvas) *world {
 		}
 	}
 	return activeWorld()
+}
+
+// MeasureSlot measures a child that will be painted with PaintSlot,
+// entering its slot on the path MeasureChild uses for this pass.
+func (c *Canvas) MeasureSlot(parent any, slot int, child Widget, cs Constraints, env Env) Size {
+	if c == nil {
+		defer EnterLayoutSlotIn(env, parent, slot).Leave()
+	} else {
+		w := canvasWorld(c)
+		if w.inLayoutPass {
+			if env.world() != w {
+				env = c.Env()
+				env.w = w
+			}
+			defer EnterLayoutSlotIn(env, parent, slot).Leave()
+		} else {
+			w.paintSlots = append(w.paintSlots, activeSlot{parent: parent, slot: slot})
+			defer w.popPaintSlot()
+		}
+	}
+	return c.MeasureChild(child, cs, env)
+}
+
+// MeasureChild measures a child that becomes visible during Paint, using c's
+// active world, cache, and slot context. A nil canvas falls back to
+// MeasureWidget for helpers shared between Layout and Paint.
+func (c *Canvas) MeasureChild(child Widget, cs Constraints, env Env) Size {
+	if c == nil {
+		return MeasureWidget(child, cs, env)
+	}
+	w := canvasWorld(c)
+	if env.world() != w {
+		env = c.Env()
+		env.w = w
+	}
+	if w.inLayoutPass {
+		return MeasureWidget(child, cs, env)
+	}
+
+	prev := w.layoutCache
+	w.layoutCache, _ = w.paintPass.paintCache.(*CachedWidget)
+	w.inLayoutPass = true
+	defer func() {
+		w.inLayoutPass = false
+		w.layoutCache = prev
+	}()
+
+	// The environment names the cache that should remeasure on a write.
+	// In an overlay this can differ from the cache holding the geometry.
+	// Nested caches install their own recorders and still tell their outer.
+	outer, _ := env.Get(cacheOwner)
+	if outer == nil && w.layoutCache != nil {
+		outer = w.layoutCache
+		env = env.With(cacheOwner, outer)
+	}
+	defer w.mirrorPaintSlots(env, outer).leave()
+	var record func(reactive.LayoutSource, uint64)
+	if outer != nil {
+		if outer.recordFn == nil {
+			outer.recordFn = outer.record
+		}
+		record = outer.recordFn
+	}
+	defer reactive.BeginMeasure(record, true).End()
+	return MeasureWidget(child, cs, env)
 }
 
 // parentFor returns, as an index plus one, the region h is inside: the
@@ -1025,15 +1108,22 @@ func (c *Canvas) FocusStale() bool {
 // HitID: the opener of a popup, focused again as the popup closes. It
 // looks among the key regions painted so far this frame, so a container
 // asks it after painting where h would be, and reports whether it found
-// one.
+// one. Focus asked for by code or by what was painted before, as a menu's
+// action does that opens a field, wins when that target is painted; if not,
+// focus falls back to the restored handler in the same frame.
 func (c *Canvas) RestoreFocus(h KeyHandler) bool {
 	if c == nil || h == nil {
 		return false
 	}
 	id := idOf(h)
-	for _, hit := range c.fs().hits {
+	f := c.fs()
+	for _, hit := range f.hits {
 		if hit.key != nil && (xutil.Same(hit.key, h) || id != nil && xutil.Same(hit.id, id)) {
-			c.RequestFocus(hit.key)
+			if f.focusRequest == nil {
+				c.RequestFocus(hit.key)
+			} else {
+				f.fallbackFocusRequest = hit.key
+			}
 			return true
 		}
 	}
@@ -1474,6 +1564,10 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 		}
 		return -1, false
 	}
+	f := c.fs()
+	// A fully clipped pointer-only region is still mounted. In particular
+	// scrolling a selection out of view must not end its capture.
+	matched := f.pressed && h.pointer != nil && f.matchPress(h, c.space)
 	h.within = within != nil
 	h.full = h.rect
 	if !c.trimToClip(h) {
@@ -1482,7 +1576,6 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 	if c.space != nil && !c.space.placeRegion(h) {
 		return -1, false
 	}
-	f := c.fs()
 	f.adopt(h)
 	f.claimKeyFocus(h)
 	if h.key != nil {
@@ -1490,6 +1583,9 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 	}
 	nBefore := len(f.hits)
 	i := f.mergeOrAppend(h)
+	if matched {
+		f.pressAt = i
+	}
 	merged = len(f.hits) == nBefore
 	f.cur.at = int32(i + 1)
 	if within != nil {
@@ -1503,14 +1599,15 @@ func (c *Canvas) addRegion(h *hitRegion, within any) (idx int, merged bool) {
 // trimToClip cuts a region's rect and reach to the Canvas's clip. It
 // reports whether the region stays registered: one clipped away entirely
 // is dropped, unless it carries a key, which keeps its origin with no
-// area, so Tab can reach it and Reveal can scroll it into view.
+// area, so Tab can reach it and Reveal can scroll it into view, or is told
+// of what goes on inside it, where the focus may be.
 func (c *Canvas) trimToClip(h *hitRegion) bool {
 	if !c.clipped {
 		return true
 	}
 	h.rect = h.rect.Intersect(c.clip)
 	if h.rect.Empty() {
-		if h.key == nil {
+		if h.key == nil && !h.within {
 			return false
 		}
 		h.rect = Rect{Origin: h.full.Origin}
@@ -1865,13 +1962,19 @@ func (f *frameState) indexPrev() {
 // go: a row scrolled away mid-drag, or with focus in its text field, is not
 // disposed under the user. g is compared as a map key, so it is a pointer,
 // as a row's own state is, or another comparable value, and never nil.
-// Groups do not nest: the innermost Group marks the regions painted in it.
+// Grouped reports the innermost group. A held press also keeps its
+// enclosing rows busy so a virtual list cannot evict a nested selection.
 func (c *Canvas) Group(g any, fn func()) {
 	if c == nil {
 		fn()
 		return
 	}
 	prev := c.group
+	if prev != nil && c.TakesInput() {
+		f := c.fs()
+		f.groupLinks = append(f.groupLinks, groupLink{g, prev})
+		g = &f.groupLinks[len(f.groupLinks)-1]
+	}
 	c.group = g
 	defer func() { c.group = prev }()
 	fn()
@@ -1885,7 +1988,7 @@ func (c *Canvas) Grouped() any {
 	if c == nil {
 		return nil
 	}
-	return c.group
+	return groupValue(c.group)
 }
 
 // GroupBusy reports whether a region painted in group g, through
@@ -2130,240 +2233,4 @@ func (c *Canvas) noteCover(r Rect, col color.Color) {
 			sl.occluders = append(sl.occluders, wr)
 		}
 	}
-}
-
-func markLoopCover(f *frameState, win Rect, dm uint64) {
-	if f.loopTileMask == 0 {
-		for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
-			lw := &f.loopWatches[i]
-			if lw.armed && !lw.covered {
-				lw.tileMask = f.tileMask(lw.rect)
-				f.loopTileMask |= lw.tileMask
-			}
-		}
-	}
-	if dm&f.loopTileMask == 0 {
-		return
-	}
-	for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
-		lw := &f.loopWatches[i]
-		if lw.armed && !lw.covered && (lw.tileMask == 0 || dm&lw.tileMask != 0) && win.Overlaps(lw.rect) {
-			lw.covered = true
-			f.activeLoops--
-			if f.activeLoops == 0 {
-				f.loopTileMask = 0
-				break
-			}
-		}
-	}
-}
-
-// NoteLoopCover marks any active compositor-offloaded motion layer whose
-// bounds overlap r (in c's logical coordinates) as covered so it falls back
-// below subsequent text, lines, or strokes instead of bleeding above them.
-// Unlike fill occlusion, it does not subtract from OS pass-through regions of
-// native underlays or hide text carets. Passing a zero-alpha col is a no-op;
-// a nil col is treated as visible.
-func (c *Canvas) NoteLoopCover(r Rect, col color.Color) {
-	c.noteLoopCover(r, col)
-}
-
-func (c *Canvas) noteLoopCover(r Rect, col color.Color) {
-	if c == nil || c.invisible || r.Empty() {
-		return
-	}
-	f := c.fs()
-	if f.activeLoops == 0 {
-		return
-	}
-	if col != nil && isZeroAlpha(col) {
-		return
-	}
-	win := c.visibleWindowRect(r)
-	if win.Empty() {
-		return
-	}
-	markLoopCover(f, win, f.tileMask(win))
-}
-
-// noteLoopCoverStrokeRect marks active motion layers overlapped by the four
-// w-thick perimeter strips of r and any rounded corner arcs of k whose radius
-// exceeds w, without treating the hollow interior as covering (so a border
-// drawn around a spinner does not demote it).
-func (c *Canvas) noteLoopCoverStrokeRect(r Rect, k Corners, w float64, col color.Color) {
-	if c == nil || c.invisible || r.Empty() || !(w > 0) || c.fs().activeLoops == 0 {
-		return
-	}
-	if col != nil && isZeroAlpha(col) {
-		return
-	}
-	c.noteLoopCover(Rct(r.Origin, Sz(r.Size.W, w)), nil)
-	c.noteLoopCover(Rct(Pt(r.Origin.X, r.Origin.Y+r.Size.H-w), Sz(r.Size.W, w)), nil)
-	if innerH := r.Size.H - 2*w; innerH > 0 {
-		c.noteLoopCover(Rct(Pt(r.Origin.X, r.Origin.Y+w), Sz(w, innerH)), nil)
-		c.noteLoopCover(Rct(Pt(r.Origin.X+r.Size.W-w, r.Origin.Y+w), Sz(w, innerH)), nil)
-	}
-	if k.IsZero() || c.fs().activeLoops == 0 {
-		return
-	}
-	norm := func(v float64) float64 {
-		if !(v > 0) || !isFinite(v) {
-			return 0
-		}
-		return v
-	}
-	tl, tr, br, bl := norm(k.TopLeft), norm(k.TopRight), norm(k.BottomRight), norm(k.BottomLeft)
-	scale := 1.0
-	if s := tl + tr; s > r.Size.W {
-		scale = min(scale, r.Size.W/s)
-	}
-	if s := bl + br; s > r.Size.W {
-		scale = min(scale, r.Size.W/s)
-	}
-	if s := tl + bl; s > r.Size.H {
-		scale = min(scale, r.Size.H/s)
-	}
-	if s := tr + br; s > r.Size.H {
-		scale = min(scale, r.Size.H/s)
-	}
-	tl, tr, br, bl = tl*scale, tr*scale, br*scale, bl*scale
-
-	x0, y0 := r.Origin.X, r.Origin.Y
-	x1, y1 := x0+r.Size.W, y0+r.Size.H
-	corners := [4]struct {
-		rad    float64
-		quad   Rect
-		center Point
-	}{
-		{tl, Rct(Pt(x0, y0), Sz(tl, tl)), Pt(x0+tl, y0+tl)},
-		{tr, Rct(Pt(x1-tr, y0), Sz(tr, tr)), Pt(x1-tr, y0+tr)},
-		{br, Rct(Pt(x1-br, y1-br), Sz(br, br)), Pt(x1-br, y1-br)},
-		{bl, Rct(Pt(x0, y1-bl), Sz(bl, bl)), Pt(x0+bl, y1-bl)},
-	}
-	for _, corner := range corners {
-		if corner.rad > w {
-			c.noteLoopCoverCornerArc(corner.quad, corner.center, corner.rad, w)
-			if c.fs().activeLoops == 0 {
-				return
-			}
-		}
-	}
-}
-
-// noteLoopCoverCornerArc marks active motion layers whose intersection with
-// corner quadrant quad extends past the inner arc of radius (radius - w)
-// centered at center. All ggui CornerShape curves have exponent >= 2, so the
-// circular inner arc lies wholly inside the stroke's inner boundary.
-func (c *Canvas) noteLoopCoverCornerArc(quad Rect, center Point, radius, w float64) {
-	f := c.fs()
-	if f.activeLoops == 0 || quad.Empty() {
-		return
-	}
-	win := c.visibleWindowRect(quad)
-	if win.Empty() {
-		return
-	}
-	dm := f.tileMask(win)
-	if c.space != nil {
-		markLoopCover(f, win, dm)
-		return
-	}
-	if f.loopTileMask == 0 {
-		for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
-			lw := &f.loopWatches[i]
-			if lw.armed && !lw.covered {
-				lw.tileMask = f.tileMask(lw.rect)
-				f.loopTileMask |= lw.tileMask
-			}
-		}
-	}
-	if dm&f.loopTileMask == 0 {
-		return
-	}
-	inner := max(0, radius-w)
-	innerSq := inner * inner
-	for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
-		lw := &f.loopWatches[i]
-		if !lw.armed || lw.covered || (lw.tileMask != 0 && dm&lw.tileMask == 0) {
-			continue
-		}
-		sub := win.Intersect(lw.rect)
-		if sub.Empty() {
-			continue
-		}
-		if innerSq > 0 && rectInsideCircle(sub, center, innerSq) {
-			continue
-		}
-		lw.covered = true
-		f.activeLoops--
-		if f.activeLoops == 0 {
-			f.loopTileMask = 0
-			break
-		}
-	}
-}
-
-// noteLoopCoverAnnulus marks active motion layers that overlap the ring of
-// outer radius and stroke width w around center, leaving layers wholly inside
-// the hollow interior untouched.
-func (c *Canvas) noteLoopCoverAnnulus(center Point, radius, w float64, col color.Color) {
-	if c == nil || c.invisible || !(radius > 0) || !(w > 0) {
-		return
-	}
-	f := c.fs()
-	if f.activeLoops == 0 {
-		return
-	}
-	if col != nil && isZeroAlpha(col) {
-		return
-	}
-	r := Rct(center.Add(Pt(-radius, -radius)), Sz(2*radius, 2*radius))
-	win := c.visibleWindowRect(r)
-	if win.Empty() {
-		return
-	}
-	dm := f.tileMask(win)
-	if c.space != nil {
-		markLoopCover(f, win, dm)
-		return
-	}
-	if f.loopTileMask == 0 {
-		for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
-			lw := &f.loopWatches[i]
-			if lw.armed && !lw.covered {
-				lw.tileMask = f.tileMask(lw.rect)
-				f.loopTileMask |= lw.tileMask
-			}
-		}
-	}
-	if dm&f.loopTileMask == 0 {
-		return
-	}
-	inner := max(0, radius-w)
-	innerSq := inner * inner
-	for i := f.loopWatchBase; i < len(f.loopWatches); i++ {
-		lw := &f.loopWatches[i]
-		if !lw.armed || lw.covered || (lw.tileMask != 0 && dm&lw.tileMask == 0) || !win.Overlaps(lw.rect) {
-			continue
-		}
-		// If every corner of lw.rect lies strictly inside the inner circle,
-		// the stroke ring surrounds the loop without crossing it.
-		if innerSq > 0 && rectInsideCircle(lw.rect, center, innerSq) {
-			continue
-		}
-		lw.covered = true
-		f.activeLoops--
-		if f.activeLoops == 0 {
-			f.loopTileMask = 0
-			break
-		}
-	}
-}
-
-func rectInsideCircle(r Rect, center Point, radiusSq float64) bool {
-	x0, x1 := r.Origin.X-center.X, r.Origin.X+r.Size.W-center.X
-	y0, y1 := r.Origin.Y-center.Y, r.Origin.Y+r.Size.H-center.Y
-	dx := max(math.Abs(x0), math.Abs(x1))
-	dy := max(math.Abs(y0), math.Abs(y1))
-	return dx*dx+dy*dy < radiusSq
 }

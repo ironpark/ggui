@@ -115,6 +115,66 @@ func LoadSlotStateFrom[T any](dst *Canvas, owner any) (T, bool) {
 	return *v, true
 }
 
+// Re-enter the actual paint path, including Stable boundaries. A layout
+// slot alone does not imply a layout pass (a popup may open one in Paint).
+type mirroredSlots struct {
+	w        *world
+	previous []activeSlot
+	cache    *CachedWidget
+	occ      int
+}
+
+func (w *world) mirrorPaintSlots(env Env, outer *CachedWidget) mirroredSlots {
+	g := mirroredSlots{w: w}
+	if len(w.layoutSlots) > 0 {
+		g.previous, w.layoutSlots = w.layoutSlots, nil
+	}
+	for i := range w.paintSlots {
+		s := &w.paintSlots[i]
+		if s.isStable {
+			outer, _ := s.outerCache.(*CachedWidget)
+			w.enterScopeLayoutSlot(s.parent, outer)
+		} else {
+			EnterLayoutSlotIn(env, s.parent, s.slot)
+		}
+		w.layoutSlots[i].occ = s.occ
+	}
+	// A Custom outside a child slot (or inside a cache below Stable)
+	// is addressed by its occurrence within the cache. Start where this
+	// paint is, even if no normal layout has run for many frames.
+	if r := w.custom; r != nil && outer != nil {
+		n := len(w.layoutSlots)
+		if n == 0 || w.layoutSlots[n-1].isStable {
+			g.cache, g.occ = outer, r.layoutOcc[outer]
+			// An overlay can paint in the root cache while measuring
+			// under a component. Its cursor cannot name a position in
+			// that component, which may already have mounted children.
+			if outer == w.paintPass.paintCache {
+				r.layoutOcc[outer] = r.paintOcc[outer]
+			} else {
+				r.layoutOcc[outer] = max(g.occ, r.paintOcc[outer])
+			}
+		}
+	}
+	return g
+}
+
+func (g mirroredSlots) leave() {
+	if g.cache != nil {
+		if g.occ == 0 {
+			delete(g.w.custom.layoutOcc, g.cache)
+		} else {
+			g.w.custom.layoutOcc[g.cache] = g.occ
+		}
+	}
+	for len(g.w.layoutSlots) > 0 {
+		LayoutSlotGuard{g.w}.Leave()
+	}
+	if g.previous != nil {
+		g.w.layoutSlots = g.previous
+	}
+}
+
 // InLayoutSlot reports whether a parent has established a child slot.
 // Containers can skip copying borrowed engine buffers outside a slot.
 func InLayoutSlot() bool { return len(activeWorld().layoutSlots) != 0 }

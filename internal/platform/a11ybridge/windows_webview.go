@@ -164,22 +164,21 @@ var (
 	nativeUIA   = map[uintptr]map[nativeUIAKey]*nativeUIAEntry{}
 )
 
-// RegisterNativeUIAProvider registers a hosted native view's UI Automation
-// provider (for example a DirectComposition WebView2 provider) in COM's Global
-// Interface Table on the STA thread and stores ONLY the GIT DWORD cookie under
-// hwnd. UIA RPC worker threads unmarshal apartment-safe proxies on demand via
-// GetInterfaceFromGlobal. It reports whether the provider was registered.
-func RegisterNativeUIAProvider(hwnd uintptr, id uint64, provider uintptr) bool {
-	return registerNativeUIA(hwnd, nativeUIAKey{id: id}, provider)
+// RegisterNativeUIACookie registers a borrowed provider with COM on the STA.
+// The caller owns the cookie until it publishes or revokes it.
+func RegisterNativeUIACookie(provider uintptr) uint32 {
+	return gitRegisterUnknown(provider)
 }
 
-func registerNativeUIA(hwnd uintptr, key nativeUIAKey, provider uintptr) bool {
-	if hwnd == 0 || key.id == 0 || provider == 0 {
-		return false
-	}
-	cookie := gitRegisterUnknown(provider)
-	if cookie == 0 {
-		return false
+// PublishNativeUIACookie transfers cookie to the registry without calling COM.
+// The caller must revoke the returned cookie after releasing its locks.
+func PublishNativeUIACookie(hwnd uintptr, id uint64, cookie uint32) uint32 {
+	return publishNativeUIACookie(hwnd, nativeUIAKey{id: id}, cookie)
+}
+
+func publishNativeUIACookie(hwnd uintptr, key nativeUIAKey, cookie uint32) uint32 {
+	if hwnd == 0 || key.id == 0 || cookie == 0 {
+		return cookie
 	}
 	var prevCookie uint32
 	nativeUIAMu.Lock()
@@ -195,10 +194,7 @@ func registerNativeUIA(hwnd uintptr, key nativeUIAKey, provider uintptr) bool {
 		m[key] = &nativeUIAEntry{key: key, gitCookie: cookie}
 	}
 	nativeUIAMu.Unlock()
-	if prevCookie != 0 {
-		gitRevoke(prevCookie)
-	}
-	return true
+	return prevCookie
 }
 
 // UpdateNativeUIAState updates a registered native view provider's physical
@@ -316,7 +312,12 @@ func UnregisterNativeUIAProvider(hwnd uintptr, id uint64) {
 // providers, namespaced separately from core NativeAutomation IDs so the two
 // registries never collide on the same HWND.
 func RegisterWebViewUIAProvider(hwnd uintptr, id uint64, provider uintptr) {
-	registerNativeUIA(hwnd, nativeUIAKey{legacy: true, id: id}, provider)
+	if hwnd == 0 || id == 0 {
+		return
+	}
+	if cookie := gitRegisterUnknown(provider); cookie != 0 {
+		gitRevoke(publishNativeUIACookie(hwnd, nativeUIAKey{legacy: true, id: id}, cookie))
+	}
 }
 
 // UpdateWebViewUIAState is a compatibility wrapper for legacy WebView UIA providers.

@@ -87,7 +87,7 @@ type EachWidget[T any, K comparable] struct {
 	first, last  int
 	visible      []*eachEntry[T, K]
 	virtualRects []ggui.Rect
-	rowEnv       ggui.InternalViewportFork // what those rows are laid out under
+	rowEnv       ggui.ViewportFork // what those rows are laid out under
 
 	// Reusable per-list state for zero-closure row mounting.
 	rowEnvFn   func() (ggui.Env, bool)
@@ -104,6 +104,7 @@ type eachEntry[T any, K comparable] struct {
 	item     ggui.StateValue[T]
 	position ggui.StateValue[int]
 	widget   ggui.Widget
+	trans    *TransitionWidget
 	dispose  func()
 	key      K
 	seen     uint64 // the last frame the entry was laid out
@@ -117,10 +118,11 @@ type eachEntry[T any, K comparable] struct {
 	since time.Time
 }
 
+func (e *eachEntry[T, K]) GroupKey() any { return e.key }
+
 // transition returns the row's Transition, when EachKeyed wraps rows in one.
 func (e *eachEntry[T, K]) transition() *TransitionWidget {
-	t, _ := e.widget.(*TransitionWidget)
-	return t
+	return e.trans
 }
 
 func intEqual(a, b int) bool { return a == b }
@@ -203,6 +205,7 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 		}
 		t := f.transition(w)
 		t.id = eachRowKey[K]{e.key} // the row keeps its animation when it moves
+		e.trans = t
 		return t
 	}
 	// Every row lays out and paints in a slot of its own entry, not in the
@@ -723,6 +726,11 @@ func (f *EachWidget[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	f.mount.Layout(c, env)
 	if len(f.items) == 0 && len(f.leaving) == 0 && f.empty != nil {
 		f.first, f.last = 0, 0
+		clear(f.children)
+		f.children = f.children[:0]
+		clear(f.childEntries)
+		f.childEntries = f.childEntries[:0]
+		f.childItem = f.childItem[:0]
 		clear(f.visible)
 		f.visible = f.visible[:0]
 		f.virtualRects = f.virtualRects[:0]
@@ -774,7 +782,7 @@ func (f *EachWidget[T, K]) layoutFixed(c ggui.Constraints, env ggui.Env) ggui.Si
 		f.first, f.last = virtual.Fixed(n, pitch, vp.Offset-f.lead, vp.Extent)
 	}
 	shown := f.last - f.first
-	rowEnv := f.rowEnv.Env(env, widgetseal.Token{})
+	rowEnv := f.rowEnv.Env(env)
 	f.frame++
 	f.seenCount = 0
 	f.visible = resize(f.visible, shown)
@@ -955,7 +963,7 @@ func (f *EachWidget[T, K]) evict() {
 	}
 	// All entries seen on f.frame were promoted to the front of the LRU list,
 	// so offscreen entries occupy a contiguous suffix ending at lruTail in
-	// newest-to-oldest order. Inspect the active world's ≤3 busy groups once
+	// newest-to-oldest order. Inspect the active world's busy groups once
 	// to count busy offscreen rows belonging to this list, then evict exactly
 	// excess non-busy rows from lruTail.
 	var busyBuf [4]any
@@ -1051,6 +1059,11 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	n := len(f.items)
 	if f.virtual() {
+		// A retained row is still mounted while culled. Visible rows must
+		// register their own hits so hiding a child still cancels a press.
+		if e, ok := dst.PressedGroup().(*eachEntry[T, K]); ok && e.seen != f.frame && f.entries[e.key] == e {
+			dst.PreservePressedGroup(e)
+		}
 		f.paintLead(dst, r)
 	}
 	f.placeKey(dst, r)
@@ -1161,7 +1174,7 @@ func (f *EachWidget[T, K]) layoutEstimated(c ggui.Constraints, env ggui.Env) ggu
 
 	vp, ok := viewportAlong(env, f.horizontal)
 	port := scrollPortAlong(env, f.horizontal)
-	rowEnv := f.rowEnv.Env(env, widgetseal.Token{})
+	rowEnv := f.rowEnv.Env(env)
 	windowed := ok && n > 0
 	// The window, in the list's own coordinates, where it will be once the
 	// Scroll keeps the rows in view in place; and as far again either side,

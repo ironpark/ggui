@@ -1,7 +1,6 @@
 package widget
 
 import (
-	"math"
 	"slices"
 
 	"github.com/ironpark/ggui"
@@ -60,6 +59,7 @@ type PopupWidget struct {
 	restore         bool
 	focusContent    bool
 	id              any
+	scrimID         any // identity of an open modal across adoption
 	point           *ggui.Point
 
 	env         ggui.Env
@@ -160,15 +160,18 @@ func (p *PopupWidget) PlacedSide() PopupSide { return p.placed }
 // SpareHeight sets how much of the window's height the content leaves free
 // at least, however much there is beside the anchor: with 96 it is never
 // higher than the window less 96, and scrolls or is cut off past that. None
-// by default, where CollisionPadding alone limits it. Negative values are
-// clamped to zero.
+// by default, where CollisionPadding alone limits it. In a window so low
+// that this would leave the content less than a quarter of it, it has that
+// quarter. Negative values are clamped to zero.
 func (p *PopupWidget) SpareHeight(px float64) *PopupWidget {
 	defer property.Watch(&p.props, &p.spare)()
-	if !(px > 0) || math.IsInf(px, 0) {
-		px = 0
-	}
-	p.spare = px
+	p.spare = xutil.NonNegFinite(px)
 	return p
+}
+
+// most is how high the content may be in a window of height.
+func (p *PopupWidget) most(height float64) float64 {
+	return max(height-p.spare, height/4)
 }
 
 // Modal controls focus trapping and outside-click interception. The default
@@ -201,10 +204,7 @@ const PopupCollisionPadding = 5.0
 // the edge.
 func (p *PopupWidget) CollisionPadding(px float64) *PopupWidget {
 	defer property.Watch(&p.props, &p.edge)()
-	if !(px > 0) || math.IsInf(px, 0) {
-		px = 0
-	}
-	p.edge = px
+	p.edge = xutil.NonNegFinite(px)
 	return p
 }
 
@@ -245,6 +245,20 @@ func (p *PopupWidget) Gap(v float64) *PopupWidget {
 // its open state. Without one the anchor's Rect identifies it.
 func (p *PopupWidget) Key(k any) *PopupWidget { p.id = k; return p }
 
+// Keep the adopted identity even when a rebuild creates a new binding.
+// A stable binding also identifies a popup when its anchor fills the
+// entire rectangle and is the handler found by Adopt.
+func (p *PopupWidget) modalScrimID() any {
+	if p.scrimID == nil {
+		if p.bound != nil {
+			p.scrimID = reactive.BindingKey(p.bound)
+		} else {
+			p.scrimID = new(byte)
+		}
+	}
+	return p.scrimID
+}
+
 // HitID implements Identified.
 func (p *PopupWidget) HitID() any { return p.id }
 
@@ -252,6 +266,7 @@ func (p *PopupWidget) HitID() any { return p.id }
 func (p *PopupWidget) Adopt(prev any) {
 	if q, ok := prev.(*PopupWidget); ok {
 		p.reveal = q.reveal
+		p.scrimID = q.scrimID
 		p.paintedOpen, p.opener = q.paintedOpen, q.opener
 		p.hadContentFocus, p.anchorKeys, p.contentKeys = q.hadContentFocus, q.anchorKeys, q.contentKeys
 		p.children = q.children
@@ -442,7 +457,7 @@ func (p *PopupWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		ggui.EndParentLayoutIn(p.env, &p.content)
 		return
 	}
-	p.effect.InternalFollow(p.reveal, !open, widgetseal.Token{})
+	p.effect.Follow(p.reveal, !open)
 	dst.Overlay(func(dst *ggui.Canvas) {
 		if !open {
 			dst = dst.Inert()
@@ -496,6 +511,8 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 	if dst.TakesInput() {
 		p.children = p.children[:0]
 	}
+	// Both placement paths measure under (&p.content, 0) in this overlay.
+	// PaintSlot below re-enters that same slot for the panel.
 	screen := dst.Size()
 	if screen == (ggui.Size{}) {
 		screen = ggui.Sz(ggui.Unbounded, ggui.Unbounded)
@@ -520,6 +537,9 @@ func (p *PopupWidget) paintContent(dst *ggui.Canvas, anchor ggui.Rect) {
 	p.rect = ggui.Rct(at, size)
 	p.effect.PopFrom(side, along)
 
+	if !p.nonmodal {
+		dst.InternalModalScrim(widgetseal.Token{}, p.modalScrimID())
+	}
 	dst.HitPointer(ggui.Rect{Size: screen}, popupScrim{p})
 	if !p.nonmodal {
 		// A modal popup leaves nothing under its scrim to point at.
@@ -591,7 +611,7 @@ func (p *PopupWidget) placeBelow(screen ggui.Size, anchor ggui.Rect, side PopupS
 	if screen.H != ggui.Unbounded {
 		// Measure within the largest available vertical side so virtualized
 		// lists inside a scrolling popup never see an unbounded viewport.
-		most := max(screen.H-p.spare, 0)
+		most := p.most(screen.H)
 		room, other = min(room, most), min(other, most)
 		probeH = max(room, other, 0)
 	}
@@ -625,7 +645,7 @@ func (p *PopupWidget) placeBeside(screen ggui.Size, anchor ggui.Rect, side Popup
 	edge := p.edge
 	maxH := ggui.Unbounded
 	if screen.H != ggui.Unbounded {
-		maxH = max(screen.H-max(2*edge, p.spare), 0)
+		maxH = max(min(screen.H-2*edge, p.most(screen.H)), 0)
 	}
 	room, other := popupRoom(screen, anchor, side, p.gap, edge)
 	probeW := ggui.Unbounded

@@ -33,7 +33,6 @@ type HoverCardWidget struct {
 	panel   *widget.BoxWidget
 	effect  *widget.TransitionWidget
 	env     ggui.Env
-	theme   *theme.Theme
 	size    ggui.Size
 	userKey any
 	autoID  any
@@ -142,18 +141,19 @@ func (h *HoverCardWidget) Name(s string) *HoverCardWidget {
 func (h *HoverCardWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer h.props.Layout().EndLayout()
 	h.name.Get()
-	h.env, h.theme = env, themeOf(env)
+	h.env = env
+	t := theme.Of(env)
 	if h.panel == nil {
 		h.panel = widget.Box(h.content)
 		h.effect = widget.PopIn(h.panel)
 	}
-	panelBox(h.panel, h.theme).Radius(h.theme.Radius).Pad(h.theme.Space * 1.25)
+	panelBox(h.panel, &t).Radius(t.Radius).Pad(t.Space * 1.25)
 	return ggui.MeasureWidget(h.anchor, c, env)
 }
 
 // Paint implements ggui.Widget.
 func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(h.theme)
+	th := theme.Of(h.env)
 	dst.Paint(h.anchor, r)
 	at := h.anchorKey()
 	state, _ := dst.Retained(at, hoverCardSlot)
@@ -200,25 +200,26 @@ func (h *HoverCardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if screen := dst.Size(); screen.W > 0 {
 		w = min(w, screen.W)
 	}
-	h.size = h.effect.Layout(ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, h.env)
-	panel, side, along := widget.PlacePopup(dst.Size(), widget.PopupPlacement{
-		Anchor:      r,
-		Size:        h.size,
-		Side:        h.side,
-		Align:       h.align,
-		AlignOffset: h.alignOffset,
-		Gap:         th.Space / 2,
-		RTL:         h.env.Direction() == ggui.DirRTL,
-	})
-	h.effect.PopFrom(side, along)
-	// Whether the pointer is over them was asked of where they were.
-	moved := state.panel.Size.H > 0 && state.panel != panel
-	state.panel = panel
-	dst.Retain(at, hoverCardSlot, state)
-	h.effect.InternalFollow(state.reveal, !open, widgetseal.Token{})
 	// Out of view the anchor's clock is hidden, and its wake above is lost.
 	away := dst.Visible(r).Empty()
+	gap := th.Space / 2
 	dst.Overlay(func(dst *ggui.Canvas) {
+		h.size = dst.MeasureChild(h.effect, ggui.Constraints{MinW: w, MaxW: w, MaxH: ggui.Unbounded}, h.env)
+		panel, side, along := widget.PlacePopup(dst.Size(), widget.PopupPlacement{
+			Anchor:      r,
+			Size:        h.size,
+			Side:        h.side,
+			Align:       h.align,
+			AlignOffset: h.alignOffset,
+			Gap:         gap,
+			RTL:         h.env.Direction() == ggui.DirRTL,
+		})
+		h.effect.PopFrom(side, along)
+		// Whether the pointer is over them was asked of where they were.
+		moved := state.panel.Size.H > 0 && state.panel != panel
+		state.panel = panel
+		dst.Retain(at, hoverCardSlot, state)
+		h.effect.Follow(state.reveal, !open)
 		switch {
 		case moved:
 			ggui.Now()

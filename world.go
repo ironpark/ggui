@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/ironpark/ggui/internal/fontsys"
 	"github.com/ironpark/ggui/internal/reactive"
@@ -79,6 +80,13 @@ type world struct {
 
 	// Remember orphan memories queued to sweep at endLayoutPass (see reactivity.go).
 	orphanMems []*memory
+
+	// Bound inline widgets may move between paragraphs in one layout.
+	spanCollector   *InternalSpanSlots
+	spanSlots       map[spanKey]*dynamicSlot
+	cachedSlots     map[weak.Pointer[CachedWidget]][]*dynamicSlot
+	sweepSpanCaches bool
+	orphanSlots     []*dynamicSlot
 
 	// Reusable per-world Read frames for zero-alloc Read.Get (see context.go).
 	readFrames     *[16]readFrame

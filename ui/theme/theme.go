@@ -252,9 +252,10 @@ func sameTokenVal(a, b any) (same bool) {
 }
 
 // Set returns a copy of t with v stored under k, a token of the caller's own
-// that travels with the theme: a control set's colors, a brand's spacing. t is
-// not changed, so a theme can be derived from another. The theme t draws its
-// menus in, where that is another (MenuColorInverted), is given v as well.
+// that travels with the theme. Set and SetColor for an app's own Var also
+// set the token on a separate menu theme, overriding any earlier WithMenu
+// value for k. SetColor for built-in fields such as Primary leaves that
+// palette intact. MenuColorInverted gives only light themes a dark menu.
 //
 //	var DangerColor = ggui.NewEnvKey[color.Color]("danger")
 //	th = th.Set(DangerColor, color.RGBA{0xd3, 0x2f, 0x2f, 0xff})
@@ -278,9 +279,11 @@ func (t *Theme) Set[T any](k ggui.EnvKey[T], v T) *Theme {
 //	widget.Text("Low disk space").Color(Warning)
 //
 // For a Var of the app's own it is Set under CSSColor of the name, which
-// is where the token reads it; for a token of the theme's, such as
-// Primary or Var("chart-1"), it sets that field, as assigning it does,
-// and the colors that follow the field keep following it. An Alpha or an
+// is where the token reads it, including in a separate menu theme.
+// For a built-in token such as Primary or Var("chart-1"), it sets that
+// field and the colors that follow the field keep following it. A separate
+// menu keeps its palette, including the dark palette MenuColorInverted
+// supplies on light themes only. Use WithMenu to edit it. An Alpha or an
 // Or on c says nothing of what is set. A v that is itself a token, or any
 // color read from the Env, is set as the color t has for it now.
 func (t *Theme) SetColor(c Color, v color.Color) *Theme {
@@ -301,6 +304,34 @@ func (t *Theme) SetColor(c Color, v color.Color) *Theme {
 	*p = v
 	out.pin(p)
 	out.resolveInPlace()
+	return out
+}
+
+// WithMenu returns a copy of t with a separate menu theme. fn gets a copy
+// of the current menu theme (t itself by default), so it can edit fields
+// directly or return a different theme. The result is copied and resolved
+// without any nested menu. A nil fn or nil result leaves the copy unchanged.
+//
+// A later Set or SetColor for a custom Var also updates the menu. Call
+// WithMenu last to keep a menu-specific value for the same token.
+func (t *Theme) WithMenu(fn func(*Theme) *Theme) *Theme {
+	if t == nil {
+		t = defaultTheme()
+	}
+	out := t.Clone()
+	if fn == nil {
+		return out
+	}
+	menu := out.menu
+	if menu == nil {
+		menu = t.Clone()
+	}
+	result := fn(menu)
+	if result == nil {
+		return t.Clone()
+	}
+	out.menu = result.Resolve()
+	out.menu.menu = nil
 	return out
 }
 

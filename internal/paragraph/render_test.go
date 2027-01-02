@@ -66,7 +66,7 @@ func TestRenderLazyFallbackChain(t *testing.T) {
 // -race and produces bit-for-bit identical pixels across concurrent goroutines,
 // varying weights (variable font), scripts, colors, and widths.
 func TestRenderConcurrentPoolSafety(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	vfData, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
 	if err != nil {
 		t.Fatal(err)

@@ -606,7 +606,7 @@ func (ch *customHandler) HandlePointer(ev PointerEvent) bool {
 			return ch.callPointer(ev)
 		}
 		return false
-	case PointerDown, PointerUp:
+	case PointerDown, PointerUp, PointerCancel:
 		if ch.h.Pointer != nil {
 			if ch.callPointer(ev) {
 				return true

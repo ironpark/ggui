@@ -20,6 +20,16 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
+// Even changing a test's own font bumps the process-wide ConfigGen. Call
+// serialFontConfig before configuring a font or checking cache reuse. Setenv
+// rejects t.Parallel in either order and restores the marker at cleanup.
+// Use fresh fonts and restore any shared chain with t.Cleanup. Rewinding
+// ConfigGen could make stale cache entries valid again.
+func serialFontConfig(t *testing.T) {
+	t.Helper()
+	t.Setenv("GGUI_TEST_FONT_CONFIG", t.Name())
+}
+
 func TestVisualOrderAppliesRuleL2(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -91,6 +101,7 @@ func TestShapingLanguage(t *testing.T) {
 // font without Hebrew: each word comes from the fallback, the space from
 // the font itself, and the words must still run right to left.
 func TestRightToLeftFallbackRunsAreReversed(t *testing.T) {
+	serialFontConfig(t)
 	const path = "/System/Library/Fonts/SFHebrew.ttf"
 	if _, err := os.Stat(path); err != nil {
 		t.Skip("no Hebrew system font")
@@ -149,6 +160,7 @@ func TestARightToLeftSegmentDrawsInItsOwnFontAtAnotherSize(t *testing.T) {
 }
 
 func TestRTLChainFaceOfLazyFaceReportsRTL(t *testing.T) {
+	serialFontConfig(t)
 	const path = "/System/Library/Fonts/SFHebrew.ttf"
 	if _, err := os.Stat(path); err != nil {
 		t.Skip("no Hebrew system font")
@@ -169,6 +181,16 @@ func TestRTLChainFaceOfLazyFaceReportsRTL(t *testing.T) {
 }
 
 func TestShapeLangsCacheBounded(t *testing.T) {
+	// Populate a fresh cache without evicting other tests' language tags.
+	shapeLangs.Lock()
+	cur, prev := shapeLangs.cur, shapeLangs.prev
+	shapeLangs.cur, shapeLangs.prev = nil, nil
+	shapeLangs.Unlock()
+	t.Cleanup(func() {
+		shapeLangs.Lock()
+		shapeLangs.cur, shapeLangs.prev = cur, prev
+		shapeLangs.Unlock()
+	})
 	for i := range shapeLangsMin * 5 {
 		newShapeLang("x-test-"+string(rune('a'+i%26))+string(rune('0'+(i/26)%10))+string(rune('0'+(i/260)%10)), "مرحبا")
 	}
@@ -231,7 +253,7 @@ func TestRenderEmojiIncludesTracking(t *testing.T) {
 }
 
 func TestParagraphScaleMatchesScaledFace(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	f, err := fontsys.Load(goregular.TTF)
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +296,7 @@ func TestParagraphScaleMatchesScaledFace(t *testing.T) {
 // Render draws a variable font as Face does: text that asks for no weight
 // at regular, not at the font's default, which for Noto Sans CJK is Thin.
 func TestRenderDrawsNoWeightAsRegular(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	data, err := os.ReadFile("../../assets/testdata/cjk-vf-subset.otf")
 	if err != nil {
 		t.Fatal(err)
@@ -368,8 +390,7 @@ func TestCaretAtMatchesLinearScan(t *testing.T) {
 }
 
 func TestDrawCachesPlainAndRTLGlyphs(t *testing.T) {
-	// Not parallel: other parallel tests call SetNoFallback/AddFallbacks, which
-	// bumps global fontsys.ConfigGen and invalidates cached glyph faces.
+	serialFontConfig(t)
 	st := Style{Font: fontsys.Builtin(), Size: 14, Weight: 400, LineHeight: 1.2}
 	img := ggfx.NewImage(300, 32)
 	var op text.DrawOptions
@@ -642,8 +663,7 @@ func TestCaretAtPaddingGapAdjacentToRTL(t *testing.T) {
 // PERF-12: LTR pieces containing emoji cache shaped LazyGlyph runs across frames
 // and invalidate cleanly on scale change.
 func TestDrawCachesLTREmojiRuns(t *testing.T) {
-	// Not parallel: other parallel tests call SetNoFallback/AddFallbacks, which
-	// bumps global fontsys.ConfigGen and invalidates cached drawFace mid-test.
+	serialFontConfig(t)
 	data, err := os.ReadFile("../../assets/testdata/emoji-subset.ttf")
 	if err != nil {
 		t.Fatal(err)
@@ -684,7 +704,19 @@ func TestDrawCachesLTREmojiRuns(t *testing.T) {
 // PERF-26: rtlFaces releases rtlCache.Mutex during newRTLChain and is race-free
 // under concurrent cache misses across goroutines.
 func TestRTLFacesConcurrentCacheMiss(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
+	// Start cold even under -count, keeping the concurrent lookups below.
+	rtlCache.Lock()
+	cur, prev := rtlCache.cur, rtlCache.prev
+	gen, config := rtlCache.gen, rtlCache.configGen
+	rtlCache.cur, rtlCache.prev = nil, nil
+	rtlCache.Unlock()
+	t.Cleanup(func() {
+		rtlCache.Lock()
+		rtlCache.cur, rtlCache.prev = cur, prev
+		rtlCache.gen, rtlCache.configGen = gen, config
+		rtlCache.Unlock()
+	})
 	lang := newShapeLang("ar", "مرحبا")
 	var wg sync.WaitGroup
 	for g := range 8 {

@@ -66,7 +66,7 @@ func (p *PointerWidget) OnUp(fn func(ggui.PointerEvent)) *PointerWidget { p.onUp
 func (p *PointerWidget) OnMove(fn func(ggui.PointerEvent)) *PointerWidget { p.onMove = fn; return p }
 
 // OnDrag fires every frame a button pressed inside the child is still held,
-// with the cursor's current position, inside or out. OnUp ends it.
+// with the cursor's current position, inside or out. OnUp ends it unless capture is canceled.
 func (p *PointerWidget) OnDrag(fn func(ggui.PointerEvent)) *PointerWidget { p.onDrag = fn; return p }
 
 // Cursor sets the mouse cursor shown while the pointer is over the child,
@@ -155,6 +155,9 @@ func (p *PointerWidget) CaptureDrag() bool { return p.onDrag != nil }
 // HandlePointer implements PointerHandler.
 func (p *PointerWidget) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
+	case ggui.PointerCancel:
+		// The router owns the drag. A cancellation has no Up or Tap callback.
+		return true
 	case ggui.PointerDown, ggui.PointerUp, ggui.PointerDrag, ggui.PointerTap:
 		return p.pointerPress(ev)
 	case ggui.PointerMove, ggui.PointerEnter, ggui.PointerExit:

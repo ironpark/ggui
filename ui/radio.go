@@ -6,6 +6,7 @@ import (
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -87,13 +88,13 @@ func (r *RadioWidget[T]) Act(act ggui.SemanticsAction) bool {
 
 // Layout implements Widget.
 func (r *RadioWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
-	return r.layout(c, env, controlkit.SquareGlyph(t))
+	t := theme.Of(env)
+	return r.layout(c, env, controlkit.SquareGlyph(&t))
 }
 
 // Paint implements Widget.
 func (r *RadioWidget[T]) Paint(dst *ggui.Canvas, rect ggui.Rect) {
-	t := themeOrDefault(r.theme)
+	t := theme.Of(r.env)
 	box := r.paint(dst, rect, r)
 	if r.pending {
 		r.pending = false
@@ -104,7 +105,7 @@ func (r *RadioWidget[T]) Paint(dst *ggui.Canvas, rect ggui.Rect) {
 	on := reactive.Get(r.selected) == r.value
 	invalid := r.invalidAmount(dst, box)
 	// shadcn's radio item has no transition: the fill switches at once.
-	border, fill, dot := mix(t.InputBorder, invalidBorder(t), invalid), t.Input, t.PrimaryFg
+	border, fill, dot := mix(t.InputBorder, invalidBorder(&t), invalid), t.Input, t.PrimaryFg
 	if on {
 		border, fill = t.Primary, t.Primary
 	}

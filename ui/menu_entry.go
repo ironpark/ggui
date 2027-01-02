@@ -158,7 +158,7 @@ type menuSeparatorEntry struct{}
 func (menuSeparatorEntry) menuEntry() {}
 
 func (menuSeparatorEntry) toMenuWidgets() []ggui.Widget {
-	return []ggui.Widget{&menuDivider{}}
+	return []ggui.Widget{newMenuDivider(chromeMenu)}
 }
 
 // MenuSeparator creates an immutable horizontal divider between menu entries.
@@ -187,7 +187,7 @@ func (e MenuLabelEntry) Inset() MenuLabelEntry {
 }
 
 func (e MenuLabelEntry) toMenuWidgets() []ggui.Widget {
-	l := newMenuLabel(e.label)
+	l := newMenuLabel(e.label, chromeMenu)
 	if e.inset {
 		l.Inset()
 	}

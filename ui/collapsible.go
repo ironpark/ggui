@@ -27,7 +27,6 @@ type CollapsibleWidget struct {
 	laidOpen bool // open, as the last layout read it
 	inter    ggui.Interactive
 
-	theme     *theme.Theme
 	env       ggui.Env
 	pad       ggui.EdgeInsets
 	titleSize ggui.Size
@@ -153,8 +152,7 @@ func (c *CollapsibleWidget) Act(a ggui.SemanticsAction) bool {
 // Layout implements Widget.
 func (c *CollapsibleWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	c.inter.Sync()
-	t := themeOf(env)
-	c.theme = t
+	t := theme.Of(env)
 	c.env = env
 	open := reactive.Get(c.open)
 	c.laidOpen = open
@@ -188,7 +186,7 @@ func (c *CollapsibleWidget) layoutTrigger(cs ggui.Constraints, env ggui.Env, ope
 
 // Paint implements Widget.
 func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(c.theme)
+	t := theme.Of(c.env)
 	open := reactive.Peek(c.open)
 	// The body eases by itself; this is for a binding that is no signal,
 	// whose change asks for no layout of its own.
@@ -197,17 +195,15 @@ func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	header := ggui.Rct(r.Origin, ggui.Sz(r.Size.W, c.headerH))
 	c.headerAt = header
+	// A control inside the trigger sits above the header and keeps its input.
+	hitPressable(&c.inter, dst, header, c, &t)
 	if c.trigger != nil {
-		// The header's region first, so a control inside the trigger sits
-		// above it and keeps its input.
-		c.inter.Hit(dst, header, c, ggui.CursorShapePointer)
 		dst.Paint(c.trigger, header)
-		FocusRing(dst, &c.inter, Ring{Theme: t, Rect: header, Radius: t.RadiusSm, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
+		focusRing(dst, &c.inter, &t, header, t.RadiusSm, t.Ring, c.env.Motion(t.MotionFast))
 		controlkit.PaintDisclosure(dst, c.content, controlkit.Disclosure{At: ggui.Pt(r.Origin.X, r.Origin.Y+c.headerH), Width: r.Size.W, Size: c.bodySize, Progress: c.progress, Open: open})
 		return
 	}
-	c.inter.Hit(dst, header, c, ggui.CursorShapePointer)
-	hover := controlkit.Ease(dst, t, c.inter.Anchor(header), disclosureHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
+	hover := controlkit.Ease(dst, &t, c.inter.Anchor(header), disclosureHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.env.Motion(t.MotionFast))
 	if hover > 0 {
 		dst.FillRoundRect(header, t.Radius, fade(t.Muted, hover))
 	}
@@ -217,7 +213,7 @@ func (c *CollapsibleWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	cx, cy := r.Origin.X+c.pad.Left+t.ControlSize*0.4, r.Origin.Y+c.headerH/2
 	controlkit.PaintIconAt(dst, c.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(cx, cy), Size: t.IconSize, Color: t.MutedFg, Rotation: v * math.Pi / 2})
 	dst.Paint(c.title, ggui.Rct(ggui.Pt(r.Origin.X+c.pad.Left+t.ControlSize+t.ControlGap, r.Origin.Y+c.pad.Top), c.titleSize))
-	FocusRing(dst, &c.inter, Ring{Theme: t, Rect: header, Radius: t.Radius, Color: t.Ring, Motion: c.env.Motion(t.MotionFast)})
+	focusRing(dst, &c.inter, &t, header, t.Radius, t.Ring, c.env.Motion(t.MotionFast))
 	controlkit.PaintDisclosure(dst, c.content, controlkit.Disclosure{At: ggui.Pt(r.Origin.X, r.Origin.Y+c.headerH), Width: r.Size.W, Size: c.bodySize, Progress: c.progress, Open: open})
 }
 

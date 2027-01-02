@@ -566,6 +566,7 @@ func (t *TreeWidget[T, K]) row(key K, entry ggui.Source[treeEntry[T, K]], label 
 	e := reactive.Peek(entry)
 	r := &treeRow[T, K]{tree: t, entry: entry, key: key, label: widget.Align(label(item)).At(0, .5)}
 	r.toggle.row = r
+	r.toggle.id = treeToggleID[K]{t.scroll.HitID(), key}
 	r.box = widget.Box(r.label)
 	r.Role = ggui.RoleTreeItem
 	r.SetName(t.label(e.item))
@@ -688,6 +689,8 @@ type treeMountedRow[T any, K comparable] struct {
 	inLRU    bool
 }
 
+func (e *treeMountedRow[T, K]) GroupKey() any { return e.key }
+
 // treeBody renders the visible rows of a TreeWidget directly from its
 // sumtree.VisTree and pre-order arena without materializing a flat []treeEntry.
 type treeBody[T any, K comparable] struct {
@@ -704,7 +707,7 @@ type treeBody[T any, K comparable] struct {
 	retain     int
 	visible    []*treeMountedRow[T, K]
 	rects      []ggui.Rect
-	rowEnv     ggui.InternalViewportFork
+	rowEnv     ggui.ViewportFork
 	rowEnvFn   func() (ggui.Env, bool)
 	mountRowFn func(ggui.Build) ggui.Widget
 	mountEntry *treeMountedRow[T, K]
@@ -984,7 +987,7 @@ func (b *treeBody[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 	rowEnv := env
 	if t.height > 0 {
-		rowEnv = b.rowEnv.Env(env, widgetseal.Token{})
+		rowEnv = b.rowEnv.Env(env)
 	}
 	rowMinW := c.MinW
 	if c.MaxW < ggui.Unbounded {
@@ -1021,6 +1024,9 @@ func (b *treeBody[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (b *treeBody[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	if e, ok := dst.PressedGroup().(*treeMountedRow[T, K]); ok && e.seen != b.frame && b.rows[e.key] == e && b.tree.isVisibleKey(e.key) {
+		dst.PreservePressedGroup(e)
+	}
 	for j, e := range b.visible {
 		if e == nil {
 			continue
@@ -1041,13 +1047,26 @@ type treeRow[T any, K comparable] struct {
 	box    *widget.BoxWidget
 	toggle treeToggle[T, K]
 	env    ggui.Env
-	theme  *theme.Theme
 	motion time.Duration
 	clip   ggui.Canvas // the Canvas its content paints through, made anew each frame
 }
 
 // treeToggle is the chevron's click target.
-type treeToggle[T any, K comparable] struct{ row *treeRow[T, K] }
+type treeToggle[T any, K comparable] struct {
+	row *treeRow[T, K]
+	id  any
+}
+
+// A tree rebuild replaces its row groups. Identify each chevron by the
+// tree and row key so it keeps its press across that rebuild.
+type treeToggleID[K comparable] struct {
+	tree any
+	key  K
+}
+
+func (g *treeToggle[T, K]) HitID() any {
+	return g.id
+}
 
 // HandlePointer implements PointerHandler: a click opens or closes the row.
 func (g *treeToggle[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
@@ -1059,24 +1078,24 @@ func (g *treeToggle[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
 
 // chevronX is where the row's chevron starts, and inset where its label
 // does.
-func (r *treeRow[T, K]) chevronX(e treeEntry[T, K]) float64 {
-	return themeOrDefault(r.theme).Space + float64(e.depth)*r.tree.indent
+func (r *treeRow[T, K]) chevronX(e treeEntry[T, K], th *theme.Theme) float64 {
+	return th.Space + float64(e.depth)*r.tree.indent
 }
-func (r *treeRow[T, K]) inset(e treeEntry[T, K]) float64 {
-	th := themeOrDefault(r.theme)
+func (r *treeRow[T, K]) inset(e treeEntry[T, K], th *theme.Theme) float64 {
 	if r.tree.noChevrons {
-		return r.chevronX(e)
+		return r.chevronX(e, th)
 	}
-	return r.chevronX(e) + th.IconSize + th.Space/2
+	return r.chevronX(e, th) + th.IconSize + th.Space/2
 }
 
 func (r *treeRow[T, K]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	r.env, r.theme = env, themeOf(env)
+	r.env = env
+	th := theme.Of(env)
 	r.Sync()
 	e := reactive.Get(r.entry)
 	r.SetName(r.tree.label(e.item))
-	r.motion = env.Motion(r.theme.MotionFast)
-	r.box.Padding(ggui.EdgeInsets{Left: r.inset(e), Right: 8}).Height(r.tree.rowH)
+	r.motion = env.Motion(th.MotionFast)
+	r.box.Padding(ggui.EdgeInsets{Left: r.inset(e, &th), Right: 8}).Height(r.tree.rowH)
 	return r.box.Layout(c, env)
 }
 
@@ -1102,28 +1121,28 @@ func (r *treeRow[T, K]) Paint(dst *ggui.Canvas, rc ggui.Rect) {
 }
 
 func (r *treeRow[T, K]) paint(dst *ggui.Canvas, rc ggui.Rect) {
-	th, t := themeOrDefault(r.theme), r.tree
+	th, t := theme.Of(r.env), r.tree
 	e := reactive.Peek(r.entry)
-	r.Hit(dst, rc, r, ggui.CursorShapePointer)
+	hitPressable(&r.Interactive, dst, rc, r, &th)
 	target := 0.0
 	if r.chosen() {
 		target = 1
 	} else if r.Hovered && !r.IsInert() {
 		target = .5
 	}
-	if amount := controlkit.Ease(dst, th, r.Anchor(rc), treeRowFillSlot, target, r.motion); amount > 0 {
+	if amount := controlkit.Ease(dst, &th, r.Anchor(rc), treeRowFillSlot, target, r.motion); amount > 0 {
 		dst.FillRoundRect(rc, th.Radius, fade(th.Muted, amount))
 	}
 	if e.hasChildren && !r.tree.noChevrons {
-		x := rc.Origin.X + r.chevronX(e)
-		turn := controlkit.Ease(dst, th, r.Anchor(rc), treeChevronSlot, pick(e.open, 1.0, 0.0), r.motion)
+		x := rc.Origin.X + r.chevronX(e, &th)
+		turn := controlkit.Ease(dst, &th, r.Anchor(rc), treeChevronSlot, pick(e.open, 1.0, 0.0), r.motion)
 		controlkit.PaintIconAt(dst, r.env, controlkit.IconMark{Role: icons.ChevronRight, Center: ggui.Pt(x+th.IconSize/2, rc.Center().Y), Size: th.IconSize, Color: th.MutedFg, Rotation: turn * math.Pi / 2})
 		if !r.IsInert() {
 			dst.HitPointer(ggui.Rct(ggui.Pt(x-th.Space/2, rc.Origin.Y), ggui.Sz(th.IconSize+th.Space, rc.Size.H)), &r.toggle)
 		}
 	}
 	dst.ClipReusing(&r.clip, rc).Paint(r.box, rc)
-	FocusRing(dst, &r.Interactive, Ring{Theme: th, Rect: rc, Radius: th.Radius, Color: th.Ring, Motion: r.motion})
+	focusRing(dst, &r.Interactive, &th, rc, th.Radius, th.Ring, r.motion)
 	if t.nav.claim(r.key) {
 		dst.RequestFocus(r)
 	}
@@ -1247,7 +1266,7 @@ func (r *treeRow[T, K]) HandleKey(ev ggui.KeyEvent) {
 
 // HandlePointer implements PointerHandler: a click activates the row.
 func (r *treeRow[T, K]) HandlePointer(ev ggui.PointerEvent) bool {
-	if r.IsInert() {
+	if ev.Kind != ggui.PointerCancel && r.IsInert() {
 		return false
 	}
 	return r.Pointer(ev, r.activate)

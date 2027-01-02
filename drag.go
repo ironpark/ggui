@@ -241,14 +241,7 @@ func (in *inputState) pressCapturesDrag() bool {
 	if in.pressed == nil {
 		return false
 	}
-	if _, ok := in.pressed.pointer.(DragCapturer); !ok {
-		return false
-	}
-	cur := in.findPointer(in.pressed)
-	if cur == nil {
-		return false
-	}
-	c, ok := cur.pointer.(DragCapturer)
+	c, ok := in.pressed.pointer.(DragCapturer)
 	return ok && c.CaptureDrag()
 }
 

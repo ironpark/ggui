@@ -187,7 +187,7 @@ func (f *FieldWidget) ControlFirst() *FieldWidget {
 // Layout implements Widget.
 func (f *FieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer f.props.Layout().EndLayout()
-	t := themeOf(env)
+	t := theme.Of(env)
 	errors := f.messages()
 	e := ""
 	if len(errors) == 1 {
@@ -197,8 +197,8 @@ func (f *FieldWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	// The description and the error are body text, as shadcn's text-sm,
 	// and both show: the error does not take the description's place.
-	f.note.Content(f.help).Style(t.Text).Color(t.MutedFg)
-	f.alert.Content(e).Style(t.Text).Color(t.Destructive)
+	setTextStyle(f.note.Content(f.help), t.Text).Color(t.MutedFg)
+	setTextStyle(f.alert.Content(e), t.Text).Color(t.Destructive)
 	// The body is rebuilt only when a part comes or goes, so its layout
 	// cache and the caption's survive a relayout.
 	if shape := (fieldShape{f.help != "", len(errors) > 0, f.horizontal, f.controlFirst, len(errors) > 1, f.carded}); f.column == nil || shape != f.shape || (shape.carded && f.help != f.cardHelp) {
@@ -309,7 +309,7 @@ func FieldGroup(children ...ggui.Widget) *FieldGroupWidget {
 
 // Layout implements Widget.
 func (g *FieldGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return g.column.Gap(themeOf(env).Space*2.5).Layout(c, env)
+	return g.column.Gap(theme.Of(env).Space*2.5).Layout(c, env)
 }
 
 // Paint implements Widget.
@@ -359,13 +359,13 @@ func (s *FieldSetWidget) Description(text string) *FieldSetWidget {
 // Layout implements Widget.
 func (s *FieldSetWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	t := themeOf(env)
+	t := theme.Of(env)
 	// shadcn's text-base font-medium legend: the body text, medium, a
 	// quarter of a Space larger.
 	legend := t.Text.Merge(t.Label)
 	legend.Size = t.Text.Size + t.Space/4
-	s.title.Content(s.legend).Style(legend).Color(t.Fg)
-	s.note.Content(s.description).Style(t.Text).Color(t.MutedFg)
+	setTextStyle(s.title.Content(s.legend), legend).Color(t.Fg)
+	setTextStyle(s.note.Content(s.description), t.Text).Color(t.MutedFg)
 	if shape := (fieldShape{noted: s.description != "", alerted: s.legend != ""}); s.outer == nil || shape != s.shape {
 		s.shape = shape
 		parts := make([]ggui.Widget, 0, len(s.children)+1)
@@ -399,7 +399,7 @@ type FieldSeparatorWidget struct {
 	content string
 	text    *widget.TextWidget
 	size    ggui.Size // the text's
-	theme   *theme.Theme
+	env     ggui.Env
 }
 
 // FieldSeparator is a hairline across a FieldGroup, in the theme's Border
@@ -418,22 +418,23 @@ func (s *FieldSeparatorWidget) Label(text string) *FieldSeparatorWidget {
 // text is centered on that, reaching into the gaps around it.
 func (s *FieldSeparatorWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer s.props.Layout().EndLayout()
-	t := themeOf(env)
-	s.theme = t
+	t := theme.Of(env)
+	s.env = env
 	s.size = ggui.Size{}
 	if s.content != "" {
-		s.text.Content(s.content).Style(t.Text).Color(t.MutedFg).NoWrap()
-		s.size = s.text.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-4*t.Space, 0), c.MaxH)), env)
+		s.text.Content(s.content).Color(t.MutedFg).NoWrap()
+		s.size = s.text.Layout(ggui.Loose(ggui.Sz(max(c.MaxW-4*t.Space, 0), c.MaxH)), env.WithText(t.Text))
 	}
 	return c.Constrain(ggui.Sz(bounded(c.MaxW, s.size.W+4*t.Space), t.Space/2))
 }
 
 // Paint implements Widget.
 func (s *FieldSeparatorWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
+	bw, border := t.BorderWidth, t.Border
 	line := func(x, w float64) {
 		if w > 0 {
-			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y+(r.Size.H-t.BorderWidth)/2), ggui.Sz(w, t.BorderWidth)), t.Border)
+			dst.FillRect(ggui.Rct(ggui.Pt(x, r.Origin.Y+(r.Size.H-bw)/2), ggui.Sz(w, bw)), border)
 		}
 	}
 	if s.content == "" {

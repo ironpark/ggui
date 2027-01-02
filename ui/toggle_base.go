@@ -20,7 +20,6 @@ type toggle struct {
 
 	labelSize ggui.Size
 	glyph     ggui.Size
-	theme     *theme.Theme
 	env       ggui.Env
 	motion    time.Duration // MotionFast, or zero under reduced motion
 
@@ -39,21 +38,22 @@ func (g *toggle) invalid() bool { return g.invalidProp.Get() || g.fieldInvalid }
 // invalidAmount is how far the control is into the invalid state, from 0
 // to 1, eased over the control's motion: what its border and halo follow.
 func (g *toggle) invalidAmount(dst *ggui.Canvas, box ggui.Rect) float64 {
-	return controlkit.Ease(dst, themeOrDefault(g.theme), g.inter.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
+	t := theme.Of(g.env)
+	return controlkit.Ease(dst, &t, g.inter.Anchor(box), toggleInvalidSlot, pick(g.invalid(), 1.0, 0.0), g.motion)
 }
 
 // stateRing draws what surrounds the glyph in box, over it: the destructive
 // halo of an invalid control, at the invalidAmount given, and the keyboard
 // focus ring, which is destructive too while invalid.
 func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid float64) {
-	t := themeOrDefault(g.theme)
+	t := theme.Of(g.env)
 	if invalid > 0 && !g.inter.IsInert() {
-		controlkit.HaloStroke(dst, box, radius, fade(t.Halo(destructiveRing(t)), invalid))
+		controlkit.HaloStroke(dst, box, radius, fade(t.Halo(destructiveRing(&t)), invalid))
 	}
 	// In a FieldCard the ring is the card's, and the glyph keeps its
 	// border: shadcn's group-has-[:focus-visible]/field-label:ring-0.
 	if !g.inCard {
-		FocusRing(dst, &g.inter, Ring{Theme: t, Rect: box, Radius: radius, Color: fieldRing(t, g.invalid()), Motion: g.motion})
+		focusRing(dst, &g.inter, &t, box, radius, fieldRing(&t, g.invalid()), g.motion)
 	}
 }
 
@@ -61,9 +61,8 @@ func (g *toggle) stateRing(dst *ggui.Canvas, box ggui.Rect, radius, invalid floa
 // checkbox and a radio are square control glyphs, a switch is a track.
 func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.Size {
 	g.inter.Sync()
-	g.theme = themeOf(env)
-	th := themeOrDefault(g.theme)
 	g.env = env
+	th := theme.Of(env)
 	g.motion = env.Motion(th.MotionFast)
 	g.glyph = glyph
 	g.fieldInvalid, _ = env.Get(fieldInvalid)
@@ -92,9 +91,9 @@ func (g *toggle) layout(c ggui.Constraints, env ggui.Env, glyph ggui.Size) ggui.
 // outside the glyph as well, as shadcn's after:-inset-x-3 after:-inset-y-2
 // has it: 12px to either side and 8px above and below.
 func (g *toggle) paint(dst *ggui.Canvas, r ggui.Rect, handler ggui.Control) ggui.Rect {
-	th := themeOrDefault(g.theme)
+	th := theme.Of(g.env)
 	glyph := mirrorHorizontal(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+(r.Size.H-g.glyph.H)/2), g.glyph), r, g.env.Direction() == ggui.DirRTL)
-	g.inter.HitReach(dst, r, outset(glyph, 1.5*th.Space, th.Space), handler, controlCursor(th))
+	hitPressableReach(&g.inter, dst, r, outset(glyph, 1.5*th.Space, th.Space), handler, &th)
 	if g.label != nil {
 		at := ggui.Pt(r.Origin.X+g.glyph.W+th.ControlGap, r.Origin.Y+(r.Size.H-g.labelSize.H)/2)
 		dst.Paint(g.label, mirrorHorizontal(ggui.Rct(at, g.labelSize), r, g.env.Direction() == ggui.DirRTL))

@@ -72,7 +72,7 @@ type CardWidget struct {
 	onTap       func()
 	motion      time.Duration
 	hover       float64 // how far toward Muted the card was painted under the pointer
-	theme       *theme.Theme
+	env         ggui.Env
 	rest        color.Color // the fill, resolved, that hover tints; only for a card with OnTap
 	shownRadius float64     // the corners' radius from the last Layout
 	box         *widget.BoxWidget
@@ -168,7 +168,7 @@ func (c *CardWidget) Clip() *CardWidget {
 
 // OnTap makes the whole card a button that runs fn on a click, or on Space
 // or Enter while it has the keyboard focus: the card tints toward the Muted
-// surface under the pointer, shows the pointer cursor and a focus ring, and
+// surface under the pointer, uses the control cursor and a focus ring, and
 // is a button named by Name. Controls inside the card still take the input
 // over themselves. A nil fn makes the card a plain group again.
 func (c *CardWidget) OnTap(fn func()) *CardWidget {
@@ -197,11 +197,12 @@ func (c *CardWidget) Pad(sides ...float64) *CardWidget {
 // Layout implements Widget.
 func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 	defer c.props.Layout().EndLayout()
-	t := themeOf(env)
+	c.env = env
+	t := theme.Of(env)
 	if !c.shadowSet {
 		c.box.Shadow()
 	}
-	spacing := cardSpacing(t, c.small)
+	spacing := cardSpacing(&t, c.small)
 	border := pick(c.borderWidth >= 0, c.borderWidth, t.BorderWidth)
 	radius := pick(c.radius >= 0, c.radius, t.RadiusLg)
 	env = env.WithText(ggui.TextStyle{Color: t.CardFg})
@@ -240,7 +241,7 @@ func (c *CardWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
 		})
 	}
 	fill := controlkit.ColorOr(c.fill, t.Card)
-	c.theme, c.shownRadius = t, radius
+	c.shownRadius = radius
 	if c.onTap != nil {
 		// Paint tints the fill, which it can only do to a color: an
 		// EnvColor given to the box would lay it out again each frame.
@@ -263,16 +264,17 @@ func (c *CardWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: c.inter.SemanticName()}, func(dst *ggui.Canvas) { dst.Paint(c.box, r) })
 		return
 	}
-	t := themeOrDefault(c.theme)
-	c.hover = controlkit.Ease(dst, t, c.inter.Anchor(r), cardHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.motion)
+	t := theme.Of(c.env)
+	c.hover = controlkit.Ease(dst, &t, c.inter.Anchor(r), cardHoverSlot, pick(c.inter.Hovered && !c.inter.IsInert(), 1.0, 0.0), c.motion)
 	c.box.Fill(pick(c.hover > 0, mix(c.rest, t.Muted, c.hover), c.rest))
+	cursor := controlCursor(&t)
 	dst.DescribeNode(r, c, func(dst *ggui.Canvas) {
 		// Registered before the content, which is painted over it and so
 		// keeps its own input.
-		c.inter.Hit(dst, r, c, ggui.CursorShapePointer)
+		c.inter.Hit(dst, r, c, cursor)
 		dst.Paint(c.box, r)
 	})
-	FocusRing(dst, &c.inter, Ring{Theme: t, Rect: r, Radius: c.shownRadius, Color: t.Ring, Motion: 0})
+	focusRing(dst, &c.inter, &t, r, c.shownRadius, t.Ring, 0)
 }
 
 // cardHoverSlot keeps a tappable card's easing onto its hover surface.
@@ -357,8 +359,8 @@ func (h *CardHeaderWidget) Action(w ggui.Widget) *CardHeaderWidget {
 
 // Layout implements ggui.Widget.
 func (h *CardHeaderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
-	ctx := cardContextOf(env, t)
+	t := theme.Of(env)
+	ctx := cardContextOf(env, &t)
 	if h.box == nil || h.stale {
 		text := []ggui.Widget{h.title}
 		if h.description != nil {
@@ -377,9 +379,9 @@ func (h *CardHeaderWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if ctx.small {
 		title.Size = t.Text.Size
 	}
-	h.title.Style(title).Color(t.CardFg)
+	setTextStyle(h.title, title).Color(t.CardFg)
 	if h.description != nil {
-		h.description.Style(t.Text).Color(t.MutedFg)
+		setTextStyle(h.description, t.Text).Color(t.MutedFg)
 	}
 	// shadcn's grid gap-1 is between the rows and the columns alike.
 	h.column.Gap(t.Space / 2)
@@ -407,8 +409,8 @@ func (c *CardContentWidget) cardSection() {}
 
 // Layout implements ggui.Widget.
 func (c *CardContentWidget) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
-	ctx := cardContextOf(env, t)
+	t := theme.Of(env)
+	ctx := cardContextOf(env, &t)
 	c.box.Padding(ggui.EdgeInsets{Left: ctx.pad.Left, Right: ctx.pad.Right})
 	return c.box.Layout(cs, env)
 }
@@ -469,7 +471,7 @@ type CardFooterWidget struct {
 	widgetseal.Impl
 	box    *widget.BoxWidget
 	row    *widget.RowWidget
-	theme  *theme.Theme
+	env    ggui.Env
 	radius float64
 }
 
@@ -491,9 +493,9 @@ func (f *CardFooterWidget) Justify(j widget.Justify) *CardFooterWidget {
 
 // Layout implements ggui.Widget.
 func (f *CardFooterWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
-	ctx := cardContextOf(env, t)
-	f.theme, f.radius = t, ctx.radius
+	t := theme.Of(env)
+	ctx := cardContextOf(env, &t)
+	f.env, f.radius = env, ctx.radius
 	f.row.Gap(t.Space)
 	f.box.Padding(ggui.EdgeInsets{Top: ctx.pad.Top, Right: ctx.pad.Right, Bottom: ctx.pad.Bottom, Left: ctx.pad.Left})
 	return f.box.Layout(c, env)
@@ -501,7 +503,7 @@ func (f *CardFooterWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements ggui.Widget.
 func (f *CardFooterWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(f.theme)
+	t := theme.Of(f.env)
 	// Half the Muted surface over the card's, mixed rather than faded so
 	// the square top and the rounded bottom can overlap.
 	band := mix(t.Card, t.Muted, .5)
@@ -533,26 +535,26 @@ type BadgeVariant = Variant[BadgeStyle]
 // The badge variants of shadcn/ui. Restyle one to change every badge drawn
 // with it under a theme, or make more with NewVariant.
 var (
-	BadgePrimary = builtinVariant("primary", func(t *theme.Theme) BadgeStyle {
+	BadgePrimary = builtinVariant("primary", func(t theme.Theme) BadgeStyle {
 		return BadgeStyle{Fill: t.Primary, Label: t.PrimaryFg, LinkFill: fade(t.Primary, .8)}
 	})
-	BadgeSecondary = builtinVariant("secondary", func(t *theme.Theme) BadgeStyle {
+	BadgeSecondary = builtinVariant("secondary", func(t theme.Theme) BadgeStyle {
 		return BadgeStyle{Fill: t.Secondary, Label: t.SecondaryFg, LinkFill: fade(t.Secondary, .8)}
 	})
-	BadgeOutline = builtinVariant("outline", func(t *theme.Theme) BadgeStyle {
+	BadgeOutline = builtinVariant("outline", func(t theme.Theme) BadgeStyle {
 		return BadgeStyle{Label: t.Fg, Border: t.Border, LinkFill: t.Muted, LinkLabel: t.MutedFg}
 	})
-	BadgeDestructive = builtinVariant("destructive", func(t *theme.Theme) BadgeStyle {
+	BadgeDestructive = builtinVariant("destructive", func(t theme.Theme) BadgeStyle {
 		return BadgeStyle{Fill: fade(t.Destructive, pick(controlkit.IsDark(t.Bg), .2, .1)), Label: t.Destructive, LinkFill: fade(t.Destructive, .2)}
 	})
 	// BadgeGhost is a bare label in the page's text color, on the Muted
 	// surface under the pointer.
-	BadgeGhost = builtinVariant("ghost", func(t *theme.Theme) BadgeStyle {
+	BadgeGhost = builtinVariant("ghost", func(t theme.Theme) BadgeStyle {
 		return BadgeStyle{Label: t.Fg, HoverFill: fade(t.Muted, pick(controlkit.IsDark(t.Bg), .5, 1)), HoverLabel: t.MutedFg}
 	})
 	// BadgeLink is a bare label in the Primary color, underlined under
 	// the pointer.
-	BadgeLink = builtinVariant("link", func(t *theme.Theme) BadgeStyle {
+	BadgeLink = builtinVariant("link", func(t theme.Theme) BadgeStyle {
 		return BadgeStyle{Label: t.Primary, Underline: true}
 	})
 )
@@ -578,7 +580,6 @@ type BadgeWidget struct {
 	size           ggui.Size
 	iconSide, gap  float64
 	leads, trails  bool
-	theme          *theme.Theme
 	env            ggui.Env
 	leadAt, textAt float64 // where the leading icon and the label start, from the left edge
 	trailAt        float64
@@ -660,14 +661,14 @@ func (b *BadgeWidget) Radius(r float64) *BadgeWidget {
 // Layout implements Widget.
 func (b *BadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer b.props.Layout().EndLayout()
-	b.theme, b.env = themeOf(env), env
-	t := b.theme
+	b.env = env
+	t := theme.Of(env)
 	b.motion = env.Motion(t.MotionFast)
 	v := b.variant
 	if v == nil {
 		v = BadgePrimary
 	}
-	b.style = v.controlStyle(t)
+	b.style = v.controlStyle(&t)
 	b.leads, b.trails = b.lead != "", b.trail != ""
 	// An icon is three quarters of the theme's, half a space from the
 	// label, and the side it is on is padded a quarter less.
@@ -682,10 +683,10 @@ func (b *BadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		b.pad.Right = t.Space * .75
 		extra += b.iconSide + b.gap
 	}
-	b.text.Style(t.Caption.Merge(t.Label)).Color(b.style.Label)
+	b.text.Color(b.style.Label)
 	inner := b.pad.Shrink(c).Loosen()
 	inner.MaxW = max(0, inner.MaxW-extra)
-	b.size = b.text.Layout(inner, env)
+	b.size = b.text.Layout(inner, env.WithText(t.Caption.Merge(t.Label)))
 	size := b.pad.Inflate(ggui.Sz(b.size.W+extra, b.size.H))
 	if env.TextScale() <= 1 && b.size.H <= 20 {
 		size.H = 20
@@ -702,7 +703,7 @@ func (b *BadgeWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 // Paint implements Widget.
 func (b *BadgeWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(b.theme)
+	th := theme.Of(b.env)
 	st := b.style
 	radius := pick(b.radius >= 0, b.radius, r.Size.H/2)
 	hovered := b.takeHover(dst, r)
@@ -711,7 +712,7 @@ func (b *BadgeWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		overFill, overLabel = controlkit.ColorOr(st.LinkFill, overFill), controlkit.ColorOr(st.LinkLabel, overLabel)
 	}
 	fill, label := st.Fill, st.Label
-	b.hover = controlkit.Ease(dst, th, b.inter.Anchor(r), badgeHoverSlot, pick(hovered, 1.0, 0.0), b.motion)
+	b.hover = controlkit.Ease(dst, &th, b.inter.Anchor(r), badgeHoverSlot, pick(hovered, 1.0, 0.0), b.motion)
 	if k := b.hover; k > 0 {
 		if overFill != nil {
 			fill = pick(fill == nil, fade(overFill, k), mix(controlkit.ColorOr(fill, overFill), overFill, k))
@@ -729,7 +730,7 @@ func (b *BadgeWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	b.paintLabel(dst, r, label)
 	if b.action != nil {
-		FocusRing(dst, &b.inter, Ring{Theme: th, Rect: r, Radius: radius, Color: th.Ring, Motion: b.motion})
+		focusRing(dst, &b.inter, &th, r, radius, th.Ring, b.motion)
 	}
 }
 
@@ -763,7 +764,7 @@ func (b *BadgeWidget) paintLabel(dst *ggui.Canvas, r ggui.Rect, label color.Colo
 	if b.style.Underline && b.hover > 0 {
 		if base, ok := b.text.Baseline(); ok {
 			// shadcn's underline-offset-4, as a link button's.
-			dst.FillRect(ggui.Rct(ggui.Pt(textRect.Origin.X, textRect.Origin.Y+base+themeOrDefault(b.theme).Space/2), ggui.Sz(textRect.Size.W, 1)), fade(label, b.hover))
+			dst.FillRect(ggui.Rct(ggui.Pt(textRect.Origin.X, textRect.Origin.Y+base+theme.Of(b.env).Space/2), ggui.Sz(textRect.Size.W, 1)), fade(label, b.hover))
 		}
 	}
 	if b.trails {
@@ -821,7 +822,6 @@ type ProgressWidget struct {
 	props  property.Owner
 	value  ggui.Readable[float64]
 	height float64
-	theme  *theme.Theme
 	env    ggui.Env
 	motion time.Duration
 
@@ -889,21 +889,21 @@ func (p *ProgressWidget) FormatValue(format func(fraction float64) string) *Prog
 // Layout implements Widget.
 func (p *ProgressWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
-	t := themeOf(env)
-	p.theme, p.env = t, env
+	t := theme.Of(env)
+	p.env = env
 	p.motion = env.Motion(t.MotionFast)
 	width := bounded(c.MaxW, defaultStripe)
 	p.head, p.gap = 0, 0
 	if p.label != nil {
-		p.label.Style(t.Text.Merge(t.Label)).Color(t.Fg)
-		p.labelSize = p.label.Layout(ggui.Loose(ggui.Sz(width, math.Inf(1))), env)
+		p.label.Color(t.Fg)
+		p.labelSize = p.label.Layout(ggui.Loose(ggui.Sz(width, math.Inf(1))), env.WithText(t.Text.Merge(t.Label)))
 		p.head = p.labelSize.H
 	}
 	if p.shows {
 		if p.reading == nil {
 			p.reading = widget.Text("").NoWrap()
 		}
-		p.reading.Style(t.Text).Color(t.MutedFg)
+		p.reading.Color(t.MutedFg)
 		// Subscribe in Layout when ShowValue is active so text re-measurement
 		// happens during Layout rather than inside Paint.
 		p.read(clamp(reactive.Get(p.value), 0, 1), true)
@@ -929,19 +929,19 @@ func (p *ProgressWidget) read(v float64, relayout bool) {
 		p.readFor, p.readOK, relayout = v, true, true
 	}
 	if relayout {
-		p.readSize = p.reading.Layout(ggui.Loose(ggui.Sz(math.Inf(1), math.Inf(1))), p.env)
+		p.readSize = p.reading.Layout(ggui.Loose(ggui.Sz(math.Inf(1), math.Inf(1))), p.env.WithText(theme.Of(p.env).Text))
 	}
 }
 
 // Paint implements Widget.
 func (p *ProgressWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(p.theme)
+	t := theme.Of(p.env)
 	target := clamp(reactive.Get(p.value), 0, 1)
 	bar := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-p.height), ggui.Sz(r.Size.W, p.height))
 	if p.head <= 0 {
 		bar = r
 	}
-	v := controlkit.Ease(dst, t, ggui.Anchor{Rect: bar}, progressSlot, target, p.motion)
+	v := controlkit.Ease(dst, &t, ggui.Anchor{Rect: bar}, progressSlot, target, p.motion)
 	// Assistive technology reports the data, independently of visual easing.
 	node := ggui.SemanticsNode{Role: ggui.RoleProgress, Name: p.name, Min: 0, Max: 1, Now: target}
 	rtl := p.env.Direction() == ggui.DirRTL
@@ -978,7 +978,7 @@ type ProgressRingWidget struct {
 	value        ggui.Readable[float64]
 	size, stroke float64
 	fill, track  color.Color
-	theme        *theme.Theme
+	env          ggui.Env
 	motion       time.Duration
 
 	arc       ggui.Path // the filled part, kept while the ring and value hold
@@ -1025,16 +1025,16 @@ func (p *ProgressRingWidget) Track(c color.Color) *ProgressRingWidget {
 // Layout implements Widget.
 func (p *ProgressRingWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer p.props.Layout().EndLayout()
-	p.theme = themeOf(env)
-	p.motion = env.Motion(p.theme.MotionFast)
+	p.env = env
+	p.motion = env.Motion(theme.Of(env).MotionFast)
 	return c.Constrain(ggui.Sz(p.size, p.size))
 }
 
 // Paint implements Widget.
 func (p *ProgressRingWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	th := themeOrDefault(p.theme)
+	th := theme.Of(p.env)
 	target := clamp(reactive.Get(p.value), 0, 1)
-	v := controlkit.Ease(dst, th, ggui.Anchor{Rect: r}, progressSlot, target, p.motion)
+	v := controlkit.Ease(dst, &th, ggui.Anchor{Rect: r}, progressSlot, target, p.motion)
 	// Assistive technology reports the data, independently of visual easing.
 	dst.Leaf(r, ggui.SemanticsNode{Role: ggui.RoleProgress, Min: 0, Max: 1, Now: target})
 	d := min(r.Size.W, r.Size.H) - p.stroke

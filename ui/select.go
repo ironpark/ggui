@@ -61,7 +61,6 @@ type SelectWidget[T comparable] struct {
 	sides          JoinedSides // the sides a ButtonGroup joins the field on
 	search         typeahead   // the search by typing under way
 	pointer        controlkit.PointerMotion
-	theme          *theme.Theme
 	env            ggui.Env
 }
 
@@ -176,10 +175,10 @@ func (s *SelectWidget[T]) build() {
 		if s.group != nil {
 			group := s.group(value)
 			if i > 0 && group != previous {
-				rows = append(rows, &menuDivider{plain: true})
+				rows = append(rows, newMenuDivider(chromeList))
 			}
 			if group != "" && (i == 0 || group != previous) {
-				rows = append(rows, &menuLabelWidget{text: Caption(group).NoWrap(), plain: true})
+				rows = append(rows, newMenuLabel(group, chromeList))
 			}
 			previous = group
 		}
@@ -411,8 +410,7 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if inert {
 		s.popup.Hide()
 	}
-	s.theme = themeOf(env)
-	t := s.theme
+	t := theme.Of(env)
 	// The sides a ButtonGroup joins the field on are the field's own: the
 	// list it opens is laid out without them.
 	s.sides, env = takeJoinedSides(env)
@@ -429,8 +427,9 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		// pr-2, and 10px in from a NativeSelect's, its right-2.5.
 		s.pad.Right = pick(s.native, t.Space*1.25, t.Space)
 	}
-	s.box.Radius(s.radius(t))
-	panelBox(s.list, t.InternalMenu(widgetseal.Borrow()))
+	s.box.Radius(s.radius(&t))
+	mt := theme.MenuOf(env)
+	panelBox(s.list, &mt)
 	// A list that opens over its trigger appears at once: it has no side
 	// to come from. Read value tracked so Cached layouts invalidate on change.
 	val := reactive.Get(s.value)
@@ -472,8 +471,8 @@ func (s *SelectWidget[T]) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	widest := s.widestLabel(c, env, index)
 	// The field holds its label, a gap and the chevron; the list under it,
 	// just as wide, holds the same label and the room for a check mark.
-	trail := s.chevronRoom(t)
-	natural := widest + max(s.pad.Left+trail, t.PanelPad.Horizontal()+t.ItemPad.Left+menuMarkRoom(t))
+	trail := s.chevronRoom(&t)
+	natural := widest + max(s.pad.Left+trail, t.PanelPad.Horizontal()+t.ItemPad.Left+menuMarkRoom(&t))
 	w := clamp(max(natural, s.minWidth), c.MinW, c.MaxW)
 	s.list.Width(max(w, least)) // the popup follows its trigger, not the window width
 	s.textSize = s.text.Layout(ggui.Loose(ggui.Sz(max(w-s.pad.Left-trail, 0), c.MaxH)), env)
@@ -504,7 +503,7 @@ type selectLabelWidths struct {
 func (s *SelectWidget[T]) widestLabel(c ggui.Constraints, env ggui.Env, index int) float64 {
 	style := env.Text()
 	style.Color = nil
-	scale, textScale, gen := ggui.CurrentScale(), env.TextScale(), ggui.InternalFontGeneration(widgetseal.Token{})
+	scale, textScale, gen := ggui.CurrentScale(), env.TextScale(), ggui.FontGeneration()
 	cached := &s.labelWidths
 	if cached.scale != scale || cached.textScale != textScale || cached.generation != gen || cached.style != style {
 		widest := 0.0
@@ -526,15 +525,15 @@ var selectHoverSlot = ggui.NewSlot[*ggui.Motion]("select hover")
 // paintField paints the box with the current label and a chevron; it is
 // what the popup's anchor draws.
 func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
 	inert := s.inter.IsInert()
 	s.anchorRect = r
-	s.inter.Hit(dst, r, s, controlCursor(s.theme))
+	hitPressable(&s.inter, dst, r, s, &t)
 	s.positionList(dst, r)
-	radius := s.radius(t)
+	radius := s.radius(&t)
 	// On a dark theme the field lightens under the pointer.
 	fill := t.Input
-	if hover := controlkit.Ease(dst, t, s.inter.Anchor(r), selectHoverSlot, pick(s.inter.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
+	if hover := controlkit.Ease(dst, &t, s.inter.Anchor(r), selectHoverSlot, pick(s.inter.Hovered && !inert && controlkit.IsDark(t.Bg), 1.0, 0.0), s.motion); hover > 0 {
 		fill = mix(fill, fade(t.InputBorder, .5), hover)
 	}
 	// The border keeps the InputBorder while the list is open or the field
@@ -562,7 +561,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 		}
 	} else {
 		if s.shownInvalid && !inert {
-			controlkit.FieldHalo(dst, t, r, radius, fieldRing(t, true))
+			controlkit.FieldHalo(dst, &t, r, radius, fieldRing(&t, true))
 		}
 		s.box.Fill(fill).Outline(t.BorderWidth, border)
 	}
@@ -578,7 +577,7 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 		controlkit.PaintIconAt(dst, s.env, controlkit.IconMark{Role: icons.ChevronDown, Center: center, Size: t.IconSize, Color: muted})
 	}
 	if !s.shownInvalid && !sides.Any() {
-		FocusRing(dst, &s.inter, Ring{Theme: t, Rect: r, Radius: radius, Color: t.Ring, Motion: s.motion})
+		focusRing(dst, &s.inter, &t, r, radius, t.Ring, s.motion)
 	}
 }
 
@@ -587,11 +586,11 @@ func (s *SelectWidget[T]) paintField(dst *ggui.Canvas, r ggui.Rect) {
 // destructive ring while the field is invalid, the keyboard's while it
 // has visible focus, and none otherwise.
 func (s *SelectWidget[T]) ringJoined(dst *ggui.Canvas, shape joinedBox, border color.Color) {
-	t := themeOrDefault(s.theme)
+	t := theme.Of(s.env)
 	ring := joinedFocus{joinedBox: shape, on: true, width: t.BorderWidth}
 	switch {
 	case s.shownInvalid:
-		ring.line, ring.halo = border, t.Halo(fieldRing(t, true))
+		ring.line, ring.halo = border, t.Halo(fieldRing(&t, true))
 	case s.inter.Focused && s.inter.FocusVisible:
 		ring.line, ring.halo = t.Ring, t.Halo(t.Ring)
 	default:
@@ -633,7 +632,7 @@ func (s *SelectWidget[T]) positionList(dst *ggui.Canvas, r ggui.Rect) {
 	s.list.AutoMaxHeight()
 	natural := s.list.Layout(ggui.Loose(ggui.Sz(screen.W, ggui.Unbounded)), theme.MenuEnv(s.env))
 	top, rowHeight := s.rowSpan(index)
-	th := themeOrDefault(s.theme)
+	th := theme.Of(s.env)
 	center := th.PanelPad.Top + top + rowHeight/2
 	wantedY := r.Center().Y - center
 	// An aligned list keeps selectAlignMargin from the window's top and
@@ -820,7 +819,7 @@ func (s *SelectWidget[T]) Adopt(prev any) {
 
 // HandlePointer implements PointerHandler.
 func (s *SelectWidget[T]) HandlePointer(ev ggui.PointerEvent) bool {
-	if s.inter.IsInert() {
+	if ev.Kind != ggui.PointerCancel && s.inter.IsInert() {
 		return false
 	}
 	if ev.Kind == ggui.PointerMove || ev.Kind == ggui.PointerDown || ev.Kind == ggui.PointerUp {

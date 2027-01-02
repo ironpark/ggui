@@ -157,7 +157,7 @@ func newController(port ggui.Port, eng *ggau.Engine, player *ggau.Player, owns b
 	}
 	c.playing = ggui.Map(c.state, func(s ggau.PlayerState) bool { return s == ggau.Playing })
 
-	c.progressBind = ggui.Bind(
+	progress := ggui.Bind(
 		func(r ggui.Read) float64 {
 			stored := r.Get(c.progress)
 			curState := r.Get(c.state)
@@ -175,6 +175,7 @@ func newController(port ggui.Port, eng *ggau.Engine, player *ggau.Player, owns b
 			}
 		},
 	)
+	c.progressBind = &progressBinding{Binding: progress, controller: c}
 	c.volumeBind = ggui.Bind(
 		func(r ggui.Read) float64 { return r.Get(c.volume) },
 		func(u ggui.UI, v float64) {
@@ -302,6 +303,21 @@ func (c *Controller) Err() ggui.Source[error] { return c.errVal }
 // Blocked reports whether playback was blocked by the platform (such as
 // browser autoplay policy). Call Play or Toggle from a user gesture to retry.
 func (c *Controller) Blocked() ggui.Source[bool] { return c.blocked }
+
+type progressBinding struct {
+	ggui.Binding[float64]
+	controller *Controller
+}
+
+func (b *progressBinding) CancelEdit(u ggui.UI) { b.controller.CancelScrub(u) }
+
+// CancelScrub ends the preview without seeking and resumes playhead updates.
+func (c *Controller) CancelScrub(u ggui.UI) {
+	c.scrubbing = false
+	if !c.closed.Load() {
+		c.Sync(u)
+	}
+}
 
 // Progress returns a [0, 1] two-way binding suitable for ui.Slider:
 //

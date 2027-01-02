@@ -393,17 +393,7 @@ func InvokeAction(env Env, fn Action) {
 	if fn == nil {
 		return
 	}
-	var owner *reactive.Computation
-	if ov, ok := env.Get(overlayMountKey); ok && ov.owner != nil && !ov.owner.Disposed() {
-		owner = ov.owner
-	} else if cw, ok := env.Get(cacheOwner); ok && cw != nil && cw.scopeOwner != nil && !cw.scopeOwner.Disposed() {
-		owner = cw.scopeOwner
-	}
-	if owner == nil {
-		if cur := reactive.CurrentOwner(); cur != nil && !cur.Disposed() {
-			owner = cur
-		}
-	}
+	owner, _ := resolveMountOwner(env, nil)
 	if owner == nil {
 		if l := runningLoop(); l != nil && !l.closed {
 			owner = l.owner
@@ -767,6 +757,9 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 						reactive.Set(open, false)
 					}
 				})
+				// A rebuilt presenter can replace the entry while the same
+				// binding still holds its modal open.
+				entry.scrimID = reactive.BindingKey(open)
 				entry.presenter = owner
 				active, last = entry, entry
 			})
@@ -971,19 +964,22 @@ func buildWithLiveEnv(comp *ComponentWidget, setup func(b Build) Widget) Widget 
 // MountBuildAs mounts a subtree under s with identity id and debug name,
 // passing a live Build capability bound to the new subtree's mount owner and
 // live envFn.
-func (s Scope) MountBuildAs(id any, name string, envFn func() (Env, bool), build func(b Build) Widget) (child Widget, dispose Cleanup) {
+func (s Scope) MountBuildAs(id any, name string, envFn func() (Env, bool), build func(b Build) Widget) (Widget, Cleanup) {
 	if build == nil {
 		panic("ggui: Scope.MountBuildAs requires a non-nil build")
 	}
+	var child Widget
+	var owner *reactive.Computation
+	var dispose Cleanup
 	reactive.WithOwner(s.owner, func() {
 		dispose = reactive.RootWith(id, name, func() {
-			owner := reactive.CurrentOwner()
+			owner = reactive.CurrentOwner()
 			child = normalizeChild(remembering(func() Widget {
 				return withBuild(owner, envFn, build)
 			}), "")
 		})
 	})
-	return child, dispose
+	return wrapMountedScope(child, owner, id), dispose
 }
 
 // Do returns an Action that calls fn without needing the UI capability.

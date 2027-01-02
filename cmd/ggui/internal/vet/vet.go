@@ -1,34 +1,6 @@
 // Package vet runs stdlib-only go/types-backed static checks for common ggui mistakes.
 //
-// Checks:
-//   - paintdirect: direct child.Paint(dst, ...) calls inside a Widget.Paint method
-//     instead of dst.Paint(child, ...).
-//   - snapshotread: signal.Get() called directly inside untracked builder closures
-//     (Component, Remount, If, ElseIf, Else, Each, EachKeyed, VirtualList,
-//     Reorderable, Switcher, List, NewApp, OpenWindow, View, ViewOf, ListBox,
-//     Tree, Col, Column) instead of a reactive scope.
-//   - offthread: signal.Set()/Update() or Store.Edit() called inside a goroutine
-//     (go func(){...}(), go worker(...), or go s.Set(...)) without marshaling back
-//     to the UI thread via a ggui Post(...) method or post callback.
-//   - ctxescape: turn-bound capability tokens (Build, Read, UI, Layout, Paint, Mount)
-//     escaping their synchronous turn directly or via escaping closures.
-//   - sourcefmt: Textf/Captionf/Titlef/Headingf/Monof/Sprintf capability args,
-//     argument count mismatches, and verb vs unwrapped Source[T]/expression types.
-//   - discardedwidget: expression statements calling fluent widget/entry builder
-//     constructors or value-type fluent setters whose returned value is discarded.
-//   - discardedfluent: expression statements discarding immutable value-fluent
-//     results on UI Entry/Overlay types/constructors, theme.Tokens/*theme.Theme,
-//     i18n.Message, ggui.Env, and ggui.Constraints/layout.Constraints.
-//   - misplacedrole: Expanded/Flexible/Flex/Shrinkable/Spacer (directly, via
-//     transparent ProxyWidget wrappers, or local FlexItem bindings) placed inside
-//     non-Flow containers instead of Row/Column.
-//   - missingname: ui.ButtonWith, ui.ToggleWith, ui.MenuWith, and
-//     ui.NavigationMenuLinkWith constructed without .Name/.BindName/.SetName
-//     or a naming wrapper (ui.Field, ui.FieldCard, ui.FormLabel(...).For(...),
-//     widget.Semantics).
-//   - selfchild: a builder run at mount (View, Reactive, Component, If, Each, ...)
-//     that returns or places the variable its own widget is assigned to, so the
-//     widget becomes its own child.
+// AllChecks describes each check in execution order.
 package vet
 
 import (
@@ -469,17 +441,34 @@ func analyzeSource(fset *token.FileSet, filename string, src []byte) ([]diagnost
 	return diags, nil
 }
 
+// CheckSpec describes one file check and how to run it.
+type CheckSpec struct {
+	Name    string
+	Summary string
+	Run     func(*fileContext, *[]diagnostic)
+}
+
+// AllChecks returns the checks in execution order.
+func AllChecks() []CheckSpec {
+	return []CheckSpec{
+		{"paintdirect", "direct child.Paint(dst, ...) instead of dst.Paint(child, ...)", checkPaintDirect},
+		{"unresolvedcolor", "unresolved EnvColor passed to a Canvas drawing method", checkUnresolvedColor},
+		{"snapshotread", "signal.Get() read directly inside untracked builder closures", checkSnapshotRead},
+		{"offthread", "signal.Set()/Update() or Store.Edit() inside a goroutine without Post(...)", checkOffThread},
+		{"ctxescape", "turn-bound tokens (Build, Read, UI, Layout, Paint, Mount) escaping", checkCtxEscape},
+		{"sourcefmt", "Textf/Captionf/Titlef/Headingf/Monof/Sprintf args, count, or verb mismatch", checkSourceFmt},
+		{"discardedwidget", "discarded fluent widget builder or value-setter results", checkDiscardedWidget},
+		{"discardedfluent", "discarded immutable value-fluent results (Entry, Theme, i18n, Env, Constraints)", checkDiscardedFluent},
+		{"misplacedrole", "Expanded/Flexible/Flex/Shrinkable/Spacer outside Row/Column", checkMisplacedRole},
+		{"missingname", "ui.*With controls (ButtonWith, ToggleWith, MenuWith, NavigationMenuLinkWith) without Name/BindName", checkMissingName},
+		{"selfchild", "mount-time builders (View, Reactive, Component, If, Each, ...) returning the variable assigned to", checkSelfChild},
+	}
+}
+
 func runAllChecks(fc *fileContext, diags *[]diagnostic) {
-	checkPaintDirect(fc, diags)
-	checkSnapshotRead(fc, diags)
-	checkOffThread(fc, diags)
-	checkCtxEscape(fc, diags)
-	checkSourceFmt(fc, diags)
-	checkDiscardedWidget(fc, diags)
-	checkDiscardedFluent(fc, diags)
-	checkMisplacedRole(fc, diags)
-	checkMissingName(fc, diags)
-	checkSelfChild(fc, diags)
+	for _, check := range AllChecks() {
+		check.Run(fc, diags)
+	}
 }
 
 // checkPaintDirect flags calls like child.Paint(dst, ...) inside a Widget.Paint

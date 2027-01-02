@@ -6,15 +6,11 @@ import "github.com/ironpark/ggui/internal/platform/a11ybridge"
 
 func init() {
 	nativeUIABridge.Store(&nativeUIABridgeOps{
-		register:    a11ybridge.RegisterNativeUIAProvider,
+		register:    a11ybridge.RegisterNativeUIACookie,
+		revoke:      a11ybridge.RevokeNativeUIACookie,
+		publish:     a11ybridge.PublishNativeUIACookie,
 		update:      a11ybridge.UpdateNativeUIAClientState,
 		updateFocus: a11ybridge.UpdateNativeUIAFocus,
-		unregister: func(hwnd uintptr, id uint64) func() {
-			cookie := a11ybridge.RemoveNativeUIAProvider(hwnd, id)
-			if cookie == 0 {
-				return nil
-			}
-			return func() { a11ybridge.RevokeNativeUIACookie(cookie) }
-		},
+		unregister:  a11ybridge.RemoveNativeUIAProvider,
 	})
 }

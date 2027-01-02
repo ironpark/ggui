@@ -121,12 +121,12 @@ func TestNativeViewInAVisual(t *testing.T) {
 	}
 	c.want("attached", "attach 101")
 	h := c.host.h
-	h.view.nativePlace(nativePlacement{bounds: image.Rect(1, 1, 11, 21), clip: image.Rect(1, 3, 11, 21), scale: 1.5, visible: true})
+	h.applyPlace(c.view.at.Lease.l.gen, nativePlacement{bounds: image.Rect(1, 1, 11, 21), clip: image.Rect(1, 3, 11, 21), scale: 1.5, visible: true})
 	c.want("placed", "visual 101 (1,1)-(17,32) (1,4)-(17,32) true", "place", "commit")
 	if want := image.Rect(1, 1, 17, 32); c.view.p.Pixels != want {
 		t.Errorf("its pixels are %v, want %v", c.view.p.Pixels, want)
 	}
-	h.view.nativePlace(nativePlacement{bounds: image.Rect(1, 1, 11, 21), clip: image.Rect(1, 3, 11, 21), scale: 1.5})
+	h.applyPlace(c.view.at.Lease.l.gen, nativePlacement{bounds: image.Rect(1, 1, 11, 21), clip: image.Rect(1, 3, 11, 21), scale: 1.5})
 	c.want("not presentable", "visual 101 (1,1)-(17,32) (1,4)-(17,32) false", "place", "commit")
 
 	h.detachFrom(w)

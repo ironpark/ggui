@@ -58,11 +58,19 @@ type scrollerMeasureKey struct {
 	width            float64
 	scale, textScale float64
 	fontGen          uint64
-	theme            *theme.Theme
+	themeID          uint64
 	envText          ggui.TextStyle
 }
 
 const defaultMessageEstimate = 64.0
+
+// The slot and its group survive prepends, but leave with the message.
+type messageSlot struct {
+	ggui.SlotScope
+	id string
+}
+
+func (s *messageSlot) GroupKey() any { return s.id }
 
 // MessageScrollerWidget owns viewport behavior, never message storage or I/O.
 // Keep it alive across transcript updates. AutoScroll defaults to false; the
@@ -77,6 +85,7 @@ type MessageScrollerWidget struct {
 	hasSrcVer                                                     bool
 	rows                                                          []MessageEntry
 	idToIdx                                                       map[string]int
+	rowSlots                                                      map[string]*messageSlot // allocated on first measurement, retained across history prepends
 	extents                                                       sumtree.ExtentTree
 	rowMeasGen                                                    []uint32
 	rowH                                                          []float64 // -1 when unmeasured; mirrors extents measured sizes for O(1) reads
@@ -91,7 +100,6 @@ type MessageScrollerWidget struct {
 	opened, auto, following                                       bool
 	anchor                                                        string
 	rect                                                          ggui.Rect
-	theme                                                         *theme.Theme
 	env                                                           ggui.Env
 	duration                                                      time.Duration
 	animFrom, animTo                                              float64
@@ -133,6 +141,7 @@ func MessageScroller(items ggui.Readable[[]MessageEntry]) *MessageScrollerWidget
 	s := &MessageScrollerWidget{
 		source:    items,
 		idToIdx:   map[string]int{},
+		rowSlots:  map[string]*messageSlot{},
 		estHeight: defaultMessageEstimate,
 		height:    320,
 		gap:       -1,
@@ -172,7 +181,7 @@ type scrollEdgeGlyph struct {
 }
 
 func (g *scrollEdgeGlyph) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	g.env, g.ink = env, controlkit.ColorOr(env.Text().Color, t.Fg)
 	return cs.Constrain(ggui.Sz(t.IconSize, t.IconSize))
 }
@@ -438,6 +447,7 @@ func (s *MessageScrollerWidget) syncRows(gap float64) {
 		clear(s.rows)
 		s.rows = s.rows[:0]
 		clear(s.idToIdx)
+		s.removeGoneSlots()
 		s.rowMeasGen = s.rowMeasGen[:0]
 		s.rowH = s.rowH[:0]
 		s.extents.Reset(0, s.estHeight, gap)
@@ -587,6 +597,7 @@ func (s *MessageScrollerWidget) syncRows(gap float64) {
 		}
 		s.idToIdx[row.ID] = i
 	}
+	s.removeGoneSlots()
 	if cap(s.rows) < n {
 		s.rows = make([]MessageEntry, n)
 	} else {
@@ -612,15 +623,33 @@ func (s *MessageScrollerWidget) syncRows(gap float64) {
 	}
 }
 
+// Only a removed ID loses its mounts. A row outside the layout window
+// may scroll back into view without another layout.
+func (s *MessageScrollerWidget) removeGoneSlots() {
+	for id, slot := range s.rowSlots {
+		if _, ok := s.idToIdx[id]; !ok {
+			ggui.EndParentLayoutIn(s.env, slot)
+			delete(s.rowSlots, id)
+		}
+	}
+}
+
 func (s *MessageScrollerWidget) overscan() float64 {
 	return max(s.viewport*0.5, 200.0)
 }
 
-func (s *MessageScrollerWidget) measureRow(i int, width float64, env ggui.Env, force bool) float64 {
+func (s *MessageScrollerWidget) measureRow(dst *ggui.Canvas, i int, force bool) float64 {
 	if !force && s.rowMeasGen[i] == s.measureGen {
 		return s.rowSize(i)
 	}
-	sz := ggui.MeasureWidget(s.rows[i].Content, ggui.Loose(ggui.Sz(width, ggui.Unbounded)), env)
+	row := s.rows[i]
+	slot := s.rowSlots[row.ID]
+	if slot == nil {
+		slot = &messageSlot{id: row.ID}
+		s.rowSlots[row.ID] = slot
+	}
+	defer ggui.EndParentLayoutIn(s.env, slot)
+	sz := dst.MeasureSlot(slot, 0, row.Content, ggui.Loose(ggui.Sz(s.laidWidth, ggui.Unbounded)), s.env)
 	if s.extents.MeasuredCount() == 0 && sz.H > 0 {
 		s.estHeight = clamp(sz.H, 16, 400)
 		s.extents.SetEstimateGap(s.estHeight, s.laidGap)
@@ -632,7 +661,7 @@ func (s *MessageScrollerWidget) measureRow(i int, width float64, env ggui.Env, f
 	return sz.H
 }
 
-func (s *MessageScrollerWidget) measureWindowAroundOffset(offset, width float64, env ggui.Env) {
+func (s *MessageScrollerWidget) measureWindowAroundOffset(offset float64) {
 	n := len(s.rows)
 	if n == 0 {
 		s.total = 0
@@ -650,13 +679,13 @@ func (s *MessageScrollerWidget) measureWindowAroundOffset(offset, width float64,
 	for i := startIdx; i < n && pos < scanBot; i++ {
 		estH := s.rowSize(i)
 		inView := pos+estH > offset && pos < visBot
-		h := s.measureRow(i, width, env, inView)
+		h := s.measureRow(nil, i, inView)
 		pos += h + gap
 	}
 	s.total = s.extents.Total()
 }
 
-func (s *MessageScrollerWidget) measureBottom(width float64, env ggui.Env) {
+func (s *MessageScrollerWidget) measureBottom() {
 	n := len(s.rows)
 	if n == 0 {
 		s.total = 0
@@ -667,7 +696,7 @@ func (s *MessageScrollerWidget) measureBottom(width float64, env ggui.Env) {
 	acc := 0.0
 	for i := n - 1; i >= 0 && acc < limitH; i-- {
 		inView := acc < s.viewport
-		h := s.measureRow(i, width, env, inView)
+		h := s.measureRow(nil, i, inView)
 		acc += h
 		if i > 0 {
 			acc += gap
@@ -679,7 +708,7 @@ func (s *MessageScrollerWidget) measureBottom(width float64, env ggui.Env) {
 // measureAroundRow measures anchorIdx and enough neighbors above and below to
 // cover the viewport plus overscan when offset = start(anchorIdx) + anchorRel,
 // returning the updated start(anchorIdx).
-func (s *MessageScrollerWidget) measureAroundRow(anchorIdx int, anchorRel, width float64, env ggui.Env) float64 {
+func (s *MessageScrollerWidget) measureAroundRow(dst *ggui.Canvas, anchorIdx int, anchorRel float64) float64 {
 	n := len(s.rows)
 	if anchorIdx < 0 || anchorIdx >= n {
 		s.total = s.extents.Total()
@@ -687,7 +716,7 @@ func (s *MessageScrollerWidget) measureAroundRow(anchorIdx int, anchorRel, width
 	}
 	over := s.overscan()
 	gap := s.laidGap
-	ah := s.measureRow(anchorIdx, width, env, true)
+	ah := s.measureRow(dst, anchorIdx, true)
 
 	// Measure rows below anchorIdx covering viewport + overscan.
 	needBelow := max(0.0, anchorRel+s.viewport+over-ah)
@@ -697,7 +726,7 @@ func (s *MessageScrollerWidget) measureAroundRow(anchorIdx int, anchorRel, width
 		if i > anchorIdx+1 || ah > 0 {
 			acc += gap
 		}
-		h := s.measureRow(i, width, env, acc < visBelow)
+		h := s.measureRow(dst, i, acc < visBelow)
 		acc += h
 	}
 
@@ -706,7 +735,7 @@ func (s *MessageScrollerWidget) measureAroundRow(anchorIdx int, anchorRel, width
 	visAbove := max(0.0, -anchorRel)
 	acc = 0.0
 	for i := anchorIdx - 1; i >= 0 && acc < needAbove; i-- {
-		h := s.measureRow(i, width, env, acc < visAbove)
+		h := s.measureRow(dst, i, acc < visAbove)
 		acc += h + gap
 	}
 
@@ -721,11 +750,11 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 	if len(s.rows) > 0 {
 		lastOldID = s.rows[len(s.rows)-1].ID
 	}
-	s.theme, s.env, s.reduced = themeOf(env), env, env.ReducedMotion()
+	s.env, s.reduced = env, env.ReducedMotion()
+	t := theme.Of(env)
 	s.words = ui.StringsOf(env)
 	s.startButton.Name(s.words.ScrollToStart)
 	s.endButton.Name(s.words.ScrollToEnd)
-	t := s.theme
 	s.fadeLen, s.buttonInset = 3*t.Space, 2*t.Space
 	s.buttonIn, s.buttonOut = env.Motion(t.MotionSlow), env.Motion(2*t.MotionSlow)
 	size := c.Constrain(ggui.Sz(bounded(c.MaxW, 400), min(c.MaxH, s.height)))
@@ -734,7 +763,7 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 
 	gap := s.gap
 	if gap < 0 {
-		gap = 3 * s.theme.Space
+		gap = 3 * t.Space
 	}
 	if gap != s.laidGap {
 		s.laidGap = gap
@@ -747,8 +776,8 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 		width:     size.W,
 		scale:     ggui.CurrentScale(),
 		textScale: env.TextScale(),
-		fontGen:   ggui.InternalFontGeneration(widgetseal.Token{}),
-		theme:     s.theme,
+		fontGen:   ggui.FontGeneration(),
+		themeID:   t.ID(),
 		envText:   envText,
 	}
 	if s.measureGen == 0 || mk != s.measureKey {
@@ -764,12 +793,12 @@ func (s *MessageScrollerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Si
 		s.total = 0
 		s.offset = 0
 	} else if !s.opened {
-		s.open(size.W, env)
+		s.open()
 	} else {
-		s.keepPosition(saved, lastOldID, size.W, env)
+		s.keepPosition(saved, lastOldID)
 	}
 	if i := s.index(s.anchor); s.anchor != "" && i >= 0 {
-		s.measureRow(i, size.W, env, false)
+		s.measureRow(nil, i, false)
 		s.keepAnchorRoom()
 		if s.following {
 			s.offset = s.limit()
@@ -791,23 +820,23 @@ func (s *MessageScrollerWidget) keepAnchorRoom() {
 
 // open places the first nonempty transcript at the edge or the last anchor
 // Opening names, and follows the end if it opened there.
-func (s *MessageScrollerWidget) open(width float64, env ggui.Env) {
+func (s *MessageScrollerWidget) open() {
 	s.opened = true
 	n := len(s.rows)
 	switch s.opening {
 	case ScrollStart:
-		s.measureAroundRow(0, 0, width, env)
+		s.measureAroundRow(nil, 0, 0)
 		s.offset = 0
 	case ScrollLastAnchor:
 		if last := s.extents.MarkerBefore(n - 1); last >= 0 {
-			st := s.measureAroundRow(last, -s.margin, width, env)
+			st := s.measureAroundRow(nil, last, -s.margin)
 			s.offset = min(st-s.margin, s.limit())
 		} else {
-			s.measureBottom(width, env)
+			s.measureBottom()
 			s.offset = s.limit()
 		}
 	default:
-		s.measureBottom(width, env)
+		s.measureBottom()
 		s.offset = s.limit()
 	}
 	s.following = s.auto && s.limit()-s.offset <= s.threshold
@@ -816,7 +845,7 @@ func (s *MessageScrollerWidget) open(width float64, env ggui.Env) {
 // keepPosition holds the reader's place as the rows change: at the end
 // while following it, else on the row saved names. An anchor among the rows
 // added after lastOldID takes the place, a peek below the margin.
-func (s *MessageScrollerWidget) keepPosition(saved TranscriptPosition, lastOldID string, width float64, env ggui.Env) {
+func (s *MessageScrollerWidget) keepPosition(saved TranscriptPosition, lastOldID string) {
 	newAnchor := -1
 	if lastOldID != "" {
 		if lastOld := s.index(lastOldID); lastOld >= 0 {
@@ -827,36 +856,36 @@ func (s *MessageScrollerWidget) keepPosition(saved TranscriptPosition, lastOldID
 	}
 	if newAnchor >= 0 {
 		s.anchor = s.rows[newAnchor].ID
-		st := s.measureAroundRow(newAnchor, -(s.margin + s.peek), width, env)
+		st := s.measureAroundRow(nil, newAnchor, -(s.margin + s.peek))
 		s.offset = max(0, st-s.margin-s.peek)
 		s.following = s.auto
 		return
 	}
 	if s.following && s.auto {
-		s.measureBottom(width, env)
+		s.measureBottom()
 		s.offset = s.limit()
 		return
 	}
 	if s.restore != nil {
 		if ri := s.index(s.restore.MessageID); ri >= 0 {
-			s.measureAroundRow(ri, s.restore.Offset, width, env)
+			s.measureAroundRow(nil, ri, s.restore.Offset)
 			return
 		}
 	}
 	if s.pendingID != "" {
 		if pi := s.index(s.pendingID); pi >= 0 {
-			s.measureRow(pi, width, env, true)
+			s.measureRow(nil, pi, true)
 			off := s.target(pi, s.pendingAlign)
-			s.measureAroundRow(pi, off-s.rowStart(pi), width, env)
+			s.measureAroundRow(nil, pi, off-s.rowStart(pi))
 			return
 		}
 	}
 	if i := s.index(saved.MessageID); i >= 0 {
-		st := s.measureAroundRow(i, saved.Offset, width, env)
+		st := s.measureAroundRow(nil, i, saved.Offset)
 		s.offset = st + saved.Offset
 		return
 	}
-	s.measureWindowAroundOffset(s.offset, width, env)
+	s.measureWindowAroundOffset(s.offset)
 }
 
 func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -866,11 +895,11 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.ObserveInput(r, s.pause)
 	if dst == nil || dst.Image == nil {
 		// Before a move is aimed, which takes the rows' sizes.
-		s.measureAll()
+		s.measureAll(dst)
 	}
 	if s.restore != nil {
 		if i := s.index(s.restore.MessageID); i >= 0 {
-			st := s.measureAroundRow(i, s.restore.Offset, s.laidWidth, s.env)
+			st := s.measureAroundRow(dst, i, s.restore.Offset)
 			s.jump(st+s.restore.Offset, false)
 			s.following = s.restore.Following && s.auto
 			s.restore = nil
@@ -878,9 +907,9 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	if s.pendingID != "" {
 		if i := s.index(s.pendingID); i >= 0 {
-			s.measureRow(i, s.laidWidth, s.env, true)
+			s.measureRow(dst, i, true)
 			off := s.target(i, s.pendingAlign)
-			s.measureAroundRow(i, off-s.rowStart(i), s.laidWidth, s.env)
+			s.measureAroundRow(dst, i, off-s.rowStart(i))
 			s.jump(s.target(i, s.pendingAlign), true)
 			// The layout may have followed the end since the message was
 			// asked for, as the first one does.
@@ -932,7 +961,7 @@ func (s *MessageScrollerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			s.onVisibility(s.Visibility())
 		}
 	}
-	s.inter.FocusRing(dst, r, 0, themeOrDefault(s.theme).Ring)
+	s.inter.FocusRing(dst, r, 0, theme.Of(s.env).Ring)
 }
 
 // paintRows paints the transcript's rows over rowsRect and notes in painting
@@ -960,13 +989,11 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 	first := s.rowAtOffset(s.offset)
 	gap := s.laidGap
 	if dst != nil && dst.Image != nil {
-		if first >= n {
-			return
-		}
 		pos := s.rowStart(first)
-		for i := first; i < n; i++ {
+		i := first
+		for ; i < n; i++ {
 			if !s.laid[i] {
-				s.measureRow(i, s.laidWidth, s.env, true)
+				s.measureRow(dst, i, true)
 				s.total = s.extents.Total()
 			}
 			h := s.rowSize(i)
@@ -976,8 +1003,13 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 			}
 			row := s.rows[i]
 			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
-			dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
+			s.paintRow(dst, row, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
 			pos += h + gap
+		}
+		if slot, ok := dst.PressedGroup().(*messageSlot); ok && s.rowSlots[slot.id] == slot {
+			if j := s.index(slot.id); j < first || j >= i {
+				dst.PreservePressedGroup(slot)
+			}
 		}
 		return
 	}
@@ -990,15 +1022,20 @@ func (s *MessageScrollerWidget) paintRows(dst *ggui.Canvas) {
 		if i >= first && y < r.Size.H {
 			v.VisibleMessageIDs = append(v.VisibleMessageIDs, row.ID)
 		}
-		dst.Paint(row.Content, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
+		s.paintRow(dst, row, ggui.Rct(r.Origin.Add(ggui.Pt(0.0, y)), ggui.Sz(r.Size.W, h)))
 		pos += h + gap
 	}
+}
+
+func (s *MessageScrollerWidget) paintRow(dst *ggui.Canvas, row MessageEntry, r ggui.Rect) {
+	slot := s.rowSlots[row.ID]
+	dst.Group(slot, func() { dst.PaintSlot(slot, 0, row.Content, r) })
 }
 
 // measureAll measures the rows the layout left out, for a paint that emits
 // them all. The reader's place and the ends of a move under way stay on the
 // rows they are on as those change size.
-func (s *MessageScrollerWidget) measureAll() {
+func (s *MessageScrollerWidget) measureAll(dst *ggui.Canvas) {
 	if !slices.Contains(s.laid, false) {
 		return
 	}
@@ -1010,7 +1047,7 @@ func (s *MessageScrollerWidget) measureAll() {
 		into[p] = *v - s.rowStart(on[p])
 	}
 	for i := range s.rows {
-		s.measureRow(i, s.laidWidth, s.env, !s.laid[i])
+		s.measureRow(dst, i, !s.laid[i])
 	}
 	s.total = s.extents.Total()
 	s.keepAnchorRoom()

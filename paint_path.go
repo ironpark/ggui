@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/ggui/internal/framestats"
 	"github.com/ironpark/ggui/internal/render"
 	"github.com/ironpark/ggui/internal/shape"
+	"github.com/ironpark/ggui/internal/xutil"
 )
 
 type strokeMaskKey struct {
@@ -192,14 +193,14 @@ func isZeroAlpha(col color.Color) bool {
 
 // FillPath fills a closed outline, honoring the canvas clip and device scale.
 func (c *Canvas) FillPath(path *Path, col color.Color) {
-	if c == nil || c.Image == nil || path == nil || col == nil || isZeroAlpha(col) {
+	if c == nil || skipPaintColor(col) || path == nil {
 		return
 	}
 	if c.needsCover() {
 		c.noteCover(path.Bounds(), col)
 	}
 	c.drewPath(path, 0)
-	if c.Image.Bounds().Empty() || path.outline.Empty() {
+	if c.Image == nil || c.Image.Bounds().Empty() || path.outline.Empty() {
 		return
 	}
 	if b := path.Bounds(); b.Empty() || !c.overlaps(b, 0) {
@@ -229,6 +230,16 @@ type StrokeStyle struct {
 	Cap   LineCap
 }
 
+// A finite logical width can still overflow the vector renderer's float32
+// device width. Skip it before recording coverage or building a stroke mask.
+func (c *Canvas) validStrokeWidth(w float64) bool {
+	if xutil.NonNegFinite(w) <= 0 {
+		return false
+	}
+	px := c.px(w)
+	return px > 0 && px <= math.MaxFloat32
+}
+
 func strokeCapAndReach(s StrokeStyle) (vector.LineCap, float64) {
 	switch s.Cap {
 	case CapRound:
@@ -249,18 +260,16 @@ func (c *Canvas) StrokePath(path *Path, width float64, col color.Color) {
 
 // StrokePathStyle is StrokePath with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyle(path *Path, s StrokeStyle, col color.Color) {
-	if c == nil || path == nil || col == nil || !(s.Width > 0) || !isFinite(s.Width) || isZeroAlpha(col) {
+	checkPaintColor(col)
+	if c == nil || path == nil || !c.validStrokeWidth(s.Width) || col == nil || isZeroAlpha(col) {
 		return
 	}
 	lineCap, reach := strokeCapAndReach(s)
 	if !path.outline.Empty() {
 		c.noteLoopCover(path.Bounds().Grow(reach), col)
 	}
-	if c.Image == nil {
-		return
-	}
 	c.drewPath(path, reach)
-	if c.Image.Bounds().Empty() || path.outline.Empty() {
+	if c.Image == nil || c.Image.Bounds().Empty() || path.outline.Empty() {
 		return
 	}
 	if !c.overlaps(path.Bounds(), reach) {
@@ -279,11 +288,12 @@ func (c *Canvas) StrokePathAt(path *Path, origin Point, width float64, col color
 
 // StrokePathStyleAt is StrokePathAt with the line's ends capped as s says.
 func (c *Canvas) StrokePathStyleAt(path *Path, origin Point, s StrokeStyle, col color.Color) {
-	if c == nil || path == nil || col == nil || !(s.Width > 0) || isZeroAlpha(col) {
+	checkPaintColor(col)
+	if c == nil || path == nil || !c.validStrokeWidth(s.Width) || col == nil || isZeroAlpha(col) {
 		return
 	}
 	scale := c.Scale()
-	if !isFinite(origin.X) || !isFinite(origin.Y) || !isFinite(s.Width) || !isFinite(scale) || !(scale > 0) {
+	if !isFinite(origin.X) || !isFinite(origin.Y) || !isFinite(scale) || !(scale > 0) {
 		return
 	}
 	lineCap, reach := strokeCapAndReach(s)
@@ -293,13 +303,10 @@ func (c *Canvas) StrokePathStyleAt(path *Path, origin Point, s StrokeStyle, col 
 	b := path.Bounds()
 	shifted := Rct(b.Origin.Add(origin), b.Size)
 	c.noteLoopCover(shifted.Grow(reach), col)
-	if c.Image == nil {
-		return
-	}
 	if c.fs().partial {
 		c.drew(shifted, reach)
 	}
-	if c.Image.Bounds().Empty() || !c.overlaps(shifted, reach) {
+	if c.Image == nil || c.Image.Bounds().Empty() || !c.overlaps(shifted, reach) {
 		return
 	}
 	if mask, off, ok := path.strokeCoverage(scale, s, lineCap, reach); ok {
@@ -334,7 +341,8 @@ func (c *Canvas) StrokePathStyleAt(path *Path, origin Point, s StrokeStyle, col 
 // artifacts. The mask is rebuilt only when geometry, bounds or device scale
 // changes.
 func (c *Canvas) FillPathGradient(path *Path, bounds Rect, top, bottom color.Color) {
-	if top == nil || bottom == nil {
+	skipTop, skipBottom := skipPaintColor(top), skipPaintColor(bottom)
+	if top == nil || bottom == nil || (skipTop && skipBottom) {
 		return
 	}
 	stops := [2]GradientStop{{Offset: 0, Color: top}, {Offset: 1, Color: bottom}}

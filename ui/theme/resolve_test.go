@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/widgetseal"
 )
 
 var brand = color.NRGBA{0x25, 0x63, 0xeb, 0xff}
@@ -208,26 +207,27 @@ func TestALiteralThemeDraws(t *testing.T) {
 	}
 }
 
-func TestInternalMenuBorrowsWithoutAllocating(t *testing.T) {
+func TestMenuOfDoesNotAllocate(t *testing.T) {
 	plain := Default()
 	inv := (Config{MenuColor: MenuColorInverted}).Light()
-	token := widgetseal.Borrow()
+	plainEnv := plain.Apply(ggui.Env{})
+	invEnv := inv.Apply(ggui.Env{})
 
-	if got := (*Theme)(nil).InternalMenu(token); got != defaultTheme() {
-		t.Fatal("nil InternalMenu did not return defaultTheme")
+	if got := MenuOf(ggui.Env{}); !got.Equal(defaultTheme()) {
+		t.Fatal("zero env MenuOf did not return defaultTheme")
 	}
-	if got := plain.InternalMenu(token); got != plain {
-		t.Fatal("plain InternalMenu did not borrow receiver")
+	if got := MenuOf(plainEnv); !got.Equal(plain) {
+		t.Fatal("plain MenuOf did not match plain theme")
 	}
-	if got := inv.InternalMenu(token); got != inv.menu || got == nil {
-		t.Fatal("inverted InternalMenu did not borrow internal menu theme")
+	if got := MenuOf(invEnv); inv.menu == nil || !got.Equal(inv.menu) {
+		t.Fatal("inverted MenuOf did not match internal menu theme")
 	}
-	for name, th := range map[string]*Theme{"nil": nil, "plain": plain, "inverted": inv} {
+	for name, env := range map[string]ggui.Env{"zero": {}, "plain": plainEnv, "inverted": invEnv} {
 		allocs := testing.AllocsPerRun(100, func() {
-			_ = th.InternalMenu(token)
+			_ = MenuOf(env)
 		})
 		if allocs != 0 {
-			t.Fatalf("InternalMenu(%s) allocated %v allocs/op, want 0", name, allocs)
+			t.Fatalf("MenuOf(%s) allocated %v allocs/op, want 0", name, allocs)
 		}
 	}
 }

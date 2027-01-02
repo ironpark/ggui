@@ -420,6 +420,10 @@ func (t *TextInputWidget) CaptureDrag() bool { return !t.IsDisabled() }
 // HandlePointer implements PointerHandler: clicks place the caret, drags
 // and repeated clicks select, and the wheel scrolls a multiline editor.
 func (t *TextInputWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		t.clicks = textedit.Clicks{}
+		return true
+	}
 	if t.IsDisabled() {
 		return false
 	}
@@ -574,6 +578,9 @@ func (h textInputThumb) HandlePointer(ev ggui.PointerEvent) bool {
 		return t.thumbGrab(ev)
 	case ggui.PointerDrag:
 		return t.thumbDrag(ev)
+	case ggui.PointerCancel:
+		t.thumbDragging, t.thumbHovered = false, false
+		return true
 	case ggui.PointerUp:
 		return t.thumbRelease(ev)
 	case ggui.PointerTap:

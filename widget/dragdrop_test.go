@@ -131,3 +131,101 @@ func TestReorderHandleResolvesFocusRingColor(t *testing.T) {
 		t.Fatalf("ReorderHandle themed EnvColor resolved to %v, want %v", h.ring, accent)
 	}
 }
+
+func TestDragPreviewMeasuresInOverlay(t *testing.T) {
+	t.Parallel()
+	var order []string
+	preview := ggui.FromFuncs(func(cs ggui.Constraints, e ggui.Env) ggui.Size {
+		ggui.StoreSlotStateIn(e, t, true)
+		order = append(order, "measure")
+		return cs.Max()
+	}, func(dst *ggui.Canvas, _ ggui.Rect) {
+		if _, ok := ggui.LoadSlotStateFrom[bool](dst, t); !ok {
+			t.Fatal("preview painted outside its measurement slot")
+		}
+		order = append(order, "preview")
+	})
+	source := DragSource(EmptyBox().Size(40, 20), "v").Preview(preview)
+	source.DragMoved(ggui.Pt(30, 10), ggui.Pt(5, 5))
+	sibling := ggui.FromFuncs(func(cs ggui.Constraints, _ ggui.Env) ggui.Size {
+		return cs.Constrain(ggui.Sz(40, 20))
+	}, func(*ggui.Canvas, ggui.Rect) { order = append(order, "sibling") })
+	p := ggui.NewProbe(Column(source, sibling), ggui.Sz(100, 100))
+	defer p.Close()
+	for range 2 {
+		order = order[:0]
+		p.Frame()
+		if !slices.Equal(order, []string{"sibling", "measure", "preview"}) {
+			t.Fatalf("drag preview order = %v", order)
+		}
+	}
+}
+
+func TestDragPreviewCustomKeepsItsMount(t *testing.T) {
+	t.Parallel()
+	var mounts, ended [2]int
+	custom := func(i int) ggui.Widget {
+		return ggui.Custom(func(m *ggui.Mount) *reorderMountProbe {
+			mounts[i]++
+			m.OnCleanup(func() { ended[i]++ })
+			return &reorderMountProbe{}
+		})
+	}
+	source := DragSource(custom(0), "v").Preview(custom(1))
+	root := ggui.Component(func(ggui.Build) ggui.Widget { return source })
+	p := ggui.NewProbe(root, ggui.Sz(100, 100))
+	defer p.Close()
+	p.Frame()
+	if mounts != [2]int{1, 0} {
+		t.Fatalf("mounts before dragging = %v", mounts)
+	}
+	source.DragMoved(ggui.Pt(30, 10), ggui.Pt(5, 5))
+	for range 3 {
+		p.Frame()
+	}
+	if mounts != [2]int{1, 1} || ended != [2]int{} {
+		t.Fatalf("source and preview mounts=%v cleanups=%v during one drag", mounts, ended)
+	}
+	rebuilt := DragSource(EmptyBox(), "v")
+	rebuilt.Adopt(source)
+	if !rebuilt.Dragging() || ended != [2]int{0, 1} {
+		t.Fatalf("after adoption: dragging=%t cleanups=%v", rebuilt.Dragging(), ended)
+	}
+	source.DragEnded(false)
+	p.Frame()
+	if mounts != [2]int{1, 1} || ended != [2]int{0, 1} {
+		t.Fatalf("drag replaced the source: mounts=%v cleanups=%v", mounts, ended)
+	}
+}
+
+func TestDragPreviewCustomCleanupAcrossRebuilds(t *testing.T) {
+	t.Parallel()
+	rebuild := ggui.State(0)
+	var mounts, cleanups int
+	root := ggui.View(rebuild, func(i int) ggui.Widget {
+		return DragSource(EmptyBox().Size(40, 20), i).Preview(ggui.Custom(func(m *ggui.Mount) *reorderMountProbe {
+			mounts++
+			m.OnCleanup(func() { cleanups++ })
+			return &reorderMountProbe{}
+		}))
+	})
+	p := ggui.NewProbe(root, ggui.Sz(100, 100))
+	defer p.Close()
+	for i := 1; i <= 20; i++ {
+		p.Press(ggui.Pt(5, 5))
+		p.Move(ggui.Pt(30, 10))
+		p.Frame()
+		if mounts != i || cleanups != i-1 {
+			t.Fatalf("during drag %d: mounts=%d cleanups=%d", i, mounts, cleanups)
+		}
+		p.Release(ggui.Pt(30, 10))
+		if cleanups != i {
+			t.Fatalf("after drag %d: cleanups=%d", i, cleanups)
+		}
+		p.Set(rebuild, i)
+		p.Frame()
+	}
+	if mounts != 20 || cleanups != 20 {
+		t.Fatalf("after 20 rebuilds: mounts=%d cleanups=%d", mounts, cleanups)
+	}
+}

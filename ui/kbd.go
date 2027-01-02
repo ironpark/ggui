@@ -4,6 +4,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/ui/internal/controlkit"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -31,12 +32,13 @@ var KbdInverseKey = ggui.NewEnvKey[bool]("kbd on an inverse surface")
 
 // Layout implements ggui.Widget.
 func (k *KbdWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	fill, ink := t.Muted, t.MutedFg
 	if inverse, _ := env.Get(KbdInverseKey); inverse {
 		fill, ink = fade(t.Bg, pick(controlkit.IsDark(t.Bg), .1, .2)), t.Bg
 	}
-	k.text.Style(t.Caption.Merge(t.Label)).Color(ink)
+	env = env.WithText(t.Caption.Merge(t.Label))
+	k.text.Color(ink)
 	// shadcn's h-5 min-w-5 px-1 rounded-sm: two and a half Spaces square at
 	// the least, and taller only when the text is scaled up.
 	side := t.Space * 2.5
@@ -75,7 +77,7 @@ func KbdGroup(children ...ggui.Widget) *KbdGroupWidget { return &KbdGroupWidget{
 
 // Layout implements ggui.Widget.
 func (g *KbdGroupWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	g.gap = themeOf(env).Space / 2
+	g.gap = theme.Of(env).Space / 2
 	g.rtl = env.Direction() == ggui.DirRTL
 	g.sizes = g.sizes[:0]
 	var w, h float64

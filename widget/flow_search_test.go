@@ -1,10 +1,12 @@
 package widget
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -164,7 +166,15 @@ func TestALongColumnWithChildrenItDidNotLayOutIsNotSearched(t *testing.T) {
 	p.Step(frameTime)
 	col.children, painted = children[:3], 0
 	reactive.Set(look, 1)
-	if fr := p.Step(frameTime); fr.Painted != ggui.FramePartial || painted != 3 {
-		t.Fatalf("a frame painted %v painted %d children, want the 3 there are in part", fr.Painted, painted)
+	if reactive.Debug {
+		defer func() {
+			msg := fmt.Sprint(recover())
+			if painted != 0 || !strings.Contains(msg, fmt.Sprintf("children=3, laid=%d", len(children))) {
+				t.Fatalf("painted %d children, diagnostic %q", painted, msg)
+			}
+		}()
+	}
+	if fr := p.Step(frameTime); fr.Painted != ggui.FramePartial || painted != 0 {
+		t.Fatalf("a frame painted %v painted %d children, want a partial frame with none", fr.Painted, painted)
 	}
 }

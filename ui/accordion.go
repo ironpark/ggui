@@ -73,7 +73,6 @@ type AccordionWidget struct {
 	active      int
 	focusHeader *accordionHeader
 	onChange    func([]string)
-	theme       *theme.Theme
 	sizes       []ggui.Size
 	heights     []float64
 	env         ggui.Env
@@ -219,13 +218,13 @@ func (a *AccordionWidget) Adopt(prev any) {
 // Layout implements ggui.Widget.
 func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	a.env, a.theme = env, themeOf(env)
+	a.env = env
 	a.laidOpen = append(a.laidOpen[:0], reactive.Get(a.open)...)
 	a.sizes = slices.Grow(a.sizes[:0], len(a.items))[:len(a.items)]
 	clear(a.sizes)
 	a.heights = slices.Grow(a.heights[:0], len(a.items))[:len(a.items)]
 	var width, height float64
-	t := a.theme
+	t := theme.Of(env)
 	chevron := t.IconSize + t.Space // the room the chevron takes beside a header
 	// One line of a header, which the chevron is centered on however many
 	// lines the header runs to.
@@ -253,8 +252,7 @@ func (a *AccordionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		fg := pick(item.disabled, t.Disabled(t.Fg), t.Fg)
 		room := ggui.Loose(ggui.Sz(max(c.MaxW-chevron, 0), ggui.Unbounded))
 		if h.text != nil {
-			h.text.Style(t.Label).Color(fg)
-			h.size = h.text.Layout(room, env)
+			h.size = h.text.Color(fg).Layout(room, env.WithText(t.Label))
 			h.room = room
 			h.fg = fg
 			h.linedReady = false
@@ -303,13 +301,12 @@ func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		a.focusHeader = nil
 	}
 	y := r.Origin.Y
-	t := themeOrDefault(a.theme)
-	cursor := controlCursor(t)
+	t := theme.Of(a.env)
 	for i, item := range a.items {
 		h := a.headers[i]
 		rect := ggui.Rct(ggui.Pt(r.Origin.X, y), ggui.Sz(r.Size.W, a.heights[i]))
 		h.at = rect
-		h.Hit(dst, rect, h, cursor)
+		hitPressable(&h.Interactive, dst, rect, h, &t)
 		top := y + t.BorderWidth + 1.25*t.Space // of the header's text
 		// The chevron sits level with the header's first line, as shadcn's
 		// items-start puts it, which shows once a title wraps.
@@ -321,14 +318,14 @@ func (a *AccordionWidget) paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		at := ggui.Rct(ggui.Pt(rect.Origin.X, top), h.size)
 		dst.Paint(face, at)
-		hover := controlkit.Ease(dst, t, h.Anchor(rect), disclosureHoverSlot, pick(h.Hovered && !item.disabled, 1.0, 0.0), a.env.Motion(t.MotionFast))
+		hover := controlkit.Ease(dst, &t, h.Anchor(rect), disclosureHoverSlot, pick(h.Hovered && !item.disabled, 1.0, 0.0), a.env.Motion(t.MotionFast))
 		if (hover > 0 || (h.Hovered && !item.disabled)) && h.text != nil {
 			a.ensureLined(h)
 		}
 		if hover > 0 && h.text != nil {
 			a.underline(dst, h, at, hover)
 		}
-		FocusRing(dst, &h.Interactive, Ring{Theme: t, Rect: rect, Radius: t.Radius, Color: t.Ring, Motion: a.env.Motion(t.MotionFast)})
+		focusRing(dst, &h.Interactive, &t, rect, t.Radius, t.Ring, a.env.Motion(t.MotionFast))
 		y += a.heights[i]
 		controlkit.PaintDisclosure(dst, item.content, controlkit.Disclosure{At: ggui.Pt(r.Origin.X, y), Width: r.Size.W, Size: a.sizes[i], Progress: h.progress, Open: h.open})
 		y += (a.sizes[i].H + 1.25*t.Space) * h.progress
@@ -346,13 +343,12 @@ func (a *AccordionWidget) ensureLined(h *accordionHeader) {
 	if h.lined == nil {
 		h.lined = widget.RichText(widget.Span(a.items[h.index].title).Underline())
 	}
-	t := themeOrDefault(a.theme)
+	t := theme.Of(a.env)
 	fg := h.fg
 	if fg == nil {
 		fg = pick(a.items[h.index].disabled, t.Disabled(t.Fg), t.Fg)
 	}
-	h.lined.Style(t.Label).Color(fg)
-	h.linedSize = h.lined.Layout(h.room, a.env)
+	h.linedSize = h.lined.Color(fg).Layout(h.room, a.env.WithText(t.Label))
 	h.linedReady = true
 }
 
@@ -368,7 +364,7 @@ func (a *AccordionWidget) underline(dst *ggui.Canvas, h *accordionHeader, r ggui
 	// what summing fractional advances twice can differ by.
 	same := math.Abs(h.linedSize.W-h.size.W) < .01 && math.Abs(h.linedSize.H-h.size.H) < .01
 	if !ok || a.line <= 0 || !same {
-		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-1), ggui.Sz(r.Size.W, 1)), fade(themeOrDefault(a.theme).Fg, hover))
+		dst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+r.Size.H-1), ggui.Sz(r.Size.W, 1)), fade(theme.Of(a.env).Fg, hover))
 		return
 	}
 	lines := int(max(1, math.Round(h.size.H/a.line)))

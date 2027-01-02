@@ -68,6 +68,7 @@ type nativeTarget struct {
 
 // nativePlacement is where a view is, in the window's logical coordinates.
 type nativePlacement struct {
+	gen    uint64          // lease checked by applyPlace, carried across main-thread dispatch
 	bounds image.Rectangle // the whole view; content is laid out at this size
 	// pixels is the slot's own size in device pixels: an image of that size
 	// is drawn pixel for pixel, wherever the slot lies. It is not bounds
@@ -783,6 +784,7 @@ func (h *nativeHost) applyPlace(gen uint64, p nativePlacement) {
 	if !h.liveGen(gen) {
 		return
 	}
+	p.gen = gen
 	h.view.nativePlace(p)
 }
 

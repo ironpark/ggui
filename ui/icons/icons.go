@@ -124,7 +124,7 @@ func Resolve(env ggui.Env, fallback Set, role Role) *SVG {
 			return asset
 		}
 	}
-	if themed, ok := theme.InternalOf(env, widgetseal.Borrow()).Get(SetKey); ok && themed != nil {
+	if themed, ok := theme.Of(env).Get(SetKey); ok && themed != nil {
 		if asset := themed.Resolve(role); asset != nil {
 			return asset
 		}
@@ -220,7 +220,7 @@ func (w *Widget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	w.inherit = env.Text().Color
 	if w.inherit == nil {
-		w.inherit = theme.InternalOf(env, widgetseal.Borrow()).Fg
+		w.inherit = theme.Of(env).Fg
 	}
 	w.inherit = ggui.ResolveColor(w.inherit, env)
 	w.resolveInk()
@@ -239,7 +239,7 @@ func (w *Widget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	col := w.ink
 	if col == nil { // painted before any Layout
-		col = ggui.ResolveColor(colorOr(w.color, theme.InternalOf(w.env, widgetseal.Borrow()).Fg), w.env)
+		col = ggui.ResolveColor(colorOr(w.color, theme.Of(w.env).Fg), w.env)
 	}
 	side := min(w.size, r.Size.W, r.Size.H)
 	at := ggui.Rct(r.Origin.Add(ggui.Pt((r.Size.W-side)/2, (r.Size.H-side)/2)), ggui.Sz(side, side))

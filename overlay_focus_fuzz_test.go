@@ -40,7 +40,7 @@ func newFuzzFocusable(state *fuzzFocusable) Widget {
 					state.pressed = true
 					state.pressCnt++
 					return true
-				case PointerUp:
+				case PointerUp, PointerCancel:
 					if state.pressed {
 						state.pressed = false
 						state.relCnt++

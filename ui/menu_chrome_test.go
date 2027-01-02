@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/layout"
 	"github.com/ironpark/ggui/ui/theme"
 )
@@ -33,19 +32,19 @@ func TestMenuChromeZeroAllocs(t *testing.T) {
 
 	cases := []struct {
 		name string
-		th   *theme.Theme
+		env  ggui.Env
 	}{
-		{"default", themeOf(defaultEnv)},
-		{"dark", themeOf(darkEnv)},
-		{"inverted", themeOf(invertedEnv)},
-		{"nil", nil},
+		{"default", defaultEnv},
+		{"dark", darkEnv},
+		{"inverted", invertedEnv},
+		{"zero", ggui.Env{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Warm up BoxWidget decoration/extra slices and theme.Fade cache.
-			m.chrome(tc.th)
+			m.chrome(tc.env)
 			allocs := testing.AllocsPerRun(100, func() {
-				_ = m.chrome(tc.th)
+				_ = m.chrome(tc.env)
 			})
 			if allocs != 0 {
 				t.Fatalf("MenuWidget.chrome(%s) allocated %v allocs/op, want 0", tc.name, allocs)
@@ -63,19 +62,18 @@ func TestMenuChromeAppliesMenuThemeWithoutMutatingSource(t *testing.T) {
 	menuBefore := light.Menu()
 
 	env := light.Apply(ggui.Env{})
-	borrowed := themeOf(env)
 
 	m := benchmarkMenuFixture()
-	panel := m.chrome(borrowed)
+	panel := m.chrome(env)
 	if panel != m.panel {
 		t.Fatal("chrome did not return the menu's panel")
 	}
-	if m.theme != borrowed {
-		t.Fatal("chrome did not retain the borrowed outer theme")
+	if got := theme.Of(m.env); !got.Equal(lightBefore) {
+		t.Fatal("chrome did not retain the outer theme env")
 	}
-	gotMenu := borrowed.InternalMenu(widgetseal.Borrow())
+	gotMenu := theme.MenuOf(env)
 	if !gotMenu.Equal(dark) || gotMenu.Popover != dark.Popover {
-		t.Fatalf("InternalMenu on inverted light theme got Popover=%v, want dark %v", gotMenu.Popover, dark.Popover)
+		t.Fatalf("MenuOf on inverted light theme got Popover=%v, want dark %v", gotMenu.Popover, dark.Popover)
 	}
 	// Non-fit dropdown takes menuTheme.MenuWidth when width is unset.
 	sz := panel.Layout(ggui.Loose(ggui.Sz(600, 400)), theme.MenuEnv(env))
@@ -87,47 +85,46 @@ func TestMenuChromeAppliesMenuThemeWithoutMutatingSource(t *testing.T) {
 		tk.MenuWidth = layout.Px(280)
 	})
 	wideEnv := wideTheme.Apply(ggui.Env{})
-	sz = m.chrome(themeOf(wideEnv)).Layout(ggui.Loose(ggui.Sz(600, 400)), wideEnv)
+	sz = m.chrome(wideEnv).Layout(ggui.Loose(ggui.Sz(600, 400)), wideEnv)
 	if sz.W != 280 {
 		t.Fatalf("derived MenuWidth panel width = %v, want 280", sz.W)
 	}
 	// Explicit MenuWidget.Width overrides theme.MenuWidth.
 	m.Width(312)
-	sz = m.chrome(borrowed).Layout(ggui.Loose(ggui.Sz(600, 400)), theme.MenuEnv(env))
+	sz = m.chrome(env).Layout(ggui.Loose(ggui.Sz(600, 400)), theme.MenuEnv(env))
 	if sz.W != 312 {
 		t.Fatalf("explicit Width panel width = %v, want 312", sz.W)
 	}
-	// nil theme falls back cleanly to Default without panicking.
-	mNil := benchmarkMenuFixture()
-	mNil.chrome(nil)
-	if mNil.theme == nil || !mNil.theme.Equal(theme.Default()) {
-		t.Fatal("chrome(nil) did not fall back to default theme")
+	// Zero env falls back cleanly to Default without panicking.
+	mZero := benchmarkMenuFixture()
+	mZero.chrome(ggui.Env{})
+	if got := theme.Of(mZero.env); !got.Equal(theme.Default()) {
+		t.Fatal("chrome(ggui.Env{}) did not fall back to default theme")
 	}
 	// Source themes and inverted menu must remain untouched.
-	if !light.Equal(lightBefore) || !borrowed.Equal(lightBefore) {
+	if !light.Equal(lightBefore) || !theme.Of(env).Equal(lightBefore) {
 		t.Fatal("chrome mutated the outer light theme")
 	}
-	if !light.Menu().Equal(menuBefore) || !borrowed.Menu().Equal(menuBefore) {
+	if !light.Menu().Equal(menuBefore) || !theme.MenuOf(env).Equal(menuBefore) {
 		t.Fatal("chrome mutated the inverted menu theme")
 	}
 	// Mutating a Menu() clone must not affect subsequent chrome calls.
-	mut := borrowed.Menu()
+	mut := theme.Of(env).Menu()
 	mut.Popover = color.NRGBA{0xff, 0, 0, 0xff}
 	mut.MenuWidth = 999
-	if got := borrowed.InternalMenu(widgetseal.Borrow()); got.Popover != dark.Popover || got.MenuWidth != dark.MenuWidth {
-		t.Fatal("mutating Menu() clone affected InternalMenu")
+	if got := theme.MenuOf(env); got.Popover != dark.Popover || got.MenuWidth != dark.MenuWidth {
+		t.Fatal("mutating Menu() clone affected MenuOf")
 	}
 }
 
 func BenchmarkMenuChromeDefault(b *testing.B) {
 	m := benchmarkMenuFixture()
 	env := theme.Default().Apply(ggui.Env{})
-	t := themeOf(env)
-	m.chrome(t)
+	m.chrome(env)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		m.chrome(t)
+		m.chrome(env)
 	}
 }
 
@@ -135,12 +132,11 @@ func BenchmarkMenuChromeInverted(b *testing.B) {
 	m := benchmarkMenuFixture()
 	inv := (theme.Config{MenuColor: theme.MenuColorInverted}).Light()
 	env := inv.Apply(ggui.Env{})
-	t := themeOf(env)
-	m.chrome(t)
+	m.chrome(env)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		m.chrome(t)
+		m.chrome(env)
 	}
 }
 

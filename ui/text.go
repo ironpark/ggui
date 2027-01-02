@@ -6,6 +6,17 @@ import (
 	"github.com/ironpark/ggui/widget"
 )
 
+// Keep this key private and unbound so Text always uses its fallback.
+var retainedTextKey = ggui.NewEnvKey[ggui.TextStyle]("retained text")
+
+// setTextStyle replaces the theme style of a retained Text measured by
+// a container. Unlike Style, StyleKey replaces its fallback in full, so
+// fields omitted by the next theme inherit again. For a direct Layout
+// call, pass env.WithText instead.
+func setTextStyle(text *widget.TextWidget, style ggui.TextStyle) *widget.TextWidget {
+	return text.StyleKey(retainedTextKey, style)
+}
+
 // The theme's named text styles, each applied to a Text built any of the
 // ways ggui builds one: from a string, a reader (Of) or a format (f).
 

@@ -103,10 +103,10 @@ func TestSelectKeyboardRowClearsTheScrollArrow(t *testing.T) {
 		}
 		last = f.Rect
 	}
-	th := s.theme
+	th := theme.Of(s.env)
 	edge := last.Origin.Y + last.Size.H + th.PanelPad.Bottom
-	if row.Empty() || row.Origin.Y+row.Size.H > edge-selectArrowHeight(th)+.5 {
-		t.Fatalf("the highlighted row %v runs under the down arrow, which starts at %v", row, edge-selectArrowHeight(th))
+	if row.Empty() || row.Origin.Y+row.Size.H > edge-selectArrowHeight(&th)+.5 {
+		t.Fatalf("the highlighted row %v runs under the down arrow, which starts at %v", row, edge-selectArrowHeight(&th))
 	}
 }
 

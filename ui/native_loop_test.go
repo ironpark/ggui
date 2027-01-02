@@ -653,6 +653,15 @@ func TestNativeLoopToastLoadingAndCountdownReachIdle(t *testing.T) {
 		t.Fatalf("countdown toast layers = %+v", latest)
 	}
 
+	// Updating the countdown must transfer its root and child together.
+	p.Window().Port().Post(func(u ggui.UI) {
+		notice.Update(u, ui.Toast("Uploaded", "Saved").Success().Duration(4*time.Second).Countdown())
+	})
+	fr = p.Step(16 * time.Millisecond)
+	if len(latest) != 2 || latest[0].ID != root.ID || latest[1].ID != bar.ID || latest[1].Parent != root.ID {
+		t.Fatalf("updated countdown changed layer IDs: %+v", latest)
+	}
+
 	// 4. Advancing to expiry dismisses the toast and clears all motion layers.
 	fr = p.Step(fr.Wake.Sub(fr.At) + time.Millisecond)
 	if len(latest) != 0 || fr.Next || !fr.Wake.IsZero() {
@@ -703,5 +712,222 @@ func TestNativeLoopStackedLoadingToastsUseDistinctSpinnerIDs(t *testing.T) {
 	}
 	if latest[0].ID != firstID && latest[1].ID != firstID {
 		t.Fatalf("first toast lost its spinner ID %d: got %d and %d", firstID, latest[0].ID, latest[1].ID)
+	}
+}
+
+// The old widget moves away from its retained rect. A fresh widget at
+// that rect may take its ID only if the old widget hasn't submitted yet.
+func TestNativeLoopPlacementOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		makeWidget func() ggui.Widget
+		kind       ggui.MotionContentKind
+	}{
+		{"Spinner", func() ggui.Widget { return ui.Spinner().Size(80) }, ggui.MotionSprite},
+		{"Skeleton", func() ggui.Widget { return ui.Skeleton(80, 80) }, ggui.MotionRect},
+	} {
+		for _, oldFirst := range []bool{false, true} {
+			order := "prepend"
+			if oldFirst {
+				order = "reverse"
+			}
+			t.Run(tc.name+"/"+order, func(t *testing.T) {
+				a, b := tc.makeWidget(), tc.makeWidget()
+				two := ggui.State(false)
+				first := ggui.Rct(ggui.Pt(8, 8), ggui.Sz(80, 80))
+				second := ggui.Rct(ggui.Pt(104, 8), first.Size)
+				visits := 0
+				p := ggui.NewWindowProbe(func() ggui.Widget {
+					return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+						ggui.MeasureWidget(a, ggui.Tight(first.Size), env)
+						ggui.MeasureWidget(b, ggui.Tight(first.Size), env)
+						return c.Max()
+					}, func(dst *ggui.Canvas, _ ggui.Rect) {
+						visits++
+						switch {
+						case !reactive.Get(two):
+							dst.Paint(a, first)
+						case oldFirst:
+							dst.Paint(a, second)
+							dst.Paint(b, first)
+						default:
+							dst.Paint(b, first)
+							dst.Paint(a, second)
+						}
+					})
+				}, ggui.Sz(240, 140))
+				defer p.Close()
+				var layers []ggui.MotionLayer
+				p.SetMotionHook(func(ls []ggui.MotionLayer) bool {
+					layers = slices.Clone(ls)
+					return true
+				})
+				// NativeLoop uses an unversioned icon mask or a solid rect.
+				// Neither may become a pixel-less resident sprite after a move.
+				p.SetMotionSpriteResidency(func(id, ver uint64) bool {
+					t.Fatalf("unexpected residency query for (%d, %d)", id, ver)
+					return true
+				})
+				p.Step(0)
+				if len(layers) != 1 || layers[0].ID == 0 {
+					t.Fatalf("initial layers = %+v", layers)
+				}
+				initial := layers[0]
+				reactive.Set(two, true)
+				p.Step(16 * time.Millisecond)
+				if len(layers) != 2 || layers[0].ID != initial.ID || layers[1].ID == 0 || layers[1].ID == initial.ID {
+					t.Fatalf("initial ID %d, after move got %+v", initial.ID, layers)
+				}
+				atFirst, atSecond := layers[0], layers[1]
+				if oldFirst {
+					atFirst, atSecond = atSecond, atFirst
+				}
+				if atFirst.Frame != initial.Frame || atSecond.Frame.Min.X != int(second.Origin.X) {
+					t.Fatalf("unexpected placements: %v and %v", atFirst.Frame, atSecond.Frame)
+				}
+				for _, l := range layers {
+					c := l.Content
+					if c.Kind != tc.kind || c.SpriteVersion != 0 || c.SpriteID != initial.Content.SpriteID || (c.Sprite != nil) != (tc.kind == ggui.MotionSprite) {
+						t.Fatalf("unexpected native loop content after move: %+v", c)
+					}
+				}
+
+				// Damage both ends of b so the partial pass visits it twice.
+				visits = 0
+				p.Window().RepaintRect(ggui.Rct(ggui.Pt(12, 12), ggui.Sz(5, 5)))
+				p.Window().RepaintRect(ggui.Rct(ggui.Pt(72, 72), ggui.Sz(5, 5)))
+				fr := p.Step(16 * time.Millisecond)
+				if fr.Painted != ggui.FramePartial || visits != 2 || len(layers) != 2 {
+					t.Fatalf("multi-damage: paint=%v visits=%d layers=%d", fr.Painted, visits, len(layers))
+				}
+				for _, want := range []ggui.MotionLayer{atFirst, atSecond} {
+					if !slices.ContainsFunc(layers, func(l ggui.MotionLayer) bool {
+						return l.ID == want.ID && l.Frame == want.Frame
+					}) {
+						t.Fatalf("partial paint lost loop %d at %v: %+v", want.ID, want.Frame, layers)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A previous owner paints at a new rect before the replacement. Exercise
+// both ways that first paint can finish without an accepted group.
+func TestNativeLoopReverseMoveAfterRefusal(t *testing.T) {
+	for _, reason := range []string{"covered", "transparent"} {
+		t.Run(reason, func(t *testing.T) {
+			a, b := ui.Spinner().Size(32), ui.Spinner().Size(32)
+			first := ggui.Rct(ggui.Pt(8, 8), ggui.Sz(32, 32))
+			second := ggui.Rct(ggui.Pt(72, 8), first.Size)
+			moved, cover := false, false
+			visits := 0
+			p := ggui.NewWindowProbe(func() ggui.Widget {
+				return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+					ggui.MeasureWidget(a, ggui.Tight(first.Size), env)
+					ggui.MeasureWidget(b, ggui.Tight(first.Size), env)
+					return c.Max()
+				}, func(dst *ggui.Canvas, _ ggui.Rect) {
+					visits++
+					if moved {
+						dst.Paint(a, second)
+						dst.Paint(b, first)
+					} else {
+						dst.Paint(a, first)
+					}
+					if cover {
+						dst.FillRect(first, color.Black)
+					}
+				})
+			}, ggui.Sz(160, 80))
+			defer p.Close()
+			var layers []ggui.MotionLayer
+			p.SetMotionHook(func(ls []ggui.MotionLayer) bool {
+				layers = slices.Clone(ls)
+				return true
+			})
+			step := func() {
+				visits = 0
+				p.Window().Repaint()
+				p.Step(16 * time.Millisecond)
+			}
+			step()
+			if len(layers) != 1 {
+				t.Fatalf("initial layers = %d", len(layers))
+			}
+			initial := layers[0]
+			if reason == "covered" {
+				cover = true
+				step()
+				if visits != 2 || len(layers) != 0 {
+					t.Fatalf("cover retry: visits=%d layers=%d", visits, len(layers))
+				}
+				cover = false
+			} else {
+				a.Color(color.Transparent)
+			}
+			moved = true
+			step()
+			if len(layers) != 1 || layers[0].Frame != initial.Frame {
+				t.Fatalf("only the replacement should offload: %+v", layers)
+			}
+			replacement := layers[0].ID
+			// Coverage reserves the old ID for a. Transparent tint creates no
+			// watch, so b can take the ID and a must drop its retained alias.
+			if (replacement == initial.ID) != (reason == "transparent") {
+				t.Fatalf("initial ID=%d replacement=%d", initial.ID, replacement)
+			}
+			a.Color(color.Black)
+			step()
+			if len(layers) != 2 || layers[1].ID != replacement || layers[1].Frame != initial.Frame || layers[0].ID == replacement {
+				t.Fatalf("stationary widgets lost replacement ID %d: %+v", replacement, layers)
+			}
+			if reason == "covered" && layers[0].ID != initial.ID {
+				t.Fatalf("retry lost the original ID %d: %+v", initial.ID, layers)
+			}
+		})
+	}
+}
+
+func TestNativeLoopInputOTPAdoptAfterCaretSubmission(t *testing.T) {
+	code := ggui.State("")
+	a, b := ui.InputOTP(code, 4), ui.InputOTP(code, 4)
+	first := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(220, 60))
+	second := ggui.Rct(ggui.Pt(0, 80), first.Size)
+	moved := false
+	p := ggui.NewWindowProbe(func() ggui.Widget {
+		return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+			ggui.MeasureWidget(a, ggui.Tight(first.Size), env)
+			ggui.MeasureWidget(b, ggui.Tight(first.Size), env)
+			return c.Max()
+		}, func(dst *ggui.Canvas, _ ggui.Rect) {
+			if !moved {
+				dst.Paint(a, first)
+				return
+			}
+			dst.Paint(a, second)
+			// Registration at a's old rect adopts its focused editor and
+			// caret after a has already offloaded the caret at second.
+			dst.Paint(b, first)
+		})
+	}, ggui.Sz(240, 160))
+	defer p.Close()
+	var layers []ggui.MotionLayer
+	p.SetMotionHook(func(ls []ggui.MotionLayer) bool {
+		layers = slices.Clone(ls)
+		return true
+	})
+	p.Step(0)
+	p.Click(ggui.Pt(16, 16))
+	p.Step(16 * time.Millisecond)
+	if len(layers) != 1 {
+		t.Fatalf("initial focused caret layers=%d", len(layers))
+	}
+	initial := layers[0]
+	moved = true
+	p.Window().Repaint()
+	p.Step(16 * time.Millisecond)
+	if len(layers) != 2 || layers[0].ID != initial.ID || layers[0].Frame == initial.Frame || layers[1].ID == initial.ID || layers[1].Frame != initial.Frame {
+		t.Fatalf("adoption overwrote the first caret: initial=%+v after=%+v", initial, layers)
 	}
 }

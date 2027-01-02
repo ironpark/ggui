@@ -502,6 +502,19 @@ func band(cut int, length float32) (float32, bool) {
 	return 0, false
 }
 
+// OffloadSubmitted reports whether a placement claimed id in this paint pass.
+// Covered widgets register a watch even when painting their fallback, so
+// callers adopting retained offload IDs use this to avoid colliding with a
+// placement already submitted in the same pass.
+func (c *Canvas) OffloadSubmitted(id uint64) bool {
+	if c == nil || id == 0 {
+		return false
+	}
+	f := c.fs()
+	return offloadIndex(f.offloads, id) >= 0 ||
+		slices.ContainsFunc(f.loopWatches, func(w loopWatch) bool { return w.id == id })
+}
+
 func offloadIndex(groups []offloadGroup, id uint64) int {
 	for i := range groups {
 		if groups[i].id == id {

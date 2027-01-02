@@ -17,6 +17,41 @@ import (
 	"github.com/ironpark/ggui/internal/reactive"
 )
 
+func TestOffloadSubmissionTracksAcceptedGroupsPerPass(t *testing.T) {
+	c := Canvas{window: true, scale: 1}
+	f := c.fs()
+	f.offloadEnabled = true
+	f.logical = Sz(80, 80)
+	f.beginPass(nil)
+	r := Rct(Pt(8, 8), Sz(16, 16))
+	spec := OffloadSpec{ID: 1, Layers: []MotionLayer{{ID: 1}}}
+	submitted := func() bool { return c.OffloadSubmitted(spec.ID) }
+	if !c.Offload(Rct(Pt(100, 100), r.Size), spec) || submitted() {
+		t.Fatal("a fully clipped offload must not claim the ID")
+	}
+	if !c.Offload(r, spec) || !submitted() {
+		t.Fatal("the accepted group did not claim the ID")
+	}
+	// A second damage rect revisits this placement. Only the final
+	// group's callback should run if the pass is published.
+	spec.OnUploaded = func() { t.Fatal("discarded upload callback ran") }
+	c.Offload(r, spec)
+	uploads := 0
+	spec.OnUploaded = func() { uploads++ }
+	if !c.Offload(r, spec) || len(f.offloads) != 1 {
+		t.Fatal("damage revisit did not replace the same group")
+	}
+	var w Window
+	w.finishOffloads(f, image.Rectangle{}, offloadSink{set: func([]MotionLayer, MotionCommit) bool { return true }})
+	if uploads != 1 {
+		t.Fatalf("upload callbacks = %d, want 1", uploads)
+	}
+	f.beginPass(nil)
+	if submitted() {
+		t.Fatal("a prior pass still blocks transfer")
+	}
+}
+
 func TestOffloadReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -1832,5 +1867,43 @@ func TestOffloadStatsSkipDiscardedPassAndRejectedSink(t *testing.T) {
 	p.Step(16 * time.Millisecond)
 	if got := framestats.Read().Offloaded - before; got < 1 {
 		t.Fatalf("accepted pass incremented Offloaded by %d, want >= 1", got)
+	}
+}
+
+func TestOffloadCoveredWatchClaimsEndOnRetry(t *testing.T) {
+	c := Canvas{window: true, scale: 1}
+	f := c.fs()
+	f.offloadEnabled = true
+	f.logical = Sz(80, 80)
+	f.beginPass(nil)
+	f.coveredLoops = map[uint64]bool{1: true, 2: true}
+	r := Rct(Pt(8, 8), Sz(16, 16))
+	submit := func(id uint64) bool {
+		return c.Offload(r, OffloadSpec{ID: id, Layers: []MotionLayer{{ID: id}}})
+	}
+	if c.CanOffload(r, 1) || submit(2) || !submit(3) {
+		t.Fatal("expected two covered watches and one accepted group")
+	}
+	for _, id := range []uint64{1, 2, 3} {
+		if !c.OffloadSubmitted(id) {
+			t.Errorf("ID %d must be reserved until retry", id)
+		}
+	}
+	f.resetTreePass(&c, false)
+	clear(f.coveredLoops)
+	for _, id := range []uint64{1, 2, 3} {
+		if c.OffloadSubmitted(id) || !submit(id) {
+			t.Fatalf("retry could not reuse ID %d", id)
+		}
+	}
+	if len(f.offloads) != 3 {
+		t.Fatalf("retry retained %d groups, want 3", len(f.offloads))
+	}
+}
+
+func TestOffloadSubmissionWithoutCanvas(t *testing.T) {
+	var c *Canvas
+	if c.OffloadSubmitted(1) {
+		t.Fatal("nil canvas reported a submitted ID")
 	}
 }

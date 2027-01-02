@@ -58,7 +58,7 @@ type AttachmentWidget struct {
 	size                                 AttachmentSize
 	vertical                             bool
 	width                                float64
-	theme                                *theme.Theme
+	env                                  ggui.Env
 	reduced                              bool
 	motion                               time.Duration
 	current                              AttachmentState
@@ -209,17 +209,19 @@ type attachmentMeasure struct {
 
 func (a *AttachmentWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer a.props.Layout().EndLayout()
-	a.theme, a.reduced, a.current = themeOf(env), env.ReducedMotion(), a.uploadState()
+	a.env = env
+	t := theme.Of(env)
+	a.reduced, a.current = env.ReducedMotion(), a.uploadState()
 	a.words = ui.StringsOf(env)
-	a.motion = env.Motion(a.theme.MotionFast)
-	fontSize := a.layoutMetrics()
+	a.motion = env.Motion(t.MotionFast)
+	fontSize := a.layoutMetrics(&t)
 	// The title is the body font in medium weight; an error's description
 	// is the destructive color at 80%.
-	a.titleText.set(a.title, fontSize, a.theme.Fg)
+	a.titleText.set(a.title, fontSize, t.Fg)
 	a.titleText.text.Weight(ggui.WeightMedium)
-	descColor := a.theme.MutedFg
+	descColor := t.MutedFg
 	if a.current == AttachmentError {
-		descColor = fade(a.theme.Destructive, .8)
+		descColor = fade(t.Destructive, .8)
 	}
 	a.descriptionText.set(a.description, 12, descColor)
 	var m attachmentMeasure
@@ -243,7 +245,7 @@ func (a *AttachmentWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	}
 	a.textRect = ggui.Rct(at, ggui.Sz(m.textW, m.title.H))
 	a.descriptionRect = ggui.Rct(ggui.Pt(at.X, at.Y+m.title.H+2), ggui.Sz(m.textW, m.desc.H))
-	a.layoutMedia(env)
+	a.layoutMedia(env, &t)
 	if a.trigger != nil {
 		a.trigger.Sync()
 	}
@@ -255,15 +257,15 @@ func (a *AttachmentWidget) hasContent() bool { return a.title != "" || a.descrip
 
 // layoutMetrics sets the paddings, gap, radius and media side of the card's
 // size and returns the title's font size.
-func (a *AttachmentWidget) layoutMetrics() float64 {
+func (a *AttachmentWidget) layoutMetrics(t *theme.Theme) float64 {
 	a.padX, a.padY, a.gap, a.mediaSide = 10, 8, 8, 40
-	a.radius = a.theme.Chat.AttachmentRadius
+	a.radius = t.Chat.AttachmentRadius
 	fontSize := 14.0
 	switch a.size {
 	case AttachmentSmall:
 		a.padX, a.padY, a.gap, a.mediaSide, fontSize = 8, 6, 10, 32, 12
 	case AttachmentExtraSmall:
-		a.padX, a.padY, a.gap, a.radius, a.mediaSide, fontSize = 6, 4, 6, a.theme.Chat.AttachmentXSRadius, 28, 12
+		a.padX, a.padY, a.gap, a.radius, a.mediaSide, fontSize = 6, 4, 6, t.Chat.AttachmentXSRadius, 28, 12
 	}
 	if a.hasMedia() {
 		a.padX = a.padY
@@ -377,16 +379,16 @@ func (a *AttachmentWidget) placeHorizontal(m *attachmentMeasure) ggui.Point {
 
 // layoutMedia lays a media widget out in the media rect, in the
 // destructive color on an error.
-func (a *AttachmentWidget) layoutMedia(env ggui.Env) {
+func (a *AttachmentWidget) layoutMedia(env ggui.Env, t *theme.Theme) {
 	if a.media == nil {
 		return
 	}
 	if a.mediaView == nil {
 		a.mediaView = widget.Styled(widget.Center(a.media))
 	}
-	fg := a.theme.Fg
+	fg := t.Fg
 	if a.current == AttachmentError {
-		fg = a.theme.Destructive
+		fg = t.Destructive
 	}
 	a.mediaView.Color(fg)
 	a.mediaView.Layout(ggui.Tight(a.mediaRect.Size), env)
@@ -399,15 +401,17 @@ var attachmentHoverSlot = ggui.NewSlot[*ggui.Motion]("attachment hover")
 
 func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	state := a.current
-	t := themeOrDefault(a.theme)
+	t := theme.Of(a.env)
 	// The card surface, half the muted one under the pointer when the card
 	// opens something, inside the border, or the destructive color at 30%
 	// for an error.
 	fill, border := t.Card, t.Border
+	var cursor ggui.CursorShape
 	if a.trigger != nil {
 		// transition-colors: the hover surface eases in and out.
-		hover := controlkit.Ease(dst, t, a.trigger.Anchor(r), attachmentHoverSlot, pick(a.trigger.Hovered, 1.0, 0.0), a.motion)
+		hover := controlkit.Ease(dst, &t, a.trigger.Anchor(r), attachmentHoverSlot, pick(a.trigger.Hovered, 1.0, 0.0), a.motion)
 		fill = mix(fill, fade(t.Muted, .5), hover)
+		cursor = controlkit.ControlCursor(&t, ui.ControlCursorKey)
 	}
 	if state == AttachmentError {
 		border = fade(t.Destructive, .3)
@@ -418,25 +422,33 @@ func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	} else {
 		dst.StrokeRoundRect(r, a.radius, t.BorderWidth, border)
 	}
+	borderWidth, ring, fg, mutedFg := t.BorderWidth, t.Ring, t.Fg, t.MutedFg
+	// shadcn's rounded-lg, rounded-md for the extra small size, and a tenth
+	// of the destructive color for an error.
+	mediaRadius := pick(a.size == AttachmentExtraSmall, t.RadiusSm, t.Radius)
+	mediaBg := t.Muted
+	if state == AttachmentError {
+		mediaBg = fade(t.Destructive, .1)
+	}
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: a.title, Description: attachmentState(a.words, state)}, func(dst *ggui.Canvas) {
 		// Register the full-card trigger before painting the independent actions.
 		if a.trigger != nil {
-			a.trigger.Hit(dst, r, a.trigger, ggui.CursorShapePointer)
+			a.trigger.Hit(dst, r, a.trigger, cursor)
 			// shadcn's focus-within:ring-1 ring-ring/50: a 1px ring just
 			// outside the border, which stays as it is.
 			if tr := &a.trigger.Interactive; tr.Focused && tr.FocusVisible {
-				dst.StrokeRoundRect(r.Grow(t.BorderWidth/2), a.radius+t.BorderWidth/2, t.BorderWidth, fade(t.Ring, .5))
+				dst.StrokeRoundRect(r.Grow(borderWidth/2), a.radius+borderWidth/2, borderWidth, fade(ring, .5))
 			}
 		}
 		inner := dst.Clip(r)
-		a.paintMedia(inner, translated(a.mediaRect, r.Origin), state)
+		a.paintMedia(inner, translated(a.mediaRect, r.Origin), state, mediaRadius, mediaBg)
 		titleRect := translated(a.textRect, r.Origin)
 		a.titleText.Paint(inner, titleRect)
 		if !a.reduced && (state == AttachmentUploading || state == AttachmentProcessing) && !inner.Visible(titleRect).Empty() {
 			// A moving highlight across the glyphs, rather than pulsing the
 			// whole card: from the foreground toward the muted one, which
 			// reads on the card surface whichever way the theme runs.
-			a.shimmer.paint(inner, a.titleText.text, titleRect, t.Fg, t.MutedFg, attachmentShimmerSlot, a.title)
+			a.shimmer.paint(inner, a.titleText.text, titleRect, fg, mutedFg, attachmentShimmerSlot, a.title)
 		} else {
 			a.shimmer.releaseSprite()
 		}
@@ -449,17 +461,9 @@ func (a *AttachmentWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	})
 }
 
-func (a *AttachmentWidget) paintMedia(dst *ggui.Canvas, r ggui.Rect, state AttachmentState) {
+func (a *AttachmentWidget) paintMedia(dst *ggui.Canvas, r ggui.Rect, state AttachmentState, radius float64, bg color.Color) {
 	if r.Empty() {
 		return
-	}
-	t := themeOrDefault(a.theme)
-	// shadcn's rounded-lg, rounded-md for the extra small size, and a tenth
-	// of the destructive color for an error.
-	radius := pick(a.size == AttachmentExtraSmall, t.RadiusSm, t.Radius)
-	bg := t.Muted
-	if state == AttachmentError {
-		bg = fade(t.Destructive, .1)
 	}
 	dst.FillRoundRect(r, radius, bg)
 	if a.image != nil {

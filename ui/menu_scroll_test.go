@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"testing"
 	"time"
@@ -305,22 +306,71 @@ func TestMenuDirectPopupShowRewindsScroll(t *testing.T) {
 	}
 }
 
-// The bar of a menu that scrolls is in the panel's padding, where it covers
-// no row.
+// The bar of a menu that scrolls is beside its rows: no point of a row is the
+// thumb's, whatever room the panel's padding has for it, and a thumb that
+// fits in the padding leaves the rows as wide as those of a menu that fits.
 func TestMenuScrollBarIsBesideTheRows(t *testing.T) {
-	var ran string
-	p, row := tallMenu(t, &ran)
-	first, _ := row("Row 0")
-	from := ggui.Pt(first.Rect.Origin.X+first.Rect.Size.W+2, first.Rect.Origin.Y+4)
-	p.Move(from)
-	p.Press(from)
-	p.Move(from.Add(ggui.Pt(0, 400)))
-	p.Release(from.Add(ggui.Pt(0, 400)))
-	if _, ok := row("Row 39"); !ok {
-		t.Fatal("a drag in the padding beside the rows does not scroll the menu")
-	}
-	if ran != "" {
-		t.Fatalf("the drag ran %q", ran)
+	for _, c := range []struct {
+		name  string
+		theme *theme.Theme
+		lane  float64
+	}{
+		{"the default theme", theme.Default(), 10},
+		{"no padding", func() *theme.Theme {
+			th := *theme.Default()
+			th.PanelPad = ggui.EdgeInsets{}
+			return &th
+		}(), 10},
+		{"a bar that fits the padding", func() *theme.Theme {
+			th := *theme.Default()
+			th.PanelPad = ggui.Insets(8)
+			return th.Set(ui.MenuStyleKey, ui.MenuStyle{Bar: ggui.ScrollStyle{Thickness: 4, HoverThickness: 4, Margin: 2}})
+		}(), 8},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ran := ""
+			open := func(n int) (*ggui.Probe, *ui.ContextMenuWidget, ggui.Rect) {
+				var rows []ui.MenuEntry
+				for i := range n {
+					name := fmt.Sprintf("Row %d", i)
+					rows = append(rows, ui.MenuItem(name, func(ggui.UI) { ran = name }))
+				}
+				menu := ui.ContextMenu(widget.EmptyBox().Size(400, 300), rows...)
+				p := ggui.NewProbe(theme.ProvideStatic(c.theme, ggui.Provide(ggui.ReducedMotionKey, true, menu)), ggui.Sz(400, 300))
+				t.Cleanup(p.Close)
+				p.ClickButton(ggui.Pt(20, 20), ggui.MouseButtonRight)
+				row, ok := p.FindSemantics(ggui.RoleMenuItem, "Row 0")
+				if !ok {
+					t.Fatal("the menu does not open at its first row")
+				}
+				return p, menu, row.Rect
+			}
+			right := func(r ggui.Rect) float64 { return r.Origin.X + r.Size.W }
+			_, _, short := open(3)
+			p, menu, row := open(40)
+			if got := right(menu.Popup().Rect()) - right(row); got != c.lane {
+				t.Fatalf("there are %v beside the rows, want %v", got, c.lane)
+			}
+			if row.Size.W != short.Size.W {
+				t.Fatalf("the rows are %v wide, those of a menu that fits %v", row.Size.W, short.Size.W)
+			}
+			beside := ggui.Pt(right(row)+2, row.Origin.Y+4)
+			p.Move(beside)
+			p.Press(beside)
+			p.Move(beside.Add(ggui.Pt(0, 400)))
+			p.Release(beside.Add(ggui.Pt(0, 400)))
+			if last, ok := p.FindSemantics(ggui.RoleMenuItem, "Row 39"); !ok || last.Rect.Origin.Y > 300 || ran != "" {
+				t.Fatalf("a drag beside the rows leaves the last at %v, and ran %q", last.Rect, ran)
+			}
+			p.Move(beside)
+			p.Press(beside.Add(ggui.Pt(0, 270)))
+			p.Move(beside.Add(ggui.Pt(0, -400)))
+			p.Release(beside.Add(ggui.Pt(0, -400)))
+			p.Click(ggui.Pt(right(row)-.5, row.Origin.Y+4))
+			if ran != "Row 0" {
+				t.Fatalf("a press on the end of the first row, beside the thumb, ran %q", ran)
+			}
+		})
 	}
 }
 
@@ -381,5 +431,133 @@ func TestMenuStyleRoomResetsOnThemeSwitchAndGuardsNonFinite(t *testing.T) {
 	p2.Frame()
 	if got := explicit.Popup().Rect(); math.IsNaN(got.Size.H) || math.IsInf(got.Size.H, 0) || got.Size.H <= 0 {
 		t.Fatalf("non-finite SpareHeight/CollisionPadding produced invalid rect %v", got)
+	}
+}
+
+// Every menu follows the room its theme gives it, and loses it with the theme.
+func TestMenuStyleRoomFollowsTheTheme(t *testing.T) {
+	rows := func(of string) (rows []ui.MenuEntry) {
+		for i := range 40 {
+			rows = append(rows, ui.MenuItem(fmt.Sprintf("%s %d", of, i), nil))
+		}
+		return rows
+	}
+	roomy := theme.Default().Set(ui.MenuStyleKey, ui.MenuStyle{Edge: 8, SpareHeight: 96})
+	for _, c := range []struct {
+		name string
+		make func() (ggui.Widget, *widget.PopupWidget)
+		open func(*ggui.Probe)
+	}{
+		{"ContextMenu", func() (ggui.Widget, *widget.PopupWidget) {
+			m := ui.ContextMenu(widget.EmptyBox().Size(400, 300), rows("Row")...)
+			return m, m.Popup()
+		}, func(p *ggui.Probe) { p.ClickButton(ggui.Pt(200, 290), ggui.MouseButtonRight) }},
+		{"Menu", func() (ggui.Widget, *widget.PopupWidget) {
+			m := ui.Menu("Open", rows("Row")...)
+			return widget.Column(m), m.Popup()
+		}, func(p *ggui.Probe) { p.Tap("Open") }},
+		{"Menubar", func() (ggui.Widget, *widget.PopupWidget) {
+			b := ui.Menubar(ui.Menu("Open", rows("Row")...))
+			return widget.Column(b), b.Popup()
+		}, func(p *ggui.Probe) { p.Tap("Open") }},
+	} {
+		w, popup := c.make()
+		th := ggui.State(roomy)
+		p := ggui.NewProbe(theme.Provide(th, ggui.Provide(ggui.ReducedMotionKey, true, w)), ggui.Sz(400, 300))
+		c.open(p)
+		p.Frame()
+		with := popup.Rect().Size.H
+		p.Do(ggui.SetTo(th, theme.Default()))
+		p.Frame()
+		without := popup.Rect().Size.H
+		p.Close()
+		if with != 204 || without < 240 {
+			t.Errorf("%s is %v high, want 204, and %v without the style, want all there is", c.name, with, without)
+		}
+	}
+
+	// A submenu, which stands on the window's edge with the height it has.
+	th := ggui.State(roomy)
+	menu := ui.ContextMenu(widget.EmptyBox().Size(400, 300), ui.Submenu("More", rows("Sub")...))
+	p := ggui.NewProbe(theme.Provide(th, ggui.Provide(ggui.ReducedMotionKey, true, menu)), ggui.Sz(400, 300))
+	defer p.Close()
+	p.ClickButton(ggui.Pt(20, 290), ggui.MouseButtonRight)
+	p.Key("Down", "Right")
+	p.Frame()
+	top := func() float64 {
+		n, ok := p.FindSemantics(ggui.RoleMenuItem, "Sub 0")
+		if !ok {
+			t.Fatal("the submenu does not show its first row")
+		}
+		return n.Rect.Origin.Y - theme.Default().PanelPad.Top
+	}
+	if got := top(); got != 300-8-204 {
+		t.Errorf("the submenu begins at %v, want 88", got)
+	}
+	p.Do(func(u ggui.UI) { u.Set(th, theme.Default()) })
+	p.Frame()
+	p.Frame()
+	if got := top(); got != widget.PopupCollisionPadding {
+		t.Errorf("without the style the submenu begins at %v, want 5", got)
+	}
+}
+
+// A MenuStyle's bar is the one around the menu in all it leaves unset, and in
+// what is no measure.
+func TestMenuStyleBarKeepsTheRestOfTheThemes(t *testing.T) {
+	lane := func(around, bar ggui.ScrollStyle) float64 {
+		th := *theme.Default()
+		th.PanelPad = ggui.Insets(1)
+		var rows []ui.MenuEntry
+		for i := range 40 {
+			rows = append(rows, ui.MenuItem(fmt.Sprintf("Row %d", i), nil))
+		}
+		menu := ui.ContextMenu(widget.EmptyBox().Size(400, 300), rows...)
+		p := ggui.NewProbe(theme.ProvideStatic(th.Set(ui.MenuStyleKey, ui.MenuStyle{Bar: bar}),
+			ggui.Provide(ggui.ScrollStyleKey, around, ggui.Provide(ggui.ReducedMotionKey, true, menu))), ggui.Sz(400, 300))
+		defer p.Close()
+		p.ClickButton(ggui.Pt(20, 20), ggui.MouseButtonRight)
+		row, _ := p.FindSemantics(ggui.RoleMenuItem, "Row 0")
+		panel := menu.Popup().Rect()
+		return panel.Origin.X + panel.Size.W - row.Rect.Origin.X - row.Rect.Size.W
+	}
+	around := ggui.ScrollStyle{Color: color.White, HoverColor: color.White, Thickness: 12, HoverThickness: 14, Margin: 3}
+	for _, c := range []struct {
+		name string
+		bar  ggui.ScrollStyle
+		want float64
+	}{
+		{"nothing", ggui.ScrollStyle{}, 20},
+		{"a color", ggui.ScrollStyle{Color: color.Black}, 20},
+		{"a thickness", ggui.ScrollStyle{Thickness: 6}, 13},
+		{"a margin", ggui.ScrollStyle{Margin: 1}, 16},
+		{"no numbers", ggui.ScrollStyle{Thickness: math.NaN(), HoverThickness: math.Inf(1), Margin: math.NaN()}, 20},
+	} {
+		if got := lane(around, c.bar); got != c.want {
+			t.Errorf("with %s set the bar takes %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A style that would leave a menu no height in a low window leaves it some.
+func TestMenuStyleSparesNoMoreThanThereIs(t *testing.T) {
+	th := theme.Default().Set(ui.MenuStyleKey, ui.MenuStyle{SpareHeight: 400})
+	ran := ""
+	var rows []ui.MenuEntry
+	for i := range 40 {
+		name := fmt.Sprintf("Row %d", i)
+		rows = append(rows, ui.MenuItem(name, func(ggui.UI) { ran = name }))
+	}
+	menu := ui.ContextMenu(widget.EmptyBox().Size(400, 300), rows...)
+	p := ggui.NewProbe(theme.ProvideStatic(th, ggui.Provide(ggui.ReducedMotionKey, true, menu)), ggui.Sz(400, 300))
+	defer p.Close()
+	p.ClickButton(ggui.Pt(20, 20), ggui.MouseButtonRight)
+	panel := menu.Popup().Rect()
+	if panel.Size.H != 75 {
+		t.Fatalf("the menu is %v high, want a quarter of the window", panel.Size.H)
+	}
+	p.Click(ggui.Pt(panel.Center().X, panel.Origin.Y+panel.Size.H+40))
+	if ran != "" || menu.Popup().IsOpen() {
+		t.Fatalf("a press under the menu ran %q", ran)
 	}
 }

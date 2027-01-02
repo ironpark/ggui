@@ -12,6 +12,7 @@ See [example conventions](README.md#start-here) before copying snippets.
 - [State, layout, and semantic actions](#state-layout-and-semantic-actions)
 - [Writes from the wrong goroutine](#writes-from-the-wrong-goroutine)
 - [Property tests and replay](#property-tests-and-replay)
+- [Local test loop](#local-test-loop)
 - [Pixels](#pixels)
 
 `Probe` drives layout and input without opening a window. It uses the app's frame
@@ -152,10 +153,11 @@ to exercise the same property with Go fuzzing. For lifecycle tests,
 `stateful.Run` compares each action against a reference model. Pass
 `stateful.Property(cfg)` to `homun.Fuzz` to reuse the model.
 
-Write each kind of action as a `stateful.Rule` (or `StaticRule` when its
-arguments do not depend on the model): `call` does it to the probe and
-returns what it saw, and `step` applies it to the model and checks that
-result. A precondition goes in `RuleOpts.Pre` rather than in the generator,
+Write each action as a `stateful.Rule`. Use `StaticRule` when the arguments
+are independent of the model and `NoArgRule` when there are none.
+`call` performs the action on the probe and returns what it saw.
+`step` applies the action to the model and checks the result.
+Put preconditions in `RuleOpts.Pre` or `WithNoArgPre`,
 so a step that shrinking has left pointing at a deleted row is skipped
 instead of rewritten into another action. Each rule is reported by name,
 `Space(0) -> ok`, in a failure and, under `HOMUN_STATS=1`, in the count
@@ -202,6 +204,78 @@ test once with `HOMUN_SAVE_CORPUS=1`: Homun replays the shrunk case to
 confirm it, then writes it to the package's `testdata/homun/`. CI sets
 `HOMUN_CORPUS_STRICT=1` to validate committed `testdata/homun/*.replay`
 files.
+
+### Preserve the choice schema of saved cases
+
+A replay token records the choices a property made. Splitting a stateful
+rule, reordering rules, or changing the order or range of draws can make an
+existing token replay a different sequence or fail strict validation.
+Keep the original rules and generators intact. To exercise a rare action
+more often, raise `homun.WithChecks`. If the new behavior needs different
+choices, give it a separate test function with its own property.
+
+For example, commit `85fbb8bb` kept row-gap drags in `CrossDrag` and raised
+`TestSelectionAreaStatefulHomun` from 80 to 160 checks. This kept both
+saved regressions replayable while covering `sa_row_gap_drag`. Verify the
+committed cases before submitting a change with
+
+```sh
+HOMUN_CORPUS_STRICT=1 go test -count=1 ./widget ./ui
+```
+
+### Explore and reproduce failures
+
+With the Homun v0.18.0 CLI, adaptive exploration uses UCB1 to allocate
+rounds across default, swarm and coverage-guided runs. Keep the report
+and reusable coverage seeds outside the checkout. The `-frontier-dir`
+flag sets `HOMUN_FRONTIER_DIR` for the tests and leaves the regression
+corpus in `testdata/homun` alone.
+
+```sh
+go install github.com/ironpark/homun/cmd/homun@v0.18.0
+out="$(mktemp -d)"
+homun explore -mode=adaptive -rounds=4 -p=2 -out="$out" \
+  -frontier-dir="$HOME/.cache/ggui/frontier" ./internal/reactive ./bvh ./region
+homun ui -explore="$out/report.json"
+```
+
+Use the matching package, test and token from a finding to export a Go
+test skeleton. For stateful tests, implement the listed steps and assert
+the invariant before committing the test.
+
+```sh
+homun replay -emit-go=TestRepro -pkg=./internal/reactive -run='^TestReactiveLifecycleStateful$' '<token>'
+```
+
+For scheduling tests, `-inject=sched` instruments synchronization points.
+Add `-inject-cover` for edge coverage and comparison feedback (CmpLog).
+Run the native race detector too. For disk crash regressions, instrument
+the package that performs the writes.
+
+```sh
+HOMUN_COVERAGE_GUIDED=1 homun test -inject=sched -inject-cover -- -count=1 -run 'SchedHomun$' ./internal/reactive
+go test -race -count=1 ./internal/reactive
+homun test -inject=os -- -count=1 ./internal/robustio ./internal/placement
+```
+
+## Local test loop
+
+Run `testimpact run` once on a clean checkout to build a local index,
+then repeat it after edits to run affected tests. Without a usable index
+on a dirty checkout, it runs the full suite. Use ggstaxx/tools v0.7.0
+from the module root, changing to `cmd/ggui` for CLI changes.
+
+```sh
+go install github.com/ggstaxx/tools/cmd/testimpact@v0.7.0 github.com/ggstaxx/tools/cmd/testfast@v0.7.0
+testimpact run
+testfast -failed -subtests
+testfast -failed
+testimpact check-config -audit -strict
+```
+
+The subtest run helps diagnose recorded failures. Rerun whole tests
+with `testfast -failed` to clear resolved failures. The strict audit
+flags high-confidence gaps in declared dependencies and process effects.
 
 ## Pixels
 

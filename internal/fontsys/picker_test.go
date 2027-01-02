@@ -8,7 +8,7 @@ import (
 )
 
 func TestPickerLooksInTheChainThenTheSystem(t *testing.T) {
-	t.Parallel()
+	serialFontConfig(t)
 	f := emojiChain(t)
 	p := f.Picker(400)
 	if p.Len() != 2 {
@@ -81,8 +81,7 @@ func TestPickersShareFontsAcrossGoroutines(t *testing.T) {
 }
 
 func TestPickerChainCacheInvalidationAndIsolation(t *testing.T) {
-	// Does not run in parallel because it asserts stability of package-global
-	// configGen across repeated Picker calls and mutates configGen below.
+	serialFontConfig(t)
 	f := mustLoad(t, goregular.TTF)
 	fb := mustLoad(t, goregular.TTF)
 	f.AddFallbacks(fb)

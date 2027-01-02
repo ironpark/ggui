@@ -196,10 +196,50 @@ the control; see [Dragging inside the app](#dragging-inside-the-app).
 `OnExit`, `OnHover` and `OnScroll`, and `.Cursor(shape)` sets the mouse
 cursor over it, the topmost region under the pointer that asks deciding
 (`CursorShapeDefault` asks for the arrow, over an I-beam beneath); `Tap(child, fn)` is the one-callback shortcut. A tap is a
-press and a release inside the same region, matched by `Rect`, so a tree
-rebuilt in between still completes it. The region that took a press captures
-the pointer: it gets `OnDrag` every frame until the release, wherever the
-cursor went, which is what a slider or a text selection needs.
+press and a release inside the same region. Capture follows the original
+handler first, then a matching hit ID. Without an ID, a new handler of the
+same concrete type can keep the gesture across a rebuild, even without
+`Adopt`, when its full window rectangle before clipping and its enclosing
+row keys stay the same. Fixed collections use the row index. A handler
+already present underneath cannot take it over. Non-comparable values,
+including functions, have only type and placement to distinguish them.
+Use unique keys when controls may move or replace one another.
+
+Pressable controls use the arrow by default. Set
+`th = th.Set(ui.ControlCursorKey, ggui.CursorShapePointer)` to show the hand
+on buttons, tappable cards, disclosure headers, selectable rows, calendar days,
+shortcut recorders, chat actions and chart selections. Links always show
+the hand, including actionable badges and items, breadcrumb links and
+`chat.Bubble(...).Link(...)`. Text fields keep the I-beam and resize handles
+keep their directional cursors. Sliders, empty charts, passive heatmaps,
+hover scroll strips and the backgrounds of hover cards, toasts and code
+blocks keep the arrow. Their child controls can set their own cursor.
+
+The region that took a press captures the pointer and gets `OnDrag` every frame until the release, wherever the
+cursor went, which is what a slider or a text selection needs. Clipping a
+region out of a scroll viewport preserves capture until it comes back.
+A retained virtual row also keeps a press in its descendants while the row
+is offscreen. Another row scrolled into its place cannot take that press.
+
+A captured handler, including a custom node's `Handlers.Pointer`, can receive
+`PointerCancel` instead of `PointerUp`. Clear pressed and drag state without
+committing. The late release of that button is discarded. `Pointer` runs
+neither `OnUp` nor `OnTap` on cancellation. Sliders skip `OnCommit` and
+keep their last value by default. A binding implementing `ggui.EditCanceler`
+can discard its preview in `CancelEdit`, as an audio playhead does.
+
+| End of capture | Event delivered |
+| --- | --- |
+| Region removed, hidden or made inert | `PointerCancel` |
+| Modal scrim blocks the press | `PointerCancel`, except for the press that opened it |
+| Window loses focus | `PointerCancel` |
+| Touch pan takes over | `PointerCancel` |
+| App drag starts | `PointerUp` without a tap |
+| Native menu opens | `PointerUp` without a tap |
+| Outbound file drag starts | `PointerUp` without a tap |
+
+A focus trap alone only affects keyboard focus. A press above a modal
+scrim, such as a submenu slider, still captures normally.
 
 `OnHover`, `OnEnter` and `OnExit` follow the pointer over the child and
 over anything painted inside it that takes the hover: the pointer moving
@@ -402,6 +442,15 @@ a text field's selection, a scrollbar's thumb, a `Resizable`'s divider, a
 carousel and a `Pointer` with `OnDrag` implement `DragCapturer`, and while
 `CaptureDrag` reports true the source never starts.
 
+A handler can separately implement `HoverIsolator` and return true from
+`IsolatesHover()` while it holds a drag. The hovered control and its
+ancestors stay hovered, the cursor follows the captured control, and other
+targets receive no moves or enters. Release or cancellation restores hover
+and the cursor at the current position, even if the pointer stays still.
+Sliders, menu sliders, range sliders, resize handles and scroll thumbs use
+this behavior. A `Pointer` with `OnDrag` or a custom node with `CaptureDrag`
+continues to hover potential drop targets.
+
 A source or a zone of your own is built on the same session. A widget that
 can be picked up registers `dst.HitDrag(r, d)` before painting what it
 wraps, whose regions stay on top and keep their clicks; `d` is a
@@ -563,6 +612,7 @@ registers as the row's, and before letting a row go asks
 or a touch being dragged, as of the last input dispatched. A row the user
 is typing in, or dragging, is then not disposed under them as it scrolls
 away. The group is compared as a map key: a pointer to the row's state.
+To keep a press across rebuilds, use a stable pointer or other stable comparable key for the group, or give the handler a `HitID`.
 
 ## Keeping interaction state across rebuilds
 

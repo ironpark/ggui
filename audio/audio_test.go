@@ -636,3 +636,60 @@ func TestLevelMeterVerticalLinearAndActiveGate(t *testing.T) {
 
 	p.AssertCleanClose(t)
 }
+
+func TestCanceledScrubResumesProgress(t *testing.T) {
+	for _, mode := range []string{"Slider", "Waveform"} {
+		for _, cause := range []string{"modal", "blur"} {
+			t.Run(mode+"/"+cause, func(t *testing.T) {
+				w := ggautest.NewWorld()
+				eng := w.Engine(ggau.Config{})
+				defer eng.Close()
+				clip := makeToneClip(t, 1, 2, 0.5)
+				var track *audio.Controller
+				p := ggui.NewWindowProbe(func() ggui.Widget {
+					return ggui.Component(func(b ggui.Build) ggui.Widget {
+						track = audio.NewController(b, eng, clip.Source())
+						if mode == "Slider" {
+							return ui.Slider(track.Progress(), 0, 1).Step(0).OnCommit(track.SeekProgress)
+						}
+						return audio.Waveform(nil).Controller(track).Clip(clip).Height(40)
+					})
+				}, ggui.Sz(300, 40))
+				defer p.Close()
+				p.Step(0)
+				do := func(fn ggui.Action) {
+					p.Window().Post(func() { ggui.RunAction(fn) })
+					p.Step(0)
+				}
+				progress := func() (v float64) {
+					do(func(u ggui.UI) { v = u.Peek(track.Progress()) })
+					return v
+				}
+				do(track.Play)
+				w.Advance(100 * time.Millisecond)
+				p.Step(100 * time.Millisecond)
+				at := ggui.Pt(225, 16)
+				p.Press(at)
+				p.Step(0)
+				if preview := progress(); preview < 0.65 {
+					t.Fatalf("scrub did not start: %f", preview)
+				}
+				if cause == "modal" {
+					do(func(u ggui.UI) {
+						u.Present(ggui.NewOverlay(ggui.OverlaySpec{Modal: true, Build: func(func()) ggui.Widget { return widget.Text("modal") }}))
+					})
+				} else {
+					p.SetFocused(false)
+				}
+				p.Release(at)
+				p.Step(0)
+				after := progress()
+				w.Advance(100 * time.Millisecond)
+				p.Step(100 * time.Millisecond)
+				if got := progress(); after > 0.15 || got <= after || got > 0.3 {
+					t.Fatalf("playhead after cancellation: %.2f -> %.2f", after, got)
+				}
+			})
+		}
+	}
+}

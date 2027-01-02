@@ -1,11 +1,17 @@
 package ui_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	"github.com/ironpark/ggui/ui/chart"
+	"github.com/ironpark/ggui/ui/chat"
 	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
@@ -120,5 +126,151 @@ func TestControlCursorInAnInvertedMenu(t *testing.T) {
 	p.Move(find(t, p, ggui.RoleButton, "Link").Center())
 	if got := p.Cursor(); got != ggui.CursorShapePointer {
 		t.Errorf("cursor = %v over a link button, want the hand", got)
+	}
+}
+
+// Inspect every declaration. A cursor may reach Hit, HitReach, HitCursor
+// or widget.Pointer through an alias, a helper or a field set during layout.
+func TestControlCursorExceptions(t *testing.T) {
+	t.Parallel()
+	type exception struct {
+		shape  string
+		count  int
+		reason string
+	}
+	const hand, arrow = "CursorShapePointer", "CursorShapeDefault"
+	allowed := map[string]exception{
+		"breadcrumb.go breadcrumbLink.Paint":               {hand, 1, "link to an ancestor page"},
+		"button.go ButtonWidget.Paint":                     {hand, 1, "ButtonLink variant"},
+		"menu.go menuTrigger.Paint":                        {hand, 1, "ButtonLink trigger"},
+		"navigationmenu.go NavigationMenuItemWidget.Paint": {hand, 1, "link without a panel"},
+		"card.go BadgeWidget.takeHover":                    {hand, 1, "an actionable badge has RoleLink"},
+		"item.go ItemWidget.Paint":                         {hand, 1, "an actionable item has RoleLink"},
+		"chat/bubble.go BubbleWidget.Paint":                {hand, 1, "Bubble.Link only"},
+		"chart/heatmap.go HeatmapWidget.Paint":             {arrow, 1, "passive or empty heatmap"},
+		"chart/paint.go chartCore.Paint":                   {arrow, 1, "no chart data to select"},
+		"codeblock.go CodeBlockWidget.Paint":               {arrow, 1, "empty viewport around selectable text"},
+		"hovercard.go HoverCardWidget.Paint":               {arrow, 1, "panel masks the cursor below"},
+		"toast.go toastOverlayWidget.Paint":                {arrow, 1, "toast surface behind its actions"},
+		"select_list.go selectScrollArrow.paint":           {arrow, 1, "hover scroll strip"},
+		"menu_item.go menuItemWidget.paintHighlight":       {arrow, 1, "draggable menu slider row"},
+		"slider.go SliderWidget.Paint":                     {arrow, 1, "draggable slider"},
+		"rangeslider.go RangeSliderWidget.Paint":           {arrow, 2, "draggable track and thumbs"},
+	}
+	fset := token.NewFileSet()
+	for file, f := range parseControlSources(t, fset, parser.SkipObjectResolution, false) {
+		for _, decl := range f.Decls {
+			var shapes []*ast.Ident
+			for n := range ast.Preorder(decl) {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == hand || id.Name == arrow) {
+					shapes = append(shapes, id)
+				}
+			}
+			if len(shapes) == 0 {
+				continue
+			}
+			key := filepath.ToSlash(file)
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				name := fn.Name.Name
+				if recv := receiverType(fn); recv != "" {
+					name = recv + "." + name
+				}
+				key += " " + name
+			}
+			ex := allowed[key]
+			for _, shape := range shapes {
+				if shape.Name != ex.shape || ex.count == 0 || ex.reason == "" {
+					t.Errorf("%s: %s hardcodes %s, use the control cursor or document an exception", fset.Position(shape.Pos()), key, shape)
+					continue
+				}
+				ex.count--
+			}
+			if ex.count != 0 {
+				t.Errorf("%s has %d unused cursor exceptions (%s)", key, ex.count, ex.reason)
+			}
+			delete(allowed, key)
+		}
+	}
+	for key, ex := range allowed {
+		t.Errorf("stale cursor exception for %s (%s)", key, ex.reason)
+	}
+}
+
+func TestControlCursorAcrossPackages(t *testing.T) {
+	t.Parallel()
+	for _, want := range []ggui.CursorShape{ggui.CursorShapeDefault, ggui.CursorShapePointer} {
+		th, mode := theme.Default(), "default"
+		if want == ggui.CursorShapePointer {
+			mode = "pointer"
+			th = th.Set(ui.ControlCursorKey, want)
+		}
+		rows := ggui.Const([]string{"First"})
+		key := func(s string) string { return s }
+		sidebar := func() *ui.SidebarWidget {
+			return ui.Sidebar(ggui.State("a"), ui.SidebarSection("Group").Collapsible().Open(true), ui.SidebarItem("a", "Alpha"))
+		}
+		question := func() *chat.QuestionnaireWidget {
+			return chat.Questionnaire(ggui.State(chat.QuestionAnswers{}), chat.Question{
+				Name: "size", Title: "Size", Choices: []chat.QuestionOption{{Value: "s", Label: "Small"}},
+			}).SubmitLabel("Send")
+		}
+		heat := func() *chart.HeatmapWidget {
+			return chart.Heatmap([]chart.HeatmapRow{{Label: "Row", Values: []float64{1}}}, []string{"A"}).Name("Heat")
+		}
+		for _, c := range []struct {
+			name   string
+			w      ggui.Widget
+			at     string
+			cursor ggui.CursorShape
+		}{
+			{"card", ui.Card(widget.Text("Body")).Name("Project").OnTap(func() {}), "Project", want},
+			{"disclosure", ui.Collapsible(ggui.State(false), "More", widget.Text("Body")), "More", want},
+			{"custom disclosure", ui.CollapsibleWith(ggui.State(false), widget.Text("Details"), widget.Text("Body")).Name("Details"), "Details", want},
+			{"tree", ui.Tree(rows, key, func(string) []string { return nil }, func(v ggui.Readable[string]) ggui.Widget { return widget.TextOf(v) }), "First", want},
+			{"table", ui.Table(rows, key, ui.TextCol("Name", key)).OnSelect(func(string) {}), "First", want},
+			{"sidebar section", sidebar(), "Group", want},
+			{"sidebar item", sidebar(), "Alpha", want},
+			{"day", ui.Calendar(ggui.State(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC))), "2026-06-15", want},
+			{"shortcut", ui.ShortcutInput(widget.Box(widget.Text("Record"))).Name("Record"), "Record", want},
+			{"checkbox", ui.Checkbox(ggui.State(false), "Check"), "Check", want},
+			{"attachment", chat.Attachment("file.txt", "Text").Trigger("Open", func() {}), "Open", want},
+			{"bubble action", chat.Bubble(widget.Text("Edit")).Action("Edit", func() {}), "Edit", want},
+			{"bubble link", chat.Bubble(widget.Text("Visit")).Link("Visit", func() {}), "Visit", ggui.CursorShapePointer},
+			{"choice", question(), "Small", want},
+			{"question button", question(), "Send", want},
+			{"trace", chat.Trace(chat.TraceStep{ID: "1", Title: "Run", Details: widget.Text("Detail")}), "Run", want},
+			{"chart", chart.Bar([]chart.Datum{{Label: "One", Values: map[string]float64{"a": 1}}}, chart.Config{{Key: "a"}}).Name("Bar"), "Bar", want},
+			{"empty chart", chart.Bar(nil, nil).Name("Bar"), "Bar", ggui.CursorShapeDefault},
+			{"empty heatmap", chart.Heatmap(nil, nil).Selectable(true).Name("Heat"), "Heat", ggui.CursorShapeDefault},
+			{"heatmap", heat().Selectable(true), "Heat", want},
+			{"passive heatmap", heat(), "Heat", ggui.CursorShapeDefault},
+		} {
+			t.Run(mode+"/"+c.name, func(t *testing.T) {
+				p := ggui.NewProbe(theme.ProvideStatic(th, widget.Padding(c.w, 20)), ggui.Sz(480, 500))
+				defer p.Close()
+				n, ok := p.FindText(c.at)
+				if !ok {
+					t.Fatalf("missing %q in %s", c.at, p.Semantics())
+				}
+				p.Move(n.Rect.Center())
+				if got := p.Cursor(); got != c.cursor {
+					t.Errorf("cursor at %q = %v, want %v", c.at, got, c.cursor)
+				}
+			})
+		}
+		t.Run(mode+"/menu slider", func(t *testing.T) {
+			menu := ui.Menu("Sound", ui.MenuItem("Mute", nil), ui.MenuSlider("Volume", ggui.State(50.), 0, 100))
+			p := ggui.NewProbe(theme.ProvideStatic(th, widget.Column(menu)), ggui.Sz(400, 300))
+			defer p.Close()
+			openMenu(p, "Sound")
+			p.Move(find(t, p, ggui.RoleMenuItem, "Mute").Center())
+			if got := p.Cursor(); got != want {
+				t.Errorf("cursor over menu action = %v, want %v", got, want)
+			}
+			p.Move(find(t, p, ggui.RoleSlider, "Volume").Center())
+			if got := p.Cursor(); got != ggui.CursorShapeDefault {
+				t.Errorf("cursor over menu slider = %v, want the arrow", got)
+			}
+		})
 	}
 }

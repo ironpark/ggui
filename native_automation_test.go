@@ -61,12 +61,18 @@ func TestNativeAutomationLifecycleAndWindowMoved(t *testing.T) {
 		updCalls   int
 	)
 	prev := nativeUIABridge.Swap(&nativeUIABridgeOps{
-		register: func(hwnd uintptr, id uint64, provider uintptr) bool {
+		register: func(provider uintptr) uint32 {
 			mu.Lock()
 			regCalls++
-			entries[id] = &uiaRec{hwnd: hwnd, provider: provider}
 			mu.Unlock()
-			return true
+			return uint32(provider)
+		},
+		revoke: func(uint32) {},
+		publish: func(hwnd uintptr, id uint64, cookie uint32) uint32 {
+			mu.Lock()
+			entries[id] = &uiaRec{hwnd: hwnd, provider: uintptr(cookie)}
+			mu.Unlock()
+			return 0
 		},
 		update: func(hwnd uintptr, id uint64, physClip image.Rectangle, physRegion []image.Rectangle, visible, focused bool) {
 			mu.Lock()
@@ -86,14 +92,14 @@ func TestNativeAutomationLifecycleAndWindowMoved(t *testing.T) {
 			}
 			mu.Unlock()
 		},
-		unregister: func(hwnd uintptr, id uint64) func() {
+		unregister: func(hwnd uintptr, id uint64) uint32 {
 			mu.Lock()
 			unregCalls++
 			if e := entries[id]; e != nil && e.hwnd == hwnd {
 				delete(entries, id)
 			}
 			mu.Unlock()
-			return nil
+			return 0
 		},
 	})
 	defer nativeUIABridge.Store(prev)
@@ -238,24 +244,30 @@ func TestNativeAutomationRetryAfterFailedRegisterAndNoReregisterOnCloseInPlace(t
 		unregCalls int
 	)
 	prev := nativeUIABridge.Swap(&nativeUIABridgeOps{
-		register: func(hwnd uintptr, id uint64, provider uintptr) bool {
+		register: func(provider uintptr) uint32 {
 			mu.Lock()
 			defer mu.Unlock()
 			regCalls++
 			if !allowReg {
-				return false
+				return 0
 			}
-			entries[id] = provider
-			return true
+			return uint32(provider)
+		},
+		revoke: func(uint32) {},
+		publish: func(hwnd uintptr, id uint64, cookie uint32) uint32 {
+			mu.Lock()
+			entries[id] = uintptr(cookie)
+			mu.Unlock()
+			return 0
 		},
 		update:      func(uintptr, uint64, image.Rectangle, []image.Rectangle, bool, bool) {},
 		updateFocus: func(uintptr, uint64, bool) {},
-		unregister: func(hwnd uintptr, id uint64) func() {
+		unregister: func(hwnd uintptr, id uint64) uint32 {
 			mu.Lock()
 			unregCalls++
 			delete(entries, id)
 			mu.Unlock()
-			return nil
+			return 0
 		},
 	})
 	defer nativeUIABridge.Store(prev)
@@ -316,4 +328,299 @@ func TestNativeAutomationRetryAfterFailedRegisterAndNoReregisterOnCloseInPlace(t
 		t.Fatalf("after Close inside visible Place: entries=%+v, want empty", entries)
 	}
 	mu.Unlock()
+}
+
+// The channel handshakes below serialize observations of the fake GIT and
+// registry, including the interval when a cookie has no registry entry yet.
+type automationRace struct {
+	t          *testing.T
+	h          *NativeHost
+	v          *fakeAutoView
+	cookies    map[uint32]uintptr
+	entries    map[uintptr]uint32
+	issued     uint32
+	clip       image.Rectangle
+	onRegister func()
+}
+
+func newAutomationRace(t *testing.T) *automationRace {
+	r := &automationRace{t: t, v: &fakeAutoView{}, cookies: make(map[uint32]uintptr), entries: make(map[uintptr]uint32)}
+	r.v.provider.Store(1)
+	r.h = NewNativeHost(r.v)
+	prev := nativeUIABridge.Swap(&nativeUIABridgeOps{
+		register: func(provider uintptr) uint32 {
+			r.issued++
+			cookie := r.issued
+			r.cookies[cookie] = provider
+			if r.onRegister != nil {
+				r.onRegister()
+			}
+			return cookie
+		},
+		revoke: func(cookie uint32) {
+			if _, ok := r.cookies[cookie]; !ok {
+				t.Errorf("revoked unknown cookie %d", cookie)
+			}
+			delete(r.cookies, cookie)
+		},
+		publish: func(hwnd uintptr, id uint64, cookie uint32) uint32 {
+			old := r.entries[hwnd]
+			r.entries[hwnd] = cookie
+			return old
+		},
+		unregister: func(hwnd uintptr, id uint64) uint32 {
+			old := r.entries[hwnd]
+			delete(r.entries, hwnd)
+			return old
+		},
+		update: func(_ uintptr, _ uint64, clip image.Rectangle, _ []image.Rectangle, _, _ bool) {
+			r.clip = clip
+		},
+	})
+	t.Cleanup(func() {
+		defer nativeUIABridge.Store(prev)
+		r.h.Close()
+		r.check(0, 0)
+	})
+	return r
+}
+
+func (r *automationRace) attach(w *Window, hwnd uintptr) uint64 {
+	r.t.Helper()
+	_, gen, _, ok := r.h.h.attach(w, nativeTarget{windowHandle: hwnd, scale: 1}, true)
+	if !ok {
+		r.t.Fatal("attach failed")
+	}
+	return gen
+}
+
+func (r *automationRace) check(hwnd uintptr, cookie uint32) {
+	r.t.Helper()
+	if cookie == 0 {
+		if len(r.entries) != 0 || len(r.cookies) != 0 {
+			r.t.Fatalf("leaked entries %v, cookies %v", r.entries, r.cookies)
+		}
+	} else if len(r.entries) != 1 || len(r.cookies) != 1 || r.entries[hwnd] != cookie || r.cookies[cookie] != r.v.provider.Load() {
+		r.t.Fatalf("entries %v, cookies %v, want only cookie %d on HWND %d", r.entries, r.cookies, cookie, hwnd)
+	}
+}
+
+// pauseAutomation stops run at its call to pause. The returned function
+// releases it and waits for the entire placement to finish.
+func pauseAutomation(t *testing.T, run func(pause func())) func() {
+	t.Helper()
+	entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		run(func() { close(entered); <-resume })
+	}()
+	finish := sync.OnceFunc(func() { close(resume); <-done })
+	t.Cleanup(finish)
+	select {
+	case <-entered:
+	case <-done:
+		t.Fatal("placement returned without reaching the pause")
+	}
+	return finish
+}
+
+func TestNativeAutomationDelayedPlaceAcrossWindows(t *testing.T) {
+	a, b := composedWindow(t), composedWindow(t)
+	r := newAutomationRace(t)
+	first := r.attach(a, 11)
+	p := nativePlacement{bounds: image.Rect(0, 0, 10, 10), clip: image.Rect(0, 0, 10, 10), visible: true, scale: 1}
+	r.h.h.applyPlace(first, p)
+	finish := pauseAutomation(t, func(pause func()) {
+		r.v.onPlace = func(NativePlacement) { pause() }
+		r.h.h.applyPlace(first, p)
+	})
+	r.v.onPlace = nil
+	second := r.attach(b, 22)
+	r.check(0, 0)
+	r.h.h.applyPlace(second, p)
+	r.check(22, 2)
+	third := r.attach(a, 11)
+	r.v.provider.Store(3)
+	next := p
+	next.clip = image.Rect(2, 2, 8, 8)
+	r.h.h.applyPlace(third, next)
+	// Delayed window-switch cleanup must not remove either a newer
+	// registration or the one belonging to the Attach doing the cleanup.
+	r.h.u.unregisterUIAGen(second - 1)
+	r.h.u.unregisterUIAGen(third - 1)
+	finish()
+	r.check(11, 3)
+	if r.clip != next.clip || r.h.u.uiaGen != third {
+		t.Fatalf("late Place changed clip or generation: %v, %d", r.clip, r.h.u.uiaGen)
+	}
+}
+
+func TestNativeAutomationDetachedPlaceSameHWND(t *testing.T) {
+	w := composedWindow(t)
+	r := newAutomationRace(t)
+	first := r.attach(w, 11)
+	p := nativePlacement{gen: first, visible: true}
+	r.h.h.applyPlace(first, p)
+	r.v.onPlace = func(NativePlacement) { t.Error("ended Place reached the view") }
+	finish := pauseAutomation(t, func(pause func()) {
+		// Already past applyPlace's liveGen check, awaiting dispatch.
+		pause()
+		r.h.h.view.nativePlace(p)
+	})
+	r.h.Detach()
+	finish()
+	r.check(0, 0)
+	if r.h.u.uiaEndedGen != first {
+		t.Fatalf("ended generation %d, want %d", r.h.u.uiaEndedGen, first)
+	}
+	r.v.onPlace = nil
+	second := r.attach(w, 11)
+	r.h.h.applyPlace(second, p)
+	r.h.u.unregisterUIAGen(first)
+	r.check(11, 2)
+	if r.h.u.uiaGen != second {
+		t.Fatalf("registered generation %d, want %d", r.h.u.uiaGen, second)
+	}
+}
+
+func TestNativeAutomationCloseDuringPlaceReleasesCookie(t *testing.T) {
+	w := composedWindow(t)
+	r := newAutomationRace(t)
+	gen := r.attach(w, 11)
+	p := nativePlacement{visible: true}
+	r.h.h.applyPlace(gen, p)
+	r.check(11, 1)
+	finish := pauseAutomation(t, func(pause func()) {
+		r.v.onPlace = func(NativePlacement) {
+			r.h.Close()
+			pause()
+		}
+		r.h.h.applyPlace(gen, p)
+	})
+	r.check(0, 0)
+	finish()
+	r.h.h.applyPlace(gen, p)
+	r.check(0, 0)
+	if r.issued != 1 || r.v.currentLease().Live() {
+		t.Fatal("Close inside Place allowed another registration or a live lease")
+	}
+}
+
+func TestNativeAutomationStaleRegistrationRevokesOnlyItsCookie(t *testing.T) {
+	for _, reattach := range []bool{true, false} {
+		name := "same lease"
+		if reattach {
+			name = "new lease on same HWND"
+		}
+		t.Run(name, func(t *testing.T) {
+			w := composedWindow(t)
+			r := newAutomationRace(t)
+			gen := r.attach(w, 11)
+			p := nativePlacement{visible: true}
+			finish := pauseAutomation(t, func(pause func()) {
+				r.onRegister = pause
+				r.h.h.applyPlace(gen, p)
+			})
+			r.onRegister = nil
+			if reattach {
+				r.h.Detach()
+				gen = r.attach(w, 11)
+			}
+			r.v.provider.Store(2)
+			r.h.h.applyPlace(gen, p)
+			finish()
+			r.check(11, 2)
+		})
+	}
+}
+
+func TestNativeAutomationSameHWNDReattachedBeforeDetachCleanup(t *testing.T) {
+	w := composedWindow(t)
+	r := newAutomationRace(t)
+	first := r.attach(w, 11)
+	p := nativePlacement{visible: true}
+	r.h.h.applyPlace(first, p)
+
+	// Split NativeHost.Detach where it releases the host lock. HWND and
+	// provider are unchanged, but the cookie belongs to the ended lease.
+	_, _, ended := r.h.h.endLeaseGen()
+	second := r.attach(w, 11)
+	r.h.h.applyPlace(second, p)
+	r.h.u.detachGen(ended)
+	r.check(11, 2)
+}
+
+func TestNativeAutomationCloseDuringRegistration(t *testing.T) {
+	w := composedWindow(t)
+	r := newAutomationRace(t)
+	gen := r.attach(w, 11)
+	r.onRegister = r.h.Close
+	r.h.h.applyPlace(gen, nativePlacement{visible: true})
+	r.check(0, 0)
+	if r.issued != 1 || r.h.u.uiaGen != 0 {
+		t.Fatalf("issued %d cookies, registered generation %d", r.issued, r.h.u.uiaGen)
+	}
+}
+
+// During a window transfer the new owner can claim the host while the old
+// window is between releasing its lease and calling nativeDetach.
+type failedTransferView struct {
+	NativeView
+	detachPrevious func()
+}
+
+func (v failedTransferView) Attach(NativeAttachment) error {
+	v.detachPrevious()
+	return errNoUnderlay
+}
+
+func TestNativeViewHideAfterFailedWindowTransfer(t *testing.T) {
+	c := newComposed(t)
+	a, b := composedWindow(t), composedWindow(t)
+	s := c.surface(1)
+	if !c.attach(a, 1) {
+		t.Fatal("initial Attach failed")
+	}
+	h := c.host.h
+	lease := c.view.at.Lease.l
+	h.applyPlace(lease.gen, nativePlacement{visible: true, bounds: image.Rect(0, 0, 10, 10), scale: 1})
+	if !c.view.p.Visible {
+		t.Fatal("view was not visible before the transfer")
+	}
+
+	// Split detachLease after it clears the owner. B fails before installing
+	// a replacement visual, with A's nativeDetach running during B's Attach.
+	if !h.endLeaseIf(lease) {
+		t.Fatal("first lease already ended")
+	}
+	c.host.u.v = failedTransferView{c.view, h.view.nativeDetach}
+	if _, _, _, ok := h.attach(b, nativeTarget{windowHandle: 2}, true); ok {
+		t.Fatal("second Attach unexpectedly succeeded")
+	}
+	h.applyHide()
+	if c.view.p.Visible || !c.view.p.Bounds.Empty() {
+		t.Errorf("A's hiding Place was lost: %+v", c.view.p)
+	}
+	if len(s.visuals) != 0 {
+		t.Errorf("A's visual survived the hiding Place: %v", s.visuals)
+	}
+}
+
+func TestNativeViewLateDetachPreservesReplacementVisual(t *testing.T) {
+	c := newComposed(t)
+	a, b := composedWindow(t), composedWindow(t)
+	c.surface(1)
+	s := c.surface(2)
+	h := c.host.h
+	if !c.attach(a, 1) || !h.endLeaseIf(c.view.at.Lease.l) || !c.attach(b, 2) {
+		t.Fatal("window transfer failed")
+	}
+
+	// This time B finished attaching before A's nativeDetach arrived.
+	// B may be temporarily hidden without giving up its visual.
+	h.view.nativeDetach()
+	h.applyPlace(c.view.at.Lease.l.gen, nativePlacement{bounds: image.Rect(0, 0, 10, 10), scale: 1})
+	if c.view.p.Bounds.Empty() || len(s.visuals) != 1 {
+		t.Fatalf("A's late Detach disturbed B: placement %+v, visuals %v", c.view.p, s.visuals)
+	}
 }

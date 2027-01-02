@@ -107,7 +107,7 @@ type portPost struct {
 
 func (r portPost) IsIndeterminate() bool { return r.accepted && r.runs == 0 && r.retired }
 
-func (h *portHarness) post(struct{}) portPost {
+func (h *portHarness) post() portPost {
 	// Never take the UI lock while acquiring the port or enqueueing work.
 	mount := h.current.Load()
 	r := portPost{generation: mount.generation}
@@ -122,7 +122,7 @@ func (h *portHarness) post(struct{}) portPost {
 	return r
 }
 
-func stepPost(m *portModel, _ struct{}, r portPost) error {
+func stepPost(m *portModel, r portPost) error {
 	switch {
 	case r.IsIndeterminate():
 	case !r.accepted && r.runs == 0 && r.retired && (m.generation > r.generation || m.generation == r.generation && !m.visible):
@@ -153,8 +153,8 @@ func (h *portHarness) setMounted(visible bool) int {
 	return key
 }
 
-func stepMounted(visible bool) func(*portModel, struct{}, int) error {
-	return func(m *portModel, _ struct{}, key int) error {
+func stepMounted(visible bool) func(*portModel, int) error {
+	return func(m *portModel, key int) error {
 		m.visible = visible
 		if visible {
 			m.generation++
@@ -203,16 +203,15 @@ func TestPortPostAndUnmountLinearizability(t *testing.T) {
 		}
 		return
 	}
-	none := gen.Const(struct{}{})
 	cfg := stateful.ParallelConfig[*portHarness, portModel]{
 		Config: stateful.Config[*portHarness, portModel]{
 			NewModel: func() portModel { return portModel{generation: 1, visible: true} },
 			NewSUT:   newPortHarness,
 			CloseSUT: (*portHarness).close,
 			Actions: []stateful.ActionSpec[*portHarness, portModel]{
-				stateful.StaticRule("post", 4, none, (*portHarness).post, stepPost),
-				stateful.StaticRule("remount", 2, none, func(h *portHarness, _ struct{}) int { return h.setMounted(true) }, stepMounted(true)),
-				stateful.StaticRule("unmount", 1, none, func(h *portHarness, _ struct{}) int { return h.setMounted(false) }, stepMounted(false)),
+				stateful.NoArgRule("post", 4, (*portHarness).post, stepPost),
+				stateful.NoArgRule("remount", 2, func(h *portHarness) int { return h.setMounted(true) }, stepMounted(true)),
+				stateful.NoArgRule("unmount", 1, func(h *portHarness) int { return h.setMounted(false) }, stepMounted(false)),
 			},
 		},
 		Workers:          3,

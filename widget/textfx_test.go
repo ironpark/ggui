@@ -80,6 +80,46 @@ func TestGradientEqual(t *testing.T) {
 	if !gn1.Equal(gn2) {
 		t.Fatal("NaN gradient angles should compare equal to avoid thrashing")
 	}
+	// LinearGradientTo, Repeat, and Offset equality and normalization.
+	to1 := ggui.LinearGradientTo(1, 1, ggui.Stops(red, blue)...)
+	to2 := ggui.LinearGradientTo(1, 1, ggui.Stops(red, blue)...)
+	if !to1.Equal(to2) {
+		t.Fatal("identical LinearGradientTo values should be equal")
+	}
+	if to1.Equal(ggui.LinearGradientTo(-1, 1, ggui.Stops(red, blue)...)) {
+		t.Fatal("different LinearGradientTo directions should not be equal")
+	}
+	if g1.Equal(ggui.LinearGradientTo(1, 0, ggui.Stops(red, blue)...)) {
+		t.Fatal("LinearGradient and LinearGradientTo should not be equal")
+	}
+	if !ggui.LinearGradientTo(math.NaN(), 1, ggui.Stops(red, blue)...).Equal(ggui.LinearGradientTo(math.NaN(), 1, ggui.Stops(red, blue)...)) {
+		t.Fatal("NaN LinearGradientTo directions should compare equal")
+	}
+	if g1.Repeat(100).Equal(g1) {
+		t.Fatal("repeating gradient should not equal non-repeating gradient")
+	}
+	if g1.Repeat(100).Equal(g1.Repeat(80)) {
+		t.Fatal("different repeat lengths should not be equal")
+	}
+	if !g1.Repeat(100).Repeat(0).Equal(g1) {
+		t.Fatal("Repeat(0) should clear repeating back to equal")
+	}
+	if g1.Offset(12).Equal(g1) {
+		t.Fatal("offset gradient should not equal unshifted gradient")
+	}
+	if g1.Offset(12).Equal(g1.Offset(24)) {
+		t.Fatal("different offsets should not be equal")
+	}
+	if !g1.Offset(12).Offset(0).Equal(g1) {
+		t.Fatal("Offset(0) should clear offset back to equal")
+	}
+	// Resolve preserves direction, repeat, and offset.
+	env := ggui.Env{}.With(keyA, color.Color(blue))
+	resolved := ggui.LinearGradientTo(1, 1, ggui.Stops(envA, red)...).Repeat(60).Offset(15).Resolve(env)
+	wantResolved := ggui.LinearGradientTo(1, 1, ggui.Stops(blue, red)...).Repeat(60).Offset(15)
+	if !resolved.Equal(wantResolved) {
+		t.Fatalf("Resolve did not preserve LinearGradientTo/Repeat/Offset: got %+v, want %+v", resolved, wantResolved)
+	}
 }
 
 func TestTextEffectsHeadlessLifecycleAndClearing(t *testing.T) {

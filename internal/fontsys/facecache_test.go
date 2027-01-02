@@ -18,6 +18,7 @@ func cachedFaces(f *Font) int {
 // a font holding the faces of the last few frames, not of every size it
 // ever drew at.
 func TestAnimatedSizesKeepTheFaceCacheBounded(t *testing.T) {
+	serialFontConfig(t)
 	f := emojiChain(t)
 	for i := range 100 { // what the first faces load once
 		f.Face(100+float64(i), 400, nil)
@@ -53,6 +54,7 @@ func TestAnimatedSizesKeepTheFaceCacheBounded(t *testing.T) {
 // frame that draws more sizes than the cache's floor makes none of them
 // twice.
 func TestAFrameKeepsEveryFaceItAsksFor(t *testing.T) {
+	serialFontConfig(t)
 	f := emojiChain(t)
 	text.AdvanceTick()
 	const n = 3 * faceCacheMin
@@ -79,6 +81,7 @@ func TestAFrameKeepsEveryFaceItAsksFor(t *testing.T) {
 // A face asked for again, in the same frame or any later one, is found
 // without allocating, over a working set the cache turns over.
 func TestSteadyFaceLookupsDoNotAllocate(t *testing.T) {
+	serialFontConfig(t)
 	f := emojiChain(t)
 	sizes := []float64{11, 12, 13, 14, 16, 18, 24, 32}
 	for _, s := range sizes {

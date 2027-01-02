@@ -18,7 +18,7 @@ type MarkerWidget struct {
 	view                  *widget.StyledWidget
 	variant               string
 	contentSize, iconSize ggui.Size
-	theme                 *theme.Theme
+	env                   ggui.Env
 }
 
 func Marker(content ggui.Widget) *MarkerWidget {
@@ -37,13 +37,14 @@ func (m *MarkerWidget) Border() *MarkerWidget {
 }
 func (m *MarkerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer m.props.Layout().EndLayout()
-	m.theme = themeOf(env)
-	m.view.Color(m.theme.MutedFg).Size(m.theme.Text.Size)
+	m.env = env
+	t := theme.Of(env)
+	m.view.Color(t.MutedFg).Size(t.Text.Size)
 	width := c.MaxW
 	m.iconSize = ggui.Size{}
 	if m.icon != nil {
-		m.iconSize = ggui.MeasureWidget(m.icon, ggui.Loose(ggui.Sz(m.theme.IconSize, m.theme.IconSize)), env.WithText(ggui.TextStyle{Color: m.theme.MutedFg}))
-		width = max(0, width-m.theme.IconSize-m.theme.Space)
+		m.iconSize = ggui.MeasureWidget(m.icon, ggui.Loose(ggui.Sz(t.IconSize, t.IconSize)), env.WithText(ggui.TextStyle{Color: t.MutedFg}))
+		width = max(0, width-t.IconSize-t.Space)
 	}
 	if m.variant == "separator" {
 		width = max(0, width-48)
@@ -56,7 +57,7 @@ func (m *MarkerWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	return c.Constrain(ggui.Sz(bounded(c.MaxW, m.contentSize.W+m.iconSize.W+pick(m.icon != nil, 8.0, 0.0)), h))
 }
 func (m *MarkerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t := themeOrDefault(m.theme)
+	border := theme.Of(m.env).Border
 	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleStatus}, func(dst *ggui.Canvas) {
 		height := r.Size.H - pick(m.variant == "border", 9.0, 0.0)
 		w := m.contentSize.W + pick(m.icon != nil, m.iconSize.W+8, 0.0)
@@ -64,8 +65,8 @@ func (m *MarkerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if m.variant == "separator" {
 			x += (r.Size.W - w) / 2
 			cy := r.Origin.Y + height/2
-			dst.StrokeLine(ggui.Pt(r.Origin.X, cy), ggui.Pt(max(r.Origin.X, x-12), cy), 1, t.Border)
-			dst.StrokeLine(ggui.Pt(min(r.Origin.X+r.Size.W, x+w+12), cy), ggui.Pt(r.Origin.X+r.Size.W, cy), 1, t.Border)
+			dst.StrokeLine(ggui.Pt(r.Origin.X, cy), ggui.Pt(max(r.Origin.X, x-12), cy), 1, border)
+			dst.StrokeLine(ggui.Pt(min(r.Origin.X+r.Size.W, x+w+12), cy), ggui.Pt(r.Origin.X+r.Size.W, cy), 1, border)
 		}
 		if m.icon != nil {
 			dst.Inert().Paint(m.icon, ggui.Rct(ggui.Pt(x, r.Origin.Y+(height-m.iconSize.H)/2), m.iconSize))
@@ -74,7 +75,7 @@ func (m *MarkerWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		dst.Paint(m.view, ggui.Rct(ggui.Pt(x, r.Origin.Y+(height-m.contentSize.H)/2), m.contentSize))
 		if m.variant == "border" {
 			y := r.Origin.Y + r.Size.H - .5
-			dst.StrokeLine(ggui.Pt(r.Origin.X, y), ggui.Pt(r.Origin.X+r.Size.W, y), 1, t.Border)
+			dst.StrokeLine(ggui.Pt(r.Origin.X, y), ggui.Pt(r.Origin.X+r.Size.W, y), 1, border)
 		}
 	})
 }

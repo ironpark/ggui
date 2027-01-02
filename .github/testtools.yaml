@@ -1,10 +1,11 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.5.0/schemas/testtools.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ggstaxx/tools/v0.7.0/schemas/testtools.schema.json
 # ggui repository configuration for github.com/ggstaxx/tools (testfast & testimpact).
 version: 1
 
 files:
   global:
     - .github/actions/setup-go/action.yml
+    - .github/actions/testfast-cache/action.yml
     - .github/workflows/ci.yml
     - .github/workflows/tia-index.yml
     - .github/test-shard.sh
@@ -15,7 +16,15 @@ files:
     - "**/*.md"
   default_ignore: true
 
+deps:
+  assets:
+    - match: ["Taskfile.yml", "keys_gen.go"]
+      packages: ["."]
+    - match: ["cmd/ggui/internal/vet/discardedfluent.go", "cmd/ggui/internal/vet/discardedwidget.go"]
+      packages: ["ui"]
+
 tests:
+  spot_percent: 5
   always_all:
     - cmd/ggviewer
     - dev/record
@@ -27,3 +36,4 @@ tests:
     - dev/record
     - dev/uitest
     - internal/pixeltest
+    - platform

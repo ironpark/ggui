@@ -28,7 +28,7 @@ func TestTooltipArrowReservesGapAndFollowsCollision(t *testing.T) {
 	if tip.placed != widget.PopupBottom {
 		t.Fatal("tooltip at top edge did not flip arrow/body below")
 	}
-	if tip.arrowAt < tip.theme.RadiusSm+5 {
+	if tip.arrowAt < theme.Of(tip.env).RadiusSm+5 {
 		t.Fatalf("arrow collided with rounded corner: x=%v", tip.arrowAt)
 	}
 }

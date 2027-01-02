@@ -587,6 +587,9 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 	case ggwd.FocusEvent:
 		w.legacyIME.key = -1
 		if !ev.Focused {
+			// Keep cancellation in the pointer queue. A posted callback runs
+			// before input and would steal a release queued before this blur.
+			w.pending.events = append(w.pending.events, frameEvent{kind: frameEventBlur, pos: w.pos, mods: w.keyboard.Mods()})
 			// Releases are not reported while another window has the focus.
 			w.keyboard.Reset()
 			hadTouch := len(w.touches) > 0 || w.touch.active || w.touch.waiting
@@ -603,10 +606,6 @@ func (w *Window) onWindowEvent(ev ggwd.Event) {
 		w.post(func() {
 			if !ev.Focused {
 				changed := w.input.cancelAppDrag()
-				if w.input.pressed != nil {
-					w.input.releasePress(w.pos, w.keyboard.Mods())
-					changed = true
-				}
 				w.input.touchPan.Panning, w.input.touchScroll = false, nil
 				w.input.touchMotion.stop()
 				if changed {

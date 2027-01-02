@@ -27,21 +27,21 @@ func receiverType(fn *ast.FuncDecl) string {
 	if fn.Recv == nil || len(fn.Recv.List) != 1 {
 		return ""
 	}
-	expr := fn.Recv.List[0].Type
-	if star, ok := expr.(*ast.StarExpr); ok {
-		expr = star.X
-	}
-	switch e := expr.(type) {
+	return exprBase(fn.Recv.List[0].Type)
+}
+
+func exprBase(e ast.Expr) string {
+	switch e := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		return e.Name
+	case *ast.StarExpr:
+		return exprBase(e.X)
 	case *ast.IndexExpr:
-		if id, ok := e.X.(*ast.Ident); ok {
-			return id.Name
-		}
+		return exprBase(e.X)
 	case *ast.IndexListExpr:
-		if id, ok := e.X.(*ast.Ident); ok {
-			return id.Name
-		}
+		return exprBase(e.X)
+	case *ast.SelectorExpr:
+		return exprBase(e.X) + "." + e.Sel.Name
 	}
 	return ""
 }
@@ -73,22 +73,6 @@ func TestPublicKeySettersReturnTheirOwnControl(t *testing.T) {
 				}
 			}
 		}
-		var base func(ast.Expr) string
-		base = func(e ast.Expr) string {
-			switch e := e.(type) {
-			case *ast.Ident:
-				return e.Name
-			case *ast.StarExpr:
-				return base(e.X)
-			case *ast.IndexExpr:
-				return base(e.X)
-			case *ast.IndexListExpr:
-				return base(e.X)
-			case *ast.SelectorExpr:
-				return base(e.X) + "." + e.Sel.Name
-			}
-			return ""
-		}
 		var hasKey func(string, map[string]bool) bool
 		hasKey = func(name string, visiting map[string]bool) bool {
 			if name == "ggui.Interactive" || keys[name] != nil {
@@ -100,7 +84,7 @@ func TestPublicKeySettersReturnTheirOwnControl(t *testing.T) {
 			visiting[name] = true
 			defer delete(visiting, name)
 			for _, f := range types[name].Fields.List {
-				if len(f.Names) == 0 && hasKey(base(f.Type), visiting) {
+				if len(f.Names) == 0 && hasKey(exprBase(f.Type), visiting) {
 					return true
 				}
 			}
@@ -650,20 +634,15 @@ func assertPanicsAPI(t *testing.T, name string, fn func()) {
 	fn()
 }
 
-// TestEntryTypesAreNotWidgets verifies that none of the Entry
-// description types or MenuEntry constructors implement ggui.Widget (neither
-// value nor pointer), and no exported *Entry struct across ui/, ui/chart/,
-// and ui/chat/ declares Layout or Paint.
-func TestEntryTypesAreNotWidgets(t *testing.T) {
-	t.Parallel()
-	widgetIface := reflect.TypeFor[ggui.Widget]()
-	menuEntryIface := reflect.TypeFor[ui.MenuEntry]()
+type entryCase struct {
+	name string
+	typ  reflect.Type
+}
 
-	entries := []struct {
-		name string
-		typ  reflect.Type
-	}{
+func entries() []entryCase {
+	return []entryCase{
 		{"TabEntry", reflect.TypeFor[ui.TabEntry]()},
+		{"BreadcrumbEntry", reflect.TypeFor[ui.BreadcrumbEntry]()},
 		{"MenuEntry", reflect.TypeFor[ui.MenuEntry]()},
 		{"MenuItemEntry", reflect.TypeFor[ui.MenuItemEntry]()},
 		{"MenuLabelEntry", reflect.TypeFor[ui.MenuLabelEntry]()},
@@ -675,26 +654,25 @@ func TestEntryTypesAreNotWidgets(t *testing.T) {
 		{"CommandEntry", reflect.TypeFor[ui.CommandEntry]()},
 		{"SidebarEntry", reflect.TypeFor[ui.SidebarEntry]()},
 		{"AccordionEntry", reflect.TypeFor[ui.AccordionEntry]()},
-		{"ColumnEntry", reflect.TypeFor[ui.ColumnEntry[int]]()},
+		{"TableColumn", reflect.TypeFor[ui.TableColumn[int]]()},
 		{"ToastEntry", reflect.TypeFor[ui.ToastEntry]()},
+		{"DialogOverlay", reflect.TypeFor[ui.DialogOverlay]()},
+		{"AlertDialogOverlay", reflect.TypeFor[ui.AlertDialogOverlay]()},
+		{"SheetOverlay", reflect.TypeFor[ui.SheetOverlay]()},
+		{"DrawerOverlay", reflect.TypeFor[ui.DrawerOverlay]()},
 	}
-	for _, tc := range entries {
-		if tc.typ.Implements(widgetIface) {
-			t.Errorf("%s must not implement ggui.Widget", tc.name)
-		}
-		if reflect.PointerTo(tc.typ).Implements(widgetIface) {
-			t.Errorf("*%s must not implement ggui.Widget", tc.name)
-		}
-	}
+}
 
-	// Verify every MenuEntry constructor produces a MenuEntry that is NOT a ggui.Widget.
+type menuCase struct {
+	name string
+	val  any
+}
+
+func menuConstructors() []menuCase {
 	checkState := ggui.State(false)
 	radioState := ggui.State("a")
 	sliderState := ggui.State(0.0)
-	menuConstructors := []struct {
-		name string
-		val  any
-	}{
+	return []menuCase{
 		{"MenuItem", ui.MenuItem("Open", nil)},
 		{"MenuSeparator", ui.MenuSeparator()},
 		{"MenuLabel", ui.MenuLabel("Section")},
@@ -704,7 +682,28 @@ func TestEntryTypesAreNotWidgets(t *testing.T) {
 		{"MenuRadioGroup", ui.MenuRadioGroup(radioState, "a", "b")},
 		{"MenuSlider", ui.MenuSlider("Volume", sliderState, 0, 100)},
 	}
-	for _, tc := range menuConstructors {
+}
+
+// TestEntryTypesAreNotWidgets verifies that none of the Entry
+// or Overlay types or MenuEntry constructors implement ggui.Widget (neither
+// value nor pointer), and no exported *Entry struct across ui/, ui/chart/,
+// and ui/chat/ declares Layout or Paint.
+func TestEntryTypesAreNotWidgets(t *testing.T) {
+	t.Parallel()
+	widgetIface := reflect.TypeFor[ggui.Widget]()
+	menuEntryIface := reflect.TypeFor[ui.MenuEntry]()
+
+	for _, tc := range entries() {
+		if tc.typ.Implements(widgetIface) {
+			t.Errorf("%s must not implement ggui.Widget", tc.name)
+		}
+		if reflect.PointerTo(tc.typ).Implements(widgetIface) {
+			t.Errorf("*%s must not implement ggui.Widget", tc.name)
+		}
+	}
+
+	// Verify every MenuEntry constructor produces a MenuEntry that is NOT a ggui.Widget.
+	for _, tc := range menuConstructors() {
 		rt := reflect.TypeOf(tc.val)
 		if !rt.Implements(menuEntryIface) {
 			t.Errorf("%s (%s) must implement ui.MenuEntry", tc.name, rt)
@@ -762,6 +761,8 @@ func TestEntryTypesAreNotWidgets(t *testing.T) {
 //  2. Zero exported *Widget structs expose leaked ggui.Interactive methods.
 //  3. Every fluent setter method on every exported *Widget, *Entry, and
 //     *Overlay struct returns its exact concrete receiver type.
+//  4. The ui constructor and entry registries in ggui vet and the menu
+//     fixtures cover the current API.
 func TestAutoDiscoverWidgetAndEntryAPIs(t *testing.T) {
 	t.Parallel()
 	allDirs := []string{".", "chart", "chat", "../widget"}
@@ -782,23 +783,6 @@ func TestAutoDiscoverWidgetAndEntryAPIs(t *testing.T) {
 		"OverlaySpec": true, "Overlay": true, "Show": true, "Action": true,
 	}
 
-	var exprBase func(ast.Expr) string
-	exprBase = func(e ast.Expr) string {
-		switch e := e.(type) {
-		case *ast.Ident:
-			return e.Name
-		case *ast.StarExpr:
-			return exprBase(e.X)
-		case *ast.IndexExpr:
-			return exprBase(e.X)
-		case *ast.IndexListExpr:
-			return exprBase(e.X)
-		case *ast.SelectorExpr:
-			return exprBase(e.X) + "." + e.Sel.Name
-		}
-		return ""
-	}
-
 	widgetsChecked, entriesChecked, settersChecked := 0, 0, 0
 	for _, dir := range allDirs {
 		fset := token.NewFileSet()
@@ -811,7 +795,11 @@ func TestAutoDiscoverWidgetAndEntryAPIs(t *testing.T) {
 		}
 		structs := map[string]*ast.StructType{}
 		methods := map[string][]*ast.FuncDecl{}
-		for _, file := range parseSourcesIn(t, dir, fset, 0, false) {
+		files := parseSourcesIn(t, dir, fset, 0, false)
+		if dir == "." {
+			checkUIRegistries(t, files)
+		}
+		for _, file := range files {
 			for _, decl := range file.Decls {
 				switch d := decl.(type) {
 				case *ast.GenDecl:
@@ -927,6 +915,16 @@ func TestAutoDiscoverWidgetAndEntryAPIs(t *testing.T) {
 	}
 }
 
+func entryTypes() []reflect.Type {
+	var types []reflect.Type
+	for _, tc := range entries() {
+		if tc.typ.Kind() != reflect.Interface {
+			types = append(types, tc.typ)
+		}
+	}
+	return types
+}
+
 // TestFluentSettersReturnConcreteReceiver uses reflection to check
 // concrete *Widget, ...Entry, and ...Overlay types.
 func TestFluentSettersReturnConcreteReceiver(t *testing.T) {
@@ -977,27 +975,8 @@ func TestFluentSettersReturnConcreteReceiver(t *testing.T) {
 	}
 
 	// Every fluent setter on the value Entry and Overlay types returns its exact value type.
-	entryTypes := []reflect.Type{
-		reflect.TypeFor[ui.TabEntry](),
-		reflect.TypeFor[ui.MenuItemEntry](),
-		reflect.TypeFor[ui.MenuLabelEntry](),
-		reflect.TypeFor[ui.SubmenuEntry](),
-		reflect.TypeFor[ui.MenuCheckEntry](),
-		reflect.TypeFor[ui.MenuRadioEntry[int]](),
-		reflect.TypeFor[ui.MenuRadioGroupEntry[int]](),
-		reflect.TypeFor[ui.MenuSliderEntry](),
-		reflect.TypeFor[ui.CommandEntry](),
-		reflect.TypeFor[ui.SidebarEntry](),
-		reflect.TypeFor[ui.AccordionEntry](),
-		reflect.TypeFor[ui.ColumnEntry[int]](),
-		reflect.TypeFor[ui.ToastEntry](),
-		reflect.TypeFor[ui.DialogOverlay](),
-		reflect.TypeFor[ui.AlertDialogOverlay](),
-		reflect.TypeFor[ui.SheetOverlay](),
-		reflect.TypeFor[ui.DrawerOverlay](),
-	}
 	allowedNonSelf["OverlaySpec"] = true
-	for _, et := range entryTypes {
+	for _, et := range entryTypes() {
 		for i := range et.NumMethod() {
 			m := et.Method(i)
 			if !m.IsExported() || allowedNonSelf[m.Name] {
@@ -1116,10 +1095,12 @@ func TestInputControlsImplementInvalidAndBindInvalid(t *testing.T) {
 	}
 }
 
-// TestConstructorsPanicOnNilAndTypedNil verifies that all control
-// constructors panic immediately on nil or typed-nil bindings/sources.
-func TestConstructorsPanicOnNilAndTypedNil(t *testing.T) {
-	t.Parallel()
+type panicCase struct {
+	name string
+	fn   func()
+}
+
+func constructorPanicCases() []panicCase {
 	var (
 		nilStr      *ggui.StateValue[string]
 		nilInt      *ggui.StateValue[int]
@@ -1133,10 +1114,7 @@ func TestConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 		nilTextIn   *widget.TextInputWidget
 	)
 
-	cases := []struct {
-		name string
-		fn   func()
-	}{
+	return []panicCase{
 		{"TextField(nil)", func() { _ = ui.TextField(nil) }},
 		{"TextField(typed-nil)", func() { _ = ui.TextField(nilStr) }},
 		{"TextArea(nil)", func() { _ = ui.TextArea(nil) }},
@@ -1212,8 +1190,13 @@ func TestConstructorsPanicOnNilAndTypedNil(t *testing.T) {
 		{"MenuSliderEntry.BindDisabled(nil)", func() { _ = ui.MenuSlider("Volume", ggui.State(0.0), 0, 100).BindDisabled(nil) }},
 		{"MenuSliderEntry.BindName(nil)", func() { _ = ui.MenuSlider("Volume", ggui.State(0.0), 0, 100).BindName(nil) }},
 	}
+}
 
-	for _, tc := range cases {
+// TestConstructorsPanicOnNilAndTypedNil verifies that all control
+// constructors panic immediately on nil or typed-nil bindings/sources.
+func TestConstructorsPanicOnNilAndTypedNil(t *testing.T) {
+	t.Parallel()
+	for _, tc := range constructorPanicCases() {
 		assertPanicsAPI(t, tc.name, tc.fn)
 	}
 }
@@ -1433,4 +1416,149 @@ func TestMenuEntriesComboboxClearToFieldUnifiedErrorAndTable(t *testing.T) {
 			t.Fatal("updated bound column missing")
 		}
 	})
+}
+
+// checkUIRegistries uses source for vet (a separate module) and the actual
+// fixtures for the API tests. A ui-only change need not run the CLI's tests.
+func checkUIRegistries(t *testing.T, files map[string]*ast.File) {
+	t.Helper()
+	types := map[string]string{}
+	aliases := map[string]bool{}
+	constructors := map[string]string{}
+	entryConstructors := map[string]string{}
+	menus := map[string]bool{"MenuEntry": true} // MenuSeparator returns the sealed interface.
+	funcs := map[string]*ast.FuncDecl{}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					ts, ok := spec.(*ast.TypeSpec)
+					if !ok || !ts.Name.IsExported() {
+						continue
+					}
+					name := ts.Name.Name
+					aliases[name] = ts.Assign.IsValid()
+					switch {
+					case name == "ToastEntry" || name == "ToastMessage":
+						types[name] = "fluentToastEntry"
+					case strings.HasSuffix(name, "Entry"), strings.HasSuffix(name, "Overlay"), name == "TabPage", name == "TableColumn":
+						types[name] = "fluentEntry"
+					}
+				}
+			case *ast.FuncDecl:
+				if recv := receiverType(d); d.Name.Name == "menuEntry" && ast.IsExported(recv) {
+					menus[recv] = true
+				}
+				if d.Recv == nil && d.Name.IsExported() && d.Type.Results.NumFields() == 1 {
+					funcs[d.Name.Name] = d
+				}
+			}
+		}
+	}
+
+	baseName := func(typ reflect.Type) string {
+		name, _, _ := strings.Cut(typ.Name(), "[")
+		return name
+	}
+	covered, fluent := map[string]bool{}, map[string]bool{}
+	for _, tc := range entries() {
+		covered[baseName(tc.typ)] = true
+	}
+	for _, typ := range entryTypes() {
+		fluent[baseName(typ)] = true
+	}
+	for name := range types {
+		// Aliases need their own vet names, but reflect sees their targets.
+		if aliases[name] {
+			continue
+		}
+		if !covered[name] {
+			t.Errorf("ui.%s missing from entries", name)
+		}
+		if name != "MenuEntry" && !fluent[name] { // Only concrete types have fluent setters.
+			t.Errorf("ui.%s missing from entryTypes", name)
+		}
+	}
+	menuCases, panics := map[string]string{}, map[string]bool{}
+	for _, tc := range menuConstructors() {
+		menuCases[tc.name] = baseName(reflect.TypeOf(tc.val))
+	}
+	for _, tc := range constructorPanicCases() {
+		panics[tc.name] = true
+	}
+	for name, fn := range funcs {
+		result := exprBase(fn.Type.Results.List[0].Type)
+		if strings.HasSuffix(result, "Widget") || types[result] != "" {
+			constructors[name] = "true"
+		}
+		if kind := types[result]; kind != "" {
+			entryConstructors[name] = kind
+		}
+		if !menus[result] {
+			continue
+		}
+		if got := menuCases[name]; got == "" || (result != "MenuEntry" && got != result) {
+			t.Errorf("menuConstructors needs ui.%s returning %s", name, result)
+		}
+		delete(menuCases, name)
+		for _, arg := range fn.Type.Params.List {
+			if typ := exprBase(arg.Type); typ == "ggui.Binding" || typ == "ggui.Readable" {
+				for _, suffix := range []string{"(nil)", "(typed-nil)"} {
+					if !panics[name+suffix] {
+						t.Errorf("TestConstructorsPanicOnNilAndTypedNil needs %s%s", name, suffix)
+					}
+				}
+				break
+			}
+		}
+	}
+	for name := range menuCases {
+		t.Errorf("stale menuConstructors entry for ui.%s", name)
+	}
+	checkVetTable(t, "discardedwidget.go", "uiConstructors", constructors)
+	checkVetTable(t, "discardedfluent.go", "uiEntryTypes", types)
+	checkVetTable(t, "discardedfluent.go", "uiEntryConstructors", entryConstructors)
+}
+
+func checkVetTable(t *testing.T, file, table string, want map[string]string) {
+	t.Helper()
+	path := filepath.Join("../cmd/ggui/internal/vet", file)
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for node := range ast.Preorder(f) {
+		v, ok := node.(*ast.ValueSpec)
+		if !ok || len(v.Names) != 1 || v.Names[0].Name != table || len(v.Values) != 1 {
+			continue
+		}
+		lit, ok := v.Values[0].(*ast.CompositeLit)
+		if !ok {
+			t.Fatalf("%s: expected map literal for %s", path, table)
+		}
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				t.Fatalf("%s: expected key-value pairs", table)
+			}
+			str, ok := kv.Key.(*ast.BasicLit)
+			if !ok {
+				t.Fatalf("%s: expected a string literal key", table)
+			}
+			key, err := strconv.Unquote(str.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := exprBase(kv.Value); want[key] == "" || got != want[key] {
+				t.Errorf("%s[%q] = %s, expected %q (empty means stale)", table, key, got, want[key])
+			}
+			delete(want, key)
+		}
+		for name, kind := range want {
+			t.Errorf("%s: %s missing %q: %s", path, table, name, kind)
+		}
+		return
+	}
+	t.Fatalf("%s: cannot find %s", path, table)
 }

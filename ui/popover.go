@@ -4,6 +4,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/internal/widgetseal"
 	"github.com/ironpark/ggui/property"
+	"github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 )
 
@@ -212,12 +213,12 @@ func (p *PopoverWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p.button.inter.IsInert() {
 		p.Hide()
 	}
-	t := themeOf(env)
+	t := theme.Of(env)
 	pad := ggui.Insets(t.Space * 1.25)
 	if p.padded {
 		pad = p.pad
 	}
-	panelBox(p.panel, t).Width(p.width).Padding(pad)
+	panelBox(p.panel, &t).Width(p.width).Padding(pad)
 	return p.popup.Layout(c, env)
 }
 
@@ -254,7 +255,7 @@ type popoverBody struct {
 
 func (b popoverBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	p := b.p
-	t := themeOf(env)
+	t := theme.Of(env)
 	if p.body == nil || p.builtTitle != p.title || p.builtDescription != p.description {
 		// The title and the description are one block, closer to each
 		// other than the block is to the content.
@@ -279,10 +280,10 @@ func (b popoverBody) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	if p.heading != nil {
 		title := t.Text
 		title.Weight, title.Color = ggui.WeightMedium, t.PopoverFg
-		p.heading.Style(title)
+		setTextStyle(p.heading, title)
 	}
 	if p.text != nil {
-		p.text.Style(mutedText(t))
+		setTextStyle(p.text, mutedText(&t))
 	}
 	if p.header != nil {
 		p.header.Gap(t.Space / 4)

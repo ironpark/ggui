@@ -30,7 +30,7 @@ func TestTabsCrossfadeTheShownSegmentInPlace(t *testing.T) {
 		}
 		p.Tap("Three")
 		p.Frame()
-		p.Advance(tabs.theme.MotionFast / 2)
+		p.Advance(theme.Of(tabs.env).MotionFast / 2)
 		p.Frame()
 		if a, b, c := tabs.shown[0], tabs.shown[1], tabs.shown[2]; !(a > 0 && a < 1) || b != 0 || !(c > 0 && c < 1) {
 			t.Fatalf("line=%v: halfway the labels are shown %v, want the first leaving, the last arriving and the middle untouched", line, tabs.shown)
@@ -52,7 +52,7 @@ func TestTabLabelColorEasesTowardTheTextColor(t *testing.T) {
 	p := ggui.NewProbe(widget.Column(tabs), ggui.Sz(320, 200))
 	defer p.Close()
 	p.Frame()
-	th := tabs.theme
+	th := theme.Of(tabs.env)
 	rest := fade(th.Fg, .6)
 	if got := tabs.labelColor(1, 0); !sameColor(got, rest) {
 		t.Fatalf("resting label %v, want %v", got, rest)

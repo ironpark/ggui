@@ -129,12 +129,19 @@ type menuSliderHit struct{ *menuItemWidget }
 // CaptureDrag implements ggui.DragCapturer.
 func (h menuSliderHit) CaptureDrag() bool { return !h.inter.IsInert() && h.slider.inter.Pressed }
 
+// IsolatesHover implements ggui.HoverIsolator.
+func (h menuSliderHit) IsolatesHover() bool { return h.slider.inter.Pressed }
+
 // CaptureTouchDrag implements ggui.TouchDragCapturer.
 func (h menuSliderHit) CaptureTouchDrag() bool { return !h.inter.IsInert() && h.slider.inter.Pressed }
 
 // HandlePointer implements ggui.PointerHandler: the row takes the highlight
 // as any other, and what is on the slider moves its value.
 func (h menuSliderHit) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		h.menuItemWidget.HandlePointer(ev)
+		return h.slider.HandlePointer(ev)
+	}
 	if h.inter.IsInert() {
 		h.slider.inter.Pressed = false
 		h.inter.Pressed = false
@@ -148,10 +155,21 @@ func (h menuSliderHit) HandlePointer(ev ggui.PointerEvent) bool {
 			s.inter.Pressed = false
 			return took
 		}
-		return s.HandlePointer(ev) || took
+		handled := s.HandlePointer(ev)
+		if s.inter.Pressed && h.menu != nil {
+			h.menu.root().cancelSettle()
+		}
+		return handled || took
 	case ggui.PointerDrag, ggui.PointerUp:
 		if !s.inter.Pressed {
 			return took
+		}
+		if ev.Kind == ggui.PointerUp && h.menu != nil {
+			// Restored hover lights the trigger under the release. Only
+			// a subsequent movement should switch the active menu.
+			if bar, ok := h.menu.root().keys.(*MenubarWidget); ok {
+				bar.motion.Moved(ev.Pos)
+			}
 		}
 		return s.HandlePointer(ev) || took
 	default:
@@ -179,7 +197,8 @@ func (m *MenuWidget) slides() bool {
 	return m.current >= 0 && m.current < len(m.items) && m.items[m.current].slider != nil && !m.items[m.current].inter.IsInert()
 }
 
-// sliding reports whether any slider in m or an open submenu is pressed.
+// sliding includes the whole open branch. Hover isolation suppresses new
+// moves, but cannot stop a pending settle timer from firing during Paint.
 func (m *MenuWidget) sliding() bool {
 	for _, it := range m.items {
 		if it.slider != nil && it.slider.inter.Pressed {
@@ -192,18 +211,21 @@ func (m *MenuWidget) sliding() bool {
 	return false
 }
 
-// releaseSliders clears active press state on all slider rows in m and its
-// submenus when a menu closes or reopens mid-drag.
-func (m *MenuWidget) releaseSliders() {
+// closeBranch releases the rows here and follows only the open branch
+// through closeSub. Escape and PointerUp can arrive in one input batch,
+// even with a reopen between them. Clear both presses immediately because
+// the next paint may never see an unmount to trigger PointerCancel.
+func (m *MenuWidget) closeBranch() {
 	for _, it := range m.items {
-		it.inter.Pressed = false
+		if it.inter.Pressed {
+			it.inter.Pressed = false
+			it.pressCanceled = true
+		}
 		if it.slider != nil {
 			it.slider.inter.Pressed = false
 		}
-		if it.sub != nil {
-			it.sub.releaseSliders()
-		}
 	}
+	m.closeSub()
 }
 
 // menuSliderGap is the space between a label and the slider under it.

@@ -1018,16 +1018,22 @@ func TestTakeRepaintsDoubleBufferZeroAlloc(t *testing.T) {
 
 func TestGradientDeviceZeroAlloc(t *testing.T) {
 	c := &Canvas{scale: 2}
-	g := LinearGradient(math.Pi/4, Stops(color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255})...)
+	stops := Stops(color.RGBA{R: 255, A: 255}, color.RGBA{B: 255, A: 255})
 	r := Rct(Pt(0, 0), Sz(100, 50))
-	allocs := testing.AllocsPerRun(100, func() {
-		d := g.device(c, r)
-		if d.StopCount != 2 {
-			t.Fatalf("StopCount = %d, want 2", d.StopCount)
+	for _, g := range []Gradient{
+		LinearGradient(math.Pi/4, stops...),
+		LinearGradientTo(1, 1, stops...).Repeat(40).Offset(12),
+		RadialGradient(stops...).Repeat(20).Offset(5),
+	} {
+		allocs := testing.AllocsPerRun(100, func() {
+			d := g.device(c, r)
+			if d.StopCount != 2 {
+				t.Fatalf("StopCount = %d, want 2", d.StopCount)
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("Gradient.device allocated %v times, want 0", allocs)
 		}
-	})
-	if allocs != 0 {
-		t.Fatalf("Gradient.device allocated %v times, want 0", allocs)
 	}
 }
 

@@ -72,17 +72,17 @@ type sortMark struct {
 	sort  ggui.Readable[TableSort]
 	id    string
 	state TableSort
-	theme *theme.Theme
 	env   ggui.Env
 }
 
 func (m *sortMark) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	m.theme, m.env, m.state = themeOf(env), env, reactive.Get(m.sort)
-	return c.Constrain(ggui.Sz(m.theme.IconSize, m.theme.IconSize))
+	m.env, m.state = env, reactive.Get(m.sort)
+	size := theme.Of(env).IconSize
+	return c.Constrain(ggui.Sz(size, size))
 }
 
 func (m *sortMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	t, center := themeOrDefault(m.theme), r.Center()
+	t, center := theme.Of(m.env), r.Center()
 	if m.state.Column == m.id {
 		controlkit.PaintIconAt(dst, m.env, controlkit.IconMark{Role: pick(m.state.Descending, icons.ChevronDown, icons.ChevronUp), Center: center, Size: t.IconSize, Color: t.Fg})
 		return
@@ -96,7 +96,7 @@ func (m *sortMark) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // withMutedText draws the text widgets under child in the theme's muted
 // foreground, as shadcn's text-muted-foreground does.
 func withMutedText(child ggui.Widget) ggui.Widget {
-	return ggui.WithEnv(func(e ggui.Env) ggui.Env { return e.WithText(ggui.TextStyle{Color: themeOf(e).MutedFg}) }, child)
+	return ggui.WithEnv(func(e ggui.Env) ggui.Env { return e.WithText(ggui.TextStyle{Color: theme.Of(e).MutedFg}) }, child)
 }
 
 const tableTrigramMinRows = 256
@@ -1002,7 +1002,7 @@ type dataTableFrame struct {
 }
 
 func (f *dataTableFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	t := themeOf(env)
+	t := theme.Of(env)
 	minW := reactive.Get(f.minWidth)
 	width := c.MaxW
 	if width == ggui.Unbounded {

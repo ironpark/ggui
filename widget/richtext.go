@@ -297,6 +297,8 @@ type RichTextWidget struct {
 	widgetseal.Impl
 	props      property.Owner
 	spans      property.Value[[]TextSpan]
+	builder    ggui.Scope
+	slots      *ggui.InternalSpanSlots
 	style      ggui.TextStyle
 	wrap       bool
 	ellipsis   bool
@@ -401,14 +403,21 @@ func (t *RichTextWidget) Spans(spans ...TextSpan) *RichTextWidget {
 		return t
 	}
 	if t.spans.Set(slices.Clone(spans)) {
+		t.builder = ggui.Scope{}
 		t.props.Changed()
 	}
 	return t
 }
 
-// BindSpans follows r during layout without owning a subscription.
+// BindSpans follows r during layout without owning a subscription. An
+// ownerless component used only in bound spans ends when its last paragraph
+// drops it. Once also used outside them, it lasts until its layout parent ends.
 func (t *RichTextWidget) BindSpans(r ggui.Readable[[]TextSpan]) *RichTextWidget {
-	if t.spans.Bind(r, "BindSpans") {
+	changed := t.spans.Bind(r, "BindSpans")
+	if changed || t.builder.IsZero() {
+		t.builder = ggui.CurrentScope()
+	}
+	if changed {
 		t.props.Changed()
 	}
 	return t
@@ -522,6 +531,9 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// A paragraph is laid out far more often than its spans change, so
 	// what it keeps is kept in arrays it reuses. The spans are copied in
 	// either way, for their tap funcs.
+	if n := len(spans); n < len(t.cur) {
+		clear(t.cur[n:])
+	}
 	t.cur = append(t.cur[:0], spans...)
 	base := env.ResolveText(t.style)
 	p := &t.para
@@ -548,6 +560,7 @@ func (t *RichTextWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 		end = t.runsEnd
 		lineBox = t.runsLineBox
 	} else {
+		t.runsValid = false
 		t.hasEnvColor = false
 		t.resolveBoxes(env)
 		keys, end, lineBox = t.layoutRuns(env)
@@ -682,6 +695,9 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 	t.objects = slices.Grow(t.objects[:0], len(t.cur))[:len(t.cur)]
 	t.hasObjects = false
 	t.hasDecorations = false
+	if t.slots != nil {
+		defer t.slots.Begin(widgetseal.Token{}, env, t.builder, t.spans.Bound(), t.props.Changed)()
+	}
 	for i, sp := range t.cur {
 		if sp.text == "" {
 			continue
@@ -703,6 +719,10 @@ func (t *RichTextWidget) layoutRuns(env ggui.Env) (keys []runKey, end int, lineB
 			// The padding is part of the object, on every side: one
 			// box for the line to make room for, to fill and to hit.
 			padX, padY := sp.box.objectPad()
+			if t.slots == nil && t.spans.Bound() {
+				t.slots = &ggui.InternalSpanSlots{}
+				defer t.slots.Begin(widgetseal.Token{}, env, t.builder, t.spans.Bound(), t.props.Changed)()
+			}
 			t.objects[i], t.hasObjects = layoutObject(sp.widget, run, env, padX, padY), true
 			r.Object, key.object = &t.objects[i], t.objects[i]
 			r.Pad, key.pad = 0, 0
@@ -862,22 +882,7 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.colorSrc != nil {
 		overrideColor = ggui.ResolveColor(readPaintSource(dst, r, t.colorSrc), t.colorEnv)
 	}
-	if dst == nil || dst.Image == nil || dst.Image.Bounds().Empty() {
-		if dst != nil {
-			for i := range p.Lines {
-				ln := &p.Lines[i]
-				if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) && t.lineHasVisibleText(ln, overrideColor) {
-					top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
-					x := r.Origin.X + p.LineX(i, r.Size.W, align)
-					dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
-				}
-			}
-		}
-		// Record effect damage bounds even on headless canvases so partial
-		// paint tracking sees shadow/outline overhang.
-		if t.hasEffects && dst != nil {
-			t.paintEffectSpans(dst, r, align, 1, 0, len(p.Lines), nil)
-		}
+	if dst == nil {
 		// With nothing to draw into, a span's widget is still painted
 		// for what it registers.
 		if t.hasObjects {
@@ -917,11 +922,12 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		// A line wholly outside the clip is not shaped and drawn to be
 		// clipped, with a line's height to spare for what reaches past it.
 		top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
-		if !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h)), h) {
+		if !richLineVisible(dst, r, top, h, 0) {
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
-		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) && t.lineHasVisibleText(ln, overrideColor) {
+		visible := t.lineHasVisibleText(ln, overrideColor)
+		if visible && ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) {
 			dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
 		}
 		var flags uint8
@@ -938,11 +944,13 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			}
 			return t.runStyle(ln.Styles[style].Run).Color
 		}
-		paragraph.DrawBatch(&batch, dst.Image, &t.pieceOp, paragraph.DrawSpec{
-			S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale,
-		}, col, func(op *text.DrawOptions) {
-			op.GeoM.Translate(x*scale, r.Origin.Y*scale)
-		})
+		if visible && dst.Image != nil {
+			paragraph.DrawBatch(&batch, dst.Image, &t.pieceOp, paragraph.DrawSpec{
+				S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale,
+			}, col, func(op *text.DrawOptions) {
+				op.GeoM.Translate(x*scale, r.Origin.Y*scale)
+			})
+		}
 		if flags&lineHasDeco != 0 {
 			batch.Flush(dst.Image)
 			t.paintDecorations(dst, r, ln, x)
@@ -955,6 +963,17 @@ func (t *RichTextWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	batch.Flush(dst.Image)
 }
 
+// richLineVisible records the same damage in both passes. Draws returns
+// false without a target, but the line still paints its boxes, decorations
+// and embedded widgets and reports loop coverage inside the logical clip.
+func richLineVisible(dst *ggui.Canvas, r ggui.Rect, top, h, extra float64) bool {
+	line := ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h))
+	if dst.Draws(line, h+extra) {
+		return true
+	}
+	return dst.Image == nil && !dst.Visible(line.Grow(h+extra+1/dst.Scale())).Empty()
+}
+
 func (t *RichTextWidget) paintWithEffects(dst *ggui.Canvas, r ggui.Rect, align, scale float64, firstLine, lastLine int, overrideColor color.Color) {
 	p := &t.para
 	// 1. Span background/border boxes sit behind every glyph shadow, outline, and fill.
@@ -965,7 +984,7 @@ func (t *RichTextWidget) paintWithEffects(dst *ggui.Canvas, r ggui.Rect, align, 
 			}
 			ln := &p.Lines[i]
 			top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
-			if !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h)), h+t.maxEffectReach) {
+			if !richLineVisible(dst, r, top, h, t.maxEffectReach) {
 				continue
 			}
 			t.paintBoxes(dst, r, ln, r.Origin.X+p.LineX(i, r.Size.W, align))
@@ -978,25 +997,29 @@ func (t *RichTextWidget) paintWithEffects(dst *ggui.Canvas, r ggui.Rect, align, 
 	for i := firstLine; i < lastLine; i++ {
 		ln := &p.Lines[i]
 		top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
-		if !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h)), h+t.maxEffectReach) {
+		if !richLineVisible(dst, r, top, h, t.maxEffectReach) {
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
-		if ln.Width > 0 && (ln.S != "" || len(ln.Pieces) > 0) && t.lineHasVisibleText(ln, overrideColor) {
-			dst.NoteLoopCover(ggui.Rct(ggui.Pt(x, r.Origin.Y+top), ggui.Sz(ln.Width, h)), overrideColor)
-		}
 		col := func(style int) color.Color {
 			if overrideColor != nil {
 				return overrideColor
 			}
 			return t.runStyle(ln.Styles[style].Run).Color
 		}
-		var filter func(int) bool
-		if i < len(t.lineFlags) && t.lineFlags[i]&lineHasFX != 0 {
-			filter = func(style int) bool {
-				run := ln.Styles[style].Run
-				return run < 0 || !t.spanHasEffect(p.Runs[run].Span)
+		// The effect pass owns the coverage of its spans. In particular a
+		// transparent gradient or a shadow alone leaves no solid fill.
+		filter := func(style int) bool {
+			run := ln.Styles[style].Run
+			return (run < 0 || !t.spanHasEffect(p.Runs[run].Span)) && visibleTextColor(col(style))
+		}
+		for _, piece := range ln.Pieces {
+			if !piece.Object && filter(piece.Style) {
+				dst.NoteLoopCover(ggui.Rct(ggui.Pt(x+piece.X, r.Origin.Y+top), ggui.Sz(piece.W, h)), nil)
 			}
+		}
+		if dst.Image == nil {
+			continue
 		}
 		paragraph.DrawBatch(&batch, dst.Image, &t.pieceOp, paragraph.DrawSpec{
 			S: ln.S, Pieces: ln.Pieces, Styles: ln.Styles, Scale: scale, Baseline: ln.Baseline * scale, PieceFilter: filter,
@@ -1016,7 +1039,7 @@ func (t *RichTextWidget) paintWithEffects(dst *ggui.Canvas, r ggui.Rect, align, 
 		}
 		ln := &p.Lines[i]
 		top, h := ln.Baseline-ln.Ascent, ln.Ascent+ln.Descent
-		if !dst.Draws(ggui.Rct(ggui.Pt(r.Origin.X, r.Origin.Y+top), ggui.Sz(r.Size.W, h)), h+t.maxEffectReach) {
+		if !richLineVisible(dst, r, top, h, t.maxEffectReach) {
 			continue
 		}
 		x := r.Origin.X + p.LineX(i, r.Size.W, align)
@@ -1091,7 +1114,10 @@ func (t *RichTextWidget) drawSpanInto(img *ggfx.Image, r ggui.Rect, align, scale
 
 func (t *RichTextWidget) paintEffectSpans(dst *ggui.Canvas, r ggui.Rect, align, scale float64, firstLine, lastLine int, overrideColor color.Color) {
 	p := &t.para
-	for spanIdx, eff := range t.effects {
+	// Layout emits one run per non-empty span, in resolved style order.
+	for runIdx, run := range p.Runs {
+		spanIdx := run.Span
+		eff := t.effects[spanIdx]
 		if !eff.active() {
 			continue
 		}
@@ -1107,11 +1133,16 @@ func (t *RichTextWidget) paintEffectSpans(dst *ggui.Canvas, r ggui.Rect, align, 
 		}
 		overhang := max(4.0, maxSize*0.35)
 		whiteCol := func(*paragraph.Line, int) color.Color { return color.White }
-		fillCol := func(ln *paragraph.Line, style int) color.Color {
-			if overrideColor != nil {
-				return overrideColor
+		fill := overrideColor
+		if fill == nil {
+			fill = t.runStyle(runIdx).Color
+		}
+		var paintFill func(*ggfx.Image)
+		if visibleTextColor(fill) {
+			paintFill = func(img *ggfx.Image) {
+				t.drawSpanInto(img, r, align, scale, firstLine, lastLine, spanIdx,
+					func(*paragraph.Line, int) color.Color { return fill }, text.GlyphsAll)
 			}
-			return t.runStyle(ln.Styles[style].Run).Color
 		}
 		paintTextEffectsBridge(
 			dst,
@@ -1132,9 +1163,7 @@ func (t *RichTextWidget) paintEffectSpans(dst *ggui.Canvas, r ggui.Rect, align, 
 			func(img *ggfx.Image) {
 				t.drawSpanInto(img, r, align, scale, firstLine, lastLine, spanIdx, whiteCol, text.GlyphsColorOnly)
 			},
-			func(img *ggfx.Image) {
-				t.drawSpanInto(img, r, align, scale, firstLine, lastLine, spanIdx, fillCol, text.GlyphsAll)
-			},
+			paintFill,
 		)
 	}
 }
@@ -1357,6 +1386,12 @@ func (l *spanLink) HandlePointer(ev ggui.PointerEvent) bool {
 			}
 		}
 		return l.inter.Pointer(ev, l.tap)
+	case ggui.PointerCancel:
+		if l.dragged && l.w.selectable {
+			l.w.HandlePointer(ev)
+		}
+		l.dragged = false
+		return l.inter.Pointer(ev, nil)
 	case ggui.PointerUp:
 		if l.dragged {
 			l.inter.Pressed = false
@@ -1717,6 +1752,10 @@ func (t *RichTextWidget) clipboardKey(k ggui.KeyboardKey) {
 // start, a drag extends it, and repeated clicks select a word, then the
 // line.
 func (t *RichTextWidget) HandlePointer(ev ggui.PointerEvent) bool {
+	if ev.Kind == ggui.PointerCancel {
+		t.clicks = textedit.Clicks{} // end selection drag, keep the selection
+		return true
+	}
 	if t.area != nil {
 		return t.area.pointer(t, ev)
 	}
@@ -1752,6 +1791,7 @@ func (t *RichTextWidget) offsetAt(at ggui.Point) int {
 
 // Adopt implements Adopter: a rebuilt paragraph at the same place keeps
 // the previous one's focus and, while the text is the same, its selection.
+// Each paragraph acquires its own references to shared mounts during layout.
 func (t *RichTextWidget) Adopt(prev any) {
 	p, ok := prev.(*RichTextWidget)
 	if !ok || p == t {

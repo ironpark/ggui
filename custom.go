@@ -41,6 +41,8 @@ type ScrollEvent struct {
 // at mount time via Mount.Handle, incurring zero per-frame allocations.
 // Pointer and Scroll get positions in the coordinates the node paints in,
 // those of pc.Rect(), not relative to the node; see ScrollEvent.Pos.
+// A Pointer that takes a down should also handle PointerCancel to end
+// any drag when capture is lost, including after the node was removed.
 type Handlers struct {
 	Pointer     func(UI, PointerEvent) bool
 	Key         func(UI, KeyEvent) bool
@@ -590,14 +592,6 @@ func (n *leafNode) Paint(pc *Paint) {
 
 type stableID struct{ SlotScope }
 
-type stableEnvVal struct {
-	id         *stableID
-	owner      *reactive.Computation
-	outerCache *CachedWidget
-}
-
-var stableEnvKey = NewEnvKey[stableEnvVal]("stableIdentity")
-
 // StableWidget preserves a subtree's mount identity, Mount.Keep state, and
 // keyboard focus across structural nesting depth changes (such as switching
 // branches in Responsive or If). Construct one with Stable.
@@ -634,14 +628,18 @@ func (s StableWidget) resolveOwner() *reactive.Computation {
 // Layout implements Widget.
 func (s StableWidget) Layout(c Constraints, env Env) Size {
 	w := env.world()
+	if w.spanCollector != nil && s.owner != nil && !s.owner.Disposed() {
+		defer w.restoreSpanCollector(w.spanCollector)
+		w.spanCollector = nil
+	}
 	owner := s.resolveOwner()
 	outerCache, _ := env.Get(cacheOwner)
-	leave := w.enterStableLayoutSlot(s.id, outerCache)
+	leave := w.enterScopeLayoutSlot(s.id, outerCache)
 	defer func() {
 		leave.Leave()
 		EndParentLayoutIn(env, s.id)
 	}()
-	innerEnv := env.With(stableEnvKey, stableEnvVal{id: s.id, owner: owner, outerCache: outerCache})
+	innerEnv := env.With(scopeBoundaryKey, &scopeBoundary{owner: owner, outerCache: outerCache})
 	return MeasureWidget(s.child, c, innerEnv)
 }
 
@@ -660,14 +658,14 @@ func (s StableWidget) Paint(dst *Canvas, r Rect) {
 
 // Baseline implements Baseliner: the child's.
 func (s StableWidget) Baseline() (float64, bool) {
-	leave := activeWorld().enterStableLayoutSlot(s.id, nil)
+	leave := activeWorld().enterScopeLayoutSlot(s.id, nil)
 	defer leave.Leave()
 	return BaselineOf(s.child)
 }
 
 // Vacant implements Vacant: the child's.
 func (s StableWidget) Vacant() bool {
-	leave := activeWorld().enterStableLayoutSlot(s.id, nil)
+	leave := activeWorld().enterScopeLayoutSlot(s.id, nil)
 	defer leave.Leave()
 	return IsVacant(s.child)
 }

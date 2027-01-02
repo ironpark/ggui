@@ -444,6 +444,7 @@ func (s TextStyle) Equal(o TextStyle) bool {
 func init() {
 	property.RegisterEqual(TextStyle.Equal)
 	property.RegisterEqual(equalColor)
+	property.RegisterEqual(Gradient.Equal)
 }
 
 // Merge returns s with every set field of o laid over it.
@@ -560,8 +561,7 @@ type trackedViewport struct {
 	read atomic.Bool
 
 	// Set in a fork: the binding as of the last layout, which a read
-	// answers with, and the one this was forked from; see
-	// InternalViewportFork.
+	// answers with, and the one this was forked from; see ViewportFork.
 	now  *atomic.Pointer[trackedViewport]
 	from *trackedViewport
 }
@@ -1420,12 +1420,11 @@ func (e Env) lookup[T any](k EnvKey[T], observe bool) (T, bool) {
 
 type viewportValue interface{ GGUIViewport(widgetseal.Token) }
 
-// InternalViewportFork gives what is laid out below a widget that reads
-// viewport bindings to choose what that is, as a virtualized list does its
-// rows, bindings of its own to read. A cache there that never looks at them
-// holds as the window moves, though the widget above looked. The widget
-// keeps the fork from layout to layout. It is for this module's widgets.
-type InternalViewportFork struct {
+// ViewportFork gives children laid out below a virtualized container
+// independent viewport bindings, so cached rows that never read the viewport
+// stay valid as the scroll window moves even though the container read it.
+// Retain one ViewportFork on the container across layouts.
+type ViewportFork struct {
 	from uint64 // the revision of the Env that env was forked from
 	env  Env
 	live []liveBinding
@@ -1442,7 +1441,7 @@ type liveBinding struct {
 // Scroll. What holds is not given the Env of the next step, so one it kept,
 // to ask as it paints or is clicked, answers with where the window is as of
 // this layout and not of its own.
-func (f *InternalViewportFork) Env(env Env, _ widgetseal.Token) Env {
+func (f *ViewportFork) Env(env Env) Env {
 	t := env.vals
 	if t == nil {
 		return env
@@ -1502,7 +1501,7 @@ func (f *InternalViewportFork) Env(env Env, _ widgetseal.Token) Env {
 // follow returns where the Envs of f find the binding of key, now tv. One
 // forked already is followed where the fork above it is: that one is laid
 // out whenever the window moves, and f's own widget may hold.
-func (f *InternalViewportFork) follow(key *byte, tv *trackedViewport) *atomic.Pointer[trackedViewport] {
+func (f *ViewportFork) follow(key *byte, tv *trackedViewport) *atomic.Pointer[trackedViewport] {
 	if tv.now != nil {
 		return tv.now
 	}
@@ -1525,12 +1524,11 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 	}
 	ta, tb := e.vals, other.vals
 	if ta == tb {
-		return false
+		return true
 	}
 	if ta == nil || tb == nil || ta.mask != tb.mask {
 		return false
 	}
-	changed := false
 	for i := range ta.vals {
 		av, bv := ta.vals[i], tb.vals[i]
 		if taVP, ok := av.(*trackedViewport); ok {
@@ -1539,7 +1537,6 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 					continue
 				}
 				if !taVP.read.Load() {
-					changed = true
 					continue
 				}
 				bv = tbVP.val
@@ -1585,7 +1582,6 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 						continue
 					}
 					if !taVP.read.Load() {
-						changed = true
 						continue
 					}
 					bv = tbVP.val
@@ -1599,5 +1595,5 @@ func (e Env) onlyUnreadViewportChanged(other Env) bool {
 			}
 		}
 	}
-	return changed
+	return true
 }
