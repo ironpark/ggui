@@ -54,6 +54,8 @@ const (
 	flagPathReady   // path has been materialized into its full "/..." form
 	flagHasCleanups // at least one cleanup was registered since the last reset
 	flagHasTicket   // at least one OnCleanupTicket was registered (requires cleanupsMu)
+	flagHalted      // halted while leaving: effects, observers, and posted callbacks no longer run
+	flagOutroHost   // marks a removable subtree's root Computation as an outro host boundary
 )
 
 type Computation struct {
@@ -125,12 +127,14 @@ type Computation struct {
 	flags          uint16
 	state          uint8
 	disposedAtomic atomic.Bool
+	haltedAtomic   atomic.Bool
 }
 
 func (e *Computation) isUser() bool        { return e.flags&flagUser != 0 }
 func (e *Computation) isPersistent() bool  { return e.flags&flagPersistent != 0 }
 func (e *Computation) isRunning() bool     { return e.flags&flagRunning != 0 }
 func (e *Computation) isDisposed() bool    { return e.flags&flagDisposed != 0 }
+func (e *Computation) isHalted() bool      { return e.flags&flagHalted != 0 }
 func (e *Computation) isRegistered() bool  { return e.flags&flagRegistered != 0 }
 func (e *Computation) isLiveTracked() bool { return e.flags&flagLiveTracked != 0 }
 func (e *Computation) isQueued() bool      { return e.flags&flagQueued != 0 }
@@ -235,6 +239,10 @@ func (e *Computation) attach(owner *Computation) {
 	if owner.disposedAtomic.Load() {
 		e.disposedAtomic.Store(true)
 	}
+	if owner.haltedAtomic.Load() {
+		e.flags |= flagHalted
+		e.haltedAtomic.Store(true)
+	}
 }
 
 // detach releases the parent's reference before running cleanup. reset can
@@ -271,6 +279,50 @@ type cleanupTicket struct {
 func (e *Computation) markDisposed() {
 	e.flags |= flagDisposed
 	e.disposedAtomic.Store(true)
+}
+
+// Halt freezes e and every computation owned under it without running cleanups:
+// effects, observers, memos, posted callbacks, timers, and frame/key listeners
+// owned under e stop firing until e is later disposed. Halt is idempotent and
+// one-way; once halted, a subtree is not resumed.
+func (e *Computation) Halt() {
+	if e == nil || e.isDisposed() || e.isHalted() {
+		return
+	}
+	e.flags |= flagHalted
+	e.haltedAtomic.Store(true)
+	for c := e.firstChild; c != nil; c = c.nextSibling {
+		c.Halt()
+	}
+}
+
+// Halted reports whether e or an ancestor has been halted. Safe to call from
+// any goroutine.
+func (e *Computation) Halted() bool { return e != nil && e.haltedAtomic.Load() }
+
+// Stopped reports whether e is either disposed or halted. Safe to call from
+// any goroutine.
+func (e *Computation) Stopped() bool {
+	return e != nil && (e.disposedAtomic.Load() || e.haltedAtomic.Load())
+}
+
+// MarkOutroHost marks e as an outro boundary for local-by-default exit
+// transitions registered within e's subtree.
+func (e *Computation) MarkOutroHost() {
+	if e != nil {
+		e.flags |= flagOutroHost
+	}
+}
+
+// FindOutroHost returns the nearest ancestor of e (including e itself) marked
+// with MarkOutroHost, or nil if none exists.
+func (e *Computation) FindOutroHost() *Computation {
+	for c := e; c != nil; c = c.owner {
+		if c.flags&flagOutroHost != 0 {
+			return c
+		}
+	}
+	return nil
 }
 
 func (e *Computation) markSubtreeDisposedAtomic() {
@@ -811,7 +863,9 @@ func rootIn(rt *Runtime, identity any, elem string, persistent bool, fn func()) 
 		r.flags |= flagLiveTracked
 		trackLive(r.rt)
 	}
-	fn()
+	if !r.isHalted() {
+		fn()
+	}
 	ok = true
 	return r.dispose
 }

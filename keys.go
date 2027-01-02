@@ -347,7 +347,7 @@ func (in *inputState) runChords(k KeyboardKey, mods Mods, before bool) bool {
 	}
 	if in.appChords != nil {
 		for _, e := range in.appChords.snapshot() {
-			if e.removed.Load() {
+			if e.inactive() {
 				continue
 			}
 			h := e.fn
@@ -373,7 +373,7 @@ func (in *inputState) runChords(k KeyboardKey, mods Mods, before bool) bool {
 // one consumed it.
 func (in *inputState) shortcut(ev KeyEvent) bool {
 	for _, e := range in.shortcuts.snapshot() {
-		if e.removed.Load() {
+		if e.inactive() {
 			continue
 		}
 		if e.fn(ev) {

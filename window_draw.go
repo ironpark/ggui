@@ -19,6 +19,9 @@ func (w *Window) draw(screen *ggfx.Image, scale float64, kept bool, setDamage fu
 		w.animsDone = done
 		dirtyBits |= dirtyAnim
 	}
+	if w.overlays.hasLeaving() {
+		dirtyBits |= dirtyAnim
+	}
 	if !w.semBehind.IsZero() && FrameTime().Sub(w.semBehind) >= mostSemBehind {
 		dirtyBits |= dirtyOther
 	}

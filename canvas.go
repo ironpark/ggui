@@ -824,6 +824,7 @@ type overlay struct {
 	// painted in part skips it (see skips), and by the call to Overlay.
 	anchor Rect
 	by     uintptr
+	inert  bool // true when scheduled through Canvas.Inert()
 }
 
 // nextFrame moves this frame's retained values to last frame's place and
@@ -1203,7 +1204,7 @@ func (c *Canvas) Overlay(fn func(dst *Canvas), owner ...SemRef) {
 	if w == nil {
 		w = activeWorld()
 	}
-	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: envScope{w, w.envAt, w.envSet}, scope: c.scope, anchor: f.overlayAnchor(), by: pc[0]})
+	f.overlays = append(f.overlays, overlay{fn: fn, owner: under, env: envScope{w, w.envAt, w.envSet}, scope: c.scope, anchor: f.overlayAnchor(), by: pc[0], inert: c.explicitInert})
 }
 
 // Size returns the logical size of the window being painted, or zero for
@@ -1266,7 +1267,11 @@ func (f *frameState) paintOverlay(c *Canvas, o overlay, clock *frameClock) Rect 
 	f.openOverlay(clock)
 	was := f.anchoring
 	f.anchoring = o.anchor
-	c.scoped(o.owner, o.fn)
+	target := c
+	if o.inert {
+		target = c.Inert()
+	}
+	target.scoped(o.owner, o.fn)
 	f.anchoring = was
 	return f.closeOverlay(clock)
 }

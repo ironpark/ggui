@@ -39,16 +39,71 @@ type TransitionWidget struct {
 	leaving  bool
 	motion   ggui.Motion // what drives it, with Follow
 	reduced  bool        // the Env asked for no animation
+
+	// Declarative Svelte-style transitions (In / Out / InOut).
+	inSpec       ggui.Transition
+	outSpec      ggui.Transition
+	hasInSpec    bool
+	hasOutSpec   bool
+	sameInOut    bool
+	createdOwner *reactive.Computation
+	outro        *ggui.OutroParticipant
 }
 
 // transitionStart is the start time, retained on the Canvas.
 type transitionStart struct{ at time.Time }
 
 // Transition wraps child in an enter animation: a fade over 200ms until
-// Fade, Slide or Scale say otherwise.
+// Fade, Slide, Scale, In, Out, or InOut say otherwise.
 func Transition(child ggui.Widget) *TransitionWidget {
 	mustChild("Transition", child)
-	return &TransitionWidget{child: child, origin: ggui.Pt(.5, .5), duration: 200 * time.Millisecond, ease: ggui.EaseOut, id: reactive.AutoID()}
+	return &TransitionWidget{
+		child:        child,
+		origin:       ggui.Pt(.5, .5),
+		duration:     200 * time.Millisecond,
+		ease:         ggui.EaseOut,
+		id:           reactive.AutoID(),
+		createdOwner: reactive.CurrentOwner(),
+	}
+}
+
+// In configures an explicit enter ggui.Transition (such as transition.Fly or
+// transition.Scale). Passing a zero Transition disables the enter animation.
+func (t *TransitionWidget) In(tr ggui.Transition) *TransitionWidget {
+	t.inSpec = tr
+	t.hasInSpec = true
+	t.sameInOut = false
+	t.props.Changed()
+	return t
+}
+
+// Out configures an explicit exit ggui.Transition that participates in the
+// nearest enclosing outro host (such as an Overlay). Setting Out alone without
+// In or Fade/Slide/Scale does not play an implicit fade entrance.
+func (t *TransitionWidget) Out(tr ggui.Transition) *TransitionWidget {
+	t.outSpec = tr
+	t.hasOutSpec = true
+	t.sameInOut = false
+	if tr.IsZero() && t.outro != nil {
+		t.outro.Unregister(widgetseal.Token{})
+	}
+	t.props.Changed()
+	return t
+}
+
+// InOut configures the same ggui.Transition symmetrically for both enter and
+// exit, like Svelte's transition: directive.
+func (t *TransitionWidget) InOut(tr ggui.Transition) *TransitionWidget {
+	t.inSpec = tr
+	t.outSpec = tr
+	t.hasInSpec = true
+	t.hasOutSpec = true
+	t.sameInOut = true
+	if tr.IsZero() && t.outro != nil {
+		t.outro.Unregister(widgetseal.Token{})
+	}
+	t.props.Changed()
+	return t
 }
 
 // ProxyChild implements ggui.ProxyWidget so ggui.RoleOf sees through Transition.
@@ -203,11 +258,85 @@ func (t *TransitionWidget) Baseline() (float64, bool) { return ggui.BaselineOf(t
 func (t *TransitionWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	defer t.props.Layout().EndLayout()
 	t.reduced = env.ReducedMotion()
+	if t.hasOutSpec && !t.outSpec.IsZero() {
+		if t.outro == nil {
+			t.outro = &ggui.OutroParticipant{}
+		}
+		t.outro.Sync(widgetseal.Token{}, env, t.createdOwner, t.outSpec, t.sameInOut)
+	} else if t.outro != nil {
+		t.outro.Unregister(widgetseal.Token{})
+	}
 	return ggui.MeasureWidget(t.child, c, env)
 }
 
 // Paint implements Widget.
 func (t *TransitionWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	// Declarative outro driven by an enclosing outro host (e.g. OverlayHost).
+	if t.outro != nil && t.outro.Leaving(widgetseal.Token{}) {
+		if t.reduced || t.outSpec.IsZero() {
+			return
+		}
+		now := ggui.FrameTime()
+		if reach := t.outSpec.PaintBounds(r); !reach.Empty() {
+			dst.Draws(reach, 0)
+		}
+		frame := t.outro.Sample(widgetseal.Token{}, now, r.Size)
+		if t.outro.Active(widgetseal.Token{}, now) {
+			ggui.Now()
+		}
+		frame.Paint(dst.Inert(), r, func(d *ggui.Canvas, at ggui.Rect) { d.Paint(t.child, at) })
+		return
+	}
+
+	// Declarative In / Out-only path (when not externally driven by Presence/Switcher).
+	if !t.driven && (t.hasInSpec || t.hasOutSpec) {
+		if !t.hasInSpec {
+			// Out-only without legacy Fade/Slide/Scale: no implicit fade intro.
+			if !t.fade && t.dx == 0 && t.dy == 0 && t.from == 0 {
+				dst.Paint(t.child, r)
+				return
+			}
+		} else {
+			if t.reduced || t.inSpec.IsZero() {
+				if t.outro != nil {
+					t.outro.RecordEnter(widgetseal.Token{}, 1, ggui.TransitionFrame{})
+				}
+				dst.Paint(t.child, r)
+				return
+			}
+			now := ggui.FrameTime()
+			start := now
+			at := ggui.Anchor{Rect: r, ID: t.id}
+			if s, ok := dst.Retained(at, transitionSlot); ok {
+				start = s.at
+			}
+			dst.Retain(at, transitionSlot, transitionStart{start})
+			elapsed := now.Sub(start)
+			delay := max(t.inSpec.Delay, 0)
+			rawT := 0.0
+			if elapsed > delay {
+				rawT = xutil.Clamp(float64(elapsed-delay)/float64(t.inSpec.Duration), 0, 1)
+			}
+			if rawT >= 1 {
+				if t.outro != nil {
+					t.outro.RecordEnter(widgetseal.Token{}, 1, ggui.TransitionFrame{})
+				}
+				dst.Paint(t.child, r)
+				return
+			}
+			if reach := t.inSpec.PaintBounds(r); !reach.Empty() {
+				dst.Draws(reach, 0)
+			}
+			ggui.Now()
+			frame := t.inSpec.Sample(rawT, r.Size)
+			if t.outro != nil {
+				t.outro.RecordEnter(widgetseal.Token{}, rawT, frame)
+			}
+			frame.Paint(dst, r, func(d *ggui.Canvas, at ggui.Rect) { d.Paint(t.child, at) })
+			return
+		}
+	}
+
 	t.motion.Value(ggui.FrameTime()) // a frame for its next step
 	p := t.progress
 	if t.reduced {

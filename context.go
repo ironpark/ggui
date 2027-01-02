@@ -490,7 +490,7 @@ func (u UI) Post(fn func(UI)) {
 	owner := u.owner
 	env, hasEnv := u.env, u.hasEnv
 	post(func() {
-		if owner != nil && owner.Disposed() {
+		if owner != nil && owner.Stopped() {
 			return
 		}
 		withUIEnv(owner, post, env, hasEnv, fn)
@@ -524,6 +524,10 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 			unregister = reactive.OnCleanupTicket(stop)
 		})
 	}
+	if owner != nil && owner.Stopped() {
+		stop()
+		return stop
+	}
 	if cancelled.Load() {
 		return stop
 	}
@@ -538,13 +542,13 @@ func (u UI) Async[In, Out any](in In, work func(context.Context, In) (Out, error
 		out, err := work(ctx, in)
 		wasCancelled := cancelled.Load() || ctx.Err() != nil
 		cancel()
-		if wasCancelled || (owner != nil && owner.Disposed()) {
+		if wasCancelled || (owner != nil && owner.Stopped()) {
 			return
 		}
 		submitted = true
 		if !post(func() {
 			unregister()
-			if cancelled.Load() || (owner != nil && owner.Disposed()) {
+			if cancelled.Load() || (owner != nil && owner.Stopped()) {
 				return
 			}
 			if done != nil {
@@ -572,7 +576,7 @@ func (u UI) Present(o Overlay) OverlayHandle {
 	if spec.Build == nil {
 		panic("ggui: UI.Present requires an Overlay with a non-nil Build function")
 	}
-	if u.owner != nil && u.owner.Disposed() {
+	if u.owner != nil && u.owner.Stopped() {
 		return OverlayHandle{}
 	}
 	l := u.resolveLoop()
@@ -608,11 +612,11 @@ func (p Port) Post(fn func(UI)) bool {
 	if fn == nil {
 		panic("ggui: Port.Post requires a non-nil callback")
 	}
-	if p.post == nil || (p.owner != nil && p.owner.Disposed()) {
+	if p.post == nil || (p.owner != nil && p.owner.Stopped()) {
 		return false
 	}
 	return p.post(func() {
-		if p.owner != nil && p.owner.Disposed() {
+		if p.owner != nil && p.owner.Stopped() {
 			return
 		}
 		var gid int64
@@ -707,11 +711,17 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 	}
 	reactive.WithOwner(owner, func() {
 		var active *overlayEntry
+		var last *overlayEntry
 		reactive.OnCleanup(func() {
 			if active != nil {
 				cur := active
 				active = nil
-				cur.host.remove(cur, false, false)
+				cur.host.remove(cur, false, false, false)
+			}
+			if last != nil {
+				cur := last
+				last = nil
+				cur.host.finishLeaving(cur)
 			}
 		})
 		reactive.Observe(func() {
@@ -721,7 +731,7 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 					if active != nil {
 						cur := active
 						active = nil
-						cur.host.remove(cur, false, false)
+						cur.host.remove(cur, true, false, false)
 					}
 					return
 				}
@@ -738,6 +748,13 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 				if l == nil || l.closed {
 					return
 				}
+				// Finish any still-leaving overlay from this presenter so a
+				// reopened Build never double-mounts shared widget instances.
+				if last != nil {
+					prev := last
+					last = nil
+					prev.host.finishLeaving(prev)
+				}
 				var entry *overlayEntry
 				entry = l.overlays.push(spec, envFn, fallbackEnv, hasFallback, func() {
 					if active == entry {
@@ -750,7 +767,8 @@ func (b Build) Present(open Binding[bool], o Overlay) {
 				// A rebuilt presenter can replace the entry while the same
 				// binding still holds its modal open.
 				entry.scrimID = reactive.BindingKey(open)
-				active = entry
+				entry.presenter = owner
+				active, last = entry, entry
 			})
 		})
 	})

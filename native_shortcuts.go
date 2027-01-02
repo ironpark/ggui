@@ -108,7 +108,7 @@ func buildShortcutSnapshot(in *inputState, hasInspector bool, inspectChord Chord
 	}
 	if in.appChords != nil && !in.appChords.empty() {
 		for _, e := range in.appChords.snapshot() {
-			if !e.removed.Load() && !e.fn.removed {
+			if !e.inactive() && !e.fn.removed {
 				addChord(e.fn.chord, e.fn.exclusive)
 			}
 		}

@@ -60,10 +60,11 @@ func (w *Window) runFrameEvent(ev ggwd.FrameEvent) error {
 func (w *Window) scheduleFrame(window *ggwd.Window, next bool, wake time.Time) {
 	w.stopWakeTimer()
 	if w.isHiddenOrMinimized() {
-		// Hidden or minimized windows are not shown on screen: do not keep
-		// firing animation timers or requesting frames until Show / restore.
-		// Still expire timed overlays (e.g. toasts) on schedule via posted UI
-		// work without requesting GPU repaints.
+		// Hidden or minimized windows are not shown on screen: drop leaving
+		// exit animations at once and do not keep firing animation timers or
+		// requesting frames until Show / restore. Still expire timed overlays
+		// (e.g. toasts) on schedule via posted UI work without GPU repaints.
+		w.overlays.dropLeaving()
 		w.scheduleHiddenOverlayExpiry()
 		return
 	}
@@ -295,7 +296,7 @@ func (w *Window) wantsFrame(drag bool) bool {
 	// the window never rest.
 	w.refocusFrame = w.refocused && !w.refocusFrame
 	w.refocused = false
-	anim := wd.anims.active()
+	anim := wd.anims.active() || w.overlays.hasLeaving()
 	if anim && w.drew == FrameSkipped && w.drewNow && w.unaffected() && w.otherVisibleAnimDriver() {
 		anim = false
 	}

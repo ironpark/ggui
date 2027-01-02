@@ -124,6 +124,44 @@ place and starts its `Duration` again, as `ui.ToastHandle.Update` does.
 Update disposes what the old content built without running its
 `OnDismiss`; the new overlay's `OnDismiss` runs when it is dismissed.
 
+## Declarative transitions
+
+Wrap any widget inside an overlay with `widget.Transition(child)` and attach
+`.In(...)`, `.Out(...)`, or `.InOut(...)` using presets from package
+`github.com/ironpark/ggui/transition` (`Fade`, `Fly`, `FlyPercent`, `Slide`,
+`SlidePercent`, `Scale`, `ScaleAt`, `Blur`) or a custom `ggui.Transition`
+value.
+
+```go
+b.Present(open, ggui.NewOverlay(ggui.OverlaySpec{
+    Layer:          ggui.LayerModal,
+    Modal:          true,
+    DismissOnEsc:   true,
+    DismissOnScrim: true,
+    Scrim:          scrimColor,
+    ScrimOut:       transition.Fade(150 * time.Millisecond),
+    Build: func(close func()) ggui.Widget {
+        return widget.Transition(card).
+            In(transition.Scale(0.94, 200*time.Millisecond)).
+            Out(transition.Fade(150 * time.Millisecond))
+    },
+}))
+```
+
+When an overlay is dismissed with one or more `.Out(...)` participants (or a
+`ScrimOut`), it enters a halted leaving state immediately: its reactive
+effects, watches, timers, posted callbacks, and input/focus handling stop
+right away, `OnDismiss` runs immediately, and the subtree stays frozen in its
+original `(layer, order)` z-order until the longest exit transition finishes
+on the unified `FrameClock`, at which point `OnCleanup` and full disposal run.
+Setting `.Out(...)` alone does not add an implicit fade entrance. If
+`OverlaySpec.Scrim` is set without `ScrimOut`, the scrim fades out over the
+content's exit duration by scaling its alpha directly (no full-screen layer).
+Under `ReducedMotion`, when the presenting owner unmounts, or when the window
+resizes or hides, leaving overlays dispose immediately. For glass panels using
+`Canvas.BackdropBlur`, prefer offset-only `transition.Slide` / `SlidePercent`,
+since `Fade` and `Scale` isolate the subtree into an offscreen `Canvas.Layer`.
+
 ## Grouped actions and choices
 
 `ui.ButtonGroup(children...)` joins controls into one strip, as shadcn's

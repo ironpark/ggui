@@ -1289,12 +1289,15 @@ func Debounced[T any](r Readable[T], d time.Duration) *DebouncedValue[T] {
 		disposed bool
 	)
 	t := &clockTimer{fire: func() {
+		if disposed || owner.Stopped() {
+			return
+		}
 		reactive.Set(dv.value, next)
 		reactive.Set(dv.pending, false)
 	}}
 	var arm func(time.Duration)
 	onTick := func() {
-		if disposed {
+		if disposed || owner.Stopped() {
 			return
 		}
 		now := w.frame.raw()

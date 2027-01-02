@@ -88,6 +88,9 @@ type world struct {
 	sweepSpanCaches bool
 	orphanSlots     []*dynamicSlot
 
+	// Owner-keyed outro groups for Svelte-style local exit transitions (see outro.go).
+	outros map[*reactive.Computation]*outroGroup
+
 	// Reusable per-world Read frames for zero-alloc Read.Get (see context.go).
 	readFrames     *[16]readFrame
 	readFrameDepth int

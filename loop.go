@@ -84,7 +84,12 @@ func cycle(rt *reactive.Runtime, writes ...string) error {
 // listenerEntry is one registered event listener in a listenerList.
 type listenerEntry[F any] struct {
 	fn      F
+	owner   *reactive.Computation
 	removed atomic.Bool
+}
+
+func (e *listenerEntry[F]) inactive() bool {
+	return e.removed.Load() || (e.owner != nil && e.owner.Stopped())
 }
 
 // listenerList stores event listeners with unique per-registration cleanup handles,
@@ -109,7 +114,8 @@ func (l *listenerList[F]) publishLocked() {
 }
 
 func (l *listenerList[F]) add(fn F) Cleanup {
-	e := &listenerEntry[F]{fn: fn}
+	owner := reactive.CurrentOwner()
+	e := &listenerEntry[F]{fn: fn, owner: owner}
 	l.mu.Lock()
 	l.entries = append(l.entries, e)
 	l.publishLocked()
@@ -124,7 +130,7 @@ func (l *listenerList[F]) add(fn F) Cleanup {
 			l.mu.Unlock()
 		})
 	}
-	if reactive.CurrentOwner() != nil {
+	if owner != nil {
 		reactive.OnCleanup(cleanup)
 	}
 	return cleanup
@@ -720,7 +726,7 @@ func (l *frameLoop) beginFrame() {
 	setRunning(l)
 	reactive.MarkUIThread(l.runtime())
 	for _, e := range l.frame.snapshot() {
-		if e.removed.Load() {
+		if e.inactive() {
 			continue
 		}
 		e.fn()
@@ -798,6 +804,9 @@ func (l *frameLoop) tick(exact bool) error {
 	l.animated = reactive.StateGen() != before
 	if rt := l.runtime(); !rt.Flush() {
 		return cycle(rt)
+	}
+	if l.overlays.stepLeaving(now) {
+		l.animated = true
 	}
 	return nil
 }

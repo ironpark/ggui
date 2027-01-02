@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Added Svelte-inspired declarative transitions (`ggui.Transition`,
+  `ggui.TransitionFrame`, presets in `github.com/ironpark/ggui/transition`,
+  and `widget.Transition(child).In(...).Out(...).InOut(...)`) with an
+  owner-chain local outro protocol. `OverlayHost` now coordinates exit
+  transitions on the unified `FrameClock` (preserving original `(layer, order)`
+  z-order, scaling `OverlaySpec.Scrim` alpha directly without a full-window
+  offscreen layer, halting leaving subtrees' computations/posts/timers/listeners,
+  and keeping queued `Canvas.Overlay` portals inert during exit).
 - `Scope.Mount`, `Scope.MountAs`, and `Scope.MountBuildAs` now propagate their
   mounted reactive scope through layout, paint, and proxy inspection, so
   `Custom` nodes, `Mount.Keep` entries, `ScopeIn(env)` lookups, and ownerless

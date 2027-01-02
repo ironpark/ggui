@@ -163,23 +163,23 @@ func markCheck(e *Computation) {
 // which makes it dirty if one of them actually changed, and a dirty Computation
 // re-runs. It reports whether the Computation ran, and leaves e clean either way.
 func Refresh(e *Computation) (ran bool) {
-	if e.isDisposed() || e.isRunning() || e.state == stateClean {
+	if e.isDisposed() || e.isHalted() || e.isRunning() || e.state == stateClean {
 		return false
 	}
 	return refreshIn(nil, e)
 }
 
 func refreshIn(sc *Scope, e *Computation) (ran bool) {
-	if e.isDisposed() || e.isRunning() || e.state == stateClean {
+	if e.isDisposed() || e.isHalted() || e.isRunning() || e.state == stateClean {
 		return false
 	}
 	if e.state == stateCheck {
 		e.settleSourcesIn(sc)
-		if e.isDisposed() || e.state == stateClean {
+		if e.isDisposed() || e.isHalted() || e.state == stateClean {
 			return false
 		}
 	}
-	if e.isDisposed() {
+	if e.isDisposed() || e.isHalted() {
 		return false
 	}
 	if e.state == stateDirty {
@@ -262,6 +262,9 @@ func drainPendingDisconnectSafely(sc *Scope, base int, firstPanic *any, hasPanic
 }
 
 func runEffectIn(sc *Scope, e *Computation) bool {
+	if e.isDisposed() || e.isHalted() {
+		return false
+	}
 	pushed := false
 	if sc == nil {
 		sc = pushScope(e.rt)

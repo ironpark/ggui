@@ -37,6 +37,7 @@ type OverlaySpec struct {
 	Modal          bool          // opaque to pointer events below
 	TrapFocus      bool          // traps keyboard focus inside overlay
 	Scrim          color.Color   // optional backdrop scrim; an EnvColor has the presenter's value
+	ScrimOut       Transition    // optional exit Transition for Scrim; when zero and content has an Out transition, Scrim fades out over that duration
 	DismissOnEsc   bool          // Esc closes overlay
 	DismissOnScrim bool          // clicking scrim closes overlay
 	Duration       time.Duration // >0: FrameClock-driven auto-expiration (e.g. Toast)
@@ -167,12 +168,18 @@ func (w *Window) SetOverlay(o CanvasOverlay) { w.overlay = o }
 // overlayHost is the built-in 5-layer overlay manager embedded in every
 // frameLoop (both Window and Probe).
 type overlayHost struct {
-	loop      *frameLoop
-	entries   []*overlayEntry
-	layoutBuf []*overlayEntry
-	paintBuf  []*overlayEntry
-	nextID    uint64
-	rev       uint64
+	loop       *frameLoop
+	entries    []*overlayEntry
+	leaving    []*overlayEntry
+	layoutBuf  []*overlayEntry
+	paintBuf   []*overlayEntry
+	leavingBuf []*overlayEntry
+	nextID     uint64
+	rev        uint64
+
+	lastLayoutSize    Size
+	lastLayoutScale   float64
+	lastLayoutFontGen uint64
 }
 
 type overlayEntry struct {
@@ -185,6 +192,7 @@ type overlayEntry struct {
 	envFn            func() (Env, bool)
 	fallbackEnv      Env
 	hasFallback      bool
+	presenter        *reactive.Computation // owner of Build.Present, for nested cleanup on parent leave
 	entryOwner       *reactive.Computation
 	dispose          func()
 	buildOwner       *reactive.Computation
@@ -196,8 +204,16 @@ type overlayEntry struct {
 	widget           Widget
 	size             Size
 	noticeOffset     float64
+	laidOnce         bool
 	building         bool
 	dismissed        bool
+	leaving          bool
+	leaveStart       time.Time
+	leaveDur         time.Duration
+	leaveGroup       *outroGroup
+	leaveScrim       Transition
+	leaveEnv         Env
+	leaveIdx         int
 	pendingOnClose   bool
 	pendingOnDismiss bool
 	expiresAt        time.Time
@@ -259,7 +275,18 @@ func (h *overlayHost) init(l *frameLoop) {
 }
 
 func (h *overlayHost) active() bool {
-	return len(h.entries) > 0
+	return len(h.entries) > 0 || len(h.leaving) > 0
+}
+
+func (h *overlayHost) hasLeaving() bool {
+	return len(h.leaving) > 0
+}
+
+func compareOverlayOrder(a, b *overlayEntry) int {
+	if c := cmp.Compare(a.spec.Layer, b.spec.Layer); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.order, b.order)
 }
 
 func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackEnv Env, hasFallback bool, onClose func()) *overlayEntry {
@@ -335,12 +362,11 @@ func (h *overlayHost) push(spec OverlaySpec, envFn func() (Env, bool), fallbackE
 // sortEntries orders the stack by layer, then by when each entry was first
 // pushed.
 func (h *overlayHost) sortEntries() {
-	slices.SortStableFunc(h.entries, func(a, b *overlayEntry) int {
-		if c := cmp.Compare(a.spec.Layer, b.spec.Layer); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.order, b.order)
-	})
+	slices.SortStableFunc(h.entries, compareOverlayOrder)
+}
+
+func (h *overlayHost) sortLeaving() {
+	slices.SortStableFunc(h.leaving, compareOverlayOrder)
 }
 
 // build runs e.spec.Build under a build root of its own beneath
@@ -362,6 +388,7 @@ func (e *overlayEntry) build(l *frameLoop, baseEnv Env) Widget {
 	reactive.WithOwner(e.entryOwner, func() {
 		e.buildDispose = reactive.RootWith(l, "overlay-"+strconv.FormatUint(e.id, 10), func() {
 			e.buildOwner = reactive.CurrentOwner()
+			e.buildOwner.MarkOutroHost()
 			run()
 		})
 	})
@@ -485,10 +512,10 @@ func (e *overlayEntry) dismiss() {
 	if e == nil || e.host == nil {
 		return
 	}
-	e.host.remove(e, true, true)
+	e.host.remove(e, true, true, true)
 }
 
-func (h *overlayHost) remove(e *overlayEntry, fireOnClose, fireOnDismiss bool) {
+func (h *overlayHost) remove(e *overlayEntry, allowLeave, fireOnClose, fireOnDismiss bool) {
 	if e == nil || e.dismissed {
 		return
 	}
@@ -499,8 +526,11 @@ func (h *overlayHost) remove(e *overlayEntry, fireOnClose, fireOnDismiss bool) {
 		return
 	}
 	h.entries = slices.DeleteFunc(h.entries, func(x *overlayEntry) bool { return x == e })
+	leaving := allowLeave && h.startLeaving(e)
 	h.markChanged()
-	e.disposeAll()
+	if !leaving {
+		e.disposeAll()
+	}
 	if fireOnClose && e.onClose != nil {
 		e.onClose()
 	}
@@ -509,18 +539,156 @@ func (h *overlayHost) remove(e *overlayEntry, fireOnClose, fireOnDismiss bool) {
 	}
 }
 
+func (h *overlayHost) startLeaving(e *overlayEntry) bool {
+	if !e.laidOnce || h.loop == nil || h.loop.closed {
+		return false
+	}
+	if w, ok := h.loop.host.(*Window); ok && w != nil && w.isHiddenOrMinimized() {
+		return false
+	}
+	env := e.leaveEnv
+	if env.rev == 0 {
+		env = e.resolveEnv(h.loop.surfaceEnv(), e.leaveIdx)
+	}
+	if env.ReducedMotion() {
+		return false
+	}
+	w := h.loop.world()
+	g := w.outroGroupFor(e.buildOwner)
+	contentDur, hasContent := g.begin()
+	var scrimOut Transition
+	if e.spec.Scrim != nil {
+		if !e.spec.ScrimOut.IsZero() {
+			scrimOut = e.spec.ScrimOut
+		} else if hasContent {
+			scrimOut = Transition{Duration: contentDur, Easing: EaseOut}
+		}
+	}
+	totalDur := max(contentDur, scrimOut.TotalDuration())
+	if totalDur <= 0 {
+		return false
+	}
+	e.leaving = true
+	e.leaveStart = time.Time{}
+	e.leaveDur = totalDur
+	e.leaveGroup = g
+	e.leaveScrim = scrimOut
+	e.leaveEnv = env
+	h.leaving = append(h.leaving, e)
+	h.sortLeaving()
+	if e.entryOwner != nil {
+		e.entryOwner.Halt()
+		h.removePresentedBy(e.entryOwner)
+	}
+	return true
+}
+
+// removePresentedBy immediately drops any child overlays opened via
+// Build.Present from inside owner once owner starts leaving.
+func (h *overlayHost) removePresentedBy(owner *reactive.Computation) {
+	if owner == nil {
+		return
+	}
+	for _, e := range slices.Clone(h.entries) {
+		if e != nil && !e.dismissed && e.presenter != nil && e.presenter.HasAncestor(owner) {
+			h.remove(e, false, false, false)
+		}
+	}
+	for _, e := range slices.Clone(h.leaving) {
+		if e != nil && e.presenter != nil && e.presenter.HasAncestor(owner) {
+			h.finishLeaving(e)
+		}
+	}
+}
+
+// stepLeaving advances leaving overlays on the unified FrameClock at now.
+// Entries whose exit transitions started since the last tick stamp their
+// start time here, and completed entries are removed and disposed.
+func (h *overlayHost) stepLeaving(now time.Time) bool {
+	if len(h.leaving) == 0 {
+		return false
+	}
+	var done []*overlayEntry
+	for _, e := range h.leaving {
+		if e.leaveStart.IsZero() {
+			e.leaveStart = now
+		}
+		groupDone := e.leaveGroup == nil || e.leaveGroup.step(now)
+		scrimDone := e.leaveScrim.IsZero() || !now.Before(e.leaveStart.Add(e.leaveScrim.TotalDuration()))
+		durDone := !now.Before(e.leaveStart.Add(e.leaveDur))
+		if groupDone && scrimDone && durDone {
+			done = append(done, e)
+		}
+	}
+	if len(done) > 0 {
+		h.leaving = slices.DeleteFunc(h.leaving, func(x *overlayEntry) bool {
+			return slices.Contains(done, x)
+		})
+		for _, e := range done {
+			e.leaving = false
+			e.leaveGroup = nil
+			e.disposeAll()
+		}
+		h.markChanged()
+	}
+	return len(h.leaving) > 0
+}
+
+// finishLeaving immediately removes and disposes a specific leaving entry
+// (for example, when Build.Present reopens or unmounts while the previous
+// overlay is still fading out).
+func (h *overlayHost) finishLeaving(e *overlayEntry) {
+	if e == nil || !e.leaving {
+		return
+	}
+	idx := slices.Index(h.leaving, e)
+	if idx < 0 {
+		return
+	}
+	h.leaving = slices.Delete(h.leaving, idx, idx+1)
+	e.leaving = false
+	e.leaveGroup = nil
+	e.disposeAll()
+	h.markChanged()
+}
+
+// dropLeaving immediately finishes and disposes all leaving overlays (for
+// example, when the window is hidden/minimized or resized during an exit).
+func (h *overlayHost) dropLeaving() {
+	if len(h.leaving) == 0 {
+		return
+	}
+	list := slices.Clone(h.leaving)
+	clear(h.leaving)
+	h.leaving = h.leaving[:0]
+	for _, e := range list {
+		e.leaving = false
+		e.leaveGroup = nil
+		e.disposeAll()
+	}
+	h.markChanged()
+}
+
 func (h *overlayHost) close() {
-	if len(h.entries) == 0 {
+	if len(h.entries) == 0 && len(h.leaving) == 0 {
 		return
 	}
 	list := slices.Clone(h.entries)
 	clear(h.entries)
 	h.entries = h.entries[:0]
+	leaving := slices.Clone(h.leaving)
+	clear(h.leaving)
+	h.leaving = h.leaving[:0]
 	for _, e := range list {
 		if e.dismissed {
 			continue
 		}
 		e.dismissed = true
+		e.disposeAll()
+	}
+	for _, e := range leaving {
+		e.leaving = false
+		e.leaveGroup = nil
 		e.disposeAll()
 	}
 	h.rev++
@@ -628,7 +796,12 @@ func (h *overlayHost) layoutEntry(e *overlayEntry, size Size, env Env) {
 }
 
 func (h *overlayHost) layout(size Size, baseEnv Env) {
-	if len(h.entries) == 0 {
+	scale, fGen := CurrentScale(), fontGen()
+	if len(h.leaving) > 0 && (size != h.lastLayoutSize || scale != h.lastLayoutScale || fGen != h.lastLayoutFontGen) {
+		h.dropLeaving()
+	}
+	h.lastLayoutSize, h.lastLayoutScale, h.lastLayoutFontGen = size, scale, fGen
+	if len(h.entries) == 0 && len(h.leaving) == 0 {
 		return
 	}
 	snapshot := append(h.layoutBuf[:0], h.entries...)
@@ -652,28 +825,79 @@ func (h *overlayHost) layout(size Size, baseEnv Env) {
 		idx := layerIdx
 		layerIdx++
 		env := e.resolveEnv(baseEnv, idx)
+		e.leaveEnv = env
+		e.leaveIdx = idx
 		h.layoutEntry(e, size, env)
+		e.laidOnce = true
 	}
+	// Reserve stacking slots across leaving LayerNotice entries so neither
+	// older live notices nor newly pushed notices overlap a fading-out notice.
 	var noticeOffset float64
 	for i := len(snapshot) - 1; i >= 0; i-- {
 		e := snapshot[i]
-		if e.dismissed || e.widget == nil || e.spec.Layer != LayerNotice {
+		if e == nil || e.dismissed || e.widget == nil || e.spec.Layer != LayerNotice {
 			continue
 		}
-		e.noticeOffset = noticeOffset
-		h := e.size.H
-		gap := 12.0
-		if sizer, ok := e.widget.(OverlayNoticeSizer); ok {
-			h, gap = sizer.OverlayNoticeSize()
+		slotH := overlayNoticeSlotHeight(e)
+		if slotH > 0 {
+			for {
+				bumped := false
+				for _, lv := range h.leaving {
+					if lv == nil || lv.widget == nil || lv.spec.Layer != LayerNotice {
+						continue
+					}
+					lh := overlayNoticeSlotHeight(lv)
+					if lh <= 0 {
+						continue
+					}
+					lo, hi := lv.noticeOffset, lv.noticeOffset+lh
+					if noticeOffset < hi && noticeOffset+slotH > lo {
+						noticeOffset = hi
+						bumped = true
+					}
+				}
+				if !bumped {
+					break
+				}
+			}
 		}
-		if h > 0 {
-			noticeOffset += h + gap
+		if e.noticeOffset != noticeOffset {
+			e.noticeOffset = noticeOffset
+			e.leaveEnv = e.resolveEnv(baseEnv, e.leaveIdx)
 		}
+		noticeOffset += slotH
 	}
 }
 
+func overlayNoticeSlotHeight(e *overlayEntry) float64 {
+	if e == nil || e.widget == nil {
+		return 0
+	}
+	nh := e.size.H
+	gap := 12.0
+	for w := e.widget; w != nil; {
+		if sizer, ok := w.(OverlayNoticeSizer); ok {
+			nh, gap = sizer.OverlayNoticeSize()
+			break
+		}
+		p, ok := w.(ProxyWidget)
+		if !ok {
+			break
+		}
+		next := p.ProxyChild()
+		if next == w {
+			break
+		}
+		w = next
+	}
+	if nh <= 0 {
+		return 0
+	}
+	return nh + gap
+}
+
 func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
-	if len(h.entries) == 0 {
+	if len(h.entries) == 0 && len(h.leaving) == 0 {
 		return
 	}
 	f := c.fs()
@@ -695,27 +919,85 @@ func (h *overlayHost) paint(c *Canvas, baseEnv Env) {
 		clear(snapshot)
 		h.paintBuf = snapshot[:0]
 	}()
+	leavingSnap := append(h.leavingBuf[:0], h.leaving...)
+	h.leavingBuf = nil
+	defer func() {
+		clear(leavingSnap)
+		h.leavingBuf = leavingSnap[:0]
+	}()
 	var lastLayer OverlayLayer
 	hasLayer := false
 	layerIdx := 0
-	for _, e := range snapshot {
-		if e.dismissed || e.widget == nil {
-			continue
+	i, j := 0, 0
+	for i < len(snapshot) || j < len(leavingSnap) {
+		pickLive := j >= len(leavingSnap) || (i < len(snapshot) && compareOverlayOrder(snapshot[i], leavingSnap[j]) <= 0)
+		if pickLive {
+			e := snapshot[i]
+			i++
+			if e.dismissed || e.widget == nil {
+				continue
+			}
+			if !hasLayer || e.spec.Layer != lastLayer {
+				lastLayer = e.spec.Layer
+				hasLayer = true
+				layerIdx = 0
+			}
+			idx := layerIdx
+			layerIdx++
+			env := e.resolveEnv(baseEnv, idx)
+			e.leaveEnv = env
+			e.leaveIdx = idx
+			f.cur = regionCursor{}
+			f.openOverlay(clock)
+			h.paintEntry(c, e, viewport, env)
+			f.closeOverlay(clock)
+		} else {
+			e := leavingSnap[j]
+			j++
+			if e == nil || e.widget == nil {
+				continue
+			}
+			f.cur = regionCursor{}
+			f.openOverlay(clock)
+			h.paintLeavingEntry(c, e, viewport)
+			f.closeOverlay(clock)
 		}
-		if !hasLayer || e.spec.Layer != lastLayer {
-			lastLayer = e.spec.Layer
-			hasLayer = true
-			layerIdx = 0
-		}
-		idx := layerIdx
-		layerIdx++
-		env := e.resolveEnv(baseEnv, idx)
-		f.cur = regionCursor{}
-		f.openOverlay(clock)
-		h.paintEntry(c, e, viewport, env)
-		f.closeOverlay(clock)
 	}
 	f.cur = savedCur
+}
+
+func (e *overlayEntry) scrimLeaveFade(now time.Time) float64 {
+	if e.leaveScrim.IsZero() {
+		return 0
+	}
+	if e.leaveStart.IsZero() {
+		return 0
+	}
+	elapsed := now.Sub(e.leaveStart)
+	delay := max(e.leaveScrim.Delay, 0)
+	if elapsed <= delay {
+		return 0
+	}
+	rawT := 1 - float64(elapsed-delay)/float64(e.leaveScrim.Duration)
+	return e.leaveScrim.Sample(rawT, Size{}).Fade
+}
+
+func (h *overlayHost) paintLeavingEntry(c *Canvas, e *overlayEntry, viewport Rect) {
+	defer enterEnv(e.leaveEnv).leave()
+	contentRect := overlayContentRect(e.spec, e.size, viewport)
+	if e.spec.Scrim != nil {
+		fade := e.scrimLeaveFade(FrameTime())
+		if fade < 1 {
+			col := ResolveColor(e.spec.Scrim, e.leaveEnv)
+			if fade > 0 {
+				col = scaleColorAlpha(col, 1-fade)
+			}
+			c.FillRect(viewport, col)
+		}
+	}
+	inert := c.Inert()
+	inert.PaintSlot(e, 0, e.widget, contentRect)
+	inert.paintOverlays()
 }
 
 func (e *overlayEntry) paintBody(dst *Canvas) {
