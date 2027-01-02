@@ -65,6 +65,7 @@ func (w *Window) scheduleFrame(window *ggwd.Window, next bool, wake time.Time) {
 		// requesting frames until Show / restore. Still expire timed overlays
 		// (e.g. toasts) on schedule via posted UI work without GPU repaints.
 		w.overlays.dropLeaving()
+		w.world().dropLeavingOutros()
 		w.scheduleHiddenOverlayExpiry()
 		return
 	}
@@ -266,6 +267,9 @@ func (w *Window) endFrame(drag bool) (bool, time.Time) {
 	if exp := w.overlays.nextExpiry(); !exp.IsZero() {
 		w.world().frame.requestWake(exp)
 	}
+	if exp := w.world().nextLeavingOutroExpiry(); !exp.IsZero() {
+		w.world().frame.requestWake(exp)
+	}
 	w.followed = w.wantsFrame(drag)
 	if w.followed {
 		w.pacedStep.Store(int64(w.world().frame.takePacedStep(&w.frameLoop)))
@@ -296,7 +300,7 @@ func (w *Window) wantsFrame(drag bool) bool {
 	// the window never rest.
 	w.refocusFrame = w.refocused && !w.refocusFrame
 	w.refocused = false
-	anim := wd.anims.active() || w.overlays.hasLeaving()
+	anim := wd.anims.active() || w.overlays.hasLeaving() || wd.hasUnstartedLeavingOutros()
 	if anim && w.drew == FrameSkipped && w.drewNow && w.unaffected() && w.otherVisibleAnimDriver() {
 		anim = false
 	}

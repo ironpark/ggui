@@ -18,8 +18,11 @@ type outroGroup struct {
 	root         *reactive.Computation
 	participants []*OutroParticipant
 	leaving      bool
+	done         bool
+	tracked      bool
 	start        time.Time
 	maxDur       time.Duration
+	onDone       func()
 }
 
 func (w *world) ensureOutroGroup(root *reactive.Computation) *outroGroup {
@@ -36,6 +39,7 @@ func (w *world) ensureOutroGroup(root *reactive.Computation) *outroGroup {
 	w.outros[root] = g
 	reactive.WithOwner(root, func() {
 		reactive.OnCleanup(func() {
+			w.untrackLeavingOutro(g)
 			if w.outros[root] == g {
 				delete(w.outros, root)
 			}
@@ -56,6 +60,156 @@ func (w *world) outroGroupFor(root *reactive.Computation) *outroGroup {
 		return nil
 	}
 	return w.outros[root]
+}
+
+func (w *world) trackLeavingOutro(g *outroGroup, onDone func()) {
+	if w == nil || g == nil {
+		return
+	}
+	g.onDone = onDone
+	if g.tracked {
+		return
+	}
+	g.tracked = true
+	w.leavingOutros = append(w.leavingOutros, g)
+}
+
+func (w *world) untrackLeavingOutro(g *outroGroup) {
+	if w == nil || g == nil {
+		return
+	}
+	g.onDone = nil
+	if !g.tracked {
+		return
+	}
+	g.tracked = false
+	w.leavingOutros = slices.DeleteFunc(w.leavingOutros, func(x *outroGroup) bool { return x == g })
+}
+
+func (w *world) stepLeavingOutros(now time.Time) bool {
+	if w == nil || len(w.leavingOutros) == 0 {
+		return false
+	}
+	var finished []*outroGroup
+	kept := 0
+	for _, g := range w.leavingOutros {
+		if g == nil || !g.tracked {
+			continue
+		}
+		if g.step(now) {
+			g.done = true
+			g.tracked = false
+			finished = append(finished, g)
+			continue
+		}
+		w.leavingOutros[kept] = g
+		kept++
+	}
+	clear(w.leavingOutros[kept:])
+	w.leavingOutros = w.leavingOutros[:kept]
+	for _, g := range finished {
+		if cb := g.onDone; cb != nil {
+			g.onDone = nil
+			cb()
+		}
+	}
+	return len(finished) > 0
+}
+
+func (w *world) dropLeavingOutros() {
+	if w == nil || len(w.leavingOutros) == 0 {
+		return
+	}
+	all := slices.Clone(w.leavingOutros)
+	clear(w.leavingOutros)
+	w.leavingOutros = w.leavingOutros[:0]
+	for _, g := range all {
+		if g == nil {
+			continue
+		}
+		g.done = true
+		g.tracked = false
+		if cb := g.onDone; cb != nil {
+			g.onDone = nil
+			cb()
+		}
+	}
+}
+
+func (w *world) nextLeavingOutroExpiry() time.Time {
+	if w == nil || len(w.leavingOutros) == 0 {
+		return time.Time{}
+	}
+	var earliest time.Time
+	for _, g := range w.leavingOutros {
+		if g == nil || !g.tracked || g.start.IsZero() {
+			continue
+		}
+		end := g.start.Add(g.maxDur)
+		if earliest.IsZero() || end.Before(earliest) {
+			earliest = end
+		}
+	}
+	return earliest
+}
+
+func (w *world) hasUnstartedLeavingOutros() bool {
+	if w == nil || len(w.leavingOutros) == 0 {
+		return false
+	}
+	for _, g := range w.leavingOutros {
+		if g != nil && g.tracked && g.start.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+// OutroHandle represents a host-owned exit transition started via
+// InternalBeginOutro for widget-package containers such as EachWidget.
+type OutroHandle struct {
+	w *world
+	g *outroGroup
+}
+
+// Done reports whether the exit transition has finished or been cancelled.
+func (h *OutroHandle) Done(_ widgetseal.Token) bool {
+	return h == nil || h.g == nil || h.g.done
+}
+
+// Cancel stops tracking the exit transition without invoking onDone.
+func (h *OutroHandle) Cancel(_ widgetseal.Token) {
+	if h == nil || h.g == nil {
+		return
+	}
+	h.g.done = true
+	h.w.untrackLeavingOutro(h.g)
+	h.g = nil
+}
+
+// InternalBeginOutro starts any local Out transitions registered under
+// hostRoot, halts hostRoot and drops any nested presented overlays under it,
+// and tracks completion on the unified FrameClock. Returns (nil, false) with
+// zero allocations when no Out transition is registered under hostRoot.
+func InternalBeginOutro(_ widgetseal.Token, env Env, hostRoot *reactive.Computation, onDone func()) (*OutroHandle, bool) {
+	if hostRoot == nil || hostRoot.Stopped() {
+		return nil, false
+	}
+	w := env.world()
+	g := w.outroGroupFor(hostRoot)
+	if g == nil {
+		return nil, false
+	}
+	dur, ok := g.begin()
+	if !ok || dur <= 0 {
+		return nil, false
+	}
+	hostRoot.Halt()
+	if l := loopOf(hostRoot); l != nil {
+		l.overlays.removePresentedBy(hostRoot)
+	}
+	w.trackLeavingOutro(g, onDone)
+	return &OutroHandle{w: w, g: g}, true
 }
 
 // begin transitions all active participants in g into leaving state and

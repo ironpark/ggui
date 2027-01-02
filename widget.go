@@ -268,24 +268,194 @@ func (w *IfWidget) Vacant() bool { return isEmptyChild(w.comp) }
 
 // isEmptyChild reports whether w unwraps to nil or a Vacant widget.
 func isEmptyChild(w Widget) bool {
-	c := blockChild(w)
-	return c == nil || IsVacant(c)
+	for {
+		switch c := w.(type) {
+		case *ComponentWidget:
+			w = c.child
+		case *remountBody:
+			return c.Vacant()
+		default:
+			return w == nil || IsVacant(w)
+		}
+	}
 }
 
-// blockChild unwraps component boundaries, including an empty branch.
+// blockChild unwraps component and remount boundaries, including an empty branch.
 func blockChild(w Widget) Widget {
 	for {
-		c, ok := w.(*ComponentWidget)
-		if !ok {
+		switch c := w.(type) {
+		case *ComponentWidget:
+			w = c.child
+		case *remountBody:
+			if c.active == nil {
+				return nil
+			}
+			w = c.active.child
+		default:
 			return w
 		}
-		w = c.child
 	}
+}
+
+type remountBranch struct {
+	owner    *reactive.Computation
+	child    Widget
+	dispose  Cleanup
+	cache    CachedWidget
+	size     Size
+	lastEnv  Env
+	laidOnce bool
+	leaving  bool
+	group    *outroGroup
+}
+
+type remountBody struct {
+	widgetseal.Impl
+	invalidate func()
+	world      *world
+	active     *remountBranch
+	leaving    []*remountBranch
+	reduced    bool
+}
+
+func (b *remountBody) dropLeaving() {
+	if len(b.leaving) == 0 {
+		return
+	}
+	list := b.leaving
+	b.leaving = nil
+	for _, lv := range list {
+		if lv == nil {
+			continue
+		}
+		if lv.group != nil {
+			b.world.untrackLeavingOutro(lv.group)
+			lv.group = nil
+		}
+		if lv.dispose != nil {
+			d := lv.dispose
+			lv.dispose = nil
+			d()
+		}
+	}
+}
+
+func (b *remountBody) finishLeaving(lv *remountBranch) {
+	if lv == nil {
+		return
+	}
+	idx := slices.Index(b.leaving, lv)
+	if idx < 0 {
+		return
+	}
+	b.leaving = slices.Delete(b.leaving, idx, idx+1)
+	lv.group = nil
+	if lv.dispose != nil {
+		d := lv.dispose
+		lv.dispose = nil
+		d()
+	}
+	b.invalidate()
+	RepaintAll()
+}
+
+func (b *remountBody) Layout(c Constraints, env Env) Size {
+	b.world = env.world()
+	b.reduced = env.ReducedMotion()
+	if b.reduced && len(b.leaving) > 0 {
+		b.dropLeaving()
+	}
+	var total Size
+	if a := b.active; a != nil && a.child != nil {
+		a.cache.outer, _ = env.Get(cacheOwner)
+		a.cache.child = a.child
+		a.cache.scopeOwner = a.owner
+		a.lastEnv = env
+		leave := EnterLayoutSlotIn(env, a, 0)
+		a.size = a.cache.Layout(c, env)
+		leave.Leave()
+		EndParentLayoutIn(env, a)
+		a.laidOnce = true
+		total = a.size
+	}
+	for _, lv := range b.leaving {
+		if lv != nil {
+			total.W = max(total.W, lv.size.W)
+			total.H = max(total.H, lv.size.H)
+		}
+	}
+	if len(b.leaving) == 0 && (b.active == nil || b.active.child == nil) {
+		return c.Constrain(Size{})
+	}
+	return c.Constrain(total)
+}
+
+func (b *remountBody) Paint(dst *Canvas, r Rect) {
+	for _, lv := range b.leaving {
+		if lv == nil || lv.child == nil {
+			continue
+		}
+		func() {
+			if lv.lastEnv.w != nil {
+				defer enterEnv(lv.lastEnv).leave()
+			}
+			inert := dst.Inert()
+			inert.PaintSlot(lv, 0, &lv.cache, Rct(r.Origin, lv.size))
+		}()
+	}
+	if a := b.active; a != nil && a.child != nil {
+		at := r
+		if len(b.leaving) > 0 {
+			at = Rct(r.Origin, a.size)
+		}
+		dst.PaintSlot(a, 0, &a.cache, at)
+	}
+}
+
+func (b *remountBody) Baseline() (float64, bool) {
+	if a := b.active; a != nil && a.child != nil {
+		leave := EnterLayoutSlot(a, 0)
+		base, ok := BaselineOf(a.child)
+		leave()
+		return base, ok
+	}
+	if n := len(b.leaving); n > 0 {
+		lv := b.leaving[n-1]
+		if lv != nil && lv.child != nil {
+			leave := EnterLayoutSlot(lv, 0)
+			base, ok := BaselineOf(lv.child)
+			leave()
+			return base, ok
+		}
+	}
+	return 0, false
+}
+
+func (b *remountBody) Vacant() bool {
+	if len(b.leaving) > 0 {
+		return false
+	}
+	if b.active == nil || b.active.child == nil {
+		return true
+	}
+	leave := EnterLayoutSlot(b.active, 0)
+	v := IsVacant(b.active.child)
+	leave()
+	return v
+}
+
+func (b *remountBody) ProxyChild() Widget {
+	if b == nil || b.active == nil {
+		return nil
+	}
+	return b.active.child
 }
 
 // Remount recreates a subtree whenever its key changes, passing a live Build
 // capability for the new subtree. The branch factory is untracked and runs once
-// per key; it owns all computations it creates.
+// per key; it owns all computations it creates. If a leaving branch registered
+// declarative Out transitions, it stays halted and inert in place until its
+// exit transitions finish, then disposes.
 func Remount[K comparable](key Source[K], build func(b Build, k K) Widget) *ComponentWidget {
 	if key == nil {
 		panic("ggui: Remount requires a non-nil key")
@@ -295,29 +465,69 @@ func Remount[K comparable](key Source[K], build func(b Build, k K) Widget) *Comp
 	}
 	var outer *ComponentWidget
 	outer = Component(func(Build) Widget {
-		c := &ComponentWidget{}
-		var dispose Cleanup
+		body := &remountBody{
+			invalidate: func() { outer.Invalidate() },
+			world:      activeWorld(),
+		}
 		scope := CurrentScope()
 		reactive.OnCleanup(func() {
-			if dispose != nil {
-				dispose()
+			body.dropLeaving()
+			if body.active != nil {
+				if body.active.dispose != nil {
+					d := body.active.dispose
+					body.active.dispose = nil
+					d()
+				}
+				body.active = nil
 			}
 		})
 		followKey(key, func(value K) {
-			if dispose != nil {
-				dispose()
-				dispose = nil
+			if prev := body.active; prev != nil {
+				body.active = nil
+				startedLeave := false
+				if prev.laidOnce && !body.reduced && prev.owner != nil && !prev.owner.Stopped() {
+					w := body.world
+					if w == nil {
+						w = activeWorld()
+						body.world = w
+					}
+					if g := w.outroGroupFor(prev.owner); g != nil {
+						if dur, ok := g.begin(); ok && dur > 0 {
+							prev.leaving = true
+							prev.group = g
+							prev.owner.Halt()
+							if l := loopOf(prev.owner); l != nil {
+								l.overlays.removePresentedBy(prev.owner)
+							}
+							body.leaving = append(body.leaving, prev)
+							w.trackLeavingOutro(g, func() { body.finishLeaving(prev) })
+							startedLeave = true
+						}
+					}
+				}
+				if !startedLeave && prev.dispose != nil {
+					d := prev.dispose
+					prev.dispose = nil
+					d()
+				}
 			}
-			c.child, _, dispose = scope.mountRawAs(new(int), "", func() Widget {
-				c.cw.scopeOwner = reactive.CurrentOwner()
+			branch := &remountBranch{}
+			branch.child, branch.owner, branch.dispose = scope.mountRawAs(new(int), "", func() Widget {
+				owner := reactive.CurrentOwner()
+				owner.MarkOutroHost()
 				return buildWithLiveEnv(outer, func(b Build) Widget {
 					return build(b, value)
 				})
 			})
-			c.cw.child = c.child
-			c.Invalidate()
+			branch.cache.child = branch.child
+			branch.cache.scopeOwner = branch.owner
+			body.active = branch
+			outer.Invalidate()
+			if len(body.leaving) > 0 {
+				RepaintAll()
+			}
 		})
-		return c
+		return body
 	})
 	return outer
 }

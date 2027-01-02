@@ -269,7 +269,7 @@ func flowItemFor(w ggui.Widget, env ggui.Env, across ggui.Axes) (layout.Item, bo
 		*ColumnWidget, *RowWidget, *StackWidget, *GridWidget, *WrapWidget,
 		*ScrollWidget, *AlignWidget, *ContainWidget,
 		*StickyWidget, *PopupWidget, *ImageWidget, *SVGWidget,
-		*TextInputWidget, *MaskWidget:
+		*TextInputWidget, *MaskWidget, *frozenLeavingRow:
 		return layout.Item{}, false
 	case *BoxWidget:
 		if c == nil || c.child == nil {
@@ -479,6 +479,9 @@ func (f *flow) measurePlainChild(i int, c ggui.Constraints) layout.Measurement {
 
 func (f *flow) measureChild(i int, c ggui.Constraints) layout.Measurement {
 	child := f.children[i]
+	if fr, ok := child.(*frozenLeavingRow); ok {
+		return layout.Measurement{Size: c.Constrain(fr.size)}
+	}
 	env := f.curEnv
 	var guard *flexGuard
 	if f.curAnyFlex && f.hasFlex[i] {

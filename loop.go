@@ -808,6 +808,9 @@ func (l *frameLoop) tick(exact bool) error {
 	if l.overlays.stepLeaving(now) {
 		l.animated = true
 	}
+	if w.stepLeavingOutros(now) {
+		l.animated = true
+	}
 	return nil
 }
 
@@ -1217,6 +1220,11 @@ func (l *frameLoop) rootProvider() *EnvWidget {
 				return last
 			}
 			cur = w.comp.child
+		case *remountBody:
+			if w.active == nil {
+				return last
+			}
+			cur = w.active.child
 		case StableWidget:
 			cur = w.child
 		default:

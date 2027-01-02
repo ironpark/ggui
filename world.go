@@ -89,7 +89,8 @@ type world struct {
 	orphanSlots     []*dynamicSlot
 
 	// Owner-keyed outro groups for Svelte-style local exit transitions (see outro.go).
-	outros map[*reactive.Computation]*outroGroup
+	outros        map[*reactive.Computation]*outroGroup
+	leavingOutros []*outroGroup
 
 	// Reusable per-world Read frames for zero-alloc Read.Get (see context.go).
 	readFrames     *[16]readFrame

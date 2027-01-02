@@ -97,6 +97,20 @@ type EachWidget[T any, K comparable] struct {
 	pin eachPin[T] // sticky headers and ScrollToKey; see scroll.go
 }
 
+// frozenLeavingRow holds the last laid-out size of a halted outro-leaving row
+// so flow layout reserves its space without re-running user layout or sweeping
+// its Custom mount slot.
+type frozenLeavingRow struct {
+	widgetseal.Impl
+	size ggui.Size
+}
+
+func (r *frozenLeavingRow) Layout(c ggui.Constraints, _ ggui.Env) ggui.Size {
+	return c.Constrain(r.size)
+}
+
+func (r *frozenLeavingRow) Paint(*ggui.Canvas, ggui.Rect) {}
+
 // eachEntry is one row. It is also the identity the row lays out and
 // paints in (slot 0 of it), which Custom nodes in the row are mounted
 // under, so they follow the row wherever its index goes.
@@ -105,6 +119,7 @@ type eachEntry[T any, K comparable] struct {
 	position ggui.StateValue[int]
 	widget   ggui.Widget
 	trans    *TransitionWidget
+	owner    *reactive.Computation
 	dispose  func()
 	key      K
 	seen     uint64 // the last frame the entry was laid out
@@ -112,10 +127,15 @@ type eachEntry[T any, K comparable] struct {
 	lruNext  *eachEntry[T, K]
 	inLRU    bool
 	leaving  bool
+	laidOnce bool
+	lastSize ggui.Size
 
 	// While leaving: the row's last index, and when it was removed.
-	index int
-	since time.Time
+	index        int
+	since        time.Time
+	outroLeaving bool
+	outro        *ggui.OutroHandle
+	frozen       frozenLeavingRow
 }
 
 func (e *eachEntry[T, K]) GroupKey() any { return e.key }
@@ -199,6 +219,10 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 	f.rowEnvFn = func() (ggui.Env, bool) { return f.env, true }
 	f.mountRowFn = func(b ggui.Build) ggui.Widget {
 		e := f.mountEntry
+		if owner := reactive.CurrentOwner(); owner != nil {
+			owner.MarkOutroHost()
+			e.owner = owner
+		}
 		w := f.build(b, e.key, &e.item, &e.position)
 		if f.transition == nil {
 			return w
@@ -221,6 +245,10 @@ func each[T any, K comparable](items ggui.Readable[[]T], key func(int, T) K, bui
 				e.dispose()
 			}
 			for _, e := range f.leaving {
+				if e.outro != nil {
+					e.outro.Cancel(widgetseal.Token{})
+					e.outro = nil
+				}
 				e.dispose()
 			}
 			if f.emptyDispose != nil {
@@ -343,7 +371,7 @@ func (f *EachWidget[T, K]) setItemsPositional(list []T) {
 	} else if newN < oldN {
 		// Remove entries at indices [newN, oldN).
 		if len(f.entries) > 0 {
-			if f.transition == nil || f.virtual() || f.reduced {
+			if f.virtual() || f.reduced {
 				for k, e := range f.entries {
 					if reactive.Peek(&e.position) >= newN {
 						delete(f.entries, k)
@@ -361,21 +389,7 @@ func (f *EachWidget[T, K]) setItemsPositional(list []T) {
 					if e == nil {
 						continue
 					}
-					delete(f.entries, k)
-					f.lruRemove(e)
-					if e.transition() == nil {
-						e.dispose()
-						continue
-					}
-					if !hasNow {
-						now = ggui.Now()
-						hasNow = true
-					}
-					e.index = i
-					e.since = now
-					e.leaving = true
-					f.leaving = append(f.leaving, e)
-					f.leaveKeys = append(f.leaveKeys, k)
+					f.removeOrLeaveEntry(i, k, e, &now, &hasNow)
 				}
 				if prevLeaving > 0 && len(f.leaving) > prevLeaving && f.leaving[prevLeaving-1].index > f.leaving[prevLeaving].index {
 					f.mergeLeaving(prevLeaving)
@@ -390,6 +404,16 @@ func (f *EachWidget[T, K]) setItemsPositional(list []T) {
 		for i, e := range f.leaving {
 			k := f.leaveKeys[i]
 			if e.index >= 0 && e.index < newN {
+				if e.outroLeaving {
+					if e.outro != nil {
+						e.outro.Cancel(widgetseal.Token{})
+						e.outro = nil
+					}
+					e.leaving = false
+					e.outroLeaving = false
+					e.dispose()
+					continue
+				}
 				e.leaving = false
 				f.entries[k] = e
 				f.lruPushFront(e)
@@ -482,11 +506,62 @@ func (f *EachWidget[T, K]) keysOf(list []T, keyIdx map[K]int) ([]T, []K) {
 // its exact previous index in ascending order, avoiding both an auxiliary
 // index map and post-hoc sorting except when interleaving with rows that were
 // already leaving.
+func (f *EachWidget[T, K]) removeOrLeaveEntry(i int, k K, e *eachEntry[T, K], now *time.Time, hasNow *bool) {
+	delete(f.entries, k)
+	f.lruRemove(e)
+	if f.transition != nil {
+		t := e.transition()
+		if t == nil || t.exitDuration() <= 0 {
+			e.dispose()
+			return
+		}
+		if !*hasNow {
+			*now = ggui.Now()
+			*hasNow = true
+		}
+		e.index = i
+		e.since = *now
+		e.leaving = true
+		f.leaving = append(f.leaving, e)
+		f.leaveKeys = append(f.leaveKeys, k)
+		return
+	}
+	if e.laidOnce && e.owner != nil {
+		if h, ok := ggui.InternalBeginOutro(widgetseal.Token{}, f.env, e.owner, func() { f.finishOutroRow(e) }); ok {
+			e.index = i
+			e.leaving = true
+			e.outroLeaving = true
+			e.outro = h
+			e.frozen = frozenLeavingRow{size: e.lastSize}
+			f.leaving = append(f.leaving, e)
+			f.leaveKeys = append(f.leaveKeys, k)
+			return
+		}
+	}
+	e.dispose()
+}
+
+func (f *EachWidget[T, K]) finishOutroRow(e *eachEntry[T, K]) {
+	idx := slices.Index(f.leaving, e)
+	if idx < 0 {
+		return
+	}
+	f.leaving = slices.Delete(f.leaving, idx, idx+1)
+	f.leaveKeys = slices.Delete(f.leaveKeys, idx, idx+1)
+	e.outro = nil
+	e.leaving = false
+	e.outroLeaving = false
+	e.dispose()
+	f.stale = true
+	ggui.Relayout(f.env)
+	ggui.RepaintAll()
+}
+
 func (f *EachWidget[T, K]) removeGone(keyIdx map[K]int) {
 	if len(f.entries) == 0 {
 		return
 	}
-	if f.transition == nil || f.virtual() || f.reduced {
+	if f.virtual() || f.reduced {
 		for k, e := range f.entries {
 			if _, ok := keyIdx[k]; ok {
 				continue
@@ -508,21 +583,7 @@ func (f *EachWidget[T, K]) removeGone(keyIdx map[K]int) {
 		if e == nil {
 			continue
 		}
-		delete(f.entries, k)
-		f.lruRemove(e)
-		if e.transition() == nil {
-			e.dispose()
-			continue
-		}
-		if !hasNow {
-			now = ggui.Now()
-			hasNow = true
-		}
-		e.index = i
-		e.since = now
-		e.leaving = true
-		f.leaving = append(f.leaving, e)
-		f.leaveKeys = append(f.leaveKeys, k)
+		f.removeOrLeaveEntry(i, k, e, &now, &hasNow)
 	}
 	if prevLeaving > 0 && len(f.leaving) > prevLeaving && f.leaving[prevLeaving-1].index > f.leaving[prevLeaving].index {
 		f.mergeLeaving(prevLeaving)
@@ -536,6 +597,18 @@ func (f *EachWidget[T, K]) returnLeaving(keyIdx map[K]int) {
 	for i, e := range f.leaving {
 		k := f.leaveKeys[i]
 		if _, ok := keyIdx[k]; ok {
+			if e.outroLeaving {
+				// Halted outro rows are never resurrected; dispose cleanly so
+				// entry() mounts a fresh instance for the returned key.
+				if e.outro != nil {
+					e.outro.Cancel(widgetseal.Token{})
+					e.outro = nil
+				}
+				e.leaving = false
+				e.outroLeaving = false
+				e.dispose()
+				continue
+			}
 			e.leaving = false
 			f.entries[k] = e
 			f.lruPushFront(e)
@@ -767,7 +840,16 @@ func (f *EachWidget[T, K]) layoutEvery(c ggui.Constraints, env ggui.Env) ggui.Si
 	if n == 0 && len(f.leaving) == 0 && f.empty != nil {
 		return ggui.MeasureWidget(f.empty, c, env)
 	}
-	return f.layout(c, env)
+	size := f.layout(c, env)
+	if len(f.rects) == len(f.childEntries) {
+		for i, e := range f.childEntries {
+			if e != nil && !e.leaving {
+				e.lastSize = f.rects[i].Size
+				e.laidOnce = true
+			}
+		}
+	}
+	return size
 }
 
 // layoutFixed lays out rows of a fixed extent: it sizes the list from the
@@ -831,17 +913,34 @@ type eachRowKey[K comparable] struct{ k K }
 func (f *EachWidget[T, K]) placeLeaving(env ggui.Env) {
 	now := ggui.FrameTime()
 	kept := 0
+	hasLegacyLeaving := false
 	for i, e := range f.leaving {
+		if e.outroLeaving {
+			if f.reduced || e.outro == nil || e.outro.Done(widgetseal.Token{}) {
+				if e.outro != nil {
+					e.outro.Cancel(widgetseal.Token{})
+					e.outro = nil
+				}
+				e.leaving = false
+				e.outroLeaving = false
+				e.dispose()
+				continue
+			}
+			f.leaving[kept], f.leaveKeys[kept] = e, f.leaveKeys[i]
+			kept++
+			continue
+		}
 		t := e.transition()
 		p := 0.0
-		if t.duration > 0 {
-			p = 1 - float64(now.Sub(e.since))/float64(t.duration)
+		if dur := t.exitDuration(); !f.reduced && dur > 0 {
+			p = 1 - float64(now.Sub(e.since))/float64(dur)
 		}
 		if p <= 0 {
 			e.dispose()
 			continue
 		}
 		t.drive(p, true)
+		hasLegacyLeaving = true
 		f.leaving[kept], f.leaveKeys[kept] = e, f.leaveKeys[i]
 		kept++
 	}
@@ -862,7 +961,12 @@ func (f *EachWidget[T, K]) placeLeaving(env ggui.Env) {
 				items = append(items, c)
 				c++
 			}
-			children, entries = append(children, e.widget), append(entries, e)
+			if e.outroLeaving {
+				children = append(children, &e.frozen)
+			} else {
+				children = append(children, e.widget)
+			}
+			entries = append(entries, e)
 			items = append(items, c-1)
 		}
 		children = append(children, f.children[c:]...)
@@ -878,7 +982,7 @@ func (f *EachWidget[T, K]) placeLeaving(env ggui.Env) {
 		f.spareChildren, f.spareEntries = f.children[:0], f.childEntries[:0]
 		f.children, f.childEntries = children, entries
 	}
-	if len(f.leaving) > 0 {
+	if hasLegacyLeaving {
 		ggui.Invalidate(env)
 	}
 }
@@ -1083,7 +1187,11 @@ func (f *EachWidget[T, K]) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				}
 				rc := ggui.Rct(r.Origin.Add(rects[i].Origin), rects[i].Size)
 				if e.leaving {
-					dst.Group(e, func() { dst.PaintSlot(e, 0, e.widget, rc) })
+					if e.outroLeaving {
+						dst.Group(e, func() { dst.Inert().PaintSlot(e, 0, e.widget, rc) })
+					} else {
+						dst.Group(e, func() { dst.PaintSlot(e, 0, e.widget, rc) })
+					}
 					return
 				}
 				itemIdx := i

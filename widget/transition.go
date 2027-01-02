@@ -225,6 +225,67 @@ func (t *TransitionWidget) effects() (fade bool, slide bool, scale bool) {
 	return fade, t.dx != 0 || t.dy != 0, t.from != 0 && t.from != 1
 }
 
+// enterDuration returns how long an entrance takes for Presence/Switcher/Each.
+func (t *TransitionWidget) enterDuration() time.Duration {
+	if t.hasInSpec {
+		return t.inSpec.TotalDuration()
+	}
+	if t.hasOutSpec && !t.fade && t.dx == 0 && t.dy == 0 && t.from == 0 {
+		return 0
+	}
+	return t.duration
+}
+
+// exitDuration returns how long an exit takes for Presence/Switcher/Each.
+func (t *TransitionWidget) exitDuration() time.Duration {
+	if t.hasOutSpec {
+		return t.outSpec.TotalDuration()
+	}
+	if t.hasInSpec {
+		return t.inSpec.TotalDuration()
+	}
+	return t.duration
+}
+
+// damageRect returns the conservative visual reach of t around r for partial
+// paint damage tracking (used by Presence).
+func (t *TransitionWidget) damageRect(r ggui.Rect) ggui.Rect {
+	out := r
+	if t.hasInSpec && !t.inSpec.IsZero() {
+		out = out.Union(t.inSpec.PaintBounds(r))
+	}
+	if t.hasOutSpec && !t.outSpec.IsZero() {
+		out = out.Union(t.outSpec.PaintBounds(r))
+	}
+	if t.dx != 0 || t.dy != 0 {
+		out = out.Union(ggui.Rct(r.Origin.Add(ggui.Pt(t.dx, t.dy)), r.Size))
+	}
+	return out
+}
+
+func sampleDrivenSpec(spec ggui.Transition, progress float64, leaving bool, size ggui.Size) ggui.TransitionFrame {
+	rawT := xutil.Clamp(progress, 0, 1)
+	if delay := spec.Delay; delay > 0 && spec.Duration > 0 {
+		total := float64(delay + spec.Duration)
+		if leaving {
+			elapsed := (1 - rawT) * total
+			if elapsed <= float64(delay) {
+				rawT = 1
+			} else {
+				rawT = xutil.Clamp(1-(elapsed-float64(delay))/float64(spec.Duration), 0, 1)
+			}
+		} else {
+			elapsed := rawT * total
+			if elapsed <= float64(delay) {
+				rawT = 0
+			} else {
+				rawT = xutil.Clamp((elapsed-float64(delay))/float64(spec.Duration), 0, 1)
+			}
+		}
+	}
+	return spec.Sample(rawT, size)
+}
+
 // drive sets progress from outside: 0 is fully out, 1 in place; leaving
 // makes the child inert.
 func (t *TransitionWidget) drive(progress float64, leaving bool) {
@@ -367,6 +428,36 @@ func (t *TransitionWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if t.leaving {
 		target = dst.Inert()
 	}
+	if t.driven && (t.hasInSpec || t.hasOutSpec) {
+		var spec ggui.Transition
+		useSpec := false
+		if t.leaving {
+			if t.hasOutSpec {
+				spec, useSpec = t.outSpec, true
+			} else if t.hasInSpec {
+				spec, useSpec = t.inSpec, true
+			}
+		} else if t.hasInSpec {
+			spec, useSpec = t.inSpec, true
+		} else if !t.fade && t.dx == 0 && t.dy == 0 && t.from == 0 {
+			dst.Paint(t.child, r)
+			return
+		}
+		if useSpec {
+			if spec.IsZero() {
+				if !t.leaving {
+					dst.Paint(t.child, r)
+				}
+				return
+			}
+			if reach := spec.PaintBounds(r); !reach.Empty() {
+				dst.Draws(reach, 0)
+			}
+			frame := sampleDrivenSpec(spec, p, t.leaving, r.Size)
+			frame.Paint(target, r, func(d *ggui.Canvas, at ggui.Rect) { d.Paint(t.child, at) })
+			return
+		}
+	}
 	fade, slide, scale := t.effects()
 	e := p
 	if t.ease != nil {
@@ -444,7 +535,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 			if v {
 				unmountPosted = false
 				if !isMounted {
-					if reduced || t.reduced || t.duration <= 0 {
+					if reduced || t.reduced || t.enterDuration() <= 0 {
 						paintedShown = true
 						reveal.MoveTo(1, time.Time{}, 0)
 					} else {
@@ -455,7 +546,7 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 				}
 				return
 			}
-			if reduced || t.reduced || t.duration <= 0 {
+			if reduced || t.reduced || t.exitDuration() <= 0 {
 				paintedShown = false
 				reveal.MoveTo(0, time.Time{}, 0)
 				setMounted(false)
@@ -499,13 +590,11 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 				// Subscribe to show on the Paint channel so toggling show while
 				// mounted wakes a zero-layout partial repaint and starts the
 				// enter/exit motion on the true FrameTime.
-				damageR := r
-				if t.dx != 0 || t.dy != 0 {
-					damageR = r.Union(ggui.Rct(r.Origin.Add(ggui.Pt(t.dx, t.dy)), r.Size))
-				}
+				damageR := t.damageRect(r)
 				cur := readPaintSource(dst, damageR, show)
 				shown = cur
-				if reduced || t.reduced || t.duration <= 0 {
+				enterDur, exitDur := t.enterDuration(), t.exitDuration()
+				if reduced || t.reduced || (cur && enterDur <= 0 && !paintedShown) || (!cur && exitDur <= 0) {
 					paintedShown = cur
 					if !cur {
 						reveal.MoveTo(0, time.Time{}, 0)
@@ -521,9 +610,9 @@ func Presence(show ggui.Readable[bool], child ggui.Widget) ggui.Widget {
 					paintedShown = cur
 					if cur {
 						unmountPosted = false
-						reveal.MoveTo(1, now, t.duration)
+						reveal.MoveTo(1, now, enterDur)
 					} else {
-						reveal.MoveTo(0, now, t.duration)
+						reveal.MoveTo(0, now, exitDur)
 					}
 				}
 				v := reveal.Value(now)
@@ -589,6 +678,10 @@ type SwitcherWidget[K comparable] struct {
 	leave, enter time.Duration
 	ease         ggui.Easing
 	sequential   bool
+	inSpec       ggui.Transition
+	outSpec      ggui.Transition
+	hasInSpec    bool
+	hasOutSpec   bool
 
 	props   property.Owner
 	entries []*switchEntry // oldest first; the last is the current key's
@@ -716,6 +809,34 @@ func (s *SwitcherWidget[K]) Easing(e ggui.Easing) *SwitcherWidget[K] {
 	return s
 }
 
+// In sets the declarative ggui.Transition used when a new subtree enters.
+func (s *SwitcherWidget[K]) In(tr ggui.Transition) *SwitcherWidget[K] {
+	s.inSpec = tr
+	s.hasInSpec = true
+	s.enter = tr.TotalDuration()
+	return s
+}
+
+// Out sets the declarative ggui.Transition used when an old subtree leaves.
+func (s *SwitcherWidget[K]) Out(tr ggui.Transition) *SwitcherWidget[K] {
+	s.outSpec = tr
+	s.hasOutSpec = true
+	s.leave = tr.TotalDuration()
+	return s
+}
+
+// InOut sets the same declarative ggui.Transition for both entering and
+// leaving subtrees.
+func (s *SwitcherWidget[K]) InOut(tr ggui.Transition) *SwitcherWidget[K] {
+	s.inSpec = tr
+	s.outSpec = tr
+	s.hasInSpec = true
+	s.hasOutSpec = true
+	d := tr.TotalDuration()
+	s.enter, s.leave = d, d
+	return s
+}
+
 // change makes v's subtree the current one and sends the rest away. A
 // subtree still waiting to enter never showed, so it goes at once.
 func (s *SwitcherWidget[K]) change(v K, scope ggui.Scope, first bool) {
@@ -742,6 +863,12 @@ func (s *SwitcherWidget[K]) change(v K, scope ggui.Scope, first bool) {
 		child = EmptyBox()
 	}
 	t := Transition(child).Duration(s.enter).Easing(s.ease)
+	if s.hasInSpec {
+		t.In(s.inSpec)
+	}
+	if s.hasOutSpec {
+		t.Out(s.outSpec)
+	}
 	if s.fade {
 		t.Fade()
 	}
