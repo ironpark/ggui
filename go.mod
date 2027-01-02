@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/ebitengine/purego v0.11.3
-	github.com/ggstaxx/ggau v0.4.0
+	github.com/ggstaxx/ggau v0.5.0
 	github.com/ggstaxx/ggfx v0.24.0
 	github.com/ggstaxx/ggwd v0.13.0
 	github.com/ironpark/homun v0.18.0

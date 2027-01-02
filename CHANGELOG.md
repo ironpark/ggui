@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.50.0 (2027-01-02)
+
 - Added Svelte-inspired declarative transitions (`ggui.Transition`,
   `ggui.TransitionFrame`, presets in `github.com/ironpark/ggui/transition`,
   and `.In(...)` / `.Out(...)` / `.InOut(...)` on `widget.Transition`,
@@ -56,3 +58,7 @@
   `widget.ScrollWidget.BarLane`, and added `theme.MenuOf` (zero-allocation
   value read), removing `theme.InternalOf`, `theme.InternalDefault`,
   `theme.Theme.InternalMenu`, and `widgetseal.Borrow`.
+- Upgraded `github.com/ggstaxx/ggau` to `v0.5.0`, `github.com/ironpark/homun`
+  to `v0.18.0`, `ggstaxx/tools` CI workflows to `v0.7.0`, nested modules
+  (`examples/sqlite`, `fonts/notoemoji`, `icons/*`) to `ggui v0.49.0`, and
+  `flake.lock` `nixpkgs`.

@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/ggstaxx/ggfx v0.24.0
-	github.com/ironpark/ggui v0.45.0
+	github.com/ironpark/ggui v0.49.0
 	modernc.org/sqlite v1.64.0
 )
 

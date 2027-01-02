@@ -2,8 +2,8 @@ github.com/ebitengine/hideconsole v1.0.0 h1:5J4U0kXF+pv/DhiXt5/lTz0eO5ogJ1iXb8Yj
 github.com/ebitengine/hideconsole v1.0.0/go.mod h1:hTTBTvVYWKBuxPr7peweneWdkUwEuHuB3C1R/ielR1A=
 github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
-github.com/ggstaxx/ggau v0.4.0 h1:9xRMO1SLRsGSHXJSj1vpe8Be+Hg0XRlaDL32jOC4tOw=
-github.com/ggstaxx/ggau v0.4.0/go.mod h1:pY9ZQLkE69wzcU1YR7R6wYybyLLnCdVw6owkrAL3+F4=
+github.com/ggstaxx/ggau v0.5.0 h1:c1u34uPw0CaI4bhvrmwSxqwN2hJxTaIKSduxqurW/Sc=
+github.com/ggstaxx/ggau v0.5.0/go.mod h1:pY9ZQLkE69wzcU1YR7R6wYybyLLnCdVw6owkrAL3+F4=
 github.com/ggstaxx/ggfx v0.24.0 h1:dWEhczJ7GWgUz+84elNUuFrFrCmUEpdphKeqF+3ZTUc=
 github.com/ggstaxx/ggfx v0.24.0/go.mod h1:vqNrBuPAGHbNB5iS+pW7c06dgYeJ5TO6OFd2wly6UJA=
 github.com/ggstaxx/ggwd v0.13.0 h1:bHHv8Urhfke4IC7P2jUGAkIdwC1tsso/jkV61hheVFY=
